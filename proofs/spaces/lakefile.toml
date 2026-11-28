@@ -1,0 +1,10 @@
+name = "spaces"
+version = "0.1.0"
+defaultTargets = ["Spaces", "check"]
+
+[[lean_lib]]
+name = "Spaces"
+
+[[lean_exe]]
+name = "check"
+root = "Main"
