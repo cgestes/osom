@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Launch Osom against the local minimal ZeroClaw dev instance created by
+# `dev-osom-zeroclaw.sh`, without touching ~/.config/osom or live tailnet data.
+#
+# Usage:
+#   ./scripts/dev-osom                     # open Osom desktop window
+#   ./scripts/dev-osom --open spaces       # open directly on Spaces management
+#   ./scripts/dev-osom space list          # list spaces on the local dev gateway
+#   ./scripts/dev-osom space create crags --title "Crags"
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ -z "${OSOM_CONFIG:-}" ]]; then
+  for candidate in \
+    "${ZEROCLAW_DEV_DIR:-}/osom/config.json" \
+    "${XDG_STATE_HOME:-$HOME/.local/state}/osom-zeroclaw-dev/osom/config.json"
+  do
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+      export OSOM_CONFIG="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
+  echo "No local dev config found. Start ZeroClaw first with:" >&2
+  echo "  ./dev-osom-zeroclaw.sh   (in your zeroclaw checkout)" >&2
+  echo "or set OSOM_CONFIG=/path/to/osom/config.json" >&2
+  exit 1
+fi
+
+echo "Using dev config: $OSOM_CONFIG" >&2
+exec cargo run --locked -p osom -- "$@"
