@@ -130,8 +130,8 @@ fn the_space_api_reads_a_file_with_its_commit_and_sends_a_commit() {
         bodies
     });
     let api = SpaceApi::new(&format!("http://{addr}"), "home", Some("tok".into()));
-    let (bytes, commit) = block_on(api.get_file("car/log.md", None)).unwrap().unwrap();
-    assert_eq!((bytes.as_slice(), commit.as_deref()), (&b"# Log\n"[..], Some("c7")));
+    let read = block_on(api.get_file("car/log.md", None)).unwrap();
+    assert_eq!((read.bytes.as_deref(), read.commit.as_deref()), (Some(&b"# Log\n"[..]), Some("c7")));
     let done = block_on(api.post_commit(serde_json::json!({ "change_id": "m0000000001", "base": "c7" }))).unwrap();
     assert_eq!(done.commit, "c8");
     let bodies = server.join().unwrap();

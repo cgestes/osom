@@ -57,6 +57,13 @@ pub enum SendError {
     Refused(String),
 }
 
+/// A file as `GET /file` answers: its bytes (`None` when it doesn't exist)
+/// and the commit they were read at (`X-Commit`, sent with a 404 too).
+pub struct FileRead {
+    pub bytes: Option<Vec<u8>>,
+    pub commit: Option<String>,
+}
+
 /// Every file at the head (`GET /tree`).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[derive(Clone, Debug, Deserialize)]
@@ -143,24 +150,24 @@ impl SpaceApi {
         .await
     }
 
-    /// A file's bytes at commit `at` (the head when `None`), with the commit
-    /// it was read at; `None` when there is no such file.
-    pub async fn get_file(&self, path: &str, at: Option<&str>) -> Result<Option<(Vec<u8>, Option<String>)>> {
+    /// A file at commit `at` (the head when `None`), with the commit it was
+    /// read at, or absent at.
+    pub async fn get_file(&self, path: &str, at: Option<&str>) -> Result<FileRead> {
         let at = at.map(|c| format!("&at={}", encode(c))).unwrap_or_default();
         let url = self.url(&format!("/file?path={}{at}", encode(path)));
         let (http, bearer) = (self.http.clone(), self.bearer()?);
         ws::io(async move {
             let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(|e| e.to_string())?;
             let status = resp.status().as_u16();
-            if status == 404 {
-                return Ok(None);
-            }
             let commit = resp.headers().get("x-commit").and_then(|v| v.to_str().ok()).map(str::to_string);
+            if status == 404 {
+                return Ok(FileRead { bytes: None, commit });
+            }
             let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
             if !(200..300).contains(&status) {
                 return Err(format!("HTTP {status}: {}", String::from_utf8_lossy(&bytes).trim()));
             }
-            Ok(Some((bytes, commit)))
+            Ok(FileRead { bytes: Some(bytes), commit })
         })
         .await
     }
@@ -215,7 +222,7 @@ impl crate::spaces::Remote for SpaceApi {
 
     fn file(&self, path: &str, at: &str) -> Result<Vec<u8>> {
         ws::block_on(self.get_file(path, Some(at)))?
-            .map(|(bytes, _)| bytes)
+            .bytes
             .ok_or_else(|| format!("{path}: not in commit {at}"))
     }
 

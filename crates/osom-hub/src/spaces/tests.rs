@@ -422,8 +422,8 @@ fn a_crash_after_pulling_a_file_still_sends_the_next_edit_on_its_commit() {
     write(&r, "a.md", "1\n2\n");
     r.sync(&server).unwrap();
     let got = server.received.lock().unwrap().clone();
-    // Without a base the server would build the edit on an empty tree and
-    // keep both whole versions of the page.
+    // Without a base the server can't merge the edit into the page: it
+    // keeps its own version and saves the edit beside it as a conflict copy.
     assert_eq!(got[0].base.as_deref(), Some("0"), "sent on the commit the file came from");
 }
 

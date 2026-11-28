@@ -137,7 +137,7 @@ All routes require `Authorization: Bearer <device-token>`. Paths are relative to
   - Only HTTP `200` removes an outbox entry. Permanent rejections (`400`, `413`, `422`) move to `rejected/<change_id>.json` with their error reason so they never block later entries or disappear silently; the next pull puts the server's version of the file back, and the window reports the rejection.
   - Reads and the workspace load never touch the network. A sync holds the replica lock only while it reads or changes local state, never during HTTP.
   - Pulls never overwrite any path that still has a pending outbox entry.
-- **In a browser (`osom-web`):** no copy and no outbox. The space is read live from `/api/spaces/{id}` (`/tree`, `/file`); a page's version is the commit it was read at, and a save is sent on that commit, so the server merges it like any client commit.
+- **In a browser (`osom-web`):** no copy and no outbox. The space is read live from `/api/spaces/{id}` (`/tree`, `/file`); a page's version is the commit it was read at, and a save is sent on that commit, so the server merges it like any client commit. A new file goes on the commit at which `/file` reported it absent (`X-Commit` on the 404); a save with no known commit fails instead of guessing.
 - **Background sync:** One worker per active space syncs at start, after each write, when `/api/spaces/{id}/events` (followed with exponential backoff) announces a head other than the local one or edits are pending, and every minute while edits wait or the last sync stopped early. It publishes a status (pending, refused, offline reason, conflicts) and reloads the workspace when a pull changed files.
 
 ## Code Style

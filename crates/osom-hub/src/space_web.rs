@@ -1,18 +1,24 @@
 //! The space in a browser: a live client of `/api/spaces/{id}`, with no copy
 //! of its own. A page's version is the commit it was read at, and a save is
 //! sent on that commit, so the server merges it with whatever changed since
-//! (the same merge the Mac's saves get).
+//! (the same merge the Mac's saves get). A save never guesses its base: a new
+//! file goes on the commit at which it was seen absent, and a page read
+//! without a commit can't be saved.
 use crate::api::{SendError, SpaceApi};
 use crate::{Endpoints, Page, Result, Status, token};
 use margin_core::files::{FileFuture, PageFiles, Versioned, WriteError};
 use osom_topics::SpaceFile;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// One space of the gateway, read and written live.
 #[derive(Clone)]
 pub struct Space {
     api: Arc<SpaceApi>,
+    /// Files read as missing, and the commit they were missing at: a new
+    /// file is sent on it.
+    absent: Arc<Mutex<HashMap<String, String>>>,
 }
 
 /// Nothing syncs in a browser: every read and write goes to the server.
@@ -29,6 +35,7 @@ impl Space {
     pub fn open(endpoints: &Endpoints) -> Result<Self> {
         Ok(Self {
             api: Arc::new(SpaceApi::new(&endpoints.zeroclaw, &endpoints.space, token::load(endpoints.account()))),
+            absent: Arc::default(),
         })
     }
 
@@ -67,22 +74,33 @@ impl Space {
 
     /// A page that may not exist yet.
     pub async fn read_optional(&self, path: &str) -> Result<Option<Page>> {
-        let Some((bytes, commit)) = self.api.get_file(path, None).await? else {
+        let read = self.api.get_file(path, None).await?;
+        let mut absent = self.absent.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(bytes) = read.bytes else {
+            if let Some(commit) = read.commit {
+                absent.insert(path.to_string(), commit);
+            }
             return Ok(None);
         };
+        absent.remove(path);
         Ok(Some(Page {
             path: path.into(),
             text: String::from_utf8_lossy(&bytes).into_owned(),
-            etag: commit,
+            etag: read.commit,
         }))
     }
 
-    /// Send a save on the commit it was made on (`etag`; the head for a new
-    /// file). Returns the commit that holds it, the next save's base.
+    /// Send a save on the commit its text was read at (`etag`; for a new
+    /// file, the commit it was seen absent at). Returns the commit that
+    /// holds it, the next save's base.
     pub async fn write(&self, path: &str, text: &str, etag: Option<&str>) -> std::result::Result<String, WriteError> {
-        let base = match etag {
-            Some(commit) => commit.to_string(),
-            None => self.api.get_tree().await.map_err(WriteError::Failed)?.head,
+        let known = etag
+            .map(str::to_string)
+            .or_else(|| self.absent.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned());
+        let Some(base) = known else {
+            return Err(WriteError::Failed(format!(
+                "Osom can't tell which version of {path} this was made from; open it again before saving."
+            )));
         };
         let body = serde_json::json!({
             "change_id": change_id(),
@@ -92,7 +110,10 @@ impl Space {
             "changes": [{ "path": path, "content": text }],
         });
         match self.api.post_commit(body).await {
-            Ok(done) => Ok(done.commit),
+            Ok(done) => {
+                self.absent.lock().unwrap_or_else(|e| e.into_inner()).remove(path);
+                Ok(done.commit)
+            }
             Err(SendError::Retry(why) | SendError::Refused(why)) => Err(WriteError::Failed(why)),
         }
     }

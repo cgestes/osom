@@ -62,7 +62,7 @@ All calls use `Authorization: Bearer <device token>`. `{s}` is a space id, and p
 |---|---|
 | `GET /api/spaces` | `[{id, agent, title, head}]` |
 | `GET /api/spaces/{s}/tree` | `{head, files: [{path, blob, size}]}` |
-| `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | raw bytes, with `ETag: "<blob>"` and `X-Commit: <commit>`. Without `at`, the file at HEAD. |
+| `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | raw bytes, with `ETag: "<blob>"` and `X-Commit: <commit>`. Without `at`, the file at HEAD; a 404 then carries `X-Commit` too, the commit at which the file is absent. |
 | `GET /api/spaces/{s}/changes?since=<commit>` | `{head, full, changes: [{path, blob or null}]}`. This is the net difference between `since` and HEAD. When `since` is unknown, `full` is true and the list holds every file. |
 | `POST /api/spaces/{s}/commits` | send an edit (below) |
 | `GET /api/spaces/{s}/history?path=<p>&limit=<n>` | commits that touched the file: `[{commit, author, time, message}]` |
@@ -101,6 +101,7 @@ POST /api/spaces/home/commits
 6. It publishes the event, answers the client, and schedules a push to GitHub.
 
 **Client rules:**
+- A client never invents a base: an edit goes out on the commit its text was read at (for a new file, the commit at which it was seen absent). A missing or unknown base can't be merged into the page, so the server keeps its version and saves the edit beside it as a conflict copy.
 - Edits go to the device's copy and to the outbox at once, written durably.
 - The outbox is sent in order. Unsent edits to the same file are combined. An entry's base is set when it is first sent: the commit the device's copy of that file came from (its last pull, or the server's commit of the previous entry for that file).
 - An entry leaves the outbox only on `200`. A retry reuses its `change_id`.
