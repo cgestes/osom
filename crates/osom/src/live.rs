@@ -3,9 +3,10 @@
 use crate::view::*;
 use futures_util::stream::{self, StreamExt};
 use margin_core::{dates, heading};
-use osom_hub::{AgentChat, Endpoints, Page, Space, ZeroClaw};
+use osom_hub::{AgentChat, Endpoints, Page, Space, Status, ZeroClaw};
 use osom_topics::{self as model, Kind, Origin, Reminder, Session, Topic, calendar};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -20,12 +21,13 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub fn new(endpoints: Endpoints) -> Self {
-        Self {
-            space: Space::with_web_base(&endpoints.space, &endpoints.space_web),
+    pub fn new(endpoints: Endpoints) -> Result<Self, String> {
+        let space = Space::open(&endpoints)?;
+        Ok(Self {
             zc: endpoints.zeroclaw(),
+            space,
             endpoints,
-        }
+        })
     }
 
     /// Who answers the topic chat.
@@ -56,6 +58,9 @@ struct SpaceData {
     reminders: Vec<Reminder>,
     /// Listed agenda pages still unreadable after a retry.
     agenda_errors: Vec<(&'static str, String)>,
+    /// The reminders page is unreadable, or not here because the copy was
+    /// never fully pulled.
+    reminders_unavailable: bool,
     /// Registry pages → relationship (`people/alex-sample.md` → `Partner`).
     relations: HashMap<String, String>,
     pages: HashMap<String, Page>,
@@ -72,6 +77,8 @@ async fn read_all(space: &Space, paths: Vec<String>) -> HashMap<String, Page> {
         .await
 }
 
+/// Read the space: on the Mac its copy on disk (the network is the sync's
+/// job), in a browser the server.
 async fn load_space(space: &Space) -> Result<SpaceData, String> {
     // The listing, the routes and the reminders at once, then every page.
     let (files, mut pages) = futures_util::future::join(
@@ -90,6 +97,7 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
         .filter(|f| f.ends_with(".md"))
         .collect();
     pages.extend(read_all(space, wanted).await);
+    // A listed agenda page that failed to read gets one more try.
     let mut agenda_errors = Vec::new();
     for path in [REMINDERS_PAGE, model::PLANNING_PAGE] {
         if pages.contains_key(path) || !files.iter().any(|f| f.name == path) {
@@ -103,6 +111,9 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
             Err(error) => agenda_errors.push((path, error)),
         }
     }
+    // Unreadable, or not on this Mac yet because the copy was never fully pulled.
+    let reminders_unavailable = agenda_errors.iter().any(|(path, _)| *path == REMINDERS_PAGE)
+        || (!pages.contains_key(REMINDERS_PAGE) && space.status().never_synced);
     let reminders = pages
         .remove(REMINDERS_PAGE)
         .map(|p| model::reminders(&p.text))
@@ -117,6 +128,7 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
         topics,
         routes,
         reminders,
+        reminders_unavailable,
         agenda_errors,
         relations,
         pages,
@@ -151,8 +163,6 @@ async fn load_chats(zc: &ZeroClaw) -> Result<Chats, String> {
 /// what could not be read.
 pub(super) struct Loaded {
     pub ws: Workspace,
-    /// Every page read at load, by path: opening one needs no round trip.
-    pub pages: HashMap<String, Page>,
     pub turns: HashMap<String, Vec<ChatLine>>,
     pub warning: Option<String>,
 }
@@ -168,7 +178,7 @@ pub(super) async fn load(live: &Live) -> Result<Loaded, String> {
         }
     };
     let (space, chats) = futures_util::future::join(load_space(&live.space), chats_fut).await;
-    let data = space.map_err(|e| format!("SilverBullet: {e}"))?;
+    let data = space.map_err(|e| format!("Space: {e}"))?;
     let (chats, warning) = match chats {
         Some(Ok(c)) => (c, None),
         Some(Err(e)) => (Chats::default(), Some(format!("ZeroClaw: {e}"))),
@@ -183,10 +193,35 @@ pub(super) async fn load(live: &Live) -> Result<Loaded, String> {
         .collect();
     Ok(Loaded {
         ws,
-        pages: data.pages,
         turns: chats.turns,
         warning: (!warnings.is_empty()).then(|| warnings.join("\n")),
     })
+}
+
+/// What the window says about the space's sync, when anything needs
+/// saying. `rejected` is where refused edits are kept.
+pub(super) fn sync_warning(status: &Status, rejected: Option<&Path>) -> Option<String> {
+    let mut lines = Vec::new();
+    if let Some(why) = &status.offline {
+        lines.push(if status.never_synced {
+            format!("The space is not on this Mac yet: {why}")
+        } else {
+            format!("Showing this Mac's copy of the space; it could not sync: {why}")
+        });
+    }
+    let kept = rejected.map(|d| format!("; kept in {}", d.display())).unwrap_or_default();
+    match status.rejected {
+        0 => {}
+        1 => lines.push(format!("The server refused an edit{kept}.")),
+        n => lines.push(format!("The server refused {n} edits{kept}.")),
+    }
+    if !status.conflicts.is_empty() {
+        lines.push(format!("Edited in two places at once, both versions kept: {}.", status.conflicts.join(", ")));
+    }
+    if !status.skipped.is_empty() {
+        lines.push(format!("Not copied to this Mac (names it can't store): {}.", status.skipped.join(", ")));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 fn icon_for(t: &Topic, relation: &str) -> (Icon, Hue) {
@@ -223,7 +258,6 @@ fn kind_of(path: &str) -> &'static str {
 struct Cx<'a> {
     data: &'a SpaceData,
     chats: &'a Chats,
-    space: &'a Space,
     /// The topic each reminder belongs to, by index.
     owners: Vec<Option<&'a str>>,
     now: i64,
@@ -323,7 +357,6 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         docs,
         lists,
         questions,
-        web_url: Some(cx.space.page_url(t.home().unwrap_or(&t.id))),
         vault_path,
         children: t.children.iter().map(|c| live_topic(c, cx)).collect(),
         ..Default::default()
@@ -382,7 +415,6 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
     let cx = Cx {
         data: d,
         chats,
-        space: &live.space,
         owners: d.reminders.iter().map(|r| r.owner(&d.topics)).collect(),
         now,
     };
@@ -403,7 +435,7 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
     Workspace {
         topics: d.topics.iter().map(|t| live_topic(t, &cx)).collect(),
         key_dates: d.pages.get(model::PLANNING_PAGE).map(|p| model::key_dates(&p.text)).unwrap_or_default(),
-        reminders_unavailable: d.agenda_errors.iter().any(|(path, _)| *path == REMINDERS_PAGE),
+        reminders_unavailable: d.reminders_unavailable,
         inbox,
         inbox_title: "Unfiled".into(),
         inbox_note: "Chats no README route files under a topic. Add their chat id to the channel map to file them.".into(),

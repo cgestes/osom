@@ -172,12 +172,11 @@ pub(super) fn Pairing() -> Element {
         chat.write().error = Some("Pairing…".into());
         spawn(async move {
             let endpoints = l.endpoints.clone();
-            match hub::pair(&endpoints, &c).await {
-                Ok(zc) => {
+            // Opened again, the space and the agent read the new token.
+            match hub::pair(&endpoints, &c).await.and_then(|_| Live::new(endpoints)) {
+                Ok(live) => {
                     let mut live_sig = ui.live;
-                    if let Some(l) = live_sig.write().as_mut() {
-                        l.zc = zc;
-                    }
+                    live_sig.set(Some(live));
                     chat.set(ChatState::default());
                     code.set(String::new());
                     ui.refresh.call(());

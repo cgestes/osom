@@ -1,7 +1,7 @@
 {
   "name": "Osom",
   "short_name": "Osom",
-  "description": "Personal organisation over your SilverBullet space and ZeroClaw agent.",
+  "description": "Personal organisation over your ZeroClaw agent and the space it keeps.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

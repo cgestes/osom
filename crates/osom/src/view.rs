@@ -113,8 +113,6 @@ pub struct TopicView {
     pub chat_context: String,
     /// Folder in the space: `topics/house`, `procedures/car`.
     pub vault_path: String,
-    /// The topic in SilverBullet.
-    pub web_url: Option<String>,
     pub children: Vec<TopicView>,
 }
 

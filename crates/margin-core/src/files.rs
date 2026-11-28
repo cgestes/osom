@@ -17,10 +17,6 @@ pub trait PageFiles: Send + Sync {
 
     /// Write over version `etag` (`None`: whatever is there); the new version.
     fn write(&self, path: String, text: String, etag: Option<String>) -> FileFuture<Result<Option<String>, WriteError>>;
-
-    /// Where `path` opens in a browser: the server's own web app. A link's
-    /// card opens linked pages there.
-    fn web_url(&self, path: &str) -> String;
 }
 
 /// A file's text and the version it was read at.

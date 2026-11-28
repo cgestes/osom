@@ -1,7 +1,7 @@
 //! Commands that run without a window: setup, pairing, a text summary of
 //! the topics, and one real comment turn.
 use crate::cli::{Cli, Command};
-use crate::live::{Live, load};
+use crate::live::{Live, load, sync_warning};
 use margin_runtime::worker;
 use margin_core::comments as file;
 use osom_hub::{self as hub, Ask, Endpoints, Space};
@@ -47,7 +47,12 @@ fn pair(code: &str) -> Result<(), String> {
 fn comment_test(page: &str, quote: &str, request: &str) -> Result<(), String> {
     let e = Endpoints::load()?;
     let zc = std::sync::Arc::new(e.zeroclaw());
-    let md = hub::block_on(Space::new(&e.space).read(page))?.text;
+    let space = Space::open(&e)?;
+    let md = hub::block_on(async {
+        space.sync().await?;
+        space.read(page).await
+    })?
+    .text;
     let at = md.find(quote).ok_or_else(|| format!("`{quote}` is not in {page}"))?;
     let t = file::request::turn("connection-test", page, &md, at..at + quote.len(), request, None);
     let ask = Ask {
@@ -75,7 +80,8 @@ fn comment_test(page: &str, quote: &str, request: &str) -> Result<(), String> {
 }
 
 fn print() -> Result<(), String> {
-    let live = Live::new(Endpoints::load()?);
+    let live = Live::new(Endpoints::load()?)?;
+    hub::block_on(live.space.sync())?;
     let loaded = hub::block_on(load(&live))?;
     for t in loaded.ws.all() {
         println!(
@@ -91,7 +97,7 @@ fn print() -> Result<(), String> {
         );
     }
     println!("Unfiled chats: {}", loaded.ws.inbox.len());
-    if let Some(w) = loaded.warning {
+    for w in [loaded.warning, sync_warning(&live.space.status(), live.space.rejected_dir().as_deref())].into_iter().flatten() {
         println!("{w}");
     }
     if !live.zc.paired() {

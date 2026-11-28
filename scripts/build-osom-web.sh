@@ -3,7 +3,7 @@
 # target/osom-web/ so it can be served on the ZeroClaw host via Tailscale.
 #
 #   scripts/build-osom-web.sh
-#   scripts/build-osom-web.sh --agent luc --space-web https://home.tailnet.ts.net:8443
+#   scripts/build-osom-web.sh --agent luc --space home
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,16 +11,16 @@ target="${CARGO_TARGET_DIR:-$root/target}"
 out="$target/osom-web"
 agent=""
 comment_agent="scribe"
-space_web=""
+space=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
     --agent) agent="$2"; shift 2 ;;
     --comment-agent) comment_agent="$2"; shift 2 ;;
-    --space-web) space_web="$2"; shift 2 ;;
+    --space) space="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: $0 [--out DIR] [--agent ALIAS] [--comment-agent ALIAS] [--space-web URL]"
+      echo "Usage: $0 [--out DIR] [--agent ALIAS] [--comment-agent ALIAS] [--space ID]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -35,19 +35,19 @@ rm -rf "$bundle" "$out"
 mkdir -p "$out"
 cp -R "$bundle/." "$out"
 
-# Optional server-side defaults: the browser uses same-origin `/_space` and `/_zeroclaw`
-# so `tailscale serve` avoids CORS completely.
-if [ -n "$agent" ] || [ -n "$space_web" ]; then
-  python3 - "$out/config.json" "${agent:-home}" "$comment_agent" "$space_web" <<'PY'
+# Optional server-side defaults: the browser reaches the gateway on its own
+# origin (`/_zeroclaw`), so `tailscale serve` avoids CORS completely, and reads
+# the space from the gateway's `/api/spaces`.
+if [ -n "$agent" ] || [ -n "$space" ]; then
+  python3 - "$out/config.json" "${agent:-home}" "$comment_agent" "${space:-home}" <<'PY'
 import json, sys
-path, agent, comment_agent, space_web = sys.argv[1:5]
+path, agent, comment_agent, space = sys.argv[1:5]
 with open(path, "w", encoding="utf-8") as f:
     json.dump({
-        "space": "/_space",
+        "space": space,
         "zeroclaw": "/_zeroclaw",
         "agent": agent,
         "comment_agent": comment_agent,
-        "space_web": space_web,
     }, f, indent=2)
     f.write("\n")
 PY

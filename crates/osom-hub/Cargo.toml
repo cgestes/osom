@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Osom's network access: SilverBullet (the space) and ZeroClaw (the agent)
-# over the tailnet, using one shared async transport (`reqwest` + shared
-# `/ws/chat` protocol) on both native and wasm32.
+# Osom's access to the gateway over the tailnet: the space (a copy on the
+# Mac, synced with `/api/spaces`; a live client in a browser) and the ZeroClaw
+# agent, on one async transport (`reqwest` and the shared `/ws/chat` loop) on
+# both native and wasm32.
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 margin-core = { path = "../margin-core" }
@@ -17,6 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The copy on disk: binary files travel as base64; change ids are random.
+base64 = "0.22"
+rand = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
@@ -37,3 +41,6 @@ web-sys = { version = "0.3", features = [
     "WebSocket",
     "Window",
 ] }
+
+[dev-dependencies]
+tempfile = "3"

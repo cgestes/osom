@@ -1,0 +1,140 @@
+use super::*;
+use margin_core::comments as comment_file;
+use margin_core::files::PageFiles;
+use std::time::Duration;
+
+#[test]
+fn paths_keep_separators_and_encode_segments() {
+    assert_eq!(encode_path("people/alex-sample.md"), "people/alex-sample.md");
+    assert_eq!(encode_path("a b/é.md"), "a%20b/%C3%A9.md");
+    assert_eq!(encode("telegram_-53/x"), "telegram_-53%2Fx");
+}
+
+#[test]
+fn an_old_silverbullet_url_means_the_home_space() {
+    let e = Endpoints::new("https://h.ts.net:8443/", "https://h.ts.net/", "luc");
+    assert_eq!(e.space, "home");
+    assert_eq!(Endpoints::new("personal", "https://h.ts.net/", "luc").space, "personal");
+}
+
+#[test]
+fn the_token_account_is_the_gateway_host() {
+    let e = Endpoints::new("personal", "https://h.ts.net/", "luc");
+    assert_eq!(e.account(), "h.ts.net");
+}
+
+#[test]
+fn a_space_folder_stays_inside_the_spaces_folder() {
+    for bad in ["..", ".", "", "   "] {
+        let mut e = Endpoints::new("personal", "https://h.ts.net/", "luc");
+        e.space = bad.into();
+        assert!(Space::open(&e).is_err(), "{bad:?}");
+    }
+    let bad_host = Endpoints::new("personal", "https://..", "luc");
+    assert!(Space::open(&bad_host).is_err());
+}
+
+#[test]
+fn a_write_shows_in_the_status_at_once_and_wakes_the_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Nothing listens there: every sync stops early.
+    let space = Space::with(
+        spaces::Replica::open(tmp.path(), "Osom (test)").unwrap(),
+        SpaceApi::new("http://127.0.0.1:1", "home", Some("tok".into())),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = space.start_sync(move |s, _| {
+        let _ = tx.send(s.clone());
+    });
+    let next = |want: &dyn Fn(&Status) -> bool| loop {
+        let s = rx.recv_timeout(Duration::from_secs(10)).expect("a status");
+        if want(&s) {
+            return s;
+        }
+    };
+    let first = next(&|s| !s.syncing && s.offline.is_some());
+    assert!(first.never_synced && first.pending == 0);
+    block_on(space.write("a.md", "x", None)).unwrap();
+    assert_eq!(next(&|_| true).pending, 1, "the write itself reports the new count");
+    next(&|s| s.syncing);
+    let after = next(&|s| !s.syncing);
+    assert_eq!((after.pending, after.offline.is_some()), (1, true), "the edit waits in the outbox");
+    drop(handle);
+}
+
+#[test]
+fn a_comment_file_reads_with_its_conflict_copies_merged_in() {
+    use comment_file::Sidecar;
+    let tmp = tempfile::tempdir().unwrap();
+    let space = Space::with(
+        spaces::Replica::open(tmp.path(), "Osom (test)").unwrap(),
+        SpaceApi::new("http://127.0.0.1:1", "home", None),
+    );
+    let path = comment_file::sidecar_path("car/log.md");
+    let with_thread = |id: &str| {
+        let mut s = Sidecar::new("car/log.md");
+        s.threads.push(comment_file::Thread { id: id.into(), ..Default::default() });
+        s.to_json()
+    };
+    block_on(async {
+        let main = space.write(&path, &with_thread("t1"), None).await.unwrap();
+        space.write(&path.replace(".json", ".conflict-phone-2026.json"), &with_thread("t2"), None).await.unwrap();
+        space.write(&path.replace(".json", ".conflict-ipad-2026.json"), "{not json", None).await.unwrap();
+        let read = PageFiles::read(&space, path.clone()).await.unwrap().unwrap();
+        let ids: Vec<String> = Sidecar::parse(&read.text).unwrap().threads.into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["t1", "t2"], "the unreadable copy is left out");
+        assert_eq!(read.etag.as_deref(), Some(main.as_str()), "a save over the merge replaces the main file");
+        assert!(PageFiles::write(&space, path.clone(), read.text, read.etag).await.is_ok());
+    });
+}
+
+#[test]
+fn the_space_api_reads_a_file_with_its_commit_and_sends_a_commit() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut bodies = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            bodies.push((request.clone(), String::from_utf8(body).unwrap()));
+            let (headers, reply) = if request.starts_with("GET /api/spaces/home/file?path=car%2Flog.md") {
+                ("X-Commit: c7\r\n", "# Log\n".to_string())
+            } else {
+                ("", r#"{"commit":"c8","head":"c9","merged":true,"conflicts":[]}"#.to_string())
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            )
+            .unwrap();
+        }
+        bodies
+    });
+    let api = SpaceApi::new(&format!("http://{addr}"), "home", Some("tok".into()));
+    let (bytes, commit) = block_on(api.get_file("car/log.md", None)).unwrap().unwrap();
+    assert_eq!((bytes.as_slice(), commit.as_deref()), (&b"# Log\n"[..], Some("c7")));
+    let done = block_on(api.post_commit(serde_json::json!({ "change_id": "m0000000001", "base": "c7" }))).unwrap();
+    assert_eq!(done.commit, "c8");
+    let bodies = server.join().unwrap();
+    assert!(bodies[1].0.starts_with("POST /api/spaces/home/commits"));
+    assert!(bodies[1].1.contains("\"base\":\"c7\""));
+}

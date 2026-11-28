@@ -42,11 +42,6 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
         format!("{} · {messages} messages", sources.join(" · "))
     };
     let today = ui.ws.read().as_ref().map(|w| w.today.clone()).unwrap_or_default();
-    // With a doc open, SilverBullet opens that page; the header never moves.
-    let web = match ((ui.pane)(), ui.live()) {
-        (Pane::Doc(path), Some(live)) => Some(live.space.page_url(&path)),
-        _ => t.web_url.clone(),
-    };
     let selected = shown.iter().position(|(k, _, _)| *k == tab).unwrap_or(0);
     let keys: Vec<Tab> = shown.iter().map(|(k, _, _)| *k).collect();
     let items = shown
@@ -60,9 +55,6 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
             div { class: "flex-auto min-w-0",
                 h1 { class: PAGE_H1, "{t.title}" }
                 div { class: PAGE_META, "{meta} · vault " span { class: "font-mono text-[10.5px] leading-[normal] font-normal text-faint", "{t.vault_path}" } }
-            }
-            if let Some(url) = web {
-                Button { label: "SilverBullet", icon: Icon::Open, text: "SilverBullet", onclick: move |_| open_url(&url) }
             }
         }
         div { class: "my-4", Tabs { items, selected, onselect: move |i: usize| ui.set_tab(keys[i]) } }

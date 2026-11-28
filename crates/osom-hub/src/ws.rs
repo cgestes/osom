@@ -49,9 +49,17 @@ mod imp {
         async move { handle.await.expect("osom-hub I/O task") }
     }
 
-    /// Block the current thread on an async future (used by native CLI & tests).
+    /// Block the current thread on an async future (the CLI, tests, and the
+    /// space's sync thread). Never call it from inside the runtime.
     pub fn block_on<F: Future>(fut: F) -> F::Output {
         runtime().block_on(fut)
+    }
+
+    /// Run blocking work (the copy on disk) on the runtime's blocking pool,
+    /// and await it from any executor, so the UI thread never waits on disk.
+    pub(crate) fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl Future<Output = T> {
+        let handle = runtime().spawn_blocking(f);
+        async move { handle.await.expect("osom-hub blocking task") }
     }
 
     pub(crate) struct Socket {
@@ -229,3 +237,5 @@ mod imp {
 pub(crate) use imp::{Socket, io};
 #[cfg(not(target_arch = "wasm32"))]
 pub use imp::block_on;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use imp::blocking;

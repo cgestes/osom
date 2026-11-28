@@ -224,6 +224,9 @@ pub struct Host {
     /// its actions, the page aligns with the app's column, and the window's
     /// title stays the app's.
     pub bar: Option<HostBar>,
+    /// Opens a page of the note's store (a link's target, `car/log.md`) in
+    /// the app. Without it, a link's card can't open pages.
+    pub open_page: Option<Callback<String>>,
 }
 
 /// The app's part of the bar of a notebook it shows as a pane.
@@ -246,7 +249,7 @@ pub struct HostAction {
 
 pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only } = options;
-    let Host { title: host_title, menu: host_menu, bar } = host;
+    let Host { title: host_title, menu: host_menu, bar, open_page } = host;
     let (initial_pane, initial_mode) = match initial_view {
         View::Rich => (Pane::Fields, projection::EditMode::Rich),
         View::Live => (Pane::Fields, projection::EditMode::Markdown),
@@ -342,6 +345,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     });
     let writing = Writing {
         read_only,
+        open_page,
         store,
         note,
         root,

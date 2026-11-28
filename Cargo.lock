@@ -5223,25 +5223,27 @@ dependencies = [
  "osom-hub",
  "osom-topics",
  "png 0.18.1",
+ "tempfile",
  "tokio",
- "web-sys",
- "webbrowser",
 ]
 
 [[package]]
 name = "osom-hub"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "futures-channel",
  "futures-util",
  "js-sys",
  "margin-core",
  "osom-topics",
  "percent-encoding",
+ "rand 0.8.8",
  "reqwest",
  "security-framework 3.7.0",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "wasm-bindgen",

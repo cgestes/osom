@@ -1,68 +1,99 @@
-//! Platform persistence for `Endpoints` and the paired ZeroClaw device token:
-//! `~/.config/margin/topics.json` + macOS Keychain on native, `localStorage` +
-//! optional `config.json` on wasm32.
+//! Where Osom keeps its settings and the paired device token: `~/.config/osom/`
+//! and the macOS Keychain on native (reading what Margin left in
+//! `~/.config/margin/` when there is nothing newer), `localStorage` and an
+//! optional `config.json` beside the page in a browser.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
-    use crate::{Endpoints, Result};
-    use std::path::PathBuf;
+    use crate::{Endpoints, Result, space_id};
+    use std::path::{Path, PathBuf};
 
+    fn config_override() -> Option<PathBuf> {
+        std::env::var_os("OSOM_CONFIG")
+            .or_else(|| std::env::var_os("MARGIN_TOPICS_CONFIG"))
+            .map(PathBuf::from)
+    }
+
+    fn home_config_dir(app: &str) -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        home.join(".config").join(app)
+    }
+
+    /// Osom's configuration folder (`~/.config/osom/`).
+    pub fn config_dir() -> PathBuf {
+        match config_override() {
+            Some(pb) => pb.parent().map(Path::to_path_buf).unwrap_or(pb),
+            None => home_config_dir("osom"),
+        }
+    }
+
+    fn legacy_margin_dir() -> PathBuf {
+        home_config_dir("margin")
+    }
+
+    /// Stored at `~/.config/osom/config.json` (or `OSOM_CONFIG`, or the older
+    /// `MARGIN_TOPICS_CONFIG`; read from `~/.config/margin/topics.json` while
+    /// there is nothing newer). Fields can be overridden with `OSOM_SPACE`,
+    /// `OSOM_ZEROCLAW_URL` and `OSOM_ZEROCLAW_AGENT` (or the `MARGIN_` ones).
     impl Endpoints {
         pub fn path() -> PathBuf {
-            if let Some(p) = std::env::var_os("MARGIN_TOPICS_CONFIG") {
-                return p.into();
-            }
-            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-            home.join(".config/margin/topics.json")
+            config_override().unwrap_or_else(|| config_dir().join("config.json"))
         }
 
         pub fn load() -> Result<Self> {
             let path = Self::path();
-            let mut e: Endpoints = match std::fs::read(&path) {
-                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", path.display()))?,
+            let legacy = legacy_margin_dir().join("topics.json");
+            let read_path = if !path.exists() && config_override().is_none() && legacy.exists() {
+                legacy
+            } else {
+                path.clone()
+            };
+            let mut e: Endpoints = match std::fs::read(&read_path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", read_path.display()))?,
                 Err(_) => Endpoints::default(),
             };
-            for (var, field) in [
-                ("MARGIN_SPACE_URL", &mut e.space),
-                ("MARGIN_ZEROCLAW_URL", &mut e.zeroclaw),
-                ("MARGIN_ZEROCLAW_AGENT", &mut e.agent),
+            for (vars, field) in [
+                (["OSOM_SPACE", "MARGIN_SPACE"], &mut e.space),
+                (["OSOM_ZEROCLAW_URL", "MARGIN_ZEROCLAW_URL"], &mut e.zeroclaw),
+                (["OSOM_ZEROCLAW_AGENT", "MARGIN_ZEROCLAW_AGENT"], &mut e.agent),
             ] {
-                if let Ok(v) = std::env::var(var)
-                    && !v.is_empty()
-                {
-                    *field = v;
+                for var in vars {
+                    if let Ok(v) = std::env::var(var)
+                        && !v.is_empty()
+                    {
+                        *field = v;
+                        break;
+                    }
                 }
             }
-            if e.space.is_empty() || e.zeroclaw.is_empty() {
-                return Err(format!("Set \"space\" and \"zeroclaw\" URLs in {}", path.display()));
+            if e.zeroclaw.is_empty() {
+                return Err(format!("Set the \"zeroclaw\" URL in {}", path.display()));
             }
-            e.space = e.space.trim_end_matches('/').into();
+            e.space = space_id(&e.space);
             e.zeroclaw = e.zeroclaw.trim_end_matches('/').into();
-            e.space_web = e.space_web.trim_end_matches('/').into();
             Ok(e)
         }
 
         pub fn save(&self) -> Result<()> {
-            let path = Self::path();
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
             let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-            std::fs::write(&path, text + "\n").map_err(|e| e.to_string())
+            crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
     }
 
     /// The device token. Release builds on macOS keep it in the Keychain. Dev
-    /// builds (and other platforms) keep it in a file only you can read, next to
-    /// `topics.json`: every rebuild is a new binary the Keychain no longer trusts,
-    /// so it would ask again each time. `ZEROCLAW_TOKEN` overrides both.
+    /// builds (and other platforms) keep it in a `0600` file under
+    /// `~/.config/osom/`: every rebuild is a new binary the Keychain no longer
+    /// trusts, so it would ask again each time. Margin's older token is read
+    /// when there is no newer one. `ZEROCLAW_TOKEN` overrides both.
     pub mod token {
-        use crate::{Endpoints, Result, encode};
+        use crate::{Result, encode};
 
         const KEYCHAIN: bool = cfg!(all(target_os = "macos", not(debug_assertions)));
 
         #[cfg(target_os = "macos")]
-        const SERVICE: &str = "Margin · ZeroClaw device token";
+        const SERVICE: &str = "Osom · ZeroClaw device token";
+        #[cfg(target_os = "macos")]
+        const LEGACY_SERVICE: &str = "Margin · ZeroClaw device token";
 
         pub fn load(account: &str) -> Option<String> {
             if let Ok(t) = std::env::var("ZEROCLAW_TOKEN")
@@ -72,11 +103,23 @@ mod imp {
             }
             if KEYCHAIN {
                 #[cfg(target_os = "macos")]
-                return security_framework::passwords::get_generic_password(SERVICE, account)
-                    .ok()
-                    .and_then(|b| String::from_utf8(b).ok());
+                {
+                    if let Ok(b) = security_framework::passwords::get_generic_password(SERVICE, account)
+                        && let Ok(s) = String::from_utf8(b)
+                    {
+                        return Some(s);
+                    }
+                    return security_framework::passwords::get_generic_password(LEGACY_SERVICE, account)
+                        .ok()
+                        .and_then(|b| String::from_utf8(b).ok());
+                }
             }
-            std::fs::read_to_string(file(account))
+            let legacy = super::legacy_margin_dir().join(format!("token-{}", encode(account)));
+            read_trimmed(&file(account)).or_else(|| read_trimmed(&legacy))
+        }
+
+        fn read_trimmed(path: &std::path::Path) -> Option<String> {
+            std::fs::read_to_string(path)
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
@@ -114,14 +157,14 @@ mod imp {
         }
 
         fn file(account: &str) -> std::path::PathBuf {
-            Endpoints::path().with_file_name(format!("token-{}", encode(account)))
+            super::config_dir().join(format!("token-{}", encode(account)))
         }
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 mod imp {
-    use crate::{Endpoints, Result, http_client, request};
+    use crate::{Endpoints, Result, http_client, request, space_id};
     use reqwest::Method;
     use wasm_bindgen::JsValue;
 
@@ -137,28 +180,28 @@ mod imp {
         web_sys::window()?.local_storage().ok().flatten()
     }
 
+    fn tidy(mut e: Endpoints) -> Endpoints {
+        e.space = space_id(&e.space);
+        e.zeroclaw = e.zeroclaw.trim_end_matches('/').into();
+        e
+    }
+
     impl Endpoints {
-        /// Default same-origin paths when served on the ZeroClaw host via `tailscale serve`.
+        /// The gateway on the page's own origin (`/_zeroclaw`, served by
+        /// `tailscale serve` on the ZeroClaw host), and its `home` space.
         pub fn web_defaults() -> Self {
-            Self::new("/_space", "/_zeroclaw", "home")
+            Self::new("home", "/_zeroclaw", "home")
         }
 
         /// Saved browser settings from `localStorage`, if present.
         pub fn load_saved() -> Option<Self> {
             let raw = storage()?.get_item(ENDPOINTS_KEY).ok().flatten()?;
-            let mut e: Self = serde_json::from_str(&raw).ok()?;
-            if e.space.is_empty() || e.zeroclaw.is_empty() {
-                return None;
-            }
-            e.space = e.space.trim_end_matches('/').into();
-            e.zeroclaw = e.zeroclaw.trim_end_matches('/').into();
-            e.space_web = e.space_web.trim_end_matches('/').into();
-            Some(e)
+            let e: Self = serde_json::from_str(&raw).ok()?;
+            (!e.zeroclaw.is_empty()).then(|| tidy(e))
         }
 
-        /// Load endpoints for the browser: `localStorage` override, otherwise
-        /// `config.json` served alongside the static bundle, otherwise same-origin
-        /// `/_space` + `/_zeroclaw` defaults.
+        /// Load endpoints for the browser: the `localStorage` override, else
+        /// `config.json` served beside the bundle, else the same-origin defaults.
         pub async fn load_web() -> Result<Self> {
             if let Some(saved) = Self::load_saved() {
                 return Ok(saved);
@@ -175,19 +218,13 @@ mod imp {
                 && (200..300).contains(&r.status)
                 && let Ok(mut e) = serde_json::from_str::<Self>(&r.body)
             {
-                if e.space.is_empty() {
-                    e.space = "/_space".into();
-                }
                 if e.zeroclaw.is_empty() {
                     e.zeroclaw = "/_zeroclaw".into();
                 }
                 if e.agent.is_empty() {
                     e.agent = "home".into();
                 }
-                e.space = e.space.trim_end_matches('/').into();
-                e.zeroclaw = e.zeroclaw.trim_end_matches('/').into();
-                e.space_web = e.space_web.trim_end_matches('/').into();
-                return Ok(e);
+                return Ok(tidy(e));
             }
             Ok(Self::web_defaults())
         }
@@ -233,4 +270,6 @@ mod imp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use imp::config_dir;
 pub use imp::token;

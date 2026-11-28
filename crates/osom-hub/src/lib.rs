@@ -1,9 +1,11 @@
-//! Network access to the topic space (SilverBullet) and the agent (ZeroClaw),
-//! using one shared async HTTP (`reqwest`) and WebSocket (`/ws/chat`) client
-//! on both native and wasm32.
+//! Osom's access to the gateway, over the tailnet, on one async transport
+//! (`reqwest` and the shared `/ws/chat` loop) on native and wasm32:
+//! - the space: on the Mac a copy kept on disk ([`spaces::Replica`]) and
+//!   synced with `/api/spaces` in the background; in a browser a live
+//!   client of `/api/spaces`. Both are [`Space`];
+//! - the ZeroClaw agent: sessions over REST, turns over `/ws/chat`.
 pub use margin_core::agent::{AgentChat, Ask, Canned, ChatEvent, ChatFuture};
-use margin_core::files::{FileFuture, PageFiles, Versioned, WriteError};
-use osom_topics::{Message, Session, SpaceFile};
+use osom_topics::{Message, Session};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -11,22 +13,38 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod api;
+#[cfg(not(target_arch = "wasm32"))]
+mod space;
+#[cfg(target_arch = "wasm32")]
+mod space_web;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod spaces;
+#[cfg(not(target_arch = "wasm32"))]
+mod sse;
 mod storage;
 mod ws;
 
+pub use api::SpaceApi;
+#[cfg(not(target_arch = "wasm32"))]
+pub use space::{Space, SyncHandle};
+#[cfg(target_arch = "wasm32")]
+pub use space_web::{Space, SyncHandle};
+#[cfg(not(target_arch = "wasm32"))]
+pub use storage::config_dir;
 pub use storage::token;
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws::block_on;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Where the space and the agent live. On native, read from
-/// `~/.config/margin/topics.json`, overridden by `MARGIN_SPACE_URL`,
-/// `MARGIN_ZEROCLAW_URL` and `MARGIN_ZEROCLAW_AGENT`. On wasm32, read from
-/// `localStorage` or `config.json` (defaulting to `/_space` and `/_zeroclaw`).
+/// Where Osom's gateway and its space live (see `storage` for where they
+/// are kept).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Endpoints {
-    /// SilverBullet, e.g. `https://host.tailnet.ts.net:8443` or `/_space`.
+    /// The space's id on the gateway (`[spaces.<id>]`), e.g. `personal` or
+    /// `home`. A URL left from the SilverBullet days means `home`.
+    #[serde(default)]
     pub space: String,
     /// ZeroClaw gateway, e.g. `https://host.tailnet.ts.net` or `/_zeroclaw`.
     pub zeroclaw: String,
@@ -36,25 +54,30 @@ pub struct Endpoints {
     /// Read-only agent alias that answers comments on pages.
     #[serde(default = "default_comment_agent")]
     pub comment_agent: String,
-    /// Optional SilverBullet web URL for "Open in SilverBullet" links when
-    /// `space` is a same-origin proxy path like `/_space`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub space_web: String,
 }
 
 fn default_comment_agent() -> String {
     "scribe".into()
 }
 
+/// The space id to use: `home` when unset or when it is an old SilverBullet URL.
+pub(crate) fn space_id(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.contains("://") {
+        "home".into()
+    } else {
+        raw.into()
+    }
+}
+
 impl Endpoints {
-    /// Base URLs without a trailing `/`, so paths can be appended.
+    /// The gateway without a trailing `/`, so paths can be appended.
     pub fn new(space: &str, zeroclaw: &str, agent: &str) -> Self {
         Self {
-            space: space.trim_end_matches('/').into(),
+            space: space_id(space),
             zeroclaw: zeroclaw.trim_end_matches('/').into(),
             agent: agent.into(),
             comment_agent: default_comment_agent(),
-            space_web: String::new(),
         }
     }
 
@@ -90,7 +113,9 @@ pub fn encode_path(path: &str) -> String {
     path.split('/').map(encode).collect::<Vec<_>>().join("/")
 }
 
-/// A page and the version it was read at.
+/// A page and its version: on the Mac, the hash of this Mac's copy (a write
+/// over it fails once the copy changed); in a browser, the commit it was
+/// read at (a write is sent on it, and the server merges).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub path: String,
@@ -98,9 +123,28 @@ pub struct Page {
     pub etag: Option<String>,
 }
 
+/// Where a space's sync stands. In a browser nothing syncs: it stays empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// A sync is running.
+    pub syncing: bool,
+    /// Edits waiting for the server.
+    pub pending: usize,
+    /// Edits the server refused, kept in the copy's `rejected/` folder.
+    pub rejected: usize,
+    /// The copy has never been fully pulled.
+    pub never_synced: bool,
+    /// Why the last sync stopped early: the copy may be behind the server.
+    pub offline: Option<String>,
+    /// Files the server merged with overlapping edits since the app started
+    /// (both sides kept).
+    pub conflicts: Vec<String>,
+    /// Server paths left out of the copy.
+    pub skipped: Vec<String>,
+}
+
 pub(crate) struct Reply {
     pub status: u16,
-    pub etag: Option<String>,
     pub body: String,
 }
 
@@ -119,7 +163,7 @@ pub(crate) fn http_client() -> reqwest::Client {
     #[cfg(not(target_arch = "wasm32"))]
     {
         reqwest::Client::builder()
-            .user_agent("margin")
+            .user_agent("osom")
             .timeout(std::time::Duration::from_secs(30))
             .pool_max_idle_per_host(8)
             .build()
@@ -131,7 +175,7 @@ pub(crate) fn http_client() -> reqwest::Client {
     }
 }
 
-/// Resolve a URL that may be relative (e.g. `/_space/.fs` in a browser) into
+/// Resolve a URL that may be relative (e.g. `/_zeroclaw/api/…` in a browser) into
 /// an absolute URL for `reqwest` and `WebSocket`.
 pub(crate) fn resolve_url(url: &str) -> String {
     #[cfg(target_arch = "wasm32")]
@@ -168,155 +212,10 @@ pub(crate) async fn request(
         }
         let resp = req.send().await.map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
-        let etag = resp
-            .headers()
-            .get("etag")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
         let body = resp.text().await.map_err(|e| e.to_string())?;
-        Ok(Reply { status, etag, body })
+        Ok(Reply { status, body })
     })
     .await
-}
-
-/// SilverBullet's file API over the space folder.
-#[derive(Clone)]
-pub struct Space {
-    base: String,
-    web_base: String,
-    http: reqwest::Client,
-}
-
-impl Space {
-    /// `base` comes from `Endpoints`, without a trailing `/`.
-    pub fn new(base: &str) -> Self {
-        Self::with_web_base(base, "")
-    }
-
-    pub fn with_web_base(base: &str, web_base: &str) -> Self {
-        let base = base.trim_end_matches('/').to_string();
-        let web_base = if web_base.trim().is_empty() {
-            base.clone()
-        } else {
-            web_base.trim_end_matches('/').to_string()
-        };
-        Self {
-            base,
-            web_base,
-            http: http_client(),
-        }
-    }
-
-    pub async fn list(&self) -> Result<Vec<SpaceFile>> {
-        let r = ok(request(
-            &self.http,
-            Method::GET,
-            format!("{}/.fs", self.base),
-            vec![("Accept".into(), "application/json".into())],
-            None,
-        )
-        .await?)?;
-        serde_json::from_str(&r.body).map_err(|e| format!("space listing: {e}"))
-    }
-
-    pub async fn read(&self, path: &str) -> Result<Page> {
-        let r = ok(request(
-            &self.http,
-            Method::GET,
-            format!("{}/.fs/{}", self.base, encode_path(path)),
-            Vec::new(),
-            None,
-        )
-        .await?)?;
-        Ok(Page {
-            path: path.into(),
-            text: r.body,
-            etag: r.etag,
-        })
-    }
-
-    /// A page that may not exist yet: `None` when the server has no such file.
-    pub async fn read_optional(&self, path: &str) -> Result<Option<Page>> {
-        let r = request(
-            &self.http,
-            Method::GET,
-            format!("{}/.fs/{}", self.base, encode_path(path)),
-            Vec::new(),
-            None,
-        )
-        .await?;
-        if r.status == 404 {
-            return Ok(None);
-        }
-        let r = ok(r)?;
-        Ok(Some(Page {
-            path: path.into(),
-            text: r.body,
-            etag: r.etag,
-        }))
-    }
-
-    pub async fn delete(&self, path: &str) -> Result<()> {
-        ok(request(
-            &self.http,
-            Method::DELETE,
-            format!("{}/.fs/{}", self.base, encode_path(path)),
-            Vec::new(),
-            None,
-        )
-        .await?)?;
-        Ok(())
-    }
-
-    /// The page in SilverBullet's own web app.
-    pub fn page_url(&self, path: &str) -> String {
-        format!("{}/{}", self.web_base, encode_path(path.strip_suffix(".md").unwrap_or(path)))
-    }
-}
-
-/// The editor saves a page of the space, and its comment file, through this.
-impl PageFiles for Space {
-    fn read(&self, path: String) -> FileFuture<Result<Option<Versioned>>> {
-        let space = self.clone();
-        Box::pin(async move {
-            Ok(space
-                .read_optional(&path)
-                .await?
-                .map(|page| Versioned { text: page.text, etag: page.etag }))
-        })
-    }
-
-    /// Write a page if nobody changed it since `etag`. Returns the new version.
-    fn write(&self, path: String, text: String, etag: Option<String>) -> FileFuture<std::result::Result<Option<String>, WriteError>> {
-        let space = self.clone();
-        Box::pin(async move {
-            let mut headers = vec![
-                ("Content-Type".into(), "text/markdown".into()),
-                ("X-Source".into(), "external".into()),
-                ("X-Permission".into(), "rw".into()),
-            ];
-            if let Some(tag) = etag {
-                headers.push(("If-Match".into(), tag));
-            }
-            let r = request(
-                &space.http,
-                Method::PUT,
-                format!("{}/.fs/{}", space.base, encode_path(&path)),
-                headers,
-                Some(text),
-            )
-            .await
-            .map_err(WriteError::Failed)?;
-            if r.status == 412 {
-                return Err(WriteError::Conflict);
-            }
-            Ok(ok(r).map_err(WriteError::Failed)?.etag)
-        })
-    }
-
-    fn web_url(&self, path: &str) -> String {
-        self.page_url(path)
-    }
 }
 
 #[derive(Deserialize)]
@@ -551,25 +450,5 @@ impl AgentChat for ZeroClaw {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_keep_separators_and_encode_segments() {
-        assert_eq!(encode_path("people/alex-sample.md"), "people/alex-sample.md");
-        assert_eq!(encode_path("a b/é.md"), "a%20b/%C3%A9.md");
-        assert_eq!(encode("telegram_-53/x"), "telegram_-53%2Fx");
-        let e = Endpoints::new("https://h.ts.net:8443/", "https://h.ts.net/", "luc");
-        assert_eq!(
-            Space::new(&e.space).page_url("people/alex-sample.md"),
-            "https://h.ts.net:8443/people/alex-sample"
-        );
-    }
-
-    #[test]
-    fn the_token_account_is_the_gateway_host() {
-        let e = Endpoints::new("https://h.ts.net:8443", "https://h.ts.net/", "luc");
-        assert_eq!(e.account(), "h.ts.net");
-    }
-}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

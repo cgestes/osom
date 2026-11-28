@@ -8,8 +8,8 @@ static CLI: OnceLock<Cli> = OnceLock::new();
 #[derive(Clone, Debug, Default, Parser)]
 #[command(
     name = "osom",
-    about = "Osom — your agent's topics: the SilverBullet space and the ZeroClaw agent that keeps it",
-    after_help = "Run `osom` with no subcommand to open the Topics window.",
+    about = "Osom — isolated ZeroClaw Spaces, living wiki, agenda, and agent chat",
+    after_help = "Run `osom` with no subcommand to open Osom.",
     args_conflicts_with_subcommands = true
 )]
 pub struct Cli {
@@ -25,13 +25,13 @@ pub enum Command {
     /// Open the Topics window (the same flags as `osom` itself).
     Topics(TopicsArgs),
 
-    /// Configure the SilverBullet Space, ZeroClaw gateway, and comment agent URLs.
+    /// Configure the ZeroClaw Space id, gateway URL, and agent name.
     Setup {
-        /// SilverBullet Space base URL.
+        /// Space id declared on the gateway (e.g. `personal` or `home`).
         space: String,
         /// ZeroClaw gateway base URL.
         zeroclaw: String,
-        /// Agent name used for comment replies.
+        /// Agent name used for topic chats.
         agent: String,
     },
 

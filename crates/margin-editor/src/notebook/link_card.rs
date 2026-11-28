@@ -293,8 +293,9 @@ impl Writing {
                 crate::platform::open_url(&url);
             }
             OpenTarget::Page(path) => {
-                if let Some(page) = self.page.peek().as_ref() {
-                    crate::platform::open_url(&page.files.web_url(&path));
+                if let Some(open) = self.open_page {
+                    self.dismiss_link_card();
+                    open.call(path);
                 }
             }
             OpenTarget::None => {}
@@ -503,7 +504,11 @@ fn LinkPreviewBody(
     mut copied_url: Signal<Option<String>>,
 ) -> Element {
     let is_copied = copied_url.read().as_deref() == Some(current_url.as_str());
-    let can_open = preview.open_target != OpenTarget::None;
+    let can_open = match preview.open_target {
+        OpenTarget::None => false,
+        OpenTarget::Page(_) => writing.open_page.is_some(),
+        _ => true,
+    };
     let open_target = preview.open_target.clone();
     let copy_url = current_url.clone();
     let start_edit_label = current_label;
@@ -629,9 +634,11 @@ pub(super) fn LinkCard(writing: Writing) -> Element {
     let editing = (writing.links.editing)();
     let md = writing.contents.read();
     let parsed = writing.parsed.read();
-    let page_root = writing.page.read().as_ref().map(|p| p.files.web_url(""));
+    // Linked pages preview from the store the note is kept in; the card's
+    // cache needs no other key than the path.
+    let page_root = writing.page.read().is_some().then_some("");
 
-    if let Some(root) = page_root.as_deref() {
+    if let Some(root) = page_root {
         maybe_fetch_page(writing, root, &card.link.url, page_cache, fetching);
     }
 
@@ -639,7 +646,7 @@ pub(super) fn LinkCard(writing: Writing) -> Element {
         &md,
         &parsed.links,
         &card.link,
-        page_root.as_deref(),
+        page_root,
         &page_cache.read(),
     );
     let current_label = md

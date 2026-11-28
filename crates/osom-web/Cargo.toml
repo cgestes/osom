@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 # `osom-web`: Osom in a browser page (Dioxus Web), sharing `osom::Shell` with
-# the native app. Built for tailnet hosting alongside ZeroClaw & SilverBullet
-# (no Margin notebook, no demo data).
+# the native app. Built for tailnet hosting beside ZeroClaw, whose
+# `/api/spaces` serves the space (no Margin notebook, no demo data).
 [[bin]]
 name = "osom-web"
 path = "src/main.rs"

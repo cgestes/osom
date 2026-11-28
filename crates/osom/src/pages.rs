@@ -39,41 +39,29 @@ pub(super) fn PageEditor(text: String, source: Option<PageSource>, options: Note
     margin_editor::notebook_view(&text, NotebookOptions { store, ..options })
 }
 
-/// A page of the space as it opens: at once from the pages read with the
-/// workspace, then the server's version; a newer one replaces it before you
-/// type. `None` until there is something to show.
+/// A page of the space as the pane opens: read from this Mac's copy (in a
+/// browser, from the server). `None` until it has been read.
 fn use_page(path: String) -> Signal<Option<Result<Page, String>>> {
     let ui = use_context::<Ui>();
-    let mut opened = use_signal({
-        let path = path.clone();
-        move || ui.pages.peek().get(&path).cloned().map(Ok)
-    });
+    let mut opened = use_signal(|| None);
     use_hook(move || {
         let Some(live) = ui.live() else { return };
         spawn(async move {
-            let space = live.space.clone();
-            let read = space.read(&path).await;
-            let mut ui = ui;
-            match read {
-                Ok(page) => {
-                    let changed = opened.peek().as_ref().is_none_or(|o| o.as_ref().map_or(true, |p| p.etag != page.etag));
-                    ui.pages.write().insert(page.path.clone(), page.clone());
-                    if changed {
-                        opened.set(Some(Ok(page)));
-                    }
-                }
-                // A copy from the load is still worth showing.
-                Err(e) if opened.peek().is_none() => opened.set(Some(Err(e))),
-                Err(_) => {}
-            }
+            opened.set(Some(live.space.read(&path).await));
         });
     });
     opened
 }
 
+/// Opens a linked page in a pane of its own.
+fn use_open_page(ui: Ui) -> Callback<String> {
+    use_callback(move |path: String| ui.open(Pane::Doc(path)))
+}
+
 /// The editor on an opened page, in Rich view: it saves through the space
-/// (unless `read_only`), and the comment agent answers its comments.
-fn page_editor(ui: &Ui, page: Page, bar: HostBar, read_only: bool) -> Element {
+/// (unless `read_only`), the comment agent answers its comments, and its
+/// links open pages in the app.
+fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, read_only: bool) -> Element {
     let pair_hint = if cfg!(target_arch = "wasm32") {
         "Osom is not paired with ZeroClaw: enter a pairing code in the chat panel."
     } else {
@@ -86,7 +74,7 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, read_only: bool) -> Element {
     };
     let source = ui.live().map(|live| PageSource { path: page.path.clone(), files: Arc::new(live.space.clone()), etag: page.etag.clone() });
     let key = format!("{}@{}", page.path, page.etag.clone().unwrap_or_default());
-    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), ..Default::default() }, read_only, ..Default::default() };
+    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, read_only, ..Default::default() };
     rsx! { PageEditor { key: "{key}", text: page.text, source, options } }
 }
 
@@ -95,25 +83,20 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, read_only: bool) -> Element {
 pub(super) fn DocPane(path: String) -> Element {
     let ui = use_context::<Ui>();
     let opened = use_page(path.clone());
+    let open_page = use_open_page(ui);
     let back_to = back_label(&ui);
     let onback = use_callback(move |_| ui.open(Pane::Tab));
-    // Under a topic, the header's SilverBullet button already opens this page.
-    let web = ui.live().filter(|_| !matches!((ui.place)(), Place::Topic(_))).map(|l| l.space.page_url(&path));
-    let open_web = use_callback({
-        let web = web.clone();
-        move |_| if let Some(url) = &web { open_url(url) }
-    });
     let host = HostBar {
         back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
         crumb: model::basename(&path).into(),
-        actions: web.map(|_| HostAction { label: "SilverBullet".into(), icon: Icon::Open, onclick: open_web }).into_iter().collect(),
+        actions: Vec::new(),
     };
     match opened() {
         None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.open(Pane::Tab) } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
             div { class: "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]",
-                {page_editor(&ui, page, host, false)}
+                {page_editor(&ui, page, host, open_page, false)}
             }
         },
     }
@@ -127,6 +110,7 @@ pub(super) fn DocPane(path: String) -> Element {
 pub(super) fn OverviewPage(path: String) -> Element {
     let ui = use_context::<Ui>();
     let opened = use_page(path.clone());
+    let open_page = use_open_page(ui);
     let edit = use_callback({
         let path = path.clone();
         move |_| ui.open(Pane::Doc(path.clone()))
@@ -137,7 +121,7 @@ pub(super) fn OverviewPage(path: String) -> Element {
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
             div { class: "[&_.notebook]:min-h-0 [&_#mode-bar]:bg-surface [&_#mode-bar]:-mt-1 [&_.paper]:mt-3 [&_.paper]:pb-2 [&_footer]:hidden [&_#comments-pane]:fixed [&_#comments-pane]:top-0 [&_#comments-pane]:right-0 [&_#comments-pane]:h-screen [&_#comments-pane]:z-[16] [&_#comments-pane]:max-h-none [&_#comments-pane]:shadow-side",
-                {page_editor(&ui, page, bar, true)}
+                {page_editor(&ui, page, bar, open_page, true)}
             }
         },
     }
@@ -236,10 +220,6 @@ mod tests {
                 written
             })
         }
-
-        fn web_url(&self, path: &str) -> String {
-            PageFiles::web_url(&self.space, path)
-        }
     }
 
     impl Watched {
@@ -262,7 +242,8 @@ mod tests {
         use dioxus_native::DioxusDocument;
         let e = Endpoints::load().unwrap();
         let page = "car/maintenance.md";
-        let space = Space::new(&e.space);
+        let space = Space::open(&e).unwrap();
+        hub::block_on(space.sync()).unwrap();
         let read = hub::block_on(space.read(page)).unwrap();
         let watched = Watched { space: space.clone(), reads: Default::default(), writes: Default::default() };
         let source = PageSource { path: page.into(), files: Arc::new(watched.clone()), etag: read.etag };

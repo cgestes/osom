@@ -41,10 +41,9 @@ gh release create "$tag" \
 Download \`$(basename "$macos_zip")\`, unzip, and drag **Osom.app** to \`/Applications\`.
 
 ### Web app (self-hosted on your ZeroClaw machine via Tailscale)
-Unpack \`$(basename "$web_tar")\` on the machine where ZeroClaw & SilverBullet run, then serve it over your tailnet:
+Unpack \`$(basename "$web_tar")\` on the machine where ZeroClaw runs, then serve it over your tailnet:
 \`\`\`sh
 mkdir -p ~/osom-web && tar -xzf $(basename "$web_tar") -C ~/osom-web
-tailscale serve --bg --https=8444 --set-path=/_space    http://127.0.0.1:3000
 tailscale serve --bg --https=8444 --set-path=/_zeroclaw http://127.0.0.1:42617
 tailscale serve --bg --https=8444 --set-path=/          ~/osom-web
 \`\`\`

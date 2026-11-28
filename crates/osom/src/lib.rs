@@ -17,7 +17,7 @@ mod pages;
 mod today;
 mod topic;
 use margin_editor::CommentAgent;
-use crate::live::{Live, load};
+use crate::live::{Live, load, sync_warning};
 use crate::view::*;
 use chat::*;
 use pages::*;
@@ -93,23 +93,6 @@ impl Start {
     fn new(open: Option<&str>, tab: Option<&str>, doc: Option<&str>) -> Self {
         let tab = tab.and_then(Tab::parse).unwrap_or(Tab::Overview);
         Self::build(open, tab, doc)
-    }
-}
-
-/// Open `url` in a browser tab/window without blocking the UI.
-fn open_url(url: &str) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let url = url.to_owned();
-        std::thread::spawn(move || {
-            let _ = webbrowser::open(&url);
-        });
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(w) = web_sys::window() {
-            let _ = w.open_with_url_and_target(url, "_blank");
-        }
     }
 }
 
@@ -190,8 +173,8 @@ struct Ui {
     pending: Signal<Option<ChatLine>>,
     /// Transcripts by session key, read with the workspace.
     turns: Signal<HashMap<String, Vec<ChatLine>>>,
-    /// Pages read with the workspace, by path: a doc opens from here at once.
-    pages: Signal<HashMap<String, Page>>,
+    /// Where the space's background sync stands.
+    sync: Signal<hub::Status>,
 }
 
 impl Ui {
@@ -255,11 +238,17 @@ impl Ui {
                 Ok(loaded) => {
                     self.ws.set(Some(loaded.ws));
                     self.turns.set(loaded.turns);
-                    self.pages.set(loaded.pages);
                     self.error.set(loaded.warning);
                 }
                 Err(e) => self.error.set(Some(e)),
             }
+        }
+    }
+
+    async fn follow_sync(mut self, mut statuses: watch::Receiver<hub::Status>) {
+        while statuses.changed().await.is_ok() {
+            let status = statuses.borrow_and_update().clone();
+            self.sync.set(status);
         }
     }
 }
@@ -287,12 +276,12 @@ impl From<&TopicView> for TopicTag {
 #[component]
 pub fn Shell(start: Start) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
-    let boot = use_hook(|| Endpoints::load().map(Live::new));
+    let boot = use_hook(|| Endpoints::load().and_then(Live::new));
     #[cfg(target_arch = "wasm32")]
-    let boot: Result<Live, String> = Ok(Live::new(
-        Endpoints::load_saved().unwrap_or_else(Endpoints::web_defaults),
-    ));
+    let boot = use_hook(|| Live::new(Endpoints::load_saved().unwrap_or_else(Endpoints::web_defaults)));
     let (request, refreshes) = use_hook(|| watch::channel(()));
+    let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
+    let pulled = request.clone();
     let ui = Ui {
         ws: use_signal(|| None),
         error: use_signal(|| boot.clone().err()),
@@ -306,7 +295,7 @@ pub fn Shell(start: Start) -> Element {
         chat: use_signal(ChatState::default),
         pending: use_signal(|| None),
         turns: use_signal(HashMap::new),
-        pages: use_signal(HashMap::new),
+        sync: use_signal(|| boot.as_ref().map(|l| l.space.status()).unwrap_or_default()),
     };
     use_context_provider(|| ui);
     #[cfg(target_arch = "wasm32")]
@@ -318,14 +307,37 @@ pub fn Shell(start: Start) -> Element {
                     let current = ui.live().map(|l| l.endpoints);
                     if current.as_ref() != Some(&endpoints) {
                         let mut live_sig = ui.live;
-                        live_sig.set(Some(Live::new(endpoints)));
+                        live_sig.set(Live::new(endpoints).ok());
                         ui.refresh.call(());
                     }
                 }
             });
         }
     });
+    // The space syncs in the background while the window shows it, and
+    // again from scratch after pairing: each new status reaches the window,
+    // and pulled files reload the workspace.
+    let mut syncing = use_signal(|| None::<hub::SyncHandle>);
+    use_effect(move || {
+        let handle = ui.live.read().as_ref().map(|live| {
+            let (status_tx, pulled) = (status_tx.clone(), pulled.clone());
+            live.space.start_sync(move |status, files_changed| {
+                status_tx.send_if_modified(|seen| {
+                    let new = seen != status;
+                    if new {
+                        *seen = status.clone();
+                    }
+                    new
+                });
+                if files_changed {
+                    pulled.send_replace(());
+                }
+            })
+        });
+        syncing.set(handle);
+    });
     use_future(move || ui.load_workspaces(refreshes.clone()));
+    use_future(move || ui.follow_sync(statuses.clone()));
     // The chat panel follows the current place.
     use_effect(move || {
         let session = ui.session();
@@ -364,6 +376,7 @@ pub fn Shell(start: Start) -> Element {
             Sidebar {}
             main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
                 if let Some(e) = ui.error.read().clone() { Banner { text: e, tone: Tone::Alert } }
+                if let Some(w) = ui.live().and_then(|l| sync_warning(&ui.sync.read(), l.space.rejected_dir().as_deref())) { Banner { text: w, tone: Tone::Warn } }
                 Center {}
             }
             ChatPanel {}
@@ -436,10 +449,19 @@ fn Sidebar() -> Element {
     let footer = match ui.live() {
         Some(l) => {
             let paired = l.zc.paired();
+            let sync = ui.sync.read();
+            let state = match (&sync.offline, sync.syncing) {
+                (_, true) => " · syncing…",
+                (Some(_), _) => " · offline",
+                _ => "",
+            };
+            let space_dot = if sync.pending == 0 && sync.offline.is_none() { "bg-ok" } else { "bg-warn" };
             let zc_dot = if paired { "bg-ok" } else { "bg-alert" };
             rsx! {
-                span { class: "inline-block w-[7px] h-[7px] mr-1.5 rounded-sm bg-ok" } strong { "SilverBullet" } br {}
-                {host(&l.endpoints.space)} br {}
+                span { class: "inline-block w-[7px] h-[7px] mr-1.5 rounded-sm {space_dot}" } strong { "Space" } " · " strong { "{l.endpoints.space}" }
+                "{state}"
+                if sync.pending > 0 { {format!(" · {} pending", sync.pending)} }
+                br {}
                 span { class: "inline-block w-[7px] h-[7px] mr-1.5 rounded-sm {zc_dot}" } strong { "ZeroClaw" } " · agent " strong { "{l.endpoints.agent}" } br {}
                 if paired { {format!("{} · paired", host(&l.endpoints.zeroclaw))} } else { "not paired" }
             }
@@ -511,13 +533,12 @@ fn WebSettings() -> Element {
         if !ca.is_empty() {
             next.comment_agent = ca;
         }
-        next.space_web = ui.live().map(|l| l.endpoints.space_web).unwrap_or_default();
         if next.space.is_empty() || next.zeroclaw.is_empty() {
             return;
         }
         let _ = next.save();
         let mut live_sig = ui.live;
-        live_sig.set(Some(Live::new(next)));
+        live_sig.set(Live::new(next).ok());
         open.set(false);
         ui.refresh.call(());
     };
@@ -531,7 +552,7 @@ fn WebSettings() -> Element {
                 zeroclaw.set(e.zeroclaw.clone());
                 agent.set(e.agent.clone());
                 comment_agent.set(e.comment_agent.clone());
-                live_sig.set(Some(Live::new(e)));
+                live_sig.set(Live::new(e).ok());
                 ui.refresh.call(());
             }
         });
@@ -556,7 +577,7 @@ fn WebSettings() -> Element {
             div { class: "fixed bottom-12 left-3 z-[20] flex flex-col gap-2 w-[260px] p-3 border border-solid border-line rounded-lg bg-surface text-ink font-sans text-[12px] shadow-pop",
                 div { class: "font-semibold", "Connection" }
                 div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
-                    TextField { value: space, placeholder: "Space URL (/_space)" }
+                    TextField { value: space, placeholder: "Space (home)" }
                 }
                 div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
                     TextField { value: zeroclaw, placeholder: "ZeroClaw URL (/_zeroclaw)" }

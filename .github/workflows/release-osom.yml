@@ -113,7 +113,6 @@ jobs:
           Unpack \`osom-web-${tag}.tar.gz\` on your ZeroClaw host and expose it over Tailscale Serve:
           \`\`\`sh
           mkdir -p ~/osom-web && tar -xzf osom-web-${tag}.tar.gz -C ~/osom-web
-          tailscale serve --bg --https=8444 --set-path=/_space    http://127.0.0.1:3000
           tailscale serve --bg --https=8444 --set-path=/_zeroclaw http://127.0.0.1:42617
           tailscale serve --bg --https=8444 --set-path=/          ~/osom-web
           \`\`\`"

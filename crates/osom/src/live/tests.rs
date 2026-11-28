@@ -1,19 +1,25 @@
 use super::*;
+use osom_hub::{SpaceApi, spaces::Replica};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
-fn load_with_failed_page(failed: &str, status: &str) -> Loaded {
+/// Sync a fresh copy from a fake gateway (one file failing with `status`),
+/// then load the workspace from the copy.
+fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::TempDir, Loaded, Option<String>) {
+    let tmp = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
+    let api = SpaceApi::new(&url, "home", Some("test-token".into()));
     let live = Live {
-        endpoints: Endpoints::new(&url, &url, "test"),
-        space: Space::new(&url),
+        endpoints: Endpoints::new("home", &url, "test"),
+        space: Space::with(replica, api),
         zc: ZeroClaw::new(&url, None),
     };
-    std::thread::scope(|scope| {
-        let loading = scope.spawn(|| osom_hub::block_on(load(&live)));
+    let synced = std::thread::scope(|scope| {
+        let loading = scope.spawn(|| osom_hub::block_on(live.space.sync()));
         while !loading.is_finished() {
             let mut stream = match listener.accept() {
                 Ok((stream, _)) => stream,
@@ -31,50 +37,72 @@ fn load_with_failed_page(failed: &str, status: &str) -> Loaded {
                     break;
                 }
             }
-            let path = request.split_whitespace().nth(1).unwrap();
-            let (status, body) = match path {
-                "/.fs" => (
+            let target = request.split_whitespace().nth(1).unwrap();
+            let (resp_status, body) = if target.starts_with("/api/spaces/home/changes") {
+                (
                     "200 OK",
-                    r#"[{"name":"house/README.md"},{"name":"planning/README.md"},{"name":"reminders.md"}]"#,
-                ),
-                path if path.strip_prefix("/.fs/") == Some(failed) => (status, "unavailable"),
-                "/.fs/house/README.md" => ("200 OK", "# House"),
-                "/.fs/planning/README.md" => ("200 OK", "## Key dates\n- 2031-04-08 Visit"),
-                "/.fs/reminders.md" => (
-                    "200 OK",
-                    "| ID | What | Deadline |\n|---|---|---|\n| house-1 | Visit | 2031-04-08 |",
-                ),
-                _ => ("404 Not Found", ""),
+                    r#"{"head":"c1","full":true,"changes":[{"path":"house/README.md","blob":"b1"},{"path":"planning/README.md","blob":"b2"},{"path":"reminders.md","blob":"b3"}]}"#,
+                )
+            } else if let Some(rest) = target.strip_prefix("/api/spaces/home/file?path=") {
+                let encoded_path = rest.split('&').next().unwrap_or("");
+                let path = encoded_path.replace("%2F", "/");
+                if failed == Some(path.as_str()) {
+                    (status, "unavailable")
+                } else {
+                    match path.as_str() {
+                        "house/README.md" => ("200 OK", "# House"),
+                        "planning/README.md" => ("200 OK", "## Key dates\n- 2031-04-08 Visit"),
+                        "reminders.md" => (
+                            "200 OK",
+                            "| ID | What | Deadline |\n|---|---|---|\n| house-1 | Visit | 2031-04-08 |",
+                        ),
+                        _ => ("404 Not Found", ""),
+                    }
+                }
+            } else {
+                ("404 Not Found", "")
             };
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {resp_status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
         }
         loading.join().unwrap().unwrap()
-    })
+    });
+    assert_eq!(synced.offline.is_some(), failed.is_some());
+    let loaded = osom_hub::block_on(load(&live)).unwrap();
+    let warning = sync_warning(&live.space.status(), live.space.rejected_dir().as_deref());
+    (tmp, loaded, warning)
 }
 
 #[test]
-fn one_unreadable_agenda_page_keeps_the_other_source_and_topics_available() {
-    let missing_plan = load_with_failed_page(model::PLANNING_PAGE, "503 Service Unavailable");
-    assert!(missing_plan.warning.unwrap().contains(model::PLANNING_PAGE));
-    assert!(!missing_plan.ws.reminders_unavailable);
-    assert_eq!(missing_plan.ws.find("house").unwrap().agenda.len(), 1);
-
-    let missing_reminders = load_with_failed_page(REMINDERS_PAGE, "503 Service Unavailable");
-    assert!(missing_reminders.warning.unwrap().contains(REMINDERS_PAGE));
-    assert!(missing_reminders.ws.reminders_unavailable);
-    assert_eq!(missing_reminders.ws.key_dates.len(), 1);
-    assert!(missing_reminders.pages.contains_key("house/README.md"));
-}
-
-#[test]
-fn an_agenda_page_deleted_after_listing_is_absent() {
-    let loaded = load_with_failed_page(REMINDERS_PAGE, "404 Not Found");
-    assert!(loaded.warning.is_none());
-    assert!(!loaded.ws.reminders_unavailable);
+fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
+    let (tmp, loaded, warning) = serve_space_with_failure(None, "200 OK");
+    assert!(loaded.warning.is_none() && warning.is_none());
+    assert_eq!(loaded.ws.find("house").unwrap().agenda.len(), 1);
     assert_eq!(loaded.ws.key_dates.len(), 1);
+
+    // Now completely offline: reloading from the same replica directory succeeds with zero network.
+    let offline_replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
+    let offline_live = Live {
+        endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
+        space: Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None)),
+        zc: ZeroClaw::new("http://127.0.0.1:1", None),
+    };
+    let offline = osom_hub::block_on(load(&offline_live)).expect("offline boot from replica");
+    assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 1);
+    assert_eq!(offline.ws.key_dates.len(), 1);
+    assert!(!offline.ws.reminders_unavailable);
+}
+
+#[test]
+fn partial_pull_failure_keeps_already_fetched_topics_usable_and_says_so() {
+    let (_tmp, loaded, warning) = serve_space_with_failure(Some(REMINDERS_PAGE), "503 Service Unavailable");
+    assert!(loaded.ws.find("house").is_some());
+    assert_eq!(loaded.ws.key_dates.len(), 1);
+    assert!(loaded.ws.reminders_unavailable, "reminders that never arrived are unavailable, not empty");
+    let warning = warning.expect("the window says the copy is incomplete");
+    assert!(warning.contains("not on this Mac yet") && warning.contains("503"), "{warning}");
 }
