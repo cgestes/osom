@@ -62,7 +62,7 @@ All calls use `Authorization: Bearer <device token>`. `{s}` is a space id, and p
 |---|---|
 | `GET /api/spaces` | `[{id, agent, title, head}]` |
 | `GET /api/spaces/{s}/tree` | `{head, files: [{path, blob, size}]}` |
-| `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | raw bytes, with `ETag: "<blob>"` and `X-Commit: <commit>`. Without `at`, the file at HEAD. A missing file's 404 carries `X-Commit` too: the commit at which it is absent. |
+| `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | raw bytes, with `ETag: "<blob>"` and `X-Commit: <commit>`. Without `at`, the file at HEAD. A missing file's 404 carries `X-Commit` too: the commit at which it is absent; a 404 without it is not "no such file". A path that can't be a file (a folder, a submodule, a file above it, or a name that differs only by case from one that exists) answers 422, and so does an unknown `at`. |
 | `GET /api/spaces/{s}/changes?since=<commit>` | `{head, full, changes: [{path, blob or null}]}`. This is the net difference between `since` and HEAD. When `since` is unknown, `full` is true and the list holds every file. |
 | `POST /api/spaces/{s}/commits` | send an edit (below) |
 | `GET /api/spaces/{s}/history?path=<p>&limit=<n>` | commits that touched the file: `[{commit, author, time, message}]` |
@@ -119,6 +119,7 @@ These apply per file, between the base, HEAD and the incoming version.
 | Both changed it, text, overlapping | `git merge-file --union`: both sides' lines are kept, and the file is listed in `conflicts` |
 | Both changed it, any other file (JSON, binary) | HEAD's version stays at the path, and the incoming one is saved as `<name>.conflict-<author>-<date>.<ext>` |
 | One side deleted it, the other changed it | the changed version is kept; an edit beats a delete |
+| A new file where the other side has a folder, or a file above it | the folder (or file) stays, and the new file is saved as a conflict copy beside it. A commit that itself puts a file over a folder of its base is refused (422). |
 | Both created it with different content | merged as text with an empty base, or as a conflict copy |
 
 Margin's comment threads (`_margin/comments/*.json`) are JSON. Margin merges their conflict copies in with `Sidecar::merge` when it reads a comment file, and its next save writes the merge; the copies stay until comment files move to Markdown.

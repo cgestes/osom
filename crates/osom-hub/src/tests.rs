@@ -276,3 +276,30 @@ fn zeroclaw_space_management_crud_round_trips() {
     assert!(seen[2].0.starts_with("DELETE /api/spaces/climbing "));
     assert!(seen[3].0.starts_with("GET /api/spaces?include_archived=true "));
 }
+
+#[test]
+fn only_a_404_naming_its_commit_means_no_such_file() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for headers in ["X-Commit: c7\r\n", ""] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = "{\"error\":\"not found\"}";
+            write!(
+                stream,
+                "HTTP/1.1 404 Not Found\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let api = SpaceApi::new(&format!("http://{addr}"), "home", Some("tok".into()));
+    let absent = block_on(api.get_file("new.md", None)).unwrap();
+    assert_eq!((absent.bytes, absent.commit.as_deref()), (None, Some("c7")));
+    assert!(block_on(api.get_file("new.md", None)).is_err(), "a bare 404 is not an empty file");
+    server.join().unwrap();
+}

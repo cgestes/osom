@@ -58,7 +58,7 @@ pub enum SendError {
 }
 
 /// A file as `GET /file` answers: its bytes (`None` when it doesn't exist)
-/// and the commit they were read at (`X-Commit`, sent with a 404 too).
+/// and the commit they were read at, or it was absent at (`X-Commit`).
 pub struct FileRead {
     pub bytes: Option<Vec<u8>>,
     pub commit: Option<String>,
@@ -160,7 +160,10 @@ impl SpaceApi {
             let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(|e| e.to_string())?;
             let status = resp.status().as_u16();
             let commit = resp.headers().get("x-commit").and_then(|v| v.to_str().ok()).map(str::to_string);
-            if status == 404 {
+            // Only a 404 naming its commit means "no such file": any other
+            // (an undeclared space, an older server) is an error, never an
+            // empty page.
+            if status == 404 && commit.is_some() {
                 return Ok(FileRead { bytes: None, commit });
             }
             let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
