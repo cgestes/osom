@@ -50,6 +50,45 @@ pub enum Command {
         /// Instruction for the comment agent.
         request: String,
     },
+
+    /// List, create, rename, archive, or restore isolated spaces on ZeroClaw.
+    Space {
+        #[command(subcommand)]
+        action: SpaceCommand,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub enum SpaceCommand {
+    /// List spaces declared on ZeroClaw.
+    List {
+        /// Include archived (disabled) spaces.
+        #[arg(long)]
+        archived: bool,
+    },
+    /// Create a new isolated space, git repository, and dedicated agent(s).
+    Create {
+        /// Lowercase slug identifier (e.g. `climbing`, `family`).
+        id: String,
+        /// Human-readable title (defaults to `id`).
+        #[arg(long)]
+        title: Option<String>,
+        /// Owning agent alias (defaults to `id`).
+        #[arg(long)]
+        agent: Option<String>,
+        /// Read-only review agent alias (defaults to `scribe-<id>`).
+        #[arg(long)]
+        review_agent: Option<String>,
+    },
+    /// Rename an existing space's display title.
+    Rename {
+        id: String,
+        title: String,
+    },
+    /// Archive (disable) a space without deleting its git repository.
+    Archive { id: String },
+    /// Restore a previously archived space.
+    Restore { id: String },
 }
 
 #[derive(Clone, Debug, Default, Args)]
@@ -119,6 +158,18 @@ mod tests {
         assert!(matches!(
             parse(&["osom", "setup", "https://s", "https://z", "agent"]).unwrap().command,
             Some(Command::Setup { .. })
+        ));
+        assert!(matches!(
+            parse(&["osom", "space", "list", "--archived"]).unwrap().command,
+            Some(Command::Space { action: SpaceCommand::List { archived: true } })
+        ));
+        assert!(matches!(
+            parse(&["osom", "space", "create", "climbing", "--title", "Climbing"]).unwrap().command,
+            Some(Command::Space { action: SpaceCommand::Create { .. } })
+        ));
+        assert!(matches!(
+            parse(&["osom", "space", "archive", "climbing"]).unwrap().command,
+            Some(Command::Space { action: SpaceCommand::Archive { .. } })
         ));
         assert!(matches!(parse(&["osom", "pair", "123456"]).unwrap().command, Some(Command::Pair { .. })));
         assert!(matches!(

@@ -7,6 +7,7 @@ pub(super) fn back_label(ui: &Ui) -> &'static str {
     match ((ui.place)(), (ui.tab)()) {
         (Place::Today, _) => "Today",
         (Place::Inbox, _) => "Inbox",
+        (Place::Spaces, _) => "Spaces",
         (Place::Topic(_), Tab::Overview) => "Overview",
         (Place::Topic(_), Tab::Discussions) => "Discussions",
         (Place::Topic(_), Tab::Lists) => "Lists",

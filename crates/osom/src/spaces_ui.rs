@@ -1,0 +1,476 @@
+//! Space Switcher (sidebar header) and Space Management page (`Place::Spaces`):
+//! create isolated spaces, switch active space cleanly with zero cross-space
+//! bleed, rename, archive (non-destructive), and restore archived spaces.
+use super::*;
+use osom_hub::{CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, slugify_space_id};
+
+/// Compact space switcher pinned at the top of the sidebar.
+#[component]
+pub(super) fn SpaceSwitcher() -> Element {
+    let ui = use_context::<Ui>();
+    let mut open = use_signal(|| false);
+    let live = ui.live();
+    let spaces = ui.spaces.read();
+    let active_id = live.as_ref().map(|l| l.endpoints.space.clone()).unwrap_or_default();
+    let active_title = spaces
+        .iter()
+        .find(|s| s.id == active_id)
+        .map(|s| s.display_title().to_string())
+        .unwrap_or_else(|| if active_id.is_empty() { "No space".into() } else { active_id.clone() });
+    let active_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| s.enabled).cloned().collect();
+    let on_manage = (ui.place)() == Place::Spaces;
+
+    rsx! {
+        div { class: "mb-2",
+            div { class: "flex items-center gap-1.5",
+                Button {
+                    label: active_title.clone(),
+                    text: active_title,
+                    icon: Icon::ChevronDown,
+                    variant: Variant::Ghost,
+                    class: "flex-auto min-w-0 justify-between font-medium",
+                    onclick: move |_| {
+                        let next = !open();
+                        open.set(next);
+                    },
+                }
+                Button {
+                    label: "Manage spaces",
+                    icon: Icon::Plus,
+                    variant: if on_manage { Variant::Primary } else { Variant::Ghost },
+                    onclick: move |_| {
+                        open.set(false);
+                        ui.go(Place::Spaces);
+                    },
+                }
+            }
+            if open() {
+                div { class: "mt-1 p-1 border border-solid border-line rounded-md bg-surface flex flex-col gap-0.5",
+                    if active_spaces.is_empty() {
+                        div { class: "px-2 py-1.5 text-faint text-[11.5px]", "No spaces discovered yet." }
+                    }
+                    for s in active_spaces {
+                        {
+                            let is_current = s.id == active_id;
+                            let title = s.display_title().to_string();
+                            let hint = if s.agent.is_empty() { s.id.clone() } else { format!("@{}", s.agent) };
+                            let target = s.clone();
+                            rsx! {
+                                NavItem {
+                                    key: "{s.id}",
+                                    label: title,
+                                    hint,
+                                    selected: is_current,
+                                    leading: rsx! { Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } } },
+                                    onclick: move |_| {
+                                        open.set(false);
+                                        if !is_current {
+                                            ui.switch_space(target.clone());
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
+                    div { class: "mt-0.5 pt-1 border-0 border-t border-solid border-line",
+                        Button {
+                            label: "Manage & create spaces…",
+                            text: "Manage & create spaces…",
+                            icon: Icon::Sliders,
+                            variant: Variant::Ghost,
+                            class: "w-full justify-start",
+                            onclick: move |_| {
+                                open.set(false);
+                                ui.go(Place::Spaces);
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Full space-management view (`Place::Spaces`): create, switch, rename,
+/// archive, and restore isolated spaces.
+#[component]
+pub(super) fn SpacesPage() -> Element {
+    let ui = use_context::<Ui>();
+    let mut title_input = use_signal(String::new);
+    let mut custom_id = use_signal(String::new);
+    let mut custom_agent = use_signal(String::new);
+    let mut custom_review = use_signal(String::new);
+    let mut show_advanced = use_signal(|| false);
+    let mut busy = use_signal(|| false);
+    let mut notice = use_signal(|| None::<(String, Tone)>);
+    // Single top-level signal pair for inline rename (never allocate hooks inside loops).
+    let mut renaming_id = use_signal(|| None::<String>);
+    let mut edit_title = use_signal(String::new);
+
+    let on_rename_save = use_callback(move |target_id: String| {
+        let Some(live) = ui.live() else { return };
+        let new_title = edit_title.peek().trim().to_string();
+        if new_title.is_empty() {
+            return;
+        }
+        busy.set(true);
+        spawn(async move {
+            let req = UpdateSpaceRequest { title: Some(new_title), ..Default::default() };
+            let res = live.zc.update_space(&target_id, &req).await;
+            busy.set(false);
+            match res {
+                Ok(updated) => {
+                    renaming_id.set(None);
+                    notice.set(Some((format!("Renamed space to \"{}\".", updated.display_title()), Tone::Ok)));
+                    ui.refresh_spaces();
+                }
+                Err(e) => notice.set(Some((e, Tone::Alert))),
+            }
+        });
+    });
+
+    // Refresh the full list (including archived spaces) when opening this page.
+    use_hook(move || {
+        ui.refresh_spaces();
+    });
+
+    let live = ui.live();
+    let paired = live.as_ref().is_some_and(Live::paired);
+    let active_id = live.as_ref().map(|l| l.endpoints.space.clone()).unwrap_or_default();
+    let spaces = ui.spaces.read().clone();
+    let active_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| s.enabled).cloned().collect();
+    let archived_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| !s.enabled).cloned().collect();
+
+    let effective_id = {
+        let manual = custom_id.read().trim().to_string();
+        if manual.is_empty() {
+            slugify_space_id(&title_input.read())
+        } else {
+            manual
+        }
+    };
+    let can_create = paired && !busy() && !effective_id.is_empty();
+
+    let on_create = use_callback(move |()| {
+        let Some(live) = ui.live() else {
+            notice.set(Some(("Osom is not configured yet.".into(), Tone::Alert)));
+            return;
+        };
+        let title_raw = title_input.peek().trim().to_string();
+        let id = {
+            let manual = custom_id.peek().trim().to_string();
+            if manual.is_empty() { slugify_space_id(&title_raw) } else { manual }
+        };
+        if id.is_empty() {
+            notice.set(Some(("Enter a space name or lowercase id first.".into(), Tone::Warn)));
+            return;
+        }
+        let agent = {
+            let v = custom_agent.peek().trim().to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let review_agent = {
+            let v = custom_review.peek().trim().to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let req = CreateSpaceRequest {
+            id: id.clone(),
+            title: (!title_raw.is_empty()).then_some(title_raw),
+            agent,
+            review_agent,
+            path: None,
+        };
+        busy.set(true);
+        notice.set(None);
+        spawn(async move {
+            let result = live.zc.create_space(&req).await;
+            busy.set(false);
+            match result {
+                Ok(created) => {
+                    title_input.set(String::new());
+                    custom_id.set(String::new());
+                    custom_agent.set(String::new());
+                    custom_review.set(String::new());
+                    notice.set(Some((
+                        format!("Created isolated space \"{}\" (@{}).", created.display_title(), created.agent),
+                        Tone::Ok,
+                    )));
+                    ui.refresh_spaces();
+                    ui.switch_space(created);
+                }
+                Err(e) => notice.set(Some((e, Tone::Alert))),
+            }
+        });
+    });
+
+    let active_count = active_spaces.len();
+
+    rsx! {
+        div { class: "max-w-[780px] flex flex-col gap-4",
+            div {
+                div { class: CRUMB, "Osom · Isolation" }
+                h1 { class: PAGE_H1, "Spaces" }
+                div { class: PAGE_META,
+                    "Each space has its own isolated git repository, agent, and read-only review agent."
+                }
+            }
+
+            if let Some((text, tone)) = notice.read().clone() {
+                Banner { text, tone }
+            }
+
+            if !paired {
+                Banner {
+                    text: if cfg!(target_arch = "wasm32") {
+                        "Pair this browser with ZeroClaw to create, rename, or archive spaces."
+                    } else {
+                        "Pair this Mac with ZeroClaw to create, rename, or archive spaces."
+                    },
+                    tone: Tone::Warn,
+                }
+            }
+
+            Card {
+                CardTitle { text: "Create a new space" }
+                div { class: "flex flex-col gap-2.5 mt-2",
+                    div { class: "flex items-center gap-2",
+                        div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
+                            TextField {
+                                value: title_input,
+                                placeholder: "Space name (e.g. Family, Climbing, Project A)",
+                                onenter: on_create,
+                            }
+                        }
+                        Button {
+                            label: if busy() { "Creating…" } else { "Create space" },
+                            text: if busy() { "Creating…" } else { "Create space" },
+                            icon: Icon::Plus,
+                            variant: Variant::Primary,
+                            disabled: !can_create,
+                            onclick: move |_| on_create.call(()),
+                        }
+                    }
+                    div { class: "flex items-center justify-between text-[11.5px] text-faint font-mono",
+                        span {
+                            if effective_id.is_empty() {
+                                "Will scaffold an isolated git repo and dedicated agent."
+                            } else {
+                                {format!("id: {effective_id} · agent: {} · review: {}",
+                                    if custom_agent.read().trim().is_empty() { effective_id.clone() } else { custom_agent.read().trim().to_string() },
+                                    if custom_review.read().trim().is_empty() { format!("scribe-{effective_id}") } else { custom_review.read().trim().to_string() }
+                                )}
+                            }
+                        }
+                        Button {
+                            label: if show_advanced() { "Hide options" } else { "Advanced…" },
+                            text: if show_advanced() { "Hide options" } else { "Advanced…" },
+                            variant: Variant::Ghost,
+                            onclick: move |_| show_advanced.set(!show_advanced()),
+                        }
+                    }
+                    if show_advanced() {
+                        div { class: "grid grid-cols-3 gap-2 pt-1",
+                            div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
+                                TextField { value: custom_id, placeholder: "Custom slug id (optional)" }
+                            }
+                            div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
+                                TextField { value: custom_agent, placeholder: "Agent alias (default: id)" }
+                            }
+                            div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
+                                TextField { value: custom_review, placeholder: "Review agent (default: scribe-<id>)" }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card {
+                CardTitle { text: format!("Active spaces ({active_count})") }
+                if active_spaces.is_empty() {
+                    div { class: EMPTY_SMALL, "No active spaces found." }
+                } else {
+                    div { class: "flex flex-col divide-y divide-line mt-1",
+                        for s in active_spaces {
+                            {
+                                let is_current = s.id == active_id;
+                                let id = s.id.clone();
+                                let title = s.display_title().to_string();
+                                let meta = format!(
+                                    "{} · agent @{} · review @{}",
+                                    s.id,
+                                    s.agent,
+                                    s.review_agent_or("scribe")
+                                );
+                                let is_editing = renaming_id.read().as_deref() == Some(id.as_str());
+                                let switch_target = s.clone();
+                                let id_for_edit = id.clone();
+                                let title_for_edit = title.clone();
+                                let id_for_save = id.clone();
+                                let id_for_enter = id.clone();
+                                let id_for_archive = id.clone();
+                                let fallback_space = spaces
+                                    .iter()
+                                    .find(|other| other.enabled && other.id != id)
+                                    .cloned();
+                                rsx! {
+                                    div { key: "{id}", class: "py-2.5 flex items-center justify-between gap-3",
+                                        div { class: "min-w-0 flex-auto",
+                                            if is_editing {
+                                                div { class: "flex items-center gap-2",
+                                                    div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
+                                                        TextField {
+                                                            value: edit_title,
+                                                            placeholder: "Space title",
+                                                            onenter: move |()| on_rename_save.call(id_for_enter.clone()),
+                                                        }
+                                                    }
+                                                    Button {
+                                                        label: "Save",
+                                                        text: "Save",
+                                                        variant: Variant::Primary,
+                                                        disabled: busy(),
+                                                        onclick: move |_| on_rename_save.call(id_for_save.clone()),
+                                                    }
+                                                    Button {
+                                                        label: "Cancel",
+                                                        text: "Cancel",
+                                                        variant: Variant::Ghost,
+                                                        onclick: move |_| renaming_id.set(None),
+                                                    }
+                                                }
+                                            } else {
+                                                div { class: "flex items-center gap-2",
+                                                    Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
+                                                    strong { class: "text-[13.5px]", "{title}" }
+                                                    if is_current {
+                                                        Badge { text: "Current", tone: Tone::Accent }
+                                                    }
+                                                }
+                                                div { class: "mt-0.5 text-[11.5px] text-faint font-mono", "{meta}" }
+                                            }
+                                        }
+                                        if !is_editing {
+                                            div { class: "flex items-center gap-1 flex-none",
+                                                if !is_current {
+                                                    Button {
+                                                        label: "Open",
+                                                        text: "Open",
+                                                        variant: Variant::Default,
+                                                        onclick: move |_| ui.switch_space(switch_target.clone()),
+                                                    }
+                                                }
+                                                if paired {
+                                                    Button {
+                                                        label: "Rename",
+                                                        icon: Icon::Pencil,
+                                                        variant: Variant::Ghost,
+                                                        disabled: busy(),
+                                                        onclick: move |_| {
+                                                            edit_title.set(title_for_edit.clone());
+                                                            renaming_id.set(Some(id_for_edit.clone()));
+                                                        },
+                                                    }
+                                                    Button {
+                                                        label: "Archive",
+                                                        icon: Icon::Trash,
+                                                        variant: Variant::Ghost,
+                                                        disabled: busy() || active_count <= 1,
+                                                        onclick: move |_| {
+                                                            let Some(live) = ui.live() else { return };
+                                                            let target_id = id_for_archive.clone();
+                                                            let switch_after = if is_current { fallback_space.clone() } else { None };
+                                                            busy.set(true);
+                                                            spawn(async move {
+                                                                let res = live.zc.archive_space(&target_id).await;
+                                                                busy.set(false);
+                                                                match res {
+                                                                    Ok(()) => {
+                                                                        notice.set(Some((
+                                                                            format!("Archived space \"{target_id}\". Its git repository is preserved on disk."),
+                                                                            Tone::Info,
+                                                                        )));
+                                                                        ui.refresh_spaces();
+                                                                        if let Some(next) = switch_after {
+                                                                            ui.switch_space(next);
+                                                                        }
+                                                                    }
+                                                                    Err(e) => notice.set(Some((e, Tone::Alert))),
+                                                                }
+                                                            });
+                                                        },
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !archived_spaces.is_empty() {
+                Card {
+                    CardTitle { text: format!("Archived spaces ({})", archived_spaces.len()) }
+                    div { class: "flex flex-col divide-y divide-line mt-1",
+                        for s in archived_spaces {
+                            {
+                                let id = s.id.clone();
+                                let title = s.display_title().to_string();
+                                let id_restore = id.clone();
+                                rsx! {
+                                    div { key: "{id}", class: "py-2 flex items-center justify-between gap-3",
+                                        div {
+                                            span { class: "font-medium text-muted", "{title}" }
+                                            span { class: "ml-2 text-[11.5px] text-faint font-mono", "{id}" }
+                                        }
+                                        if paired {
+                                            Button {
+                                                label: "Restore",
+                                                text: "Restore",
+                                                variant: Variant::Default,
+                                                disabled: busy(),
+                                                onclick: move |_| {
+                                                    let Some(live) = ui.live() else { return };
+                                                    let target_id = id_restore.clone();
+                                                    busy.set(true);
+                                                    spawn(async move {
+                                                        let req = UpdateSpaceRequest { enabled: Some(true), ..Default::default() };
+                                                        let res = live.zc.update_space(&target_id, &req).await;
+                                                        busy.set(false);
+                                                        match res {
+                                                            Ok(restored) => {
+                                                                notice.set(Some((
+                                                                    format!("Restored space \"{}\".", restored.display_title()),
+                                                                    Tone::Ok,
+                                                                )));
+                                                                ui.refresh_spaces();
+                                                            }
+                                                            Err(e) => notice.set(Some((e, Tone::Alert))),
+                                                        }
+                                                    });
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Fetch spaces (including archived when online) for `live`, falling back to
+/// the local offline cache if unreachable.
+pub(super) async fn load_spaces_list(live: &Live) -> Vec<SpaceInfo> {
+    let reg = SpaceRegistry::for_endpoints(&live.endpoints);
+    if !live.zc.paired() {
+        return reg.cached();
+    }
+    let (list, _) = reg.discover_all(true).await;
+    list
+}

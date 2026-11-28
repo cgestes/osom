@@ -1,10 +1,10 @@
 //! Commands that run without a window: setup, pairing, a text summary of
 //! the topics, and one real comment turn.
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, SpaceCommand};
 use crate::live::{Live, load, sync_warning};
 use margin_runtime::worker;
 use margin_core::comments as file;
-use osom_hub::{self as hub, Ask, Endpoints, Space};
+use osom_hub::{self as hub, Ask, CreateSpaceRequest, Endpoints, Space, UpdateSpaceRequest};
 
 /// Run a command that needs no window. Returns an exit code when one ran.
 pub fn run(cli: &Cli) -> Option<i32> {
@@ -12,6 +12,7 @@ pub fn run(cli: &Cli) -> Option<i32> {
         Some(Command::Setup { space, zeroclaw, agent }) => setup(space, zeroclaw, agent),
         Some(Command::Pair { code }) => pair(code),
         Some(Command::CommentTest { page, quote, request }) => comment_test(page, quote, request),
+        Some(Command::Space { action }) => space_cmd(action),
         _ if cli.topics_args().print => print(),
         _ => return None,
     };
@@ -77,6 +78,80 @@ fn comment_test(page: &str, quote: &str, request: &str) -> Result<(), String> {
     }
     println!("session deleted: {}", cleanup.is_ok());
     answer.error.map_or(Ok(()), Err)
+}
+
+fn space_cmd(action: &SpaceCommand) -> Result<(), String> {
+    let e = Endpoints::load()?;
+    let zc = e.zeroclaw();
+    hub::block_on(async {
+        match action {
+            SpaceCommand::List { archived } => {
+                let spaces = zc.spaces_all(*archived).await?;
+                for s in spaces {
+                    let state = if s.enabled { "active" } else { "archived" };
+                    let mark = if s.id == e.space { "*" } else { " " };
+                    println!(
+                        "{mark} {:<16} {:<20} agent=@{:<14} review=@{:<18} [{state}]",
+                        s.id,
+                        s.display_title(),
+                        s.agent,
+                        s.review_agent_or("scribe"),
+                    );
+                }
+                Ok(())
+            }
+            SpaceCommand::Create { id, title, agent, review_agent } => {
+                let created = zc
+                    .create_space(&CreateSpaceRequest {
+                        id: id.clone(),
+                        title: title.clone(),
+                        agent: agent.clone(),
+                        review_agent: review_agent.clone(),
+                        path: None,
+                    })
+                    .await?;
+                println!(
+                    "Created space {} ({}) · agent @{} · review @{}",
+                    created.id,
+                    created.display_title(),
+                    created.agent,
+                    created.review_agent_or("scribe"),
+                );
+                Ok(())
+            }
+            SpaceCommand::Rename { id, title } => {
+                let updated = zc
+                    .update_space(
+                        id,
+                        &UpdateSpaceRequest {
+                            title: Some(title.clone()),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                println!("Renamed {} → {}", updated.id, updated.display_title());
+                Ok(())
+            }
+            SpaceCommand::Archive { id } => {
+                zc.archive_space(id).await?;
+                println!("Archived space {id} (git repository preserved on disk).");
+                Ok(())
+            }
+            SpaceCommand::Restore { id } => {
+                let restored = zc
+                    .update_space(
+                        id,
+                        &UpdateSpaceRequest {
+                            enabled: Some(true),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                println!("Restored space {} ({}).", restored.id, restored.display_title());
+                Ok(())
+            }
+        }
+    })
 }
 
 fn print() -> Result<(), String> {

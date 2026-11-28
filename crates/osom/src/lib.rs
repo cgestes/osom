@@ -14,6 +14,7 @@ mod live;
 mod view;
 mod chat;
 mod pages;
+mod spaces_ui;
 mod today;
 mod topic;
 use margin_editor::CommentAgent;
@@ -21,6 +22,7 @@ use crate::live::{Live, load, sync_warning};
 use crate::view::*;
 use chat::*;
 use pages::*;
+use spaces_ui::*;
 use today::*;
 use topic::*;
 use margin_ui as ui;
@@ -79,6 +81,7 @@ impl Start {
         let place = match open.filter(|s| !s.is_empty()) {
             Some("today") => Place::Today,
             Some("inbox") => Place::Inbox,
+            Some("spaces") => Place::Spaces,
             Some(id) => Place::Topic(id.into()),
             None => Place::Today,
         };
@@ -102,6 +105,7 @@ impl Start {
 enum Place {
     Today,
     Inbox,
+    Spaces,
     Topic(String),
 }
 
@@ -175,6 +179,8 @@ struct Ui {
     turns: Signal<HashMap<String, Vec<ChatLine>>>,
     /// Where the space's background sync stands.
     sync: Signal<hub::Status>,
+    /// Discovered spaces on the gateway (active + archived when online).
+    spaces: Signal<Vec<hub::SpaceInfo>>,
 }
 
 impl Ui {
@@ -251,6 +257,44 @@ impl Ui {
             self.sync.set(status);
         }
     }
+
+    /// Refresh the list of spaces from ZeroClaw (falling back to the local cache).
+    fn refresh_spaces(mut self) {
+        let Some(live) = self.live() else { return };
+        spawn(async move {
+            let list = load_spaces_list(&live).await;
+            self.spaces.set(list);
+        });
+    }
+
+    /// Switch the active isolated space, clearing all space-scoped UI state so
+    /// nothing bleeds across space boundaries.
+    fn switch_space(mut self, target: hub::SpaceInfo) {
+        let Some(current) = self.live() else { return };
+        let next_endpoints = current.endpoints.with_space(&target);
+        let next_live = match Live::new(next_endpoints.clone()) {
+            Ok(l) => l,
+            Err(e) => {
+                self.error.set(Some(e));
+                return;
+            }
+        };
+        let _ = next_endpoints.save();
+        self.ws.set(None);
+        self.turns.set(HashMap::new());
+        self.filed.set(HashMap::new());
+        self.chat.set(ChatState::default());
+        self.pending.set(None);
+        self.error.set(None);
+        self.sync.set(next_live.space.status());
+        self.live.set(Some(next_live));
+        if *self.place.peek() == Place::Today {
+            self.pane.set(Pane::Tab);
+            self.refresh.call(());
+        } else {
+            self.go(Place::Today);
+        }
+    }
 }
 
 /// A topic as shown beside an entry that belongs to it.
@@ -296,6 +340,7 @@ pub fn Shell(start: Start) -> Element {
         pending: use_signal(|| None),
         turns: use_signal(HashMap::new),
         sync: use_signal(|| boot.as_ref().map(|l| l.space.status()).unwrap_or_default()),
+        spaces: use_signal(Vec::new),
     };
     use_context_provider(|| ui);
     #[cfg(target_arch = "wasm32")]
@@ -335,6 +380,11 @@ pub fn Shell(start: Start) -> Element {
             })
         });
         syncing.set(handle);
+    });
+    // Refresh the discovered spaces list on boot, pairing, or gateway change.
+    use_effect(move || {
+        let _ = ui.live.read();
+        ui.refresh_spaces();
     });
     use_future(move || ui.load_workspaces(refreshes.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
@@ -470,6 +520,7 @@ fn Sidebar() -> Element {
     };
     rsx! {
         aside { class: "flex flex-col gap-0.5 flex-[0_0_220px] w-[220px] h-full pt-4 px-2.5 pb-3 overflow-hidden bg-rail border-0 border-r border-solid border-line",
+            SpaceSwitcher {}
             div { class: "flex items-center gap-2 w-full h-8 mb-2 px-2.5 border border-solid border-line rounded-md bg-surface text-faint leading-[22px] [&_input]:h-[22px]",
                 {ui::icon(Icon::Search)}
                 TextField { value: query, placeholder: "Search topics" }
@@ -602,6 +653,9 @@ fn WebSettings() -> Element {
 #[component]
 fn Center() -> Element {
     let ui = use_context::<Ui>();
+    if (ui.place)() == Place::Spaces {
+        return rsx! { SpacesPage {} };
+    }
     if ui.ws.read().is_none() {
         return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
     }
@@ -611,6 +665,7 @@ fn Center() -> Element {
         (Pane::Thread(key, title), Place::Today | Place::Inbox) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
         (_, Place::Today) => rsx! { Today {} },
         (_, Place::Inbox) => rsx! { Inbox {} },
+        (_, Place::Spaces) => rsx! { SpacesPage {} },
         (_, Place::Topic(id)) => match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
             Some(t) => rsx! { TopicPage { topic: t } },
             None => rsx! { div { class: EMPTY, "This topic is no longer in the space." } },
@@ -685,6 +740,55 @@ mod tests {
         assert_eq!((s.place, s.tab, s.doc), (Place::Today, Tab::Overview, None));
         let s = Start::new(Some("inbox"), Some("questions"), Some("car/log.md"));
         assert_eq!((s.place, s.tab, s.doc.as_deref()), (Place::Inbox, Tab::Questions, Some("car/log.md")));
+        let s = Start::new(Some("spaces"), None, None);
+        assert_eq!(s.place, Place::Spaces);
+    }
+
+    #[test]
+    fn spaces_page_rerenders_cleanly_when_space_count_changes() {
+        use blitz_dom::Document;
+        use dioxus_native::DioxusDocument;
+
+        let start = Start::new(Some("spaces"), None, None);
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+        let mut doc = DioxusDocument::new(dom, Default::default());
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.spaces.set(vec![hub::SpaceInfo {
+                id: "personal".into(),
+                title: "Personal".into(),
+                agent: "personal".into(),
+                enabled: true,
+                ..Default::default()
+            }]);
+        });
+        doc.poll(None);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.spaces.set(vec![
+                hub::SpaceInfo {
+                    id: "personal".into(),
+                    title: "Personal".into(),
+                    agent: "personal".into(),
+                    enabled: true,
+                    ..Default::default()
+                },
+                hub::SpaceInfo {
+                    id: "family".into(),
+                    title: "Family".into(),
+                    agent: "family".into(),
+                    enabled: true,
+                    ..Default::default()
+                },
+            ]);
+        });
+        doc.poll(None);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.spaces.set(vec![]);
+        });
+        doc.poll(None);
     }
 
     #[test]
