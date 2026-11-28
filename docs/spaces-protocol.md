@@ -62,7 +62,7 @@ All calls use `Authorization: Bearer <device token>`. `{s}` is a space id, and p
 |---|---|
 | `GET /api/spaces` | `[{id, agent, title, head}]` |
 | `GET /api/spaces/{s}/tree` | `{head, files: [{path, blob, size}]}` |
-| `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | raw bytes, with `ETag: "<blob>"` and `X-Commit: <commit>`. Without `at`, the file at HEAD; a 404 then carries `X-Commit` too, the commit at which the file is absent. |
+| `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | raw bytes, with `ETag: "<blob>"` and `X-Commit: <commit>`. Without `at`, the file at HEAD. A missing file's 404 carries `X-Commit` too: the commit at which it is absent. |
 | `GET /api/spaces/{s}/changes?since=<commit>` | `{head, full, changes: [{path, blob or null}]}`. This is the net difference between `since` and HEAD. When `since` is unknown, `full` is true and the list holds every file. |
 | `POST /api/spaces/{s}/commits` | send an edit (below) |
 | `GET /api/spaces/{s}/history?path=<p>&limit=<n>` | commits that touched the file: `[{commit, author, time, message}]` |
