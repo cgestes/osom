@@ -104,7 +104,10 @@ All routes require `Authorization: Bearer <device-token>`. Paths are relative to
 
 | Method & Route | Purpose |
 |---|---|
-| `GET /api/spaces` | List all spaces visible to this device: `[{ id, agent, title, head, error? }]` |
+| `GET /api/spaces?include_archived=false` | List spaces visible to this device: `[{ id, agent, review_agent?, title, enabled, head, error? }]` |
+| `POST /api/spaces` | Create a new isolated space (`id`, `title?`, `agent?`, `review_agent?`, `path?`), scaffold its git repo + isolated agent(s), and publish live config (`201 Created`) |
+| `PATCH /api/spaces/{s}` | Update `title`, `review_agent`, or `enabled` (archive/restore) on a declared space |
+| `DELETE /api/spaces/{s}` | Archive (disable) a space without deleting its git repository on disk |
 | `GET /api/spaces/{s}/tree` | Full file listing at HEAD: `{ head, files: [{ path, blob, size }] }` |
 | `GET /api/spaces/{s}/file?path=<p>&at=<commit>` | Raw file bytes, headers `ETag: "<blob>"` and `X-Commit: <commit>` |
 | `GET /api/spaces/{s}/changes?since=<commit>` | Net diff from `since` to HEAD: `{ head, full, changes: [{ path, blob: string \| null }] }` |

@@ -27,7 +27,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Percent-encode one folder name and refuse empty or dot names (`.`, `..`)
 /// that would leave the folder above.
-fn safe_dir_segment(raw: &str) -> Result<String> {
+pub(crate) fn safe_dir_segment(raw: &str) -> Result<String> {
     let encoded = encode(raw.trim());
     if encoded.is_empty() || encoded == "." || encoded == ".." {
         return Err(format!("invalid directory segment '{raw}'"));

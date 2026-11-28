@@ -90,6 +90,181 @@ impl Endpoints {
     pub fn zeroclaw(&self) -> ZeroClaw {
         ZeroClaw::new(&self.zeroclaw, token::load(self.account()))
     }
+
+    /// Return a copy of `self` bound to `space`'s isolated id, primary agent,
+    /// and review agent (falling back to the current comment agent if unset).
+    pub fn with_space(&self, space: &SpaceInfo) -> Self {
+        let mut next = self.clone();
+        next.space = space_id(&space.id);
+        if !space.agent.is_empty() {
+            next.agent = space.agent.clone();
+        }
+        next.comment_agent = space.review_agent_or(&self.comment_agent).to_string();
+        next
+    }
+
+    /// Directory holding local space replicas and offline index for this gateway.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn spaces_root(&self) -> std::path::PathBuf {
+        let seg = space::safe_dir_segment(self.account()).unwrap_or_else(|_| "_".into());
+        config_dir().join("spaces").join(seg)
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Convert a human-friendly space title into a valid lowercase space id slug
+/// (1..=64 chars of `[a-z0-9-]`, starting with ASCII alphanumeric).
+pub fn slugify_space_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for c in raw.trim().chars() {
+        let low = c.to_ascii_lowercase();
+        if low.is_ascii_lowercase() || low.is_ascii_digit() {
+            out.push(low);
+            prev_dash = false;
+        } else if (low == '-' || low == '_' || low.is_whitespace() || low == '&' || low == '/')
+            && !out.is_empty()
+            && !prev_dash
+        {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 64 {
+            break;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// Metadata for one isolated space returned by `GET /api/spaces`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceInfo {
+    pub id: String,
+    #[serde(default)]
+    pub agent: String,
+    #[serde(default)]
+    pub review_agent: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub head: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Payload for `POST /api/spaces`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSpaceRequest {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// Payload for `PATCH /api/spaces/{id}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSpaceRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+impl SpaceInfo {
+    pub fn display_title(&self) -> &str {
+        if self.title.is_empty() { &self.id } else { &self.title }
+    }
+
+    pub fn review_agent_or<'a>(&'a self, fallback: &'a str) -> &'a str {
+        self.review_agent
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+    }
+}
+
+/// Multi-space discovery (with an offline `index.json` cache on native).
+#[derive(Clone)]
+pub struct SpaceRegistry {
+    #[cfg(not(target_arch = "wasm32"))]
+    root: std::path::PathBuf,
+    zc: ZeroClaw,
+}
+
+impl SpaceRegistry {
+    pub fn for_endpoints(endpoints: &Endpoints) -> Self {
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            root: endpoints.spaces_root(),
+            zc: endpoints.zeroclaw(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with(root: std::path::PathBuf, zc: ZeroClaw) -> Self {
+        Self { root, zc }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn index_path(&self) -> std::path::PathBuf {
+        self.root.join("index.json")
+    }
+
+    /// Read the cached space list without touching the network.
+    pub fn cached(&self) -> Vec<SpaceInfo> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::fs::read(self.index_path())
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Vec::new()
+        }
+    }
+
+    /// Persist `spaces` atomically for offline startup on native.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_cache(&self, spaces: &[SpaceInfo]) -> Result<()> {
+        let data = serde_json::to_vec_pretty(spaces).map_err(|e| e.to_string())?;
+        spaces::write_atomic(&self.index_path(), &data)
+    }
+
+    /// Fetch active spaces from `GET /api/spaces`, updating the offline cache
+    /// on native or falling back to it when unreachable.
+    pub async fn discover(&self) -> (Vec<SpaceInfo>, Option<String>) {
+        self.discover_all(false).await
+    }
+
+    /// Fetch spaces (optionally including archived spaces), caching active
+    /// spaces on disk for offline startup on native.
+    pub async fn discover_all(&self, include_archived: bool) -> (Vec<SpaceInfo>, Option<String>) {
+        match self.zc.spaces_all(include_archived).await {
+            Ok(list) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let active: Vec<SpaceInfo> = list.iter().filter(|s| s.enabled).cloned().collect();
+                    let _ = self.save_cache(&active);
+                }
+                (list, None)
+            }
+            Err(why) => (self.cached(), Some(why)),
+        }
+    }
 }
 
 /// Exchange a one-time pairing code for a device token and store it locally.
@@ -284,6 +459,69 @@ impl ZeroClaw {
             .as_str()
             .map(str::to_string)
             .ok_or_else(|| format!("pairing refused: {}", v["message"]))
+    }
+
+    async fn send_json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &impl Serialize,
+        label: &str,
+    ) -> Result<T> {
+        let auth = format!("Bearer {}", self.token()?);
+        let payload = serde_json::to_string(body).map_err(|e| e.to_string())?;
+        let r = ok(request(
+            &self.http,
+            method,
+            format!("{}{path}", self.base),
+            vec![
+                ("Authorization".into(), auth),
+                ("Content-Type".into(), "application/json".into()),
+            ],
+            Some(payload),
+        )
+        .await?)?;
+        serde_json::from_str(&r.body).map_err(|e| format!("{label}: {e}"))
+    }
+
+    /// List active spaces declared on the gateway (`GET /api/spaces`).
+    pub async fn spaces(&self) -> Result<Vec<SpaceInfo>> {
+        self.spaces_all(false).await
+    }
+
+    /// List spaces on the gateway, optionally including archived spaces.
+    pub async fn spaces_all(&self, include_archived: bool) -> Result<Vec<SpaceInfo>> {
+        let path = if include_archived {
+            "/api/spaces?include_archived=true"
+        } else {
+            "/api/spaces"
+        };
+        self.get::<Vec<SpaceInfo>>(path).await
+    }
+
+    /// Create a new isolated space on the gateway (`POST /api/spaces`).
+    pub async fn create_space(&self, req: &CreateSpaceRequest) -> Result<SpaceInfo> {
+        self.send_json(Method::POST, "/api/spaces", req, "create_space").await
+    }
+
+    /// Update a space's title, review agent, or enabled state (`PATCH /api/spaces/{id}`).
+    pub async fn update_space(&self, id: &str, req: &UpdateSpaceRequest) -> Result<SpaceInfo> {
+        let path = format!("/api/spaces/{}", encode(id));
+        self.send_json(Method::PATCH, &path, req, "update_space").await
+    }
+
+    /// Archive (disable) a space without deleting its git repository (`DELETE /api/spaces/{id}`).
+    pub async fn archive_space(&self, id: &str) -> Result<()> {
+        let auth = format!("Bearer {}", self.token()?);
+        ok(request(
+            &self.http,
+            Method::DELETE,
+            format!("{}/api/spaces/{}", self.base, encode(id)),
+            vec![("Authorization".into(), auth)],
+            None,
+        )
+        .await?)?;
+        Ok(())
     }
 
     pub async fn sessions(&self) -> Result<Vec<Session>> {

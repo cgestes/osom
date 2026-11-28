@@ -138,3 +138,141 @@ fn the_space_api_reads_a_file_with_its_commit_and_sends_a_commit() {
     assert!(bodies[1].0.starts_with("POST /api/spaces/home/commits"));
     assert!(bodies[1].1.contains("\"base\":\"c7\""));
 }
+
+#[test]
+fn slugify_space_id_produces_valid_slugs() {
+    assert_eq!(slugify_space_id("Family & Home"), "family-home");
+    assert_eq!(slugify_space_id("  Project_Alpha 2026! "), "project-alpha-2026");
+    assert_eq!(slugify_space_id("---"), "");
+    assert_eq!(slugify_space_id("Personal"), "personal");
+}
+
+#[test]
+fn endpoints_with_space_rebinds_space_agent_and_review_agent() {
+    let base = Endpoints::new("personal", "https://h.ts.net/", "personal");
+    let target = SpaceInfo {
+        id: "family".into(),
+        title: "Family".into(),
+        agent: "family".into(),
+        review_agent: Some("scribe-family".into()),
+        enabled: true,
+        ..Default::default()
+    };
+    let next = base.with_space(&target);
+    assert_eq!(next.space, "family");
+    assert_eq!(next.agent, "family");
+    assert_eq!(next.comment_agent, "scribe-family");
+    assert_eq!(next.zeroclaw, "https://h.ts.net");
+}
+
+#[test]
+fn space_registry_caches_spaces_for_offline_startup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let reg = SpaceRegistry::with(tmp.path().to_path_buf(), ZeroClaw::new("http://127.0.0.1:1", Some("tok".into())));
+    let sample = vec![SpaceInfo {
+        id: "personal".into(),
+        title: "Personal".into(),
+        agent: "personal".into(),
+        enabled: true,
+        ..Default::default()
+    }];
+    reg.save_cache(&sample).unwrap();
+    let (list, offline_err) = block_on(reg.discover());
+    assert!(offline_err.is_some());
+    assert_eq!(list, sample);
+}
+
+#[test]
+fn zeroclaw_space_management_crud_round_trips() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            seen.push((req_line.clone(), String::from_utf8(body).unwrap()));
+            let (status, reply) = if req_line.starts_with("POST /api/spaces ") {
+                (
+                    "201 Created",
+                    r#"{"id":"climbing","title":"Climbing","agent":"climbing","review_agent":"scribe-climbing","enabled":true,"head":"abc"}"#,
+                )
+            } else if req_line.starts_with("PATCH /api/spaces/climbing ") {
+                (
+                    "200 OK",
+                    r#"{"id":"climbing","title":"Bouldering","agent":"climbing","review_agent":"scribe-climbing","enabled":true,"head":"abc"}"#,
+                )
+            } else if req_line.starts_with("DELETE /api/spaces/climbing ") {
+                ("200 OK", r#"{"id":"climbing","archived":true}"#)
+            } else {
+                (
+                    "200 OK",
+                    r#"[{"id":"climbing","title":"Bouldering","agent":"climbing","enabled":false}]"#,
+                )
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            )
+            .unwrap();
+        }
+        seen
+    });
+
+    let zc = ZeroClaw::new(&format!("http://{addr}"), Some("tok".into()));
+    block_on(async {
+        let created = zc
+            .create_space(&CreateSpaceRequest {
+                id: "climbing".into(),
+                title: Some("Climbing".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(created.id, "climbing");
+        assert_eq!(created.review_agent.as_deref(), Some("scribe-climbing"));
+
+        let updated = zc
+            .update_space(
+                "climbing",
+                &UpdateSpaceRequest {
+                    title: Some("Bouldering".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.title, "Bouldering");
+
+        zc.archive_space("climbing").await.unwrap();
+
+        let all = zc.spaces_all(true).await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(!all[0].enabled);
+    });
+
+    let seen = server.join().unwrap();
+    assert!(seen[0].0.starts_with("POST /api/spaces "));
+    assert!(seen[1].0.starts_with("PATCH /api/spaces/climbing "));
+    assert!(seen[2].0.starts_with("DELETE /api/spaces/climbing "));
+    assert!(seen[3].0.starts_with("GET /api/spaces?include_archived=true "));
+}
