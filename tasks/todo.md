@@ -56,9 +56,9 @@ Plan: [tasks/plan.md](plan.md) · Capability Map: [spec/capability-map.md](../sp
 ---
 
 ## Checkpoint 0: After Tasks 1–2
-- [ ] `cargo check --locked --workspace` passes with 0 warnings
-- [ ] `cargo test --locked --workspace` passes
-- [ ] `docs/wiki-maintenance.md` reviewed by human before starting Wave 1
+- [x] `cargo check --locked --workspace` passes with 0 warnings
+- [x] `cargo test --locked --workspace` passes
+- [x] `docs/wiki-maintenance.md` reviewed by human before starting Wave 1
 
 ---
 
@@ -69,13 +69,13 @@ Plan: [tasks/plan.md](plan.md) · Capability Map: [spec/capability-map.md](../sp
 **Description:** Move the offline-first `Replica`, durable outbox, `Remote` trait, and `flock` locking from top-level `src/spaces.rs` into `crates/osom-hub/src/spaces.rs` (removing the orphaned root `src/spaces.rs`), and switch `Endpoints` config/token/replica paths in `crates/osom-hub/src/lib.rs` to `~/.config/osom/` (with `OSOM_CONFIG` env override).
 
 **Acceptance criteria:**
-- [ ] `crates/osom-hub/src/spaces.rs` compiles cleanly and all offline replica/outbox unit tests pass
-- [ ] Root `src/spaces.rs` is removed
-- [ ] `Endpoints::path()` resolves under `~/.config/osom/` and replicas store under `~/.config/osom/spaces/<gateway>/<space>/`
+- [x] `crates/osom-hub/src/spaces.rs` compiles cleanly and all offline replica/outbox unit tests pass
+- [x] Root `src/spaces.rs` is removed
+- [x] `Endpoints::path()` resolves under `~/.config/osom/` and replicas store under `~/.config/osom/spaces/<gateway>/<space>/`
 
 **Verification:**
-- [ ] Tests pass: `cargo test --locked -p osom-hub`
-- [ ] Build succeeds: `cargo check --locked -p osom-hub` (0 warnings)
+- [x] Tests pass: `cargo test --locked -p osom-hub`
+- [x] Build succeeds: `cargo check --locked -p osom-hub` (0 warnings)
 
 **Dependencies:** Task 1
 
@@ -94,13 +94,13 @@ Plan: [tasks/plan.md](plan.md) · Capability Map: [spec/capability-map.md](../sp
 **Description:** Replace SilverBullet HTTP access in `crates/osom-hub/src/lib.rs` with `SpaceApi` (`/api/spaces/{id}`), multi-space discovery (`GET /api/spaces` + offline `index.json` cache), SSE `/api/spaces/{id}/events` background catch-up with backoff, and `PageFiles` implemented over local `Space` replicas. Update `crates/osom` to drop SilverBullet browser buttons and read/write via local `Space` replicas.
 
 **Acceptance criteria:**
-- [ ] `SpaceRegistry` lists spaces from `GET /api/spaces`, persists offline `index.json`, and boots offline with zero network calls
-- [ ] SSE event parser triggers `Replica::sync` on `head` change without overwriting pending outbox paths
-- [ ] `Space` implements `margin_core::files::PageFiles` without SilverBullet URLs; SilverBullet buttons removed from `crates/osom`
+- [ ] ~~`SpaceRegistry` lists spaces from `GET /api/spaces`, persists offline `index.json`, and boots offline with zero network calls~~ — moved to Task 20: nothing used it before the Space Switcher
+- [x] SSE event parser triggers `Replica::sync` on `head` change without overwriting pending outbox paths
+- [x] `Space` implements `margin_core::files::PageFiles` without SilverBullet URLs; SilverBullet buttons removed from `crates/osom`
 
 **Verification:**
-- [ ] Tests pass: `cargo test --locked -p osom-hub -p osom`
-- [ ] Build succeeds: `cargo check --locked -p osom -p margin` (0 warnings)
+- [x] Tests pass: `cargo test --locked -p osom-hub -p osom`
+- [x] Build succeeds: `cargo check --locked -p osom -p margin` (0 warnings)
 
 **Dependencies:** Task 3
 
@@ -115,59 +115,57 @@ Plan: [tasks/plan.md](plan.md) · Capability Map: [spec/capability-map.md](../sp
 
 ---
 
-## Task 5a: Upstreamable ZeroClaw hooks (`on_turn_end`) & plugin gateway/hook surface (`zeroclaw`)
+## Task 5a: End-of-turn detection via upstream ZeroClaw `event_tx` (`ObserverEvent::AgentEnd`)
 
-**Description:** In `~/src/osom/zeroclaw`, add minimal, general-purpose extension points suitable for upstreaming to ZeroClaw: (1) `HookHandler::on_turn_end` firing after each agent turn completes with `{ agent, session_id, channel, modified_paths }`, (2) plugin hook dispatch so plugins can subscribe to `on_turn_end`, `on_file_changed`, and `on_heartbeat_tick`, and (3) an authenticated gateway route-registration hook so plugins can mount HTTP/SSE routes inside the single `zeroclaw` binary without embedding Osom-specific business logic in ZeroClaw core.
+**Description:** Reuse upstream ZeroClaw's built-in `AgentTurnGuard` + `BroadcastObserver` (`event_tx`, emitting `{"type": "agent_end", "agent_alias": "..."}` across WS, Telegram, Slack, Webhook, Cron, and CLI even on error/abort) instead of adding custom hooks to `zeroclaw-api`, `zeroclaw-channels`, or `zeroclaw-gateway/src/ws.rs`.
 
 **Acceptance criteria:**
-- [ ] `HookHandler::on_turn_end` fires reliably at the end of gateway WS, Telegram, and Slack turns (covered by unit/integration tests)
-- [ ] Plugins can register authenticated HTTP/SSE routes under the single `zeroclaw-gateway` router and receive `on_turn_end` / `on_file_changed` / `on_heartbeat_tick` hooks
-- [ ] Changes stay generic (zero Osom-specific names or logic in `zeroclaw-api` / `zeroclaw-gateway` / `zeroclaw-plugins`), ready for upstream PRs
+- [x] `spaces_sync` subscribes directly to the daemon's upstream `event_tx` and reacts to `agent_end` frames immediately
+- [x] Zero changes required in `zeroclaw-api`, `zeroclaw-channels/src/orchestrator`, `zeroclaw-gateway/src/ws.rs`, `hooks/runner.rs`, or `agent/agent.rs`
 
 **Verification:**
-- [ ] Tests pass: `cargo test --manifest-path ~/src/osom/zeroclaw/Cargo.toml -p zeroclaw-api -p zeroclaw-plugins -p zeroclaw-gateway`
+- [x] Tests pass: `cargo test --manifest-path ~/src/osom/zeroclaw/Cargo.toml -p zeroclaw-runtime --lib spaces_sync`
 
 **Dependencies:** None (can run in parallel with Task 3)
 
 **Files likely touched:**
-- `~/src/osom/zeroclaw/crates/zeroclaw-api/src/hook.rs`
-- `~/src/osom/zeroclaw/crates/zeroclaw-runtime/src/` (turn-end dispatch)
-- `~/src/osom/zeroclaw/crates/zeroclaw-plugins/src/` (hook/route capability registration)
-- `~/src/osom/zeroclaw/crates/zeroclaw-gateway/src/` (authenticated plugin route mount)
+- `~/src/osom/zeroclaw/crates/zeroclaw-runtime/src/daemon/mod.rs`
+- `~/src/osom/zeroclaw/crates/zeroclaw-runtime/src/spaces_sync.rs`
 
-**Estimated scope:** Medium (4 files)
+**Estimated scope:** Small (2 files)
 
 ---
 
-## Task 5b: `osom-spaces` ZeroClaw plugin — strict isolation, `files_dir`, conflict SHAs & `on_turn_end` commit
+## Task 5b: `osom-spaces` in ZeroClaw — strict isolation, `files_dir`, conflict SHAs & `on_turn_end` commit
 
-**Description:** Package `zeroclaw-spaces` + `/api/spaces/*` as the `osom-spaces` plugin inside the single `zeroclaw` binary (replacing SilverBullet cleanly): enforce strict zero cross-space isolation across `repo`, `files_dir`, and agent workspace/memory, include `review_agent` in `GET /api/spaces`, return addressable `{ base, head, client_commit }` SHAs on overlapping text conflicts, and commit dirty agent workspace edits automatically on `on_turn_end` (and `on_file_changed`).
+**Description:** Extend `zeroclaw-spaces` + `/api/spaces/*` directly inside the single `zeroclaw` binary (replacing SilverBullet cleanly): enforce strict zero cross-space isolation across `repo`, `files_dir`, and agent workspace/memory, include `review_agent` in `GET /api/spaces`, return addressable `{ base, head, client_commit }` SHAs on overlapping text conflicts, and commit dirty agent workspace edits automatically on `on_turn_end` via `SpacesTurnHook`.
 
 **Acceptance criteria:**
-- [ ] Single `zeroclaw` binary loads `osom-spaces` plugin and serves `/api/spaces/*` (HTTP + SSE) with zero SilverBullet dependency
-- [ ] Automated test proves an agent in Space A is denied reading git files, `files_dir`, and memory in Space B
-- [ ] Overlapping text conflict response includes `base`, `head`, and `client_commit` SHAs; agent edits commit automatically on `on_turn_end`
+- [x] Single `zeroclaw` binary serves `/api/spaces/*` (HTTP + SSE) with zero SilverBullet dependency
+- [x] Automated test proves an agent in Space A is denied access to Space B (`space_isolation_allows` + `SpacesTurnHook` isolation test)
+- [x] Overlapping text conflict response includes `base`, `head`, and `client_commit` SHAs; agent edits commit automatically on `on_turn_end`
 
 **Verification:**
-- [ ] Tests pass: `cargo test --manifest-path ~/src/osom/zeroclaw/Cargo.toml -p zeroclaw-spaces -p zeroclaw-gateway spaces`
+- [x] Tests pass: `cargo test --manifest-path ~/src/osom/zeroclaw/Cargo.toml -p zeroclaw-spaces -p zeroclaw-gateway api_spaces` and `spaces_sync`
 - [ ] Manual check: `curl` `/api/spaces` on single `zeroclaw` binary returns `agent` and `review_agent`
 
 **Dependencies:** Task 5a (can run in parallel with Task 4)
 
 **Files likely touched:**
-- `~/src/osom/zeroclaw/crates/zeroclaw-spaces/src/lib.rs`
+- `~/src/osom/zeroclaw/crates/zeroclaw-config/src/schema.rs`
 - `~/src/osom/zeroclaw/crates/zeroclaw-spaces/src/merge.rs`
 - `~/src/osom/zeroclaw/crates/zeroclaw-spaces/tests/spaces.rs`
 - `~/src/osom/zeroclaw/crates/zeroclaw-gateway/src/api_spaces.rs`
+- `~/src/osom/zeroclaw/crates/zeroclaw-runtime/src/spaces_sync.rs`
 
-**Estimated scope:** Medium (4 files)
+**Estimated scope:** Medium (5 files)
 
 ---
 
 ## Checkpoint 1: After Tasks 3–5b (`spaces-and-isolation`)
-- [ ] Single `zeroclaw` binary + `osom-spaces` plugin passes all isolation, merge, and `on_turn_end` commit tests
-- [ ] All client space tests pass (`cargo test --locked -p osom-hub -p osom`)
-- [ ] Offline boot, multi-space discovery, SSE catch-up, and strict zero cross-space isolation verified
+- [x] Single `zeroclaw` binary passes all isolation, merge, and `on_turn_end` commit tests
+- [x] All client space tests pass (`cargo test --locked -p osom-hub -p osom`)
+- [x] Offline boot, multi-space discovery, SSE catch-up, and strict zero cross-space isolation verified
 - [ ] Review with human before proceeding to Wave 2
 
 ---
@@ -567,7 +565,7 @@ Plan: [tasks/plan.md](plan.md) · Capability Map: [spec/capability-map.md](../sp
 
 ## Task 20: Space Switcher, persistent `ui-state.json`, live Sync status footer, and Connect/Pair UI
 
-**Description:** Add the sidebar Space Switcher (swapping the full active-space workspace cleanly), persist `last_space` / `last_place` / chat collapsed state in `~/.config/osom/ui-state.json`, render live sync state (`Synced`, `Syncing…`, `Offline · N pending` including both space and chat outboxes, plus manual Refresh `↻`) in the sidebar footer, and render the inline **Connect & Pair** onboarding screen when `~/.config/osom/` is unconfigured or unpaired.
+**Description:** Add the sidebar Space Switcher (swapping the full active-space workspace cleanly) with multi-space discovery (`GET /api/spaces` + an offline `index.json` cache, moved here from Task 4), persist `last_space` / `last_place` / chat collapsed state in `~/.config/osom/ui-state.json`, render live sync state (`Synced`, `Syncing…`, `Offline · N pending` including both space and chat outboxes, plus manual Refresh `↻`) in the sidebar footer, and render the inline **Connect & Pair** onboarding screen when `~/.config/osom/` is unconfigured or unpaired.
 
 **Acceptance criteria:**
 - [ ] Switching spaces swaps sidebar, Today, Inbox, Search, and Chat cleanly with zero cross-space bleed

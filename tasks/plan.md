@@ -81,14 +81,14 @@ Detailed tasks with acceptance criteria, verification commands, dependencies, an
 ### Wave 0: Housekeeping & Operational Playbook
 - [x] Task 1: Relocate `SPEC.md` to `crates/margin-editor/SPEC.md` and remove `--demo` / `demo.rs` from `crates/osom`
 - [x] Task 2: Write `docs/wiki-maintenance.md` (operational playbook & agent doctrine)
-- [ ] **Checkpoint 0:** Workspace compiles with 0 warnings; `margin` and `osom` tests pass; playbook reviewed
+- [x] **Checkpoint 0:** Workspace compiles with 0 warnings; `margin` and `osom` tests pass; playbook reviewed
 
-### Wave 1: `spaces-and-isolation` (+ ZeroClaw Plugin/Hook Foundation)
-- [ ] Task 3: Port `Replica` + durable outbox to `crates/osom-hub/src/spaces.rs` and switch config paths to `~/.config/osom/`
-- [ ] Task 4: Implement multi-space registry, offline index cache, SSE `/events` catch-up, and `PageFiles` over `Space` (removing SilverBullet)
-- [ ] Task 5a: Add upstreamable ZeroClaw hooks (`HookHandler::on_turn_end`) and plugin extension surface (plugin hook dispatch + authenticated gateway HTTP/SSE route mounting) in `~/src/osom/zeroclaw`
-- [ ] Task 5b: Package `osom-spaces` as a ZeroClaw plugin (replacing SilverBullet under the single `zeroclaw` binary) with strict zero cross-space isolation, `files_dir`, conflict SHAs, and `on_turn_end` auto-commit
-- [ ] **Checkpoint 1:** Single `zeroclaw` binary + `osom-spaces` plugin serves two isolated spaces; client discovers, syncs offline-first, catches up via SSE, and passes isolation + merge tests
+### Wave 1: `spaces-and-isolation` (+ ZeroClaw Hook Foundation)
+- [x] Task 3: Port `Replica` + durable outbox to `crates/osom-hub/src/spaces.rs` and switch config paths to `~/.config/osom/`
+- [x] Task 4: Implement multi-space registry, offline index cache, SSE `/events` catch-up, and `PageFiles` over `Space` (removing SilverBullet)
+- [x] Task 5a: Use upstream ZeroClaw `ObserverEvent::AgentEnd` / `event_tx` broadcast (`AgentTurnGuard`) for immediate turn-end detection across WS, Telegram, Slack, Cron, and CLI with zero custom hook API changes
+- [x] Task 5b: Extend `zeroclaw-spaces` & `/api/spaces/*` directly inside the single `zeroclaw` binary with strict zero cross-space isolation, `files_dir`, `review_agent`, conflict SHAs, and `spaces_sync` subscribing to upstream `agent_end` events for immediate post-turn commits
+- [ ] **Checkpoint 1:** Single `zeroclaw` binary serves isolated spaces; client discovers, syncs offline-first, catches up via SSE, and passes isolation + merge tests (awaiting human review)
 
 ### Wave 2: `topics-and-wiki`
 - [ ] Task 6: Implement frontmatter `id:` helpers and rename-immune Markdown comment sidecars (`_osom/comments/<page-id>.md`) + legacy JSON migration

@@ -53,7 +53,7 @@ cargo test --manifest-path ~/src/osom/zeroclaw/Cargo.toml -p zeroclaw-gateway sp
 spec/SPEC-spaces-and-isolation.md     → This specification
 docs/spaces-protocol.md               → Wire protocol & merge rules reference
 crates/osom-hub/src/spaces.rs         → Offline-first Replica, durable outbox, Remote trait, multi-space store
-crates/osom-hub/src/lib.rs            → Gateway HTTP/SSE client (SpaceApi, SpaceRegistry, Space, Endpoints, token store)
+crates/osom-hub/src/lib.rs            → Gateway HTTP/SSE client (SpaceApi, Space and its background sync, Endpoints, token store)
 crates/osom/src/live.rs               → Live multi-space loading & SSE subscription bridge (consumer)
 ```
 
@@ -120,19 +120,21 @@ All routes require `Authorization: Bearer <device-token>`. Paths are relative to
    - An edit always beats a concurrent delete.
 3. **Overlapping conflicts → preserve + client-agent rebase:**
    - **Markdown / text files:** Server preserves both sides (union merge) and returns `conflicts: [{ path, kind: "overlap", base, head, client_commit }]` so the exact three versions (`base`, `head`, `client_commit`) are addressable via `GET /file?path=<p>&at=<sha>`. The client agent automatically rebases/reconciles the overlapping edit against `HEAD` (keeping the original edit and concurrent changes intact) and commits the reconciled result — with every raw commit preserved in git history.
-   - **Structured JSON sidecars (e.g., `_margin/comments/*.json`):** Server keeps `HEAD` and writes `<name>.conflict-<author>-<date>.json`; the client merges conflict copies deterministically with `Sidecar::merge` and deletes the copies.
+   - **Structured JSON sidecars (e.g., `_margin/comments/*.json`):** Server keeps `HEAD` and writes `<name>.conflict-<author>-<date>.json`; the client merges conflict copies deterministically with `Sidecar::merge` when it reads the file, and its next save writes the merge (the copies stay until comment files move to Markdown in Task 6).
 
 ### 5. Client Multi-Space Registry & Replica Contract (`crates/osom-hub`)
 - **Config & local storage path:** `~/.config/osom/` (`~/.config/osom/config.json` or `topics.json`, `~/.config/osom/token-<host>` in dev builds, and replicas under `~/.config/osom/spaces/<encoded-gateway>/<encoded-space-id>/`).
 - **Replica layout:** Each space directory holds `files/`, `outbox/`, `rejected/`, `state.json`, and `lock`.
-- **Offline discovery:** The client caches the last known space list from `GET /api/spaces` under `~/.config/osom/spaces/<encoded-gateway>/index.json` so the app boots and opens every synced space offline with zero network calls.
+- **Offline discovery (with the Space Switcher, Task 20):** The client caches the last known space list from `GET /api/spaces` under `~/.config/osom/spaces/<encoded-gateway>/index.json` so the app boots and opens every synced space offline with zero network calls.
 - **Outbox durability:**
-  - `Replica::write` and `Replica::delete` update `files/` and write a durable outbox entry (`fsync` + atomic rename) before returning.
-  - Unsent edits to the same path coalesce while keeping the earliest `base`.
+  - `Replica::write` and `Replica::delete` write a durable outbox entry (`fsync` + atomic rename), then update `files/`, before returning; if `files/` can't take the edit, the entry is undone.
+  - A file's version is a hash of the device's copy: a write over an older version fails with `WriteError::Conflict`, so a pull never gets silently overwritten.
+  - Unsent edits to the same path coalesce. An entry's `base` is set when it is first sent: the commit the device's copy of that file came from (its last pull, or the server's commit of the previous entry for that file).
   - Once `sent = true` is persisted prior to HTTP POST, an entry is never rewritten — retries reuse the exact `change_id` and payload.
-  - Only HTTP `200` removes an outbox entry. Permanent rejections (`400`, `413`, `422`) move to `rejected/` with their error reason so they never block later entries or disappear silently.
+  - Only HTTP `200` removes an outbox entry. Permanent rejections (`400`, `413`, `422`) move to `rejected/<change_id>.json` with their error reason so they never block later entries or disappear silently; the next pull puts the server's version of the file back, and the window reports the rejection.
+  - Reads and the workspace load never touch the network. A sync holds the replica lock only while it reads or changes local state, never during HTTP.
   - Pulls never overwrite any path that still has a pending outbox entry.
-- **SSE catch-up:** A background subscriber listens to `/api/spaces/{id}/events` per active space (reconnecting with exponential backoff) and triggers `Replica::sync` when `event.head != local.head`.
+- **Background sync:** One worker per active space syncs at start, after each write, when `/api/spaces/{id}/events` (followed with exponential backoff) announces a head other than the local one or edits are pending, and every minute while edits wait or the last sync stopped early. It publishes a status (pending, refused, offline reason, conflicts) and reloads the workspace when a pull changed files.
 
 ## Code Style
 

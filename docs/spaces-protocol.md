@@ -102,7 +102,7 @@ POST /api/spaces/home/commits
 
 **Client rules:**
 - Edits go to the device's copy and to the outbox at once, written durably.
-- The outbox is sent in order. Unsent edits to the same file are combined, keeping the earliest base.
+- The outbox is sent in order. Unsent edits to the same file are combined. An entry's base is set when it is first sent: the commit the device's copy of that file came from (its last pull, or the server's commit of the previous entry for that file).
 - An entry leaves the outbox only on `200`. A retry reuses its `change_id`.
 - After the outbox is flushed, the client applies `changes?since=` to every file with no pending entry.
 - The client follows `events` to know when to sync. Browsers read SSE through `fetch()`.
@@ -120,7 +120,7 @@ These apply per file, between the base, HEAD and the incoming version.
 | One side deleted it, the other changed it | the changed version is kept; an edit beats a delete |
 | Both created it with different content | merged as text with an empty base, or as a conflict copy |
 
-Margin's comment threads (`.margin/comments/*.json`) are JSON. Margin merges their conflict copies with `Sidecar::merge`, then deletes the copies.
+Margin's comment threads (`_margin/comments/*.json`) are JSON. Margin merges their conflict copies in with `Sidecar::merge` when it reads a comment file, and its next save writes the merge; the copies stay until comment files move to Markdown.
 
 ## 6. Working tree and the agents
 
