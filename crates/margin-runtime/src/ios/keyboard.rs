@@ -11,6 +11,7 @@ pub(super) struct Keyboard {
     scrolling: bool,
     requested: bool,
     pending: bool,
+    waiting_for_tap: bool,
     pub(super) enabled: bool,
 }
 
@@ -64,6 +65,18 @@ impl Keyboard {
         self.pending = true;
     }
 
+    pub(super) fn begin_touch(&mut self, editable: bool) {
+        // Raising the keyboard after the first tap can put the next tap of a
+        // double or triple tap on the keyboard instead of on the same word.
+        self.waiting_for_tap = editable && !self.enabled;
+    }
+
+    pub(super) fn recognize_tap(&mut self) -> bool {
+        let waiting = std::mem::take(&mut self.waiting_for_tap);
+        self.pending |= waiting;
+        waiting
+    }
+
     pub(super) fn settle(
         &mut self,
         touch_ended: bool,
@@ -72,9 +85,12 @@ impl Keyboard {
         if self.press.is_some() || !(touch_ended || self.pending) {
             return None;
         }
+        if self.scrolling {
+            self.waiting_for_tap = false;
+        }
         self.pending = false;
         let enabled = self.requested && editable();
-        if self.enabled == enabled || (enabled && self.scrolling) {
+        if self.enabled == enabled || (enabled && (self.scrolling || self.waiting_for_tap)) {
             return None;
         }
         self.enabled = enabled;
@@ -121,5 +137,19 @@ mod tests {
         assert_eq!(keyboard.settle(false, || true), Some(true));
         keyboard.request(true);
         assert_eq!(keyboard.settle(false, || false), Some(false));
+    }
+
+    #[test]
+    fn an_unfocused_text_field_waits_for_the_recognized_tap_to_open_the_keyboard() {
+        let mut keyboard = Keyboard::default();
+        keyboard.begin_touch(true);
+        keyboard.request(true);
+        assert_eq!(keyboard.settle(true, || true), None);
+        // A second finger-up arrives while UIKit is still counting taps.
+        keyboard.begin_touch(true);
+        assert_eq!(keyboard.settle(true, || true), None);
+        assert!(keyboard.recognize_tap());
+        assert_eq!(keyboard.settle(false, || true), Some(true));
+        assert!(!keyboard.recognize_tap());
     }
 }

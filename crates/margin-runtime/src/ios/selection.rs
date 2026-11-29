@@ -197,8 +197,11 @@ extern "C" fn margin_begin_touch(input: &Input, x: f64, y: f64) -> bool {
     // Capture before the renderer places its caret and the keyboard moves the field.
     input.tracking_selection.set(false);
     input.menu.set(None);
+    let mut editable = false;
     input.touch.set(input.doc.try_borrow().ok().and_then(|doc| {
         let block = TextBlock::hit(&doc, x, y)?;
+        editable = matches!(block.target, Target::Field(id) if doc.get_node(id)
+            .is_some_and(|node| node.attr("readonly".into()).is_none()));
         let p = block.point(x, y);
         let index = Cursor::from_point(block.layout, p.0, p.1).index();
         let previous = block.selection.filter(|s| {
@@ -212,19 +215,24 @@ extern "C" fn margin_begin_touch(input: &Input, x: f64, y: f64) -> bool {
             previous,
         })
     }));
+    if let Some(shell) = input.shell.get() {
+        shell.keyboard.lock().unwrap().begin_touch(editable);
+    }
     input.touch.get().is_some()
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn margin_request_menu(input: &Input, x: f64, y: f64, taps: u8) {
-    let Some(touch) = input.touch.get() else {
-        return;
-    };
-    if taps == 1 && touch.previous.is_none() {
-        return;
+    let keyboard_pending = input.shell.get().is_some_and(|shell| {
+        shell.keyboard.lock().unwrap().recognize_tap()
+    });
+    let show_menu = input.touch.get().is_some_and(|touch| taps != 1 || touch.previous.is_some());
+    if show_menu {
+        input.menu.set(Some(MenuRequest { x, y, taps }));
     }
-    input.menu.set(Some(MenuRequest { x, y, taps }));
-    input.doc.borrow().shell_provider.request_redraw();
+    if show_menu || keyboard_pending {
+        input.doc.borrow().shell_provider.request_redraw();
+    }
 }
 
 pub(super) fn select_for_menu(input: &Input, request: MenuRequest) -> bool {
