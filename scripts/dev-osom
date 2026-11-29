@@ -7,6 +7,7 @@
 #   ./scripts/dev-osom --open spaces       # open directly on Spaces management
 #   ./scripts/dev-osom space list          # list spaces on the local dev gateway
 #   ./scripts/dev-osom space create crags --title "Crags"
+#   ./scripts/dev-osom --web [--port N]    # osom-web on http://localhost:8080
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,4 +31,8 @@ if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
 fi
 
 echo "Using dev config: $OSOM_CONFIG" >&2
+if [[ "${1:-}" == "--web" ]]; then
+  shift
+  exec node scripts/dev-osom-web.mjs "$@"
+fi
 exec cargo run --locked -p osom -- "$@"
