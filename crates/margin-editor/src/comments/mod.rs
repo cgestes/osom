@@ -4,7 +4,7 @@
 //! page of the space, a local stand-in elsewhere; both stream the same way.
 //! On a page, threads save to `_margin/comments/<page>.json` (see `page`).
 use crate::notebook::page::{PageSource, WriteError};
-use crate::platform::text;
+use crate::platform::{text, text_inset};
 use crate::ui::{Badge, Banner, Button, Card, Chip, Composer, Icon, Message, MessageStyle, Segment, Segmented, Tone, Variant};
 use margin_runtime::worker::{batch, turn};
 use crate::{Field, MarkdownView, Writing, report};
@@ -811,11 +811,8 @@ pub fn CommentInk(writing: Writing, field: Field) -> Element {
         return rsx! {};
     };
     let proj = writing.projection(field);
-    let l = node.final_layout();
     let scale = f64::from(layout.scale());
-    let x_off = f64::from(l.padding.left + l.border.left - if input.is_multiline { 0.0 } else { input.scroll_offset });
-    let y_off = f64::from(l.padding.top + l.border.top - if input.is_multiline { input.scroll_offset } else { 0.0 })
-        + node.text_input_v_centering_offset(scale);
+    let (x_off, y_off) = text_inset(node, input, scale);
     let mut rects: Vec<(usize, f64, f64, f64, f64, bool, bool)> = Vec::new();
     for (tid, range, is_active, is_resolved) in hits {
         let c0 = text::Cursor::from_byte_index(layout, proj.source_to_display(range.start), text::Affinity::Downstream);

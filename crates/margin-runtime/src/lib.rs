@@ -1,10 +1,20 @@
 //! What an app runs around its interface: the window it opens (`launch`),
-//! blocking work and agent turns off the UI thread (`worker`), and the restart
-//! into a newer build (`restart`). Nothing here knows the notebook.
+//! blocking work and agent turns off the UI thread (`worker`), the restart
+//! into a newer build (`restart`), and where a native text field draws its
+//! text (`field`). Nothing here knows the notebook.
 use margin_ui::prelude::*;
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod field;
+#[cfg(any(target_os = "ios", all(test, not(target_arch = "wasm32"))))]
+#[path = "ios/keyboard.rs"]
+mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
 pub mod worker;
@@ -56,7 +66,9 @@ fn open(title: &str, size: (f64, f64), root: fn() -> Element) {
     };
     #[cfg(target_os = "macos")]
     macos::launch(window, root);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "ios")]
+    ios::launch(window, root);
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
         let config = dioxus_native::Config::new()
             .with_window_attributes(window)

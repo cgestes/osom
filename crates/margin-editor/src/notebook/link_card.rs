@@ -5,7 +5,7 @@ use super::link_preview::{
     format_markdown_link, is_external_url, page_cache_key, page_path,
 };
 use super::projection::ParsedLink;
-use crate::platform::text;
+use crate::platform::{text, text_inset};
 use crate::ui::{Button, Icon, Popover, TextField, Variant, icon};
 use super::{Field, Writing, report};
 use crate::prelude::*;
@@ -226,7 +226,6 @@ impl Writing {
             .and_then(|n| doc.get_client_bounding_rect(n))?;
         let layout = input.editor.try_layout()?;
         let rect = doc.get_client_bounding_rect(id)?;
-        let l = node.final_layout();
         let scale = f64::from(layout.scale());
         let raw_len = input.editor.raw_text().len();
         let (span_start_src, span_end_src) =
@@ -244,13 +243,8 @@ impl Writing {
             proj.source_to_display(span_end_src).min(raw_len),
             proj.source_to_display(b).min(raw_len),
         );
-        let origin_x = rect.x + f64::from(l.border.left + l.padding.left)
-            - if input.is_multiline { 0.0 } else { f64::from(input.scroll_offset) };
-        let origin_y = rect.y
-            + f64::from(l.border.top + l.padding.top)
-            + node.text_input_v_centering_offset(scale)
-            - if input.is_multiline { f64::from(input.scroll_offset) } else { 0.0 };
-        let (x, y) = place_card_in_paper(&doc, paper_rect, origin_x, origin_y, scale, bounds, &link)?;
+        let inset = text_inset(node, input, scale);
+        let (x, y) = place_card_in_paper(&doc, paper_rect, rect.x + inset.0, rect.y + inset.1, scale, bounds, &link)?;
 
         Some(LinkCardState { field, link, x, y })
     }

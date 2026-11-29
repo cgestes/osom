@@ -56,17 +56,28 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | Command | What it does |
 | --- | --- |
 | `cargo run --locked -p osom` | Launch the Osom workspace window. |
-| `osom setup <silverbullet-url> <zeroclaw-url> <agent>` | Writes `~/.config/margin/topics.json`. |
+| `osom setup <space> <zeroclaw-url> <agent>` | Writes `~/.config/osom/config.json`. |
 | `osom pair <code>` | Exchanges a code from `zeroclaw gateway get-paircode --new` (run on the agent's host) for a device token. Release builds keep it in the macOS Keychain; dev builds keep it in `~/.config/margin/token-<host>` (readable only by you), so rebuilding never triggers a Keychain prompt. `ZEROCLAW_TOKEN` overrides both. |
 | `osom` (or `osom topics`) | The live window. `--open <topic\|today\|inbox>`, `--tab <name>` and `--doc <path>` choose where it starts. |
 | `osom comment-test <page> "<quote>" "<request>"` | Asks the comment agent about a passage of a page, as a new comment thread would, and prints its reply and proposed edit. Uses a throwaway session. |
 | `osom topics --print` | Lists topics with their reminder, discussion, question and doc counts. |
 | `scripts/bundle-osom.sh` | Builds `target/Osom.app`, the Topics window as a double-clickable macOS app. Its icon is drawn at build time by `scripts/osom-icon.swift`. |
+| `scripts/install-osom-ios.sh DEVICE` | Installs and opens the signed native Osom build on a paired iPhone. The phone opens Today and has controls for Topics, Workspace, and Chat. |
 | `scripts/build-osom-web.sh` | Builds `target/osom-web/`, the Dioxus Web build of Osom (same UI, live only — no Margin or demos) ready for Tailscale hosting. |
 | `scripts/serve-osom-web.sh <dir>` | Configures `tailscale serve` on the ZeroClaw host to serve `osom-web` on one HTTPS origin (`/_zeroclaw` → ZeroClaw, whose `/api/spaces` serves the space, and `/` → static bundle) with zero CORS setup. |
+| `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that gateway first with `./dev-osom-zeroclaw.sh` in your zeroclaw checkout, or set `OSOM_CONFIG` to use another config. |
 | `scripts/release-osom.sh <tag>` | Builds `Osom.app` and `osom-web` and publishes them to a GitHub Release via `gh` (also automated on `osom-v*` tags in `.github/workflows/release-osom.yml`). |
 | `margin ui` | The design system's gallery: every component in every state, and Markdown as the editor crate draws it. `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`. [Design system](docs/design-system.md) |
 | `cargo test -p osom topics_shots -- --ignored` | Paints each view to `target/topics-shots`. Add `MARGIN_TOPICS_LIVE=1` for the live space. |
+
+To build Osom for your phone, use the device identifier from `xcrun devicectl list devices` and an Apple Development profile for `dev.margin.osom` that includes the phone.
+
+```sh
+RUSTC_WRAPPER= dx build --locked --release --ios --renderer native --package osom --target aarch64-apple-ios --device "$DEVICE" --codesign true
+scripts/install-osom-ios.sh "$DEVICE"
+```
+
+The installer uses the space, gateway URL and agent names from the Mac's Osom setup. Keep Tailscale connected to reach the space. In **Chat**, use **Pair** with a fresh ZeroClaw code to give the phone its own device token.
 
 ## Test native Live editing
 
@@ -103,7 +114,7 @@ cargo install --git https://github.com/DioxusLabs/dioxus --rev 0a7242a2a72b08975
 dx serve --ios --renderer native --package margin
 ```
 
-Add `--features vault` for the personal vault. Edits to `rsx!` reload in the running app. In `crates/margin`, `Dioxus.toml` sets the bundle identifier, and `build.rs` embeds the simulator's Keychain entitlement so the encrypted vault can store its key. For your own phone, add `--device` once Xcode has an Apple Development certificate and a provisioning profile for `dev.margin.native`. Typing, Backspace, checkboxes and the encrypted vault work, and tables render. winit's iOS view only implements `UIKeyInput`. Autocorrect, dictation, input methods, selection handles, and arrow keys from a hardware keyboard are therefore missing. The layout doesn't resize for the on-screen keyboard. Attaching and exporting files needs a native file dialog, so those menu items are hidden on iOS.
+Add `--features vault` for the personal vault. Edits to `rsx!` reload in the running app. In `crates/margin`, `Dioxus.toml` sets the bundle identifier, and `build.rs` embeds the simulator's Keychain entitlement so the encrypted vault can store its key. For your own phone, add `--device` once Xcode has an Apple Development certificate and a provisioning profile for `dev.margin.native`. Typing, Backspace, checkboxes and the encrypted vault work, and tables render. winit's iOS view only implements `UIKeyInput`. Autocorrect, dictation, input methods, selection handles, and arrow keys from a hardware keyboard are therefore missing. The iOS layout follows the on-screen keyboard and keeps the focused caret visible. A long press opens the iOS edit menu. Command-A, X, C and V work with a hardware keyboard. Attaching and exporting files needs a native file dialog, so those menu items are hidden on iOS.
 
 ## Try the editor
 

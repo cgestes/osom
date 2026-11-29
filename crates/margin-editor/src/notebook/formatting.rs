@@ -1,5 +1,5 @@
 use super::{Field, Writing, report};
-use crate::platform::text;
+use crate::platform::{text, text_inset};
 use crate::Icon;
 use crate::ui::{Button, Toolbar, ToolbarLook, ToolbarSep, Variant};
 use crate::prelude::*;
@@ -43,21 +43,8 @@ impl Writing {
         let b = cursor(head);
         let scale = f64::from(layout.scale());
         let rect = doc.get_client_bounding_rect(id)?;
-        let l = node.final_layout();
-        let x = rect.x + f64::from(l.padding.left + l.border.left)
-            - if input.is_multiline {
-                0.
-            } else {
-                f64::from(input.scroll_offset)
-            };
-        let y = rect.y
-            + f64::from(l.padding.top + l.border.top)
-            + node.text_input_v_centering_offset(scale)
-            - if input.is_multiline {
-                f64::from(input.scroll_offset)
-            } else {
-                0.
-            };
+        let inset = text_inset(node, input, scale);
+        let (x, y) = (rect.x + inset.0, rect.y + inset.1);
         let (w, h) = doc.viewport().logical_size();
         let top_y = a.y0.min(b.y0);
         let bot_y = a.y1.max(b.y1);

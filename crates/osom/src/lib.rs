@@ -44,6 +44,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 // ── Shared layout classes ───────────────────────────────────────────────────
+const SHELL_CSS: &str = include_str!("osom.css");
 const CRUMB: &str = "min-h-4 mb-1 text-faint text-[11.5px]";
 const PAGE_H1: &str = "m-0 text-ink font-display text-[34px]/[1.1] font-normal";
 const PAGE_META: &str = "mt-[3px] text-faint text-[12px]";
@@ -145,6 +146,33 @@ enum Pane {
     Thread(String, String),
 }
 
+/// The pane a phone shows; a wider window shows all three.
+#[derive(Clone, Copy, PartialEq)]
+enum Column {
+    Topics,
+    Workspace,
+    Chat,
+}
+
+impl Column {
+    /// Each pane with its button's label and icon.
+    const ALL: [(Self, &'static str, Icon); 3] = [
+        (Self::Topics, "Topics", Icon::Folder),
+        (Self::Workspace, "Workspace", Icon::Book),
+        (Self::Chat, "Chat", Icon::Chat),
+    ];
+
+    /// The shell's class is `show-{name}` (`osom.css` keys on it) and the
+    /// pane's button is `osom-show-{name}`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Topics => "topics",
+            Self::Workspace => "workspace",
+            Self::Chat => "chat",
+        }
+    }
+}
+
 /// The conversation in the chat panel. The reply being written is apart,
 /// in `Ui::pending`, so a streamed chunk re-renders that reply only.
 #[derive(Clone, Debug, Default)]
@@ -168,6 +196,7 @@ struct Ui {
     place: Signal<Place>,
     tab: Signal<Tab>,
     pane: Signal<Pane>,
+    column: Signal<Column>,
     filter: Signal<Option<Source>>,
     filed: Signal<HashMap<String, String>>,
     error: Signal<Option<String>>,
@@ -199,6 +228,9 @@ impl Ui {
     }
 
     fn go(mut self, place: Place) {
+        if *self.column.peek() != Column::Workspace {
+            self.column.set(Column::Workspace);
+        }
         if place == Place::Today
             && *self.place.peek() == Place::Today
             && *self.pane.peek() == Pane::Tab
@@ -333,6 +365,7 @@ pub fn Shell(start: Start) -> Element {
         place: use_signal(|| start.place.clone()),
         tab: use_signal(|| start.tab),
         pane: use_signal(|| start.doc.clone().map_or(Pane::Tab, Pane::Doc)),
+        column: use_signal(|| Column::Workspace),
         filter: use_signal(|| None),
         filed: use_signal(HashMap::new),
         refresh: use_callback(move |()| request.send_replace(())),
@@ -420,9 +453,18 @@ pub fn Shell(start: Start) -> Element {
             }
         });
     });
+    let mut column = ui.column;
+    let shown = column().name();
     rsx! {
         style { "{ui::CSS}" }
-        div { class: "flex flex-row w-full h-screen overflow-hidden font-sans text-[13px]/[1.45] font-normal text-ink bg-page",
+        style { "{SHELL_CSS}" }
+        div { id: "osom-shell", class: "show-{shown} flex flex-row w-full h-screen overflow-hidden font-sans text-[13px]/[1.45] font-normal text-ink bg-page",
+            nav { aria_label: "Osom navigation", class: "items-center gap-1 px-2 bg-rail",
+                for (mode, label, icon) in Column::ALL {
+                    Button { key: "{label}", id: format!("osom-show-{}", mode.name()), label, text: label, icon,
+                        variant: Variant::Segment, selected: Some(column() == mode), onclick: move |_| column.set(mode) }
+                }
+            }
             Sidebar {}
             main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
                 if let Some(e) = ui.error.read().clone() { Banner { text: e, tone: Tone::Alert } }
@@ -789,6 +831,41 @@ mod tests {
             ui.spaces.set(vec![]);
         });
         doc.poll(None);
+    }
+
+    #[test]
+    fn phone_navigation_gives_each_pane_the_screen() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{render, tap};
+
+        let viewport = |width| Viewport { window_size: (width, 812), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig {
+            viewport: Some(viewport(375)),
+            ..Default::default()
+        });
+        doc.initial_build();
+        render(&mut doc);
+        let width = |doc: &DioxusDocument, selector: &str| {
+            let dom = doc.inner.borrow();
+            let id = dom.query_selector(selector).unwrap().unwrap();
+            dom.get_client_bounding_rect(id).map_or(0.0, |rect| rect.width)
+        };
+        assert_eq!(width(&doc, "#osom-shell > main"), 375.0, "Today fills the mini at launch");
+        tap(&mut doc, "osom-show-chat");
+        assert_eq!(width(&doc, "#osom-shell > section"), 375.0);
+        tap(&mut doc, "osom-show-topics");
+        assert_eq!(width(&doc, "aside"), 375.0);
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().go(Place::Today));
+        render(&mut doc);
+        assert_eq!(width(&doc, "#osom-shell > main"), 375.0, "reselecting Today opens the page");
+
+        doc.inner.borrow_mut().set_viewport(viewport(1320));
+        render(&mut doc);
+        assert_eq!(width(&doc, "aside"), 220.0);
+        assert_eq!(width(&doc, "#osom-shell > section"), 300.0);
+        assert_eq!(width(&doc, "#osom-shell > main"), 800.0);
     }
 
     #[test]

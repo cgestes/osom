@@ -477,6 +477,18 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
             writing.refresh_link_card();
         }
     });
+    // UIKit can offer Select All until the selection covers the Markdown,
+    // including in a titleless note contained in a single text field.
+    let edit_selection = use_memo(move || {
+        let len = contents.read().len();
+        let span = *writing.span.read();
+        let selected = span.or_else(|| *writing.selected_text.read());
+        (len != 0).then_some(match selected {
+            Some([a, b]) if a.min(b) == 0 && a.max(b) == len => "all",
+            _ if span.is_some() => "range",
+            _ => "field",
+        })
+    });
     let markdown = contents();
     let sections = writing.sections(&markdown);
     let body_start = sections.body;
@@ -734,6 +746,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                 div { class: "flex-auto flex items-stretch min-h-0 w-full",
                     div { class: "flex-auto min-w-0 flex flex-col",
                         div { class: "paper", id: "paper",
+                    "data-edit-selection": edit_selection(),
                     class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
                     onpointerdown: move |e| writing.pointer_down(e),
                     if let Some(y) = writing.handles.drag.read().filter(|d| d.dragging).and_then(|d| d.indicator_y) {
@@ -744,7 +757,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                     grid::Heading { writing, field: Field::Title }
                 if title_gap {
                     div { class: "title-row",
-                    input { id: "title-gap", class: "blank-editor", aria_label: "Blank line after title", value: "",
+                    input { id: "title-gap", readonly: read_only, class: "blank-editor", aria_label: "Blank line after title", value: "",
                         onmounted: move |e| mounted_field(e, Field::TitleGap, focus),
                         onfocus: move |_| writing.track_field(Field::TitleGap),
                         onclick: move |_| writing.pointer(Field::TitleGap),

@@ -1,0 +1,9 @@
+[application]
+name = "Osom"
+
+[bundle]
+identifier = "dev.margin.osom"
+publisher = "Osom"
+
+[ios]
+deployment_target = "17.0"

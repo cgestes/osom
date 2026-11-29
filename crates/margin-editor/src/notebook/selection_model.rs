@@ -1,7 +1,7 @@
 //! The focused input projects part of the Markdown selection. Its anchor and
 //! moving end may be on opposite sides of a widget or hidden syntax.
 use super::{ByteSelection, Field, Sections, Writing, document::BodyStart, report};
-use crate::platform::text;
+use crate::platform::{text, text_inset};
 use crate::prelude::*;
 
 impl Writing {
@@ -136,16 +136,8 @@ pub(super) fn scroll_caret(doc: &mut crate::platform::Document, id: crate::platf
     let Some(rect) = doc.get_client_bounding_rect(id) else {
         return;
     };
-    let l = node.final_layout();
     let scale = f64::from(layout.scale());
-    let origin = rect.y
-        + f64::from(l.border.top + l.padding.top)
-        + node.text_input_v_centering_offset(scale)
-        - if input.is_multiline {
-            f64::from(input.scroll_offset)
-        } else {
-            0.0
-        };
+    let origin = rect.y + text_inset(node, input, scale).1;
     let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
     let top = origin + caret.y0 / scale;
     let bottom = origin + caret.y1 / scale;
@@ -198,24 +190,8 @@ pub(super) fn SelectionInk(writing: Writing, field: Field) -> Element {
         )
     };
     let selected = text::Selection::new(cursor(start), cursor(end));
-    let l = node.final_layout();
     let scale = f64::from(layout.scale());
-    let x = f64::from(
-        l.padding.left + l.border.left
-            - if input.is_multiline {
-                0.0
-            } else {
-                input.scroll_offset
-            },
-    );
-    let y = f64::from(
-        l.padding.top + l.border.top
-            - if input.is_multiline {
-                input.scroll_offset
-            } else {
-                0.0
-            },
-    ) + node.text_input_v_centering_offset(scale);
+    let (x, y) = text_inset(node, input, scale);
     let rects = if start == end {
         vec![(cursor(start).geometry(layout, 3.0), 0)]
     } else {

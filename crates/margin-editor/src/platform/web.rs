@@ -485,6 +485,18 @@ impl<'a> TextField<'a> {
     }
 }
 
+/// `margin_runtime::field::text_inset` over the DOM: where a text input's
+/// layout starts inside its border box, in CSS pixels.
+pub fn text_inset(node: &Node, input: &TextInputData, scale: f64) -> (f64, f64) {
+    let l = node.final_layout();
+    let scroll = f64::from(input.scroll_offset);
+    let (scroll_x, scroll_y) = if input.is_multiline { (0.0, scroll) } else { (scroll, 0.0) };
+    (
+        f64::from(l.border.left + l.padding.left) - scroll_x,
+        f64::from(l.border.top + l.padding.top) - scroll_y + node.text_input_v_centering_offset(scale),
+    )
+}
+
 pub struct TextInputData {
     pub editor: Editor,
     pub is_multiline: bool,

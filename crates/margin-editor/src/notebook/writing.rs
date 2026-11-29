@@ -3,6 +3,7 @@ use super::marker_view::MarkerBox;
 use crate::table::{self, Table};
 use super::{ByteSelection, Field, FocusRequest, Sections, report, selection};
 use crate::NodeHandle;
+use crate::platform::text_inset;
 use crate::prelude::*;
 use margin_core::checkbox::{Input, Marker, Mode};
 use margin_core::edit::text_change;
@@ -353,13 +354,11 @@ impl Writing {
         let layout = input.editor.try_layout()?;
         let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
         let scale = layout.scale();
-        let l = node.final_layout();
-        let left = (l.border.left + l.padding.left + caret.x0 as f32 / scale + 18.0).round();
+        let (inset_x, inset_y) = text_inset(node, input, f64::from(scale));
+        let left = (inset_x as f32 + caret.x0 as f32 / scale + 18.0).round();
         let line_h = ((caret.y1 - caret.y0) as f32 / scale).max(24.0);
-        let top = (l.border.top + l.padding.top + caret.y0 as f32 / scale - input.scroll_offset
-            + (line_h - 24.0) / 2.0)
-            .round();
-        if top < -4.0 || top > l.content_box_height() + 4.0 {
+        let top = (inset_y as f32 + caret.y0 as f32 / scale + (line_h - 24.0) / 2.0).round();
+        if top < -4.0 || top > node.final_layout().content_box_height() + 4.0 {
             return None;
         }
         Some((field, left, top))

@@ -635,7 +635,7 @@ pub fn Heading(writing: Writing, field: Field) -> Element {
             if let Some(bidx) = block_idx {
                 BlockHandle { writing, block_idx: bidx, total: total_blocks, top: if main { 10 } else { 5 } }
             }
-            textarea { id, class: "note-title h{level}", class: if !main { "section-title" },
+            textarea { id, readonly: writing.read_only, class: "note-title h{level}", class: if !main { "section-title" },
                 aria_label: label, placeholder: if main { "Untitled" } else { "" }, value: "{title}", style,
                 onmounted: move |e| {
                     if let Some(handle) = crate::platform::mounted(&e) { handle.doc_mut().resolve(0.0); }
@@ -721,7 +721,7 @@ pub fn Prose(writing: Writing, index: usize, segmented: bool) -> Element {
             {(writing.code_boxes)().into_iter().filter(|cb| cb.field == field).map(|cb| cb.draw())}
             div { class: "prose-block",
                 textarea {
-                    id: field.id(), class: "body-editor", aria_label: "Edit note body", value: "{body}", style,
+                    id: field.id(), readonly: writing.read_only, class: "body-editor", aria_label: "Edit note body", value: "{body}", style,
                     aria_describedby: (writing.marker)().map(|_| "marker-hint"),
                     onmounted: move |e| {
                         if let Some(handle) = crate::platform::mounted(&e) { handle.doc_mut().resolve(0.0); }
@@ -1162,7 +1162,7 @@ fn GridRow(
                                     if value.is_empty() { "\u{a0}" } else { "{value}" }
                                 }
                                 textarea {
-                                    id: field.id(), "data-grid-keys": "true", "data-range-keys": if selected && !*writing.grid.editing.read() { "true" }, class: "grid-cell",
+                                    id: field.id(), readonly: writing.read_only, "data-grid-keys": "true", "data-range-keys": if selected && !*writing.grid.editing.read() { "true" }, class: "grid-cell",
                                     aria_label: format!("Row {}, column {}", row + 1, col + 1), value: "{value}",
                                     onmounted: move |e| {
                                         mounted_field(e, field, writing.focus);

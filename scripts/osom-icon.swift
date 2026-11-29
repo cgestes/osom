@@ -244,7 +244,9 @@ func png(px: Int, fullBleed: Bool = false) -> Data {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
-if args.first == "--pwa", args.count == 2 {
+if args.first == "--ios", args.count == 2 {
+    try png(px: 1024, fullBleed: true).write(to: URL(fileURLWithPath: args[1]))
+} else if args.first == "--pwa", args.count == 2 {
     let out = URL(fileURLWithPath: args[1], isDirectory: true)
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
     for (name, size) in [("apple-touch-icon.png", 180), ("icon-192.png", 192), ("icon-512.png", 512)] {
@@ -258,6 +260,6 @@ if args.first == "--pwa", args.count == 2 {
         try png(px: size * 2).write(to: out.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
     }
 } else {
-    fputs("Usage: swift scripts/osom-icon.swift [--pwa] OUT_DIR\n", stderr)
+    fputs("Usage: swift scripts/osom-icon.swift [--pwa] OUT_DIR | --ios OUT.png\n", stderr)
     exit(2)
 }

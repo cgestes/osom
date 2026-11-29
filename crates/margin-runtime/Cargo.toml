@@ -7,7 +7,8 @@ publish = false
 # What an app runs around its interface: the window it opens (`launch`),
 # blocking work and agent turns off the UI thread (`worker`), and the restart
 # into a newer build (`restart`). Margin's apps and Osom share it; the editor
-# uses its worker and its restart control.
+# uses its worker, its restart control and where a text field draws its text
+# (`field`).
 [dependencies]
 margin-core = { path = "../margin-core" }
 margin-ui = { path = "../margin-ui" }
@@ -16,14 +17,26 @@ futures-channel = "0.3"
 
 # Native: a Blitz window.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-dioxus-native = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", default-features = false, features = ["prelude", "system-fonts", "woff", "svg", "accessibility", "clipboard", "hot-reload", "vello-hybrid"] }
+dioxus-native.workspace = true
+blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
 
 # Browser: the page is the window.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["web"] }
 
-# macOS: the window runs its own event loop, for the AppKit key bridge.
-[target.'cfg(target_os = "macos")'.dependencies]
-blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
+# Apple windows deliver platform editing commands into the renderer's event loop.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 blitz-shell = { version = "=0.3.0-beta.4", default-features = false }
 dioxus-devtools = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+blitz-traits = "=0.3.0-beta.4"
+parley = { version = "=0.12.0", default-features = false }
+dioxus-asset-resolver = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["native"] }
+webbrowser = "1.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIPasteboard"] }
+
+[build-dependencies]
+cc = "1"

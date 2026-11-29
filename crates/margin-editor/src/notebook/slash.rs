@@ -1,6 +1,7 @@
 //! Slash command menu (`/`) on an empty line for fast keyboard/mouse block insertion.
 use super::{Field, Writing, report};
 use crate::Icon;
+use crate::platform::text_inset;
 use crate::prelude::*;
 use margin_core::callout::CalloutKind;
 
@@ -273,18 +274,13 @@ impl Writing {
         let rect = doc.get_client_bounding_rect(id)?;
         let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
         let scale = f64::from(layout.scale());
-        let l = node.final_layout();
+        let inset = text_inset(node, input, scale);
         let (vw, vh) = doc.viewport().logical_size();
         let menu_w = 216.0_f64;
         let menu_h = (matches.len() as f64 * 30.0 + 12.0).min(280.0);
-        let raw_x = rect.x + f64::from(l.border.left + l.padding.left) + caret.x0 / scale;
-        let below_y = rect.y + f64::from(l.border.top + l.padding.top) + caret.y1 / scale
-            - f64::from(input.scroll_offset)
-            + 4.0;
-        let above_y = rect.y + f64::from(l.border.top + l.padding.top) + caret.y0 / scale
-            - f64::from(input.scroll_offset)
-            - menu_h
-            - 4.0;
+        let raw_x = rect.x + inset.0 + caret.x0 / scale;
+        let below_y = rect.y + inset.1 + caret.y1 / scale + 4.0;
+        let above_y = rect.y + inset.1 + caret.y0 / scale - menu_h - 4.0;
         let x = raw_x.clamp(8.0, (f64::from(vw) - menu_w - 8.0).max(8.0)) as f32;
         let y = if below_y + menu_h <= f64::from(vh) - 8.0 || above_y < 42.0 {
             below_y.clamp(42.0, (f64::from(vh) - menu_h - 8.0).max(42.0))

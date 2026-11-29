@@ -15,6 +15,7 @@ mod web;
 pub use web::*;
 
 /// What `use_field_watch` reports.
+#[derive(Debug, PartialEq, Eq)]
 pub enum FieldEvent {
     /// An input method started composing.
     Composing,
@@ -22,6 +23,9 @@ pub enum FieldEvent {
     Changed,
     /// The window resized or the page viewport scrolled.
     ViewportChanged,
+    /// The viewport or a scroll container moved. Text and field sizes are current.
+    #[cfg(not(target_arch = "wasm32"))]
+    Scrolled,
 }
 
 /// How many inputs `use_input_trace` reports at most between two frames.

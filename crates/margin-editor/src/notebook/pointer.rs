@@ -2,7 +2,7 @@
 //! range. Only a gesture wholly inside one input belongs to that input.
 use super::{ByteSelection, Field, Writing};
 use crate::platform::text;
-use crate::platform::Document;
+use crate::platform::{Document, text_inset};
 use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -159,20 +159,11 @@ impl Writing {
         let id = doc.get_element_by_id(&field.id())?;
         let node = doc.get_node(id)?;
         let b = doc.get_client_bounding_rect(id)?;
-        let l = node.final_layout();
         let text = node.element_data()?.text_input_data()?;
         let layout = text.editor.try_layout()?;
         let scale = f64::from(layout.scale());
-        let (mut left, mut top) = (
-            b.x + f64::from(l.padding.left + l.border.left),
-            b.y + f64::from(l.padding.top + l.border.top),
-        );
-        if text.is_multiline {
-            top -= f64::from(text.scroll_offset);
-        } else {
-            left -= f64::from(text.scroll_offset);
-            top += node.text_input_v_centering_offset(scale);
-        }
+        let inset = text_inset(node, text, scale);
+        let (left, top) = (b.x + inset.0, b.y + inset.1);
         let offset = text::Cursor::from_point(
             layout,
             ((x - left) * scale) as f32,

@@ -38,16 +38,9 @@ impl Session {
             let scale = f64::from(layout.scale());
             let caret = parley::Cursor::from_byte_index(layout, byte, parley::Affinity::Downstream)
                 .geometry(layout, 0.);
-            let l = node.final_layout();
-            let mut x = f64::from(l.padding.left + l.border.left) + caret.x0 / scale + 0.1;
-            let mut y = f64::from(l.padding.top + l.border.top)
-                + node.text_input_v_centering_offset(scale)
-                + (caret.y0 + caret.y1) / (2. * scale);
-            if f.is_multiline {
-                y -= f64::from(f.scroll_offset);
-            } else {
-                x -= f64::from(f.scroll_offset);
-            }
+            let inset = crate::platform::text_inset(node, f, scale);
+            let x = inset.0 + caret.x0 / scale + 0.1;
+            let y = inset.1 + (caret.y0 + caret.y1) / (2. * scale);
             let b = dom.get_client_bounding_rect(i).unwrap();
             let (w, h) = dom.viewport().logical_size();
             assert!(

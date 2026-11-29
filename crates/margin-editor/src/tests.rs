@@ -1131,6 +1131,21 @@ impl blitz_traits::shell::ShellProvider for TestClipboard {
 }
 
 #[test]
+fn select_all_in_a_titleless_note_covers_the_entire_document() {
+    let mut doc = editor();
+    open_markdown(&mut doc, "café blanc", 3);
+    let extent = |doc: &DioxusDocument| attribute(doc, "paper", "data-edit-selection");
+    assert_eq!(extent(&doc).as_deref(), Some("field"));
+
+    chord(&mut doc, Key::Character("a".into()), Modifiers::META);
+    assert_focus(&doc, "note-body", [0, "café blanc".len()]);
+    assert_eq!(extent(&doc).as_deref(), Some("all"));
+
+    click(&mut doc, "note-body");
+    assert_eq!(extent(&doc).as_deref(), Some("field"));
+}
+
+#[test]
 fn document_select_all_cut_paste_and_undo_from_a_table() {
     let mut doc = editor();
     let md = "# Café\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 🌿 | x\\|y |\r\n\r\nTail";
@@ -1215,13 +1230,11 @@ fn a_native_pointer_drag_crosses_from_a_cell_to_a_heading_in_reverse() {
         let rect = dom.get_client_bounding_rect(id).unwrap();
         let input = node.element_data().unwrap().text_input_data().unwrap();
         let layout = input.editor.try_layout().unwrap();
-        let l = node.final_layout();
+        let scale = f64::from(layout.scale());
         let caret = parley::Cursor::from_byte_index(layout, offset, parley::Affinity::Downstream)
             .geometry(layout, 0.0);
-        let x = (rect.x
-            + f64::from(l.padding.left + l.border.left)
-            + caret.x0 / f64::from(layout.scale())
-            + 0.1) as f32;
+        let x = (rect.x + crate::platform::text_inset(node, input, scale).0 + caret.x0 / scale + 0.1)
+            as f32;
         let y = (rect.y + rect.height * 0.5) as f32;
         pointer.coords.client_x = x;
         pointer.coords.page_x = x;
@@ -1386,19 +1399,16 @@ fn painted_caret(doc: &DioxusDocument, name: &str) -> (f64, f64, f64, f64) {
     let scale = f64::from(layout.scale());
     let rect = d.get_client_bounding_rect(id).unwrap();
     let l = n.final_layout();
-    let origin =
+    // The field shows its content box; the caret is drawn where its scrolled text starts.
+    let content =
         rect.y + f64::from(l.padding.top + l.border.top) + n.text_input_v_centering_offset(scale);
-    let offset = if input.is_multiline {
-        f64::from(input.scroll_offset)
-    } else {
-        0.
-    };
-    let visible_top = origin.max(0.);
+    let text = rect.y + crate::platform::text_inset(n, input, scale).1;
+    let visible_top = content.max(0.);
     let visible_bottom =
-        (origin + f64::from(l.content_box_height())).min(f64::from(d.viewport().logical_size().1));
+        (content + f64::from(l.content_box_height())).min(f64::from(d.viewport().logical_size().1));
     (
-        origin + caret.y0 / scale - offset,
-        origin + caret.y1 / scale - offset,
+        text + caret.y0 / scale,
+        text + caret.y1 / scale,
         visible_top,
         visible_bottom,
     )
@@ -2202,6 +2212,9 @@ fn a_read_only_notebook_takes_comments_but_no_edits() {
     open_body_at(&mut doc, [open + 1; 2]);
     let field = field_showing(&doc, "Recorder packed").unwrap();
     let shown = value(&doc, &field);
+    for id in ["note-title", "title-gap", &field] {
+        assert!(attribute(&doc, id, "readonly").is_some(), "{id} must be read-only");
+    }
     press(&mut doc, Key::Character(" ".into()), false);
     press(&mut doc, Key::Character("q".into()), false);
     click(&mut doc, &field);

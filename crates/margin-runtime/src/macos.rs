@@ -10,16 +10,14 @@
 //! - `data-range-keys="true"`: Backspace too (it clears a selected range).
 //! - `data-grid-keys="true"`: word moves with a selection, as arrow keys
 //!   (they extend a selection across cells).
+use crate::apple::{Native, forward_to_native};
 use blitz_dom::BaseDocument;
-use blitz_shell::{BlitzShellProxy, WindowConfig, create_default_event_loop};
 use dioxus_native::{
-    prelude::Element,
-    DioxusDocument, DioxusNativeApplication, DioxusNativeWindowRenderer, DocumentConfig,
-    WindowAttributes,
-    prelude::VirtualDom,
+    DioxusNativeApplication, DocumentConfig, WindowAttributes,
+    prelude::{Element, VirtualDom},
     winit::{
         application::ApplicationHandler,
-        event::{ElementState, StartCause, WindowEvent},
+        event::{ElementState, WindowEvent},
         event_loop::ActiveEventLoop,
         keyboard::{Key, NamedKey},
         platform::macos::ApplicationHandlerExtMacOS,
@@ -100,49 +98,16 @@ impl ApplicationHandler for EditorWindow {
         self.flush(events);
         self.app.about_to_wait(events);
     }
-    fn new_events(&mut self, events: &dyn ActiveEventLoop, cause: StartCause) {
-        self.app.new_events(events, cause);
-    }
-    fn can_create_surfaces(&mut self, events: &dyn ActiveEventLoop) {
-        self.app.can_create_surfaces(events);
-    }
-    fn destroy_surfaces(&mut self, events: &dyn ActiveEventLoop) {
-        self.app.destroy_surfaces(events);
-    }
-    fn resumed(&mut self, events: &dyn ActiveEventLoop) {
-        self.app.resumed(events);
-    }
-    fn suspended(&mut self, events: &dyn ActiveEventLoop) {
-        self.app.suspended(events);
-    }
     fn proxy_wake_up(&mut self, events: &dyn ActiveEventLoop) {
         self.app.proxy_wake_up(events);
     }
+    forward_to_native!(app);
 }
 
 pub(crate) fn launch(window: WindowAttributes, root: fn() -> Element) {
-    let events = create_default_event_loop();
-    let (proxy, queue) = BlitzShellProxy::new(events.create_proxy());
-    #[cfg(debug_assertions)]
-    {
-        let proxy = proxy.clone();
-        dioxus_devtools::connect(move |event| {
-            proxy.send_event(blitz_shell::BlitzShellEvent::embedder_event(
-                dioxus_native::DioxusNativeEvent::DevserverEvent(event),
-            ))
-        });
-    }
-    let doc = DioxusDocument::new(
-        VirtualDom::new(root),
-        DocumentConfig {
-            font_ctx: Some(margin_ui::typefaces::fonts()),
-            ..Default::default()
-        },
-    );
-    let document = Rc::clone(&doc.inner);
-    let config =
-        WindowConfig::with_attributes(Box::new(doc), DioxusNativeWindowRenderer::default(), window);
-    let app = DioxusNativeApplication::new(proxy, queue, config);
+    let native = Native::new(VirtualDom::new(root), DocumentConfig::default());
+    let document = Rc::clone(&native.document.inner);
+    let (events, app) = native.open(window);
     events
         .run_app(EditorWindow {
             app,

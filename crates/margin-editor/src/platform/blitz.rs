@@ -6,6 +6,7 @@ use crate::prelude::*;
 
 pub use blitz_dom::{BaseDocument as Document, BoundingRect, ScrollBehavior};
 pub use dioxus_native::{NodeHandle, NodeId};
+pub use margin_runtime::field::text_inset;
 
 /// A text field's laid-out text: lines, glyph clusters, carets and selections.
 pub mod text {
@@ -62,10 +63,9 @@ pub fn press_places_caret(_press: &PointerData) -> bool {
     true
 }
 
-/// Whether moving this pressed pointer drags a selection. In Blitz every
-/// pointer does.
-pub fn move_selects(_pointer: &PointerData) -> bool {
-    true
+/// iOS scrolls with one finger and adjusts selections with the handles.
+pub fn move_selects(pointer: &PointerData) -> bool {
+    !cfg!(target_os = "ios") || pointer.pointer_type() != "touch"
 }
 
 /// Whether a click follows this release. Blitz drops the click after a touch
@@ -104,14 +104,64 @@ pub fn use_window() -> Option<Window> {
     use_hook(|| try_consume_context::<std::sync::Arc<dyn dioxus_native::winit::window::Window>>().map(Window))
 }
 
+#[derive(Clone, Copy, Default)]
+struct FieldFrame {
+    editor: Option<(NodeId, parley::Generation)>,
+    inner_scroll: u32,
+    size: Option<[u64; 2]>,
+    origin: Option<[u64; 2]>,
+    viewport: [u64; 2],
+}
+
+impl FieldFrame {
+    fn read(doc: &mut Document, previous: &Self) -> Self {
+        let viewport = doc.viewport_scroll();
+        let mut frame = Self {
+            viewport: [viewport.x.to_bits(), viewport.y.to_bits()],
+            ..Self::default()
+        };
+        let Some(id) = doc.get_focussed_node_id() else { return frame };
+        let input = |doc: &Document| {
+            let text = doc.get_node(id)?.element_data()?.text_input_data()?;
+            Some((text.editor.generation(), text.scroll_offset.to_bits()))
+        };
+        let Some((generation, offset)) = input(doc) else { return frame };
+        frame.editor = Some((id, generation));
+        frame.inner_scroll = offset;
+        if frame.editor != previous.editor {
+            keep_caret_in_view(doc, id);
+            frame.inner_scroll = input(doc).map_or(offset, |(_, settled)| settled);
+        }
+        if let Some(rect) = doc.get_client_bounding_rect(id) {
+            frame.size = Some([rect.width.to_bits(), rect.height.to_bits()]);
+            frame.origin = Some([rect.x.to_bits(), rect.y.to_bits()]);
+        }
+        frame
+    }
+
+    fn report(&self, previous: &Self, resized: bool, wheeled: bool, mut notify: impl FnMut(FieldEvent)) {
+        let field_changed = self.editor != previous.editor
+            || self.inner_scroll != previous.inner_scroll
+            || self.size != previous.size;
+        let viewport_moved = self.viewport != previous.viewport;
+        if !resized && !field_changed && (viewport_moved || self.origin != previous.origin) {
+            notify(FieldEvent::Scrolled);
+        } else if resized || field_changed || wheeled {
+            if resized || viewport_moved {
+                notify(FieldEvent::ViewportChanged);
+            }
+            notify(FieldEvent::Changed);
+        }
+    }
+}
+
 /// Tell the notebook when the focused field's caret or geometry moves, so its
 /// overlays follow.
 pub fn use_field_watch(root: Signal<Option<NodeHandle>>, mut on_event: impl FnMut(FieldEvent) + 'static) {
     use dioxus_native::winit::event::{Ime, WindowEvent};
     let mut resized = true;
     let mut wheeled = false;
-    let mut previous = None;
-    let mut prev_scroll = (0u64, 0u64, None::<(u64, u64)>);
+    let mut previous = FieldFrame::default();
     // Window hooks run before Blitz. On the following redraw its text editor
     // has the updated IME/selection geometry. Idle redraws need no note scan.
     dioxus_native::use_window_event(move |event, _| match event {
@@ -127,53 +177,9 @@ pub fn use_field_watch(root: Signal<Option<NodeHandle>>, mut on_event: impl FnMu
             if changed_size {
                 handle.doc_mut().resolve(0.0);
             }
-            let (current, cur_scroll) = {
-                let doc = handle.doc();
-                let vs = doc.viewport_scroll();
-                let cur = doc.get_focussed_node_id().and_then(|id| {
-                    let text = doc.get_node(id)?.element_data()?.text_input_data()?;
-                    Some((id, text.editor.generation(), text.scroll_offset.to_bits()))
-                });
-                let rect_pos = cur
-                    .and_then(|(id, _, _)| doc.get_client_bounding_rect(id))
-                    .map(|r| (r.x.to_bits(), r.y.to_bits()));
-                (cur, (vs.x.to_bits(), vs.y.to_bits(), rect_pos))
-            };
-            let gen_changed = match (current, previous) {
-                (Some((id, rev, _)), Some((pid, prev, _))) => id != pid || rev != prev,
-                (Some(_), None) => true,
-                _ => false,
-            };
-            if gen_changed && let Some((id, _, _)) = current {
-                keep_caret_in_view(&mut handle.doc_mut(), id);
-            }
-            let (settled, settled_scroll) = {
-                let doc = handle.doc();
-                let vs = doc.viewport_scroll();
-                let cur = doc.get_focussed_node_id().and_then(|id| {
-                    let text = doc.get_node(id)?.element_data()?.text_input_data()?;
-                    Some((id, text.editor.generation(), text.scroll_offset.to_bits()))
-                });
-                let rect_pos = cur
-                    .and_then(|(id, _, _)| doc.get_client_bounding_rect(id))
-                    .map(|r| (r.x.to_bits(), r.y.to_bits()));
-                (cur, (vs.x.to_bits(), vs.y.to_bits(), rect_pos))
-            };
-            if changed_size
-                || did_wheel
-                || settled != previous
-                || settled_scroll != prev_scroll
-                || cur_scroll != prev_scroll
-            {
-                let viewport_moved = settled_scroll.0 != prev_scroll.0
-                    || settled_scroll.1 != prev_scroll.1;
-                previous = settled;
-                prev_scroll = settled_scroll;
-                if changed_size || viewport_moved {
-                    on_event(FieldEvent::ViewportChanged);
-                }
-                on_event(FieldEvent::Changed);
-            }
+            let current = FieldFrame::read(&mut handle.doc_mut(), &previous);
+            current.report(&previous, changed_size, did_wheel, &mut on_event);
+            previous = current;
         }
         _ => {}
     });
@@ -289,4 +295,38 @@ pub fn copy_then(root: &NodeHandle, text: String, then: impl FnOnce() + 'static)
 #[component]
 pub fn Head() -> Element {
     rsx! {}
+}
+
+#[cfg(test)]
+mod field_watch_tests {
+    use super::{FieldEvent, FieldFrame};
+
+    #[test]
+    fn scrolling_only_moves_overlays_until_the_field_or_viewport_resizes() {
+        let previous = FieldFrame {
+            editor: Some((super::NodeId::default(), parley::Generation::default())),
+            origin: Some([0, 0]),
+            size: Some([300.0_f64.to_bits(), 100.0_f64.to_bits()]),
+            ..FieldFrame::default()
+        };
+        let events = |frame: &FieldFrame, resized, wheeled| {
+            let mut events = Vec::new();
+            frame.report(&previous, resized, wheeled, |e| events.push(e));
+            events
+        };
+        let mut frame = previous;
+        assert!(events(&frame, false, false).is_empty());
+        assert_eq!(events(&frame, false, true), [FieldEvent::Changed]);
+
+        frame.viewport[1] = 20.0_f64.to_bits();
+        assert_eq!(events(&frame, false, true), [FieldEvent::Scrolled]);
+        assert_eq!(events(&frame, true, false), [FieldEvent::ViewportChanged, FieldEvent::Changed]);
+
+        frame.viewport = previous.viewport;
+        frame.origin = Some([0, 40.0_f64.to_bits()]);
+        assert_eq!(events(&frame, false, false), [FieldEvent::Scrolled]);
+
+        frame.size = Some([300.0_f64.to_bits(), 200.0_f64.to_bits()]);
+        assert_eq!(events(&frame, false, false), [FieldEvent::Changed]);
+    }
 }

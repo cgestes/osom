@@ -40,17 +40,25 @@ mod imp {
             config_override().unwrap_or_else(|| config_dir().join("config.json"))
         }
 
+        /// Where the settings may be, first found wins: this device's own
+        /// (`path`), the older Margin file, then on iPhone and iPad the
+        /// settings `install-osom-ios.sh` puts beside the app. The pairing
+        /// token is never among them; it stays on the device.
+        fn sources() -> Vec<PathBuf> {
+            let mut sources = vec![Self::path()];
+            if config_override().is_none() {
+                sources.push(legacy_margin_dir().join("topics.json"));
+            }
+            #[cfg(target_os = "ios")]
+            sources.extend(std::env::current_exe().ok().map(|exe| exe.with_file_name("config.json")));
+            sources
+        }
+
         pub fn load() -> Result<Self> {
-            let path = Self::path();
-            let legacy = legacy_margin_dir().join("topics.json");
-            let read_path = if !path.exists() && config_override().is_none() && legacy.exists() {
-                legacy
-            } else {
-                path.clone()
-            };
-            let mut e: Endpoints = match std::fs::read(&read_path) {
-                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", read_path.display()))?,
-                Err(_) => Endpoints::default(),
+            let found = Self::sources().into_iter().find(|path| path.exists());
+            let mut e: Endpoints = match found.map(|path| (std::fs::read(&path), path)) {
+                Some((Ok(bytes), path)) => serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", path.display()))?,
+                _ => Endpoints::default(),
             };
             for (vars, field) in [
                 (["OSOM_SPACE", "MARGIN_SPACE"], &mut e.space),
@@ -67,7 +75,7 @@ mod imp {
                 }
             }
             if e.zeroclaw.is_empty() {
-                return Err(format!("Set the \"zeroclaw\" URL in {}", path.display()));
+                return Err(format!("Set the \"zeroclaw\" URL in {}", Self::path().display()));
             }
             e.space = space_id(&e.space);
             e.zeroclaw = e.zeroclaw.trim_end_matches('/').into();

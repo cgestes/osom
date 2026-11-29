@@ -2,6 +2,7 @@
 use super::ui::{Button, Combobox, ComboboxItem, Icon, Menu, MenuItem, Variant, icon};
 use super::{Field, Writing, report};
 use crate::platform::text::{self, Cluster};
+use crate::platform::text_inset;
 use crate::prelude::*;
 use margin_core::callout::CalloutKind;
 use margin_projection::syntax::{available_languages, display_language};
@@ -400,21 +401,22 @@ impl Writing {
             && *self.active.peek() == Some(field)
             && !*self.grid.editing.peek();
         let scale = layout.scale();
+        let (left_inset, top_inset) = text_inset(node, input, f64::from(scale));
+        // A cell selected whole shows its text from the start, whatever it last scrolled to.
+        let left_inset = left_inset as f32
+            + if whole_cell && !input.is_multiline {
+                input.scroll_offset
+            } else {
+                0.0
+            };
+        let top_inset = top_inset as f32;
+        // The lines scrolled into view, in layout units.
         let top = if input.is_multiline {
             input.scroll_offset * scale
         } else {
             0.0
         };
         let l = node.final_layout();
-        let left_inset = l.border.left + l.padding.left
-            - if input.is_multiline || whole_cell {
-                0.0
-            } else {
-                input.scroll_offset
-            };
-        let top_inset = l.border.top
-            + l.padding.top
-            + node.text_input_v_centering_offset(f64::from(scale)) as f32;
         let bottom = top + l.content_box_height() * scale;
         let tokens = &proj.tokens;
         // Live shows a callout's `>` marks beside the caret, like other
@@ -485,7 +487,7 @@ impl Writing {
                         style: token.style,
                         text: slice.to_owned(),
                         x: left_inset + x / scale,
-                        y: top_inset + (m.block_min_coord - top) / scale,
+                        y: top_inset + m.block_min_coord / scale,
                         width,
                         height: (m.block_max_coord - m.block_min_coord) / scale,
                     });
@@ -500,7 +502,6 @@ impl Writing {
         proj: &super::projection::Projection,
         raw_len: usize,
         range: &Range<usize>,
-        scroll_top: f32,
         scale: f32,
         top_inset: f32,
         pad_y: f32,
@@ -515,8 +516,8 @@ impl Writing {
         let last_geom =
             text::Cursor::from_byte_index(layout, d_end, text::Affinity::Downstream)
                 .geometry(layout, 0.0);
-        let min_y = (first_geom.y0.min(last_geom.y0) as f32 - scroll_top) / scale;
-        let max_y = (first_geom.y1.max(last_geom.y1) as f32 - scroll_top) / scale;
+        let min_y = first_geom.y0.min(last_geom.y0) as f32 / scale;
+        let max_y = first_geom.y1.max(last_geom.y1) as f32 / scale;
         (
             top_inset + min_y - pad_y,
             (max_y - min_y + pad_y * 2.0).max(28.0),
@@ -554,14 +555,8 @@ impl Writing {
         let rich = *self.edit_mode.peek() == super::projection::EditMode::Rich;
         let selection = input.editor.raw_selection().text_range();
         let scale = layout.scale();
-        let scroll_top = if input.is_multiline {
-            input.scroll_offset * scale
-        } else {
-            0.0
-        };
-        let l = node.final_layout();
-        let left_inset = l.border.left + l.padding.left;
-        let top_inset = l.border.top + l.padding.top;
+        let (left_inset, top_inset) = text_inset(node, input, f64::from(scale));
+        let (left_inset, top_inset) = (left_inset as f32, top_inset as f32);
         let raw_len = input.editor.raw_text().len();
 
         let callouts = parsed
@@ -574,7 +569,6 @@ impl Writing {
                     &proj,
                     raw_len,
                     &c.range,
-                    scroll_top,
                     scale,
                     top_inset,
                     7.0,
@@ -600,7 +594,7 @@ impl Writing {
                     top,
                     height,
                     badge_x: left_inset + tag_start_geom.x0 as f32 / scale,
-                    badge_y: top_inset + (tag_start_geom.y0 as f32 - scroll_top) / scale,
+                    badge_y: top_inset + tag_start_geom.y0 as f32 / scale,
                     badge_w: ((tag_end_geom.x0 - tag_start_geom.x0) as f32 / scale).max(24.0),
                     badge_h: ((tag_start_geom.y1 - tag_start_geom.y0) as f32 / scale).max(20.0),
                     revealed: !rich
@@ -622,7 +616,6 @@ impl Writing {
                     &proj,
                     raw_len,
                     band_range,
-                    scroll_top,
                     scale,
                     top_inset,
                     6.0,
@@ -727,22 +720,9 @@ impl Writing {
         let cursor = input.editor.cursor_geometry(2.0)?;
         let scale = layout.scale();
         let l = node.final_layout();
-        let top = if input.is_multiline {
-            input.scroll_offset * scale
-        } else {
-            0.0
-        };
-        let left_inset = l.border.left + l.padding.left
-            - if input.is_multiline {
-                0.0
-            } else {
-                input.scroll_offset
-            };
-        let top_inset = l.border.top
-            + l.padding.top
-            + node.text_input_v_centering_offset(f64::from(scale)) as f32;
-        let x = (left_inset + cursor.x0 as f32 / scale).round();
-        let y = (top_inset + (cursor.y0 as f32 - top) / scale).round();
+        let (left_inset, top_inset) = text_inset(node, input, f64::from(scale));
+        let x = (left_inset as f32 + cursor.x0 as f32 / scale).round();
+        let y = (top_inset as f32 + cursor.y0 as f32 / scale).round();
         let height = ((cursor.y1 - cursor.y0) as f32 / scale).max(12.0).round();
         let max_x = l.content_box_width() + l.padding.left + l.padding.right;
         let max_y = l.content_box_height() + l.padding.top + l.padding.bottom;

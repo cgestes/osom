@@ -18,6 +18,9 @@ members = [
 ]
 resolver = "3"
 
+[workspace.dependencies]
+dioxus-native = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", default-features = false, features = ["prelude", "system-fonts", "woff", "svg", "accessibility", "clipboard", "hot-reload"] }
+
 # Dependencies run optimized (layout, text shaping and Loro are slow at -O0)
 # and carry line tables only: backtraces keep file and line, builds and links
 # skip full debug info. Workspace crates keep full debug info. Every command

@@ -185,7 +185,7 @@ pub(super) fn Pairing() -> Element {
             }
         });
     });
-    let device = if cfg!(target_arch = "wasm32") { "this browser" } else { "this Mac" };
+    let device = if cfg!(target_arch = "wasm32") { "this browser" } else { "this device" };
     rsx! {
         div { class: "flex flex-col gap-2 m-3 p-3 border border-solid border-line rounded-lg bg-wash text-[12.5px]",
             p { class: "m-0 text-muted", "Pair {device} with ZeroClaw to read the agent’s conversations and chat. On the server run " code { "zeroclaw gateway get-paircode --new" } "." }

@@ -349,6 +349,23 @@ pub(super) fn WindowLayout(writing: Writing) -> Element {
                 writing.code_lang_menu.set(None);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        FieldEvent::Scrolled => {
+            // The field-relative ink, checkbox positions and row heights move
+            // with the paper. Only viewport-relative controls need a new anchor.
+            if writing.code_lang_menu.peek().is_some() {
+                writing.code_lang_menu.set(None);
+            }
+            if writing.selected_text.peek().is_some() || writing.span.peek().is_some() {
+                writing.refresh_format_position();
+            }
+            if writing.slash.menu.peek().is_some() {
+                writing.refresh_slash();
+            }
+            if writing.links.card.peek().is_some() {
+                writing.refresh_link_card();
+            }
+        }
         FieldEvent::Changed => {
             if writing.drag.peek().is_none() {
                 if writing.focus.peek().is_none()

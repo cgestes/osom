@@ -13,9 +13,15 @@ path = "src/lib.rs"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # One set of features for the dependencies every build shares (see its Cargo.toml).
 workspace-hack = { path = "../workspace-hack" }
-dioxus-native = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", default-features = false, features = ["prelude", "system-fonts", "woff", "svg", "accessibility", "clipboard", "hot-reload", "vello-hybrid"] }
 parley = { version = "=0.12.0", default-features = false }
 blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
+
+# Select one native renderer for the UI and the apps that embed it.
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]
+dioxus-native = { workspace = true, features = ["vello-hybrid"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+dioxus-native = { workspace = true, features = ["skia"] }
 
 # In a browser the same components render with Dioxus Web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -1,5 +1,5 @@
 use super::document::{self, LandmarkKind, BodyStart};
-use crate::platform::text;
+use crate::platform::{text, text_inset};
 use super::{Field, Writing};
 use crate::prelude::*;
 
@@ -72,18 +72,15 @@ impl Writing {
         } else {
             line.checked_sub(1)
         };
-        let origin_x = |f: Field| -> Option<f64> {
+        // Where a field's text starts across the window, so the goal column
+        // carries from one field to the next.
+        let text_left = |f: Field| -> Option<f64> {
             let node = node(f)?;
-            let rect = doc.get_client_bounding_rect(node.id)?;
-            let l = node.final_layout();
-            Some(rect.x + f64::from(l.padding.left + l.border.left))
+            let input = node.element_data()?.text_input_data()?;
+            let scale = f64::from(input.editor.try_layout()?.scale());
+            Some(doc.get_client_bounding_rect(node.id)?.x + text_inset(node, input, scale).0)
         };
-        let measured = origin_x(field).unwrap_or(0.0) + caret.x0 / f64::from(layout.scale())
-            - if from.is_multiline {
-                0.0
-            } else {
-                f64::from(from.scroll_offset)
-            };
+        let measured = text_left(field).unwrap_or(0.0) + caret.x0 / f64::from(layout.scale());
         let x = self.goal_x.peek().unwrap_or(measured);
         let (mut target, target_line) = if let Some(line) = inside {
             (field, Some(line))
@@ -147,12 +144,7 @@ impl Writing {
             + source[start..line_range.end.min(source.len())]
                 .trim_end_matches(['\r', '\n'])
                 .len();
-        let x_in_field = (x - origin_x(target).unwrap_or(0.0)) as f32
-            + if to.is_multiline {
-                0.0
-            } else {
-                to.scroll_offset
-            };
+        let x_in_field = (x - text_left(target).unwrap_or(0.0)) as f32;
         let y = (line.metrics().block_min_coord + line.metrics().block_max_coord) * 0.5;
         let cursor = text::Cursor::from_point(layout, x_in_field * layout.scale(), y);
         let mut pos = cursor.index().clamp(start, end);

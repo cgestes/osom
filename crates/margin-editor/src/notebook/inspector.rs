@@ -1,5 +1,6 @@
 //! Opt-in observation of the same Live fields and Loro note used for normal editing.
 use super::{ByteSelection, Field, Writing};
+use crate::platform::text_inset;
 use crate::prelude::*;
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -60,18 +61,13 @@ pub(crate) fn snapshot(writing: Writing) -> State {
         if let Some(layout) = input.editor.try_layout() {
             let scale = f64::from(layout.scale());
             let c = selected.focus().geometry(layout, 1.5);
-            let l = node.final_layout();
-            let mut x = b.x + f64::from(l.padding.left + l.border.left) + c.x0 / scale;
-            let mut y = b.y
-                + f64::from(l.padding.top + l.border.top)
-                + node.text_input_v_centering_offset(scale)
-                + c.y0 / scale;
-            if input.is_multiline {
-                y -= f64::from(input.scroll_offset);
-            } else {
-                x -= f64::from(input.scroll_offset);
-            }
-            state.caret_rect = Some([x, y, c.width() / scale, c.height() / scale]);
+            let inset = text_inset(node, input, scale);
+            state.caret_rect = Some([
+                b.x + inset.0 + c.x0 / scale,
+                b.y + inset.1 + c.y0 / scale,
+                c.width() / scale,
+                c.height() / scale,
+            ]);
         }
     }
     let local = [selected.anchor().index(), selected.focus().index()];
