@@ -98,7 +98,7 @@ ZeroClaw still decides who may connect: each request carries the device's ZeroCl
 | `osom-server import-zeroclaw` | Copies `[spaces.*]` and `[spaces_sync]` from the old fork's ZeroClaw `config.toml` into `server.toml`. Remove them from ZeroClaw's config afterwards. |
 | `osom-server spaces` | Lists the spaces, their folders and their heads. |
 | `./install-ctaf-zeroclaw.sh` (in a checkout of the fork's `main`) | Builds and installs that ZeroClaw with our features and apps. |
-| `scripts/dev-osom-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw built from `~/src/osom/zeroclaw`, or `$ZEROCLAW_SRC`) in `~/.local/state/osom-zeroclaw-dev`. Then use `scripts/dev-osom`. |
+| `scripts/dev-osom-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw) in `~/.local/state/osom-zeroclaw-dev`. It builds ZeroClaw from `~/src/osom/zeroclaw`; `--zeroclaw-src DIR` or `$ZEROCLAW_SRC` picks another checkout, `--zeroclaw-bin` a binary. Then use `scripts/dev-osom`. |
 
 Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 

@@ -9,13 +9,19 @@
 # touched.
 #
 # Usage:
-#   scripts/dev-osom-zeroclaw.sh               # seed (if new) and run
-#   scripts/dev-osom-zeroclaw.sh --reset       # wipe the dev folder, re-seed, run
-#   scripts/dev-osom-zeroclaw.sh --seed-only   # seed without starting
-#   scripts/dev-osom-zeroclaw.sh --port 18790  # ZeroClaw's port (default 18789)
+#   scripts/dev-osom-zeroclaw.sh                    # seed (if new) and run
+#   scripts/dev-osom-zeroclaw.sh --reset            # wipe the dev folder, re-seed, run
+#   scripts/dev-osom-zeroclaw.sh --seed-only        # seed without starting
+#   scripts/dev-osom-zeroclaw.sh --port 18790       # ZeroClaw's port (default 18789)
+#   scripts/dev-osom-zeroclaw.sh --server-port N    # osom-server's port (default 18845)
+#   scripts/dev-osom-zeroclaw.sh --dir DIR          # dev folder
+#   scripts/dev-osom-zeroclaw.sh --zeroclaw-src DIR # ZeroClaw checkout to build
+#   scripts/dev-osom-zeroclaw.sh --zeroclaw-bin BIN # a zeroclaw binary instead
 #
-# ZeroClaw: $ZEROCLAW_BIN, else a minimal debug build of a checkout of the fork's
-# main ($ZEROCLAW_SRC, default ~/src/osom/zeroclaw).
+# ZeroClaw is a minimal debug build of a checkout of the fork's main:
+# --zeroclaw-src, else $ZEROCLAW_SRC, else ~/src/osom/zeroclaw. Set
+# ZEROCLAW_SRC in your shell profile on a machine whose checkout is
+# elsewhere. --zeroclaw-bin (or $ZEROCLAW_BIN) skips the build.
 # Then, in another terminal: scripts/dev-osom
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,6 +30,8 @@ DEV_DIR="${ZEROCLAW_DEV_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/osom-zeroclaw
 PORT="${ZEROCLAW_DEV_PORT:-18789}"
 SERVER_PORT="${OSOM_DEV_PORT:-18845}"
 TOKEN="${ZEROCLAW_DEV_TOKEN:-zc_osom_dev_local}"
+ZEROCLAW_SRC="${ZEROCLAW_SRC:-$HOME/src/osom/zeroclaw}"
+BIN="${ZEROCLAW_BIN:-}"
 RESET=0
 SEED_ONLY=0
 
@@ -34,7 +42,9 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="$2"; shift 2 ;;
     --server-port) SERVER_PORT="$2"; shift 2 ;;
     --dir) DEV_DIR="$2"; shift 2 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --zeroclaw-src) ZEROCLAW_SRC="$2"; shift 2 ;;
+    --zeroclaw-bin) BIN="$2"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -223,11 +233,11 @@ if [[ "$SEED_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-BIN="${ZEROCLAW_BIN:-}"
 if [[ -z "$BIN" ]]; then
-  SRC="${ZEROCLAW_SRC:-$HOME/src/osom/zeroclaw}"
+  SRC="${ZEROCLAW_SRC/#\~/$HOME}"
   [[ -f "$SRC/Cargo.toml" ]] || {
-    echo "No ZeroClaw checkout at $SRC: set ZEROCLAW_SRC, or ZEROCLAW_BIN to a zeroclaw binary." >&2
+    echo "No ZeroClaw checkout at $SRC: pass --zeroclaw-src DIR (or set ZEROCLAW_SRC)," >&2
+    echo "or --zeroclaw-bin to use a zeroclaw binary." >&2
     exit 1
   }
   echo "Building a minimal ZeroClaw in $SRC (agent-runtime, gateway, plugins-wasm-cranelift) ..."
