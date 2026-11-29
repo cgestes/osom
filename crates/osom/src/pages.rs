@@ -61,7 +61,7 @@ fn use_open_page(ui: Ui) -> Callback<String> {
 /// The editor on an opened page, in Rich view: it saves through the space
 /// (unless `read_only`), the comment agent answers its comments, and its
 /// links open pages in the app.
-fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, read_only: bool) -> Element {
+fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, read_only: bool, anchor: Option<String>) -> Element {
     let pair_hint = if cfg!(target_arch = "wasm32") {
         "Osom is not paired with ZeroClaw: enter a pairing code in the chat panel."
     } else {
@@ -74,7 +74,7 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, r
     };
     let source = ui.live().and_then(|live| live.space).map(|space| PageSource { path: page.path.clone(), files: Arc::new(space), etag: page.etag.clone() });
     let key = format!("{}@{}", page.path, page.etag.clone().unwrap_or_default());
-    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, read_only, ..Default::default() };
+    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, read_only, anchor, ..Default::default() };
     rsx! { PageEditor { key: "{key}", text: page.text, source, options } }
 }
 
@@ -82,6 +82,11 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, r
 #[component]
 pub(super) fn DocPane(path: String) -> Element {
     let ui = use_context::<Ui>();
+    // A link may name a heading: `car/maintenance.md#schedule`.
+    let (path, anchor) = match path.split_once('#') {
+        Some((page, heading)) => (page.to_string(), Some(heading.to_string())),
+        None => (path, None),
+    };
     let opened = use_page(path.clone());
     let open_page = use_open_page(ui);
     let back_to = back_label(&ui);
@@ -96,7 +101,7 @@ pub(super) fn DocPane(path: String) -> Element {
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
             div { class: "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]",
-                {page_editor(&ui, page, host, open_page, false)}
+                {page_editor(&ui, page, host, open_page, false, anchor.clone())}
             }
         },
     }
@@ -121,7 +126,7 @@ pub(super) fn OverviewPage(path: String) -> Element {
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
             div { class: "[&_.notebook]:min-h-0 [&_#mode-bar]:bg-surface [&_#mode-bar]:-mt-1 [&_.paper]:mt-3 [&_.paper]:pb-2 [&_footer]:hidden [&_#comments-pane]:fixed [&_#comments-pane]:top-0 [&_#comments-pane]:right-0 [&_#comments-pane]:h-screen [&_#comments-pane]:z-[16] [&_#comments-pane]:max-h-none [&_#comments-pane]:shadow-side",
-                {page_editor(&ui, page, bar, open_page, true)}
+                {page_editor(&ui, page, bar, open_page, true, None)}
             }
         },
     }

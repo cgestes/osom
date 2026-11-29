@@ -57,6 +57,17 @@ fn normalize_internal_path(url: &str) -> String {
     base.strip_suffix(".md").unwrap_or(base).to_owned()
 }
 
+/// A link's `#fragment`, without the `#`: `car/log.md#oil` → `oil`.
+pub fn fragment(url: &str) -> Option<&str> {
+    url.split_once('#').map(|(_, f)| f.trim()).filter(|f| !f.is_empty())
+}
+
+/// Where the heading a fragment names starts in `md`: the target of
+/// `#schedule` in a link to this note or to another page.
+pub fn heading_offset(md: &str, fragment: &str) -> Option<usize> {
+    resolve_heading_anchor(md, fragment).map(|(offset, _, _)| offset)
+}
+
 pub fn page_path(url: &str) -> Option<String> {
     let norm = normalize_internal_path(url);
     if norm.is_empty() || norm.contains("..") {
@@ -416,7 +427,11 @@ fn internal_preview(
     };
 
     let open_target = match linked_page {
-        Some(path) if page_root.is_some() => OpenTarget::Page(path),
+        // The page, and the heading its fragment names: `car/log.md#oil`.
+        Some(path) if page_root.is_some() => OpenTarget::Page(match fragment(url) {
+            Some(f) => format!("{path}#{f}"),
+            None => path,
+        }),
         _ => OpenTarget::None,
     };
 
@@ -504,6 +519,27 @@ mod tests {
         assert_eq!(&md[offset..offset + "## Listening stops".len()], "## Listening stops");
         assert_eq!(heading, "Listening stops");
         assert_eq!(section_excerpt.as_deref(), Some("Morning fog."));
+    }
+
+    #[test]
+    fn a_page_link_keeps_the_heading_it_names() {
+        let open = |url: &str| {
+            let md = format!("[oil]({url})");
+            let link = crate::projection::ParsedLink {
+                outer: 0..md.len(),
+                label_range: 1..4,
+                url: url.into(),
+                title: String::new(),
+                is_autolink: false,
+            };
+            build_preview(&md, &[link.clone()], &link, Some(""), &HashMap::new()).open_target
+        };
+        assert_eq!(open("/car/log.md#oil"), OpenTarget::Page("car/log.md#oil".into()));
+        assert_eq!(open("car/log.md"), OpenTarget::Page("car/log.md".into()));
+        assert_eq!(fragment("car/log.md#"), None);
+        let md = "# Car\n\n## Oil change\n\nEvery year.\n";
+        assert_eq!(heading_offset(md, "oil-change"), md.find("## Oil"));
+        assert_eq!(heading_offset(md, "brakes"), None);
     }
 
     #[test]

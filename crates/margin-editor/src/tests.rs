@@ -3264,6 +3264,20 @@ fn NotebookIn(view: View) -> Element {
     notebook_view(SAMPLE, NotebookOptions { view, ..Default::default() })
 }
 
+#[component]
+fn NotebookAt(anchor: String) -> Element {
+    let md = "# Field notes\n\nMorning.\n\n## Listening stops\n\nMorning fog along the lock gate.\n";
+    notebook_view(md, NotebookOptions { view: View::Rich, anchor: Some(anchor), ..Default::default() })
+}
+
+#[test]
+fn a_page_opened_at_a_heading_starts_there() {
+    let doc = open(VirtualDom::new_with_props(NotebookAt, NotebookAtProps { anchor: "listening-stops".into() }));
+    assert_eq!(doc.inner.borrow().get_focussed_node_id(), Some(id(&doc, "note-heading-0")));
+    let doc = open(VirtualDom::new_with_props(NotebookAt, NotebookAtProps { anchor: "no-such-heading".into() }));
+    assert_ne!(doc.inner.borrow().get_focussed_node_id(), Some(id(&doc, "note-heading-0")));
+}
+
 #[test]
 fn a_notebook_opens_in_the_view_it_is_asked_for() {
     assert!(View::default() == View::Live);

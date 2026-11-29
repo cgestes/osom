@@ -790,7 +790,7 @@ fn Titlebar() -> Element {
             .unwrap_or(id),
     };
     let doc_crumb = match (ui.pane)() {
-        Pane::Doc(path) => Some(model::basename(&path).to_string()),
+        Pane::Doc(path) => Some(model::basename(path.split('#').next().unwrap_or_default()).to_string()),
         Pane::Thread(_, title) => Some(title),
         Pane::Tab => None,
     };

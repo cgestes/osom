@@ -208,6 +208,9 @@ pub struct NotebookOptions {
     /// bar keeps only the comments, and the agent's proposals wait for an
     /// editor.
     pub read_only: bool,
+    /// Open at this heading of the note: `schedule` from a link to
+    /// `car/maintenance.md#schedule`. A name no heading has opens the top.
+    pub anchor: Option<String>,
 }
 
 /// What the app around a notebook supplies to it.
@@ -248,7 +251,8 @@ pub struct HostAction {
 
 
 pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
-    let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only } = options;
+    let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only, anchor } =
+        options;
     let Host { title: host_title, menu: host_menu, bar, open_page } = host;
     let (initial_pane, initial_mode) = match initial_view {
         View::Rich => (Pane::Fields, projection::EditMode::Rich),
@@ -415,6 +419,19 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
         }),
         page: use_signal(move || page_source),
     };
+    // A link to a heading of this page (`#schedule`) opens there, once: the
+    // anchor is spent on first use, so later edits don't jump back to it.
+    let mut pending_anchor = use_signal(move || anchor.filter(|_| initial_pane == Pane::Fields));
+    use_effect(move || {
+        let Some(name) = pending_anchor.peek().clone() else {
+            return;
+        };
+        pending_anchor.set(None);
+        let at = link_preview::heading_offset(&note.peek().markdown(), &name);
+        if let Some(pos) = at {
+            writing.open(writing.field_at(pos), [pos; 2]);
+        }
+    });
     #[cfg(test)]
     use_context_provider(|| writing);
     crate::comments::use_comment_file(writing);
