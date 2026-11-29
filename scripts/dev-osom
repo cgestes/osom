@@ -5,6 +5,7 @@
 #
 # Usage:
 #   ./scripts/dev-osom                     # open Osom desktop window
+#   ./scripts/dev-osom --hot [ARGS...]     # open Osom desktop with dx hot-reload & hot-patch
 #   ./scripts/dev-osom --open spaces       # open directly on Spaces management
 #   ./scripts/dev-osom space list          # list spaces on the local dev gateway
 #   ./scripts/dev-osom space create crags --title "Crags"
@@ -35,5 +36,22 @@ echo "Using dev config: $OSOM_CONFIG" >&2
 if [[ "${1:-}" == "--web" ]]; then
   shift
   exec node scripts/lib/dev-osom-web.mjs "$@"
+fi
+if [[ "${1:-}" == "--hot" ]]; then
+  shift
+  if ! command -v dx >/dev/null 2>&1; then
+    echo "dev-osom --hot: the Dioxus CLI (dx) is not installed or not on PATH" >&2
+    exit 1
+  fi
+  dx_args=(serve --desktop --renderer native --package osom --hot-patch --cargo-args=--locked)
+  if [[ $# -gt 0 ]]; then
+    app_args=""
+    for arg in "$@"; do
+      printf -v q '%q' "$arg"
+      app_args+="${app_args:+ }$q"
+    done
+    dx_args+=("--args=$app_args")
+  fi
+  exec dx "${dx_args[@]}"
 fi
 exec cargo run --locked -p osom -- "$@"
