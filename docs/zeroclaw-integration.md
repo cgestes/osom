@@ -56,17 +56,17 @@ It uses the gateway's documented HTTP API on loopback. It doesn't use the RPC cr
 
 ## Deploying on ctankerbook
 
-`procedures/` was split into two spaces on 2026-11-29. Already in place on the server:
-- `~/.zeroclaw` (p-zc-conf) without `procedures/`. luc's two spaces are clones in his workspace, `agents/luc/workspace/tka` (cgestes/p-osom-tka, family) and `…/ced` (cgestes/p-osom-ced, Cedric), which that repository ignores.
-- `~/.zeroclaw/osom/server.toml`: the spaces `tka` and `ced`, kept by luc and reviewed by scribe, pushed to `origin`. Its `web_dir` is `~/osom-web`, built on a Mac with `scripts/build-osom-web.sh` because the server has no `dx`; the bundle's `config.json` opens the family space.
-- SilverBullet and its commit timer are stopped and disabled.
+`procedures/` was split into two spaces on 2026-11-29, and each space has its own agent and reviewer: `ced` and `scribe_ced` for Cedric's space, `tka` and `scribe_tka` for the family's. luc, the single agent before, is retired. Until `tka` has its own Telegram bot and Slack app, `ced` keeps luc's credentials and also handles the family chats.
+
+Already on the server: `~/.zeroclaw` without `procedures/`, `~/osom-web` (built on a Mac with `scripts/build-osom-web.sh`, as the server has no `dx`; its `config.json` opens the family space), and SilverBullet and its commit timer stopped and disabled.
 
 To finish:
 1. Build: `scripts/osom-server-zeroclaw.sh --build-only`. It builds ZeroClaw from `~/src/osom/zeroclaw` with our features and our plugins, and osom-server.
-2. In `~/.zeroclaw/config.toml`, set `[gateway] trust_forwarded_headers = true`, and add `skill_bundles = ["osom"]` under `[agents.luc]` and `[agents.scribe]`. Then, from this repository: `zeroclaw skills bundle add osom` and `zeroclaw skills install skills/osom-space --bundle osom`.
-3. Repoint luc's jobs at the spaces: `~/.zeroclaw/scripts/switch-crons-to-spaces.sh`.
-4. Start the unit below, or `scripts/osom-server-zeroclaw.sh` in a terminal. Then `osom-server pair`.
-5. `scripts/serve-osom-web.sh` puts it on HTTPS port 8444. Point the apps at it: `osom setup tka https://ctankerbook.<tailnet>.ts.net:8444 luc`, then `osom pair <code>`.
+2. With that ZeroClaw on `PATH` (or in `ZEROCLAW_BIN`) and ZeroClaw stopped: `cd ~/.zeroclaw && git pull --rebase --autostash && scripts/switch-to-space-agents.sh`. It is in p-zc-conf, and was tested end to end on a replica. It creates the four agents and moves the channels and the two space clones (to `agents/<agent>/workspace/space`). It writes `~/.zeroclaw/osom/server.toml`, installs the `osom` skill bundle, sets `trust_forwarded_headers`, recreates luc's 9 jobs for `ced`, and deletes luc and scribe. Backups of `config.toml` and the jobs database come first.
+3. Start the unit below, or `scripts/osom-server-zeroclaw.sh` in a terminal. Then `osom-server pair`.
+4. `scripts/serve-osom-web.sh` puts it on HTTPS port 8444. Point the apps at it: `osom setup tka https://ctankerbook.<tailnet>.ts.net:8444 tka` (or `ced … ced`), then `osom pair <code>`.
+
+Later: give `tka` its own Telegram bot and Slack app (`agents.tka.channels`), move the family chats and their jobs to it, and drop `ced`'s write access to the family space.
 
 Any device paired with ZeroClaw can read both spaces. Until osom-server checks who may read which space, pair only Cedric's devices.
 
