@@ -75,6 +75,14 @@ EOF
   fi
 }
 
+# Replace the lines of FILE matching the extended regex PATTERN with LINE.
+set_line() {
+  local file="$1" pattern="$2" line="$3" tmp
+  tmp="$(mktemp)"
+  awk -v pat="$pattern" -v line="$line" '$0 ~ pat { print line; next } { print }' "$file" > "$tmp"
+  mv "$tmp" "$file"
+}
+
 seed_dev_env() {
   if [[ "$RESET" -eq 1 && -d "$DEV_DIR" ]]; then
     echo "Resetting $DEV_DIR ..."
@@ -115,6 +123,9 @@ host = "127.0.0.1"
 port = $PORT
 require_pairing = true
 paired_tokens = ["$TOKEN"]
+# Requests arrive through osom-server, from loopback: let ZeroClaw see the
+# real client in X-Forwarded-For (rate limits, pairing lockout).
+trust_forwarded_headers = true
 
 [plugins]
 enabled = true
@@ -170,6 +181,12 @@ path = "."
 title = "Family"
 EOF
   fi
+  # A folder seeded earlier keeps its settings; only the ports follow the
+  # options of this run.
+  set_line "$ZC_DIR/config.toml" '^port = ' "port = $PORT"
+  set_line "$OSOM_DIR/server.toml" '^listen = ' "listen = \"127.0.0.1:$SERVER_PORT\""
+  set_line "$OSOM_DIR/server.toml" '^url = ' "url = \"http://127.0.0.1:$PORT\""
+
   # The server follows agent turns with the dev token.
   printf '%s' "$TOKEN" > "$OSOM_DIR/server-token"
   chmod 600 "$OSOM_DIR/server-token"

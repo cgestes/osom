@@ -799,3 +799,30 @@ fn a_lock_left_by_a_killed_git_does_not_hold_up_a_commit() {
     );
     std::fs::remove_file(&lock).expect("unlock");
 }
+
+#[test]
+fn excluded_paths_stay_out_of_a_space_at_the_repository_top() {
+    let f = Fixture::new();
+    let space = Space::open(&f.top)
+        .expect("space opens")
+        .owned_by(Author::agent("luc"))
+        .excluding(&["config.toml".to_string()]);
+    std::fs::write(f.top.join("config.toml"), "secret = 2\n").expect("write");
+    std::fs::write(f.top.join("AGENTS.md"), "# Agents\n\nUpdated.\n").expect("write");
+    let before = f.head();
+    assert_eq!(
+        space.committed_head().expect("head"),
+        before,
+        "reading HEAD commits nothing"
+    );
+    let events = space.snapshot(None).expect("snapshot");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].paths, vec!["AGENTS.md".to_string()]);
+    assert_eq!(
+        git(&f.top, &["status", "--porcelain", "--ignored"]),
+        "!! config.toml",
+        "the excluded file is left alone"
+    );
+    let tree = space.tree().expect("tree");
+    assert!(tree.files.iter().all(|file| file.path != "config.toml"));
+}

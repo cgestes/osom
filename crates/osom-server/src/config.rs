@@ -221,25 +221,46 @@ pub fn is_safe_relative(raw: &str) -> bool {
 }
 
 /// The settings, shared and live: readers take a snapshot, changes are
-/// written to disk first and then published.
+/// written to disk first and then published. The file wins: a change made
+/// beside the server (an edit, `osom-server import-zeroclaw`) is picked up,
+/// and an update starts from the file as it is.
 #[derive(Clone)]
 pub struct ConfigStore {
-    current: Arc<RwLock<Arc<ServerConfig>>>,
+    current: Arc<RwLock<Loaded>>,
     path: Option<PathBuf>,
     write: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// The settings in use and the file version they came from.
+struct Loaded {
+    config: Arc<ServerConfig>,
+    modified: Option<SystemTime>,
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The settings in `path`; a missing file is the defaults.
+fn read_settings(path: &Path) -> Result<ServerConfig, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ServerConfig::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 impl ConfigStore {
     /// Load `path`; a missing file is the defaults (written on the first
     /// change).
     pub fn load(path: &Path) -> Result<Self, String> {
-        let config = match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ServerConfig::default(),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
+        let stamp = modified(path);
+        let config = read_settings(path)?;
         Ok(Self {
-            current: Arc::new(RwLock::new(Arc::new(config))),
+            current: Arc::new(RwLock::new(Loaded {
+                config: Arc::new(config),
+                modified: stamp,
+            })),
             path: Some(path.to_path_buf()),
             write: Arc::default(),
         })
@@ -248,7 +269,10 @@ impl ConfigStore {
     /// Settings that are never saved (tests).
     pub fn in_memory(config: ServerConfig) -> Self {
         Self {
-            current: Arc::new(RwLock::new(Arc::new(config))),
+            current: Arc::new(RwLock::new(Loaded {
+                config: Arc::new(config),
+                modified: None,
+            })),
             path: None,
             write: Arc::default(),
         }
@@ -265,24 +289,43 @@ impl ConfigStore {
             .map_or_else(|| "(not saved)".into(), |p| p.display().to_string())
     }
 
-    /// The settings now. Later changes publish a new snapshot.
+    /// The settings now, reread when the file changed. A file that no longer
+    /// parses is reported once and the settings in use are kept.
     pub fn get(&self) -> Arc<ServerConfig> {
-        Arc::clone(&self.current.read().expect("config lock"))
+        if let Some(path) = &self.path {
+            let stamp = modified(path);
+            if self.current.read().expect("config lock").modified != stamp {
+                let mut current = self.current.write().expect("config lock");
+                match read_settings(path) {
+                    Ok(config) => current.config = Arc::new(config),
+                    Err(e) => eprintln!("osom-server: keeping the settings in use: {e}"),
+                }
+                current.modified = stamp;
+            }
+        }
+        Arc::clone(&self.current.read().expect("config lock").config)
     }
 
-    /// Change the settings: `f` edits a copy, which is saved and then
-    /// published. Changes are serialized; an error leaves everything as it was.
+    /// Change the settings: `f` edits a copy of the file as it is now, which
+    /// is saved and then published. Changes are serialized; an error, or a
+    /// file that doesn't parse, leaves everything as it was.
     pub async fn update<T>(
         &self,
         f: impl FnOnce(&mut ServerConfig) -> Result<T, String>,
     ) -> Result<T, String> {
         let _guard = self.write.lock().await;
-        let mut next = ServerConfig::clone(&self.get());
+        let mut next = match &self.path {
+            Some(path) => read_settings(path)?,
+            None => ServerConfig::clone(&self.get()),
+        };
         let out = f(&mut next)?;
         if let Some(path) = &self.path {
             save(path, &next)?;
         }
-        *self.current.write().expect("config lock") = Arc::new(next);
+        *self.current.write().expect("config lock") = Loaded {
+            config: Arc::new(next),
+            modified: self.path.as_deref().and_then(modified),
+        };
         Ok(out)
     }
 }
@@ -366,19 +409,19 @@ impl Workspaces {
             .cloned()
     }
 
+    /// The folder ZeroClaw gives agent `alias`, resolved as ZeroClaw's
+    /// `agent_workspace_dir` does: `workspace.path` exactly as written (no
+    /// `~`; a relative path is relative to the daemon's working folder, so
+    /// use absolute ones), else `<dir>/agents/<alias>/workspace`.
     pub fn agent_workspace(&self, alias: &str) -> PathBuf {
         let custom = self.agent(alias).and_then(|a| {
             a.get("workspace")?
                 .as_table()?
                 .get("path")?
                 .as_str()
-                .map(|p| expand_home(Path::new(p)))
+                .map(PathBuf::from)
         });
-        match custom {
-            Some(p) if p.is_absolute() => p,
-            Some(p) => self.dir.join(p),
-            None => self.dir.join("agents").join(alias).join("workspace"),
-        }
+        custom.unwrap_or_else(|| self.dir.join("agents").join(alias).join("workspace"))
     }
 }
 
@@ -389,6 +432,8 @@ pub struct ResolvedSpace {
     pub dir: PathBuf,
     /// Alias of the agent whose workspace holds the space.
     pub agent: String,
+    /// Repository-relative paths never committed (`[sync] exclude`).
+    pub exclude: Vec<String>,
 }
 
 impl ResolvedSpace {
@@ -405,6 +450,7 @@ impl ResolvedSpace {
                 .agent_workspace(&space.agent)
                 .join(space.path.trim()),
             agent: space.agent.clone(),
+            exclude: config.sync.exclude.clone(),
         })
     }
 
@@ -439,7 +485,11 @@ mod tests {
             tmp.path().join("agents/luc/workspace")
         );
         assert_eq!(ws.agent_workspace("scribe"), PathBuf::from("/srv/luc"));
-        assert_eq!(ws.agent_workspace("rel"), tmp.path().join("elsewhere"));
+        assert_eq!(
+            ws.agent_workspace("rel"),
+            PathBuf::from("elsewhere"),
+            "as ZeroClaw uses it: relative to the daemon's folder"
+        );
         assert_eq!(
             ws.agent_workspace("unknown"),
             tmp.path().join("agents/unknown/workspace")
@@ -499,6 +549,26 @@ mod tests {
             .expect("saved");
         let again = ConfigStore::load(&path).expect("reloads");
         assert_eq!(again.get(), store.get());
+        // A change beside the server is picked up, and kept by the next update.
+        let mut edited = ServerConfig::clone(&store.get());
+        edited.sync.remote = "origin".into();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        save(&path, &edited).expect("edit on disk");
+        assert_eq!(store.get().sync.remote, "origin", "reread");
+        store
+            .update(|c| {
+                c.listen = "127.0.0.1:9999".into();
+                Ok(())
+            })
+            .await
+            .expect("saved");
+        let again = ConfigStore::load(&path).expect("reloads");
+        assert_eq!(
+            again.get().sync.remote,
+            "origin",
+            "the edit survived the update"
+        );
+        assert_eq!(again.get().listen, "127.0.0.1:9999");
         let failed: Result<(), String> = store.update(|_| Err("no".into())).await;
         assert!(failed.is_err());
         assert_eq!(

@@ -3,10 +3,12 @@
 //!
 //! Only the client API is forwarded: `/api/*` (minus `/api/spaces`, served
 //! here), `/ws/*`, `POST /pair` and `/health`. The dashboard, `/admin/*` and
-//! `/pair/code` are not: every forwarded request reaches ZeroClaw from
-//! loopback, which some of those routes trust. Requests keep their headers
-//! (the client's token included); WebSocket upgrades are bridged byte for
-//! byte, and responses stream (SSE included).
+//! `/pair/code` are not. Every forwarded request reaches ZeroClaw from
+//! loopback, and ZeroClaw relaxes some limits for loopback (the pairing
+//! lockout, for one), so run it with `[gateway] trust_forwarded_headers =
+//! true`: it then sees the client in the `X-Forwarded-For` added here.
+//! Requests keep their headers (the client's token included); WebSocket
+//! upgrades are bridged byte for byte, and responses stream (SSE included).
 
 use std::net::SocketAddr;
 

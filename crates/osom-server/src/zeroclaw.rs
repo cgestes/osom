@@ -286,19 +286,20 @@ fn bearer_header(token: &str) -> Vec<(HeaderName, String)> {
     }
 }
 
-/// The next complete SSE event (up to a blank line), removed from `buf`.
+/// The next complete SSE event (up to a blank line), removed from `buf`. It
+/// looks at bytes, so a chunk that ends inside a character doesn't hold up
+/// the events before it.
 fn next_sse_block(buf: &mut BytesMut) -> Option<String> {
-    let text = std::str::from_utf8(buf).ok()?;
-    let normalized_end = text
-        .find("\n\n")
-        .map(|i| (i, 2))
-        .into_iter()
-        .chain(text.find("\r\n\r\n").map(|i| (i, 4)))
-        .min_by_key(|(i, _)| *i)?;
-    let (at, sep) = normalized_end;
-    let block = text[..at].to_string();
-    let _ = buf.split_to(at + sep);
-    Some(block)
+    let find = |sep: &[u8]| buf.windows(sep.len()).position(|w| w == sep);
+    let (at, sep) = [
+        find(b"\n\n").map(|i| (i, 2)),
+        find(b"\r\n\r\n").map(|i| (i, 4)),
+    ]
+    .into_iter()
+    .flatten()
+    .min_by_key(|(i, _)| *i)?;
+    let block = buf.split_to(at + sep);
+    Some(String::from_utf8_lossy(&block[..at]).into_owned())
 }
 
 /// The agent alias of an SSE event whose data is an `agent_end` frame.
@@ -408,6 +409,20 @@ mod tests {
         let aliases: Vec<String> = blocks.iter().filter_map(|b| agent_end_alias(b)).collect();
         assert_eq!(aliases, vec!["luc"]);
         assert!(!buf.is_empty(), "an unfinished event waits for the rest");
+    }
+
+    #[test]
+    fn a_chunk_cut_inside_a_character_does_not_hold_up_earlier_events() {
+        let mut buf = BytesMut::from(
+            &b"data: {\"type\":\"agent_end\",\"agent_alias\":\"luc\"}\n\ndata: \xc3"[..],
+        );
+        let block = next_sse_block(&mut buf).expect("the complete event");
+        assert_eq!(agent_end_alias(&block).as_deref(), Some("luc"));
+        assert_eq!(
+            &buf[..],
+            b"data: \xc3",
+            "the cut character waits for the rest"
+        );
     }
 
     #[test]

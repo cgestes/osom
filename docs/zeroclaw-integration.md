@@ -51,8 +51,8 @@ It uses the gateway's documented HTTP API on loopback. It doesn't use the RPC cr
 - **Who may connect:** each request carries the device's ZeroClaw token. `osom-server` asks `GET /api/status` with it and remembers a yes for a minute. A token ZeroClaw accepted keeps working for 24 hours while ZeroClaw is down.
 - **Turn ends:** with its own token (`osom-server pair`), the server reads `/api/events` and commits an agent's spaces on `agent_end`. Without a token, the quiet-period commit still runs.
 - **New agents for a new space:** `PATCH /api/config` with the client's token, so ZeroClaw authorizes it. It adds field by field (`/agents/<alias>/enabled`); ZeroClaw refuses a whole object at `/agents/<alias>`. ZeroClaw aliases allow no hyphens, so `family-home` gets `family_home` and `scribe_family_home`.
-- **Workspaces:** read from ZeroClaw's `config.toml`: `agents.<alias>.workspace.path`, else `<dir>/agents/<alias>/workspace`.
-- **Forwarded:** `/api/*` (except the spaces), `/ws/*`, `POST /pair` and `/health`. Not forwarded: the dashboard, `/admin/*` and `/pair/code`. Forwarded requests reach ZeroClaw from loopback, which those routes trust.
+- **Workspaces:** read from ZeroClaw's `config.toml`: `agents.<alias>.workspace.path` exactly as ZeroClaw uses it, else `<dir>/agents/<alias>/workspace`. A relative path is relative to the daemon's working folder, so keep these absolute.
+- **Forwarded:** `/api/*` (except the spaces), `/ws/*`, `POST /pair` and `/health`. Not forwarded: the dashboard, `/admin/*` and `/pair/code`. Forwarded requests reach ZeroClaw from loopback, and ZeroClaw relaxes some limits for loopback, the pairing lockout among them. So set `[gateway] trust_forwarded_headers = true`: ZeroClaw then reads the client from the `X-Forwarded-For` that `osom-server` adds. This is safe while ZeroClaw listens on loopback only. The old `tailscale serve` setup had the same gap.
 
 ## Moving ctankerbook to it
 
@@ -60,7 +60,7 @@ Not done yet: changing the live server is a separate step.
 
 1. `scripts/zeroclaw-build.sh` builds and installs ZeroClaw from the fork's `main`.
 2. `cargo install --locked --path crates/osom-server`. To build `osom-web` into the binary, run `scripts/build-osom-web.sh` and add `--features embed-web`.
-3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.config/osom/server.toml`. Then delete those sections from `~/.zeroclaw/config.toml`.
+3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.config/osom/server.toml`. Then delete those sections from `~/.zeroclaw/config.toml`, and set `[gateway] trust_forwarded_headers = true` there.
 4. `osom-server pair`.
 5. Replace the `zeroclaw` systemd user unit with one for `osom-server` (below). Or keep it: `osom-server` uses the running ZeroClaw.
 6. `scripts/serve-osom-web.sh`. Then point the Mac app at the server with `osom setup home https://ctankerbook.<tailnet>.ts.net:8444 luc`. Run `osom pair <code>` again, because the app keeps one token per address.

@@ -289,7 +289,20 @@ pub fn alias_for(id: &str) -> String {
             out.push('_');
         }
     }
-    out.trim_end_matches('_').to_string()
+    fit_alias(out)
+}
+
+/// `alias` cut to ZeroClaw's 63-character limit, with no trailing `_`.
+fn fit_alias(mut alias: String) -> String {
+    alias.truncate(63);
+    alias.trim_end_matches('_').to_string()
+}
+
+/// `dir` without `.` components, to compare folders.
+fn plain(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect()
 }
 
 /// A new agent must suit ZeroClaw's alias rule.
@@ -425,7 +438,7 @@ pub async fn handle_create(
     validate_agent_alias(&agent, "agent")?;
     let review_agent = match body.review_agent.as_deref() {
         Some(raw) => raw.trim().to_string(),
-        None => format!("scribe_{}", alias_for(&id)),
+        None => fit_alias(format!("scribe_{}", alias_for(&id))),
     };
     if !review_agent.is_empty() {
         validate_agent_alias(&review_agent, "review_agent")?;
@@ -437,18 +450,30 @@ pub async fn handle_create(
             "invalid space path: it must stay inside the agent's workspace",
         ));
     }
-    if state.config.get().spaces.contains_key(&id) {
+    let config = state.config.get();
+    if config.spaces.contains_key(&id) {
         return Err(fail(
             StatusCode::CONFLICT,
             format!("space '{id}' already exists"),
         ));
     }
+    // Two ids can give one agent (`family-home`, `family_home`): never let a
+    // new space share another's folder, archived or not.
+    let workspaces = &state.workspaces;
+    let agent_workspace = workspaces.agent_workspace(&agent);
+    let dir = agent_workspace.join(&path);
+    if let Some((other, _)) = config.spaces.iter().find(|(_, s)| {
+        plain(&workspaces.agent_workspace(&s.agent).join(s.path.trim())) == plain(&dir)
+    }) {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            format!("space '{other}' already lives in that folder: give another agent or path"),
+        ));
+    }
 
     // Agents ZeroClaw doesn't know yet. The review agent works in the owner's
     // workspace, so it can read the space.
-    let workspaces = &state.workspaces;
     let donor = workspaces.first_enabled_agent();
-    let agent_workspace = workspaces.agent_workspace(&agent);
     let mut ops = Vec::new();
     if workspaces.agent(&agent).is_none() {
         check_new_alias(&agent, "agent")?;
@@ -476,7 +501,6 @@ pub async fn handle_create(
             })?;
     }
 
-    let dir = agent_workspace.join(&path);
     let init_title = title.clone();
     let author = Author::agent(&agent);
     let head = blocking(move || osom_spaces::init_space(&dir, &init_title, &author)).await?;
@@ -488,17 +512,23 @@ pub async fn handle_create(
         path,
         title,
     };
-    state
+    let added = state
         .config
         .update(|c| {
             if c.spaces.contains_key(&id) {
-                return Err(format!("space '{id}' already exists"));
+                return Ok(false);
             }
             c.spaces.insert(id.clone(), space.clone());
-            Ok(())
+            Ok(true)
         })
         .await
-        .map_err(|e| fail(StatusCode::CONFLICT, e))?;
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if !added {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            format!("space '{id}' already exists"),
+        ));
+    }
     Ok((
         StatusCode::CREATED,
         Json(space_info(&id, &space, Some(head))),
@@ -777,6 +807,12 @@ mod tests {
 
     #[test]
     fn new_agents_follow_zeroclaws_alias_rule() {
+        let long = "a".repeat(64);
+        assert_eq!(alias_for(&long).len(), 63, "cut to ZeroClaw's limit");
+        assert!(is_zeroclaw_alias(&fit_alias(format!(
+            "scribe_{}",
+            alias_for(&long)
+        ))));
         assert_eq!(alias_for("family-home"), "family_home");
         assert_eq!(alias_for("climbing"), "climbing");
         assert_eq!(alias_for("a--b_"), "a_b");

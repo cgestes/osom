@@ -437,6 +437,18 @@ async fn a_new_space_gets_its_agents_from_zeroclaw_with_the_clients_token() {
     assert_eq!(json_of(&b)["review_agent"], "scribe_family_home");
     seen.lock().expect("seen").patches.clear();
 
+    // Another id that gives the same agent would share its folder.
+    let (s, _, b) = call(
+        &f.app,
+        with_token("/api/spaces", "POST", Some(json!({ "id": "family_home" }))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", String::from_utf8_lossy(&b));
+    assert!(
+        seen.lock().expect("seen").patches.is_empty(),
+        "nothing was created"
+    );
+
     // Invalid ids, the reserved alias, paths out of the workspace, new
     // agents ZeroClaw can't create; duplicates.
     for payload in [

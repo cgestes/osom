@@ -5,7 +5,8 @@
 //! the desktop app do. A daemon it started is restarted with backoff when it
 //! exits, and stopped with SIGTERM when this server stops: ZeroClaw then
 //! finishes the turns in flight, which can take minutes, so the wait has no
-//! deadline (the service manager's stop timeout bounds it). The daemon runs
+//! deadline (the service manager's stop timeout bounds it; in a terminal, a
+//! second Ctrl-C kills it). The daemon runs
 //! in its own process group, so a Ctrl-C in the terminal reaches only this
 //! server, which stops it in order.
 
@@ -65,7 +66,7 @@ fn spawn(binary: &Path, dir: &Path) -> std::io::Result<Child> {
     cmd.spawn()
 }
 
-/// Ask `child` to stop and wait for it.
+/// Ask `child` to stop and wait for it. A second Ctrl-C kills it at once.
 async fn stop_child(child: &mut Child) {
     #[cfg(unix)]
     if let Some(pid) = child
@@ -81,9 +82,16 @@ async fn stop_child(child: &mut Child) {
         tokio::select! {
             _ = child.wait() => return,
             () = tokio::time::sleep(Duration::from_secs(30)) => eprintln!(
-                "osom-server: ZeroClaw is finishing its turns before it stops ({}s)",
+                "osom-server: ZeroClaw is finishing its turns before it stops ({}s; \
+                 Ctrl-C again to kill it)",
                 started.elapsed().as_secs()
             ),
+            _ = tokio::signal::ctrl_c() => {
+                eprintln!("osom-server: killing ZeroClaw");
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return;
+            }
         }
     }
 }

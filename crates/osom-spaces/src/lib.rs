@@ -761,6 +761,8 @@ pub struct Space {
     /// Repository-relative folder, without a trailing slash; empty for the
     /// whole repository.
     prefix: String,
+    /// Repository-relative paths left out of the space (see [`Self::excluding`]).
+    exclude: Vec<String>,
 }
 
 impl Space {
@@ -776,7 +778,19 @@ impl Space {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
-        Ok(Self { repo, prefix })
+        Ok(Self {
+            repo,
+            prefix,
+            exclude: Vec::new(),
+        })
+    }
+
+    /// Never commit the repository-relative paths `exclude` from this
+    /// space, like [`repo_pathspec`]'s `exclude` for the whole repository.
+    #[must_use]
+    pub fn excluding(mut self, exclude: &[String]) -> Self {
+        self.exclude = exclude.to_vec();
+        self
     }
 
     pub fn repo(&self) -> &Repo {
@@ -887,6 +901,18 @@ impl Space {
         }]
     }
 
+    /// [`Self::pathspec`] without the excluded paths, for what gets
+    /// committed. (`ls-tree` takes no exclude pathspec.)
+    fn commit_pathspec(&self) -> Vec<String> {
+        let mut spec = self.pathspec();
+        spec.extend(
+            self.exclude
+                .iter()
+                .map(|e| format!(":(top,exclude,literal){e}")),
+        );
+        spec
+    }
+
     fn strip(&self) -> String {
         if self.prefix.is_empty() {
             String::new()
@@ -897,10 +923,10 @@ impl Space {
 
     /// Commit agent edits in the space so reads see them.
     fn fresh(&self) -> Result<String> {
-        let (dirty, _) = self.repo.dirty(&self.pathspec())?;
+        let (dirty, _) = self.repo.dirty(&self.commit_pathspec())?;
         if !dirty.is_empty() {
             let _g = self.repo.lock()?;
-            let events = self.repo.snapshot_locked(&self.pathspec(), None)?;
+            let events = self.repo.snapshot_locked(&self.commit_pathspec(), None)?;
             self.repo.publish(&events);
         }
         self.repo.head()
@@ -909,6 +935,12 @@ impl Space {
     /// The current commit, after committing pending agent edits in the space.
     pub fn head(&self) -> Result<String> {
         self.fresh()
+    }
+
+    /// HEAD as it is, without committing pending edits first (unlike
+    /// [`Self::head`]).
+    pub fn committed_head(&self) -> Result<String> {
+        self.repo.head()
     }
 
     /// Every file of the space at HEAD.
@@ -1159,7 +1191,7 @@ impl Space {
         };
 
         // 2. Commit agent edits first, then bring the client's commit in.
-        let pathspec = self.pathspec();
+        let pathspec = self.commit_pathspec();
         let mut events = self.repo.snapshot_locked(&pathspec, None)?;
         let strip = self.strip();
         let prefix = self.prefix.clone();
@@ -1194,13 +1226,13 @@ impl Space {
         max_wait: Duration,
     ) -> Result<Vec<Event>> {
         self.repo
-            .commit_quiet(&self.pathspec(), quiet, pending_since, max_wait)
+            .commit_quiet(&self.commit_pathspec(), quiet, pending_since, max_wait)
     }
 
     /// Commit the space's pending working-tree edits now, with `note` as the
     /// message (an agent's own description of its change).
     pub fn snapshot(&self, note: Option<&str>) -> Result<Vec<Event>> {
-        self.repo.snapshot(&self.pathspec(), note)
+        self.repo.snapshot(&self.commit_pathspec(), note)
     }
 }
 

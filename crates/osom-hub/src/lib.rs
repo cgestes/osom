@@ -152,6 +152,7 @@ pub fn default_agent_alias(space_id: &str) -> String {
             out.push('_');
         }
     }
+    out.truncate(63);
     out.trim_end_matches('_').to_string()
 }
 

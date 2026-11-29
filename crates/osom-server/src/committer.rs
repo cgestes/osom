@@ -43,10 +43,12 @@ pub fn event_sink(bus: Bus) -> EventSink {
 }
 
 /// Open `space`. Blocking: runs `git`. Its uncommitted edits are authored by
-/// its agent and its commits announced on `bus`.
+/// its agent, `[sync] exclude` is never committed, and its commits are
+/// announced on `bus`.
 pub fn open(space: &ResolvedSpace, bus: &Bus) -> osom_spaces::Result<Space> {
     Ok(Space::open(&space.dir)?
         .owned_by(Author::agent(&space.agent))
+        .excluding(&space.exclude)
         .with_events(event_sink(bus.clone())))
 }
 

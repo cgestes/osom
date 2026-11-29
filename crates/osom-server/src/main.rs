@@ -1,12 +1,12 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use osom_server::config::{
     ConfigStore, DaemonMode, ResolvedSpace, SpaceConfig, SyncConfig, Workspaces,
-    default_config_path,
+    default_config_path, expand_home,
 };
 use osom_server::web::WebSource;
 use osom_server::zeroclaw::{self, ZeroClaw};
@@ -98,17 +98,34 @@ async fn serve(
     no_daemon: bool,
 ) -> Result<(), String> {
     let config = store.get();
+    // Bind first: a server that can't listen must not leave a ZeroClaw it
+    // started behind.
+    let listen = listen.unwrap_or(config.listen.clone());
+    let listener = tokio::net::TcpListener::bind(&listen)
+        .await
+        .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
+
     let zc = ZeroClaw::new(&config.zeroclaw.url);
     let workspaces = Arc::new(Workspaces::new(config.zeroclaw.dir()));
     let bus = committer::bus();
-    let web = WebSource::pick(web_dir.or(config.web_dir.clone()));
-    let (stop_tx, stop_rx) = watch::channel(false);
+    // `--web-dir` is relative to the current folder, `web_dir` to the
+    // settings file.
+    let web_dir = web_dir.or_else(|| {
+        let dir = expand_home(config.web_dir.as_deref()?);
+        let base = store
+            .path()
+            .and_then(|p| p.parent())
+            .unwrap_or(Path::new("."));
+        Some(base.join(dir))
+    });
+    let web = WebSource::pick(web_dir);
 
     let mut daemon = config.zeroclaw.clone();
     if no_daemon {
         daemon.daemon = DaemonMode::Off;
     }
-    let supervisor = tokio::spawn(supervisor::run(daemon, zc.clone(), stop_rx.clone()));
+    let (stop_daemon, daemon_stop) = watch::channel(false);
+    let supervisor = tokio::spawn(supervisor::run(daemon, zc.clone(), daemon_stop));
 
     // Agent turns, to commit an agent's edits as soon as its turn ends.
     let (turn_tx, turn_rx) = mpsc::channel(64);
@@ -124,12 +141,13 @@ async fn serve(
             config.sync.space_quiet_secs
         ),
     }
+    let (stop_committer, committer_stop) = watch::channel(false);
     let committer = tokio::spawn(committer::run(
         store.clone(),
         workspaces.clone(),
         bus.clone(),
         turn_rx,
-        stop_rx.clone(),
+        committer_stop,
     ));
 
     let state = AppState {
@@ -139,10 +157,6 @@ async fn serve(
         zeroclaw: Some(zc.clone()),
         web: Arc::new(web.clone()),
     };
-    let listen = listen.unwrap_or(config.listen.clone());
-    let listener = tokio::net::TcpListener::bind(&listen)
-        .await
-        .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!(
         "osom-server: listening on http://{listen} ({} space(s), osom-web: {}, ZeroClaw: {}, settings: {})",
         config.spaces.values().filter(|s| s.enabled).count(),
@@ -170,11 +184,12 @@ async fn serve(
     {
         server.abort();
     }
-    // The committer and ZeroClaw stop after the server, so no request is cut
-    // off from them.
-    let _ = stop_tx.send(true);
-    let _ = committer.await;
+    // ZeroClaw first: it finishes its turns, and their edits are then in the
+    // committer's last commit.
+    let _ = stop_daemon.send(true);
     let _ = supervisor.await;
+    let _ = stop_committer.send(true);
+    let _ = committer.await;
     Ok(())
 }
 
@@ -234,9 +249,20 @@ async fn import_zeroclaw(
     let table: toml::Table = text
         .parse()
         .map_err(|e| format!("{}: {e}", path.display()))?;
+    // Read the fork's tables with the fork's defaults: its committer was off
+    // unless enabled, and a space without a path wasn't served.
     let mut spaces = Vec::new();
+    let mut unserved = Vec::new();
     if let Some(declared) = table.get("spaces").and_then(toml::Value::as_table) {
         for (id, value) in declared {
+            let has_path = value
+                .get("path")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|p| !p.trim().is_empty());
+            if !has_path {
+                unserved.push(id.clone());
+                continue;
+            }
             let space: SpaceConfig = value
                 .clone()
                 .try_into()
@@ -244,13 +270,17 @@ async fn import_zeroclaw(
             spaces.push((id.clone(), space));
         }
     }
-    let sync: Option<SyncConfig> = match table.get("spaces_sync") {
-        Some(value) => Some(
-            value
-                .clone()
-                .try_into()
-                .map_err(|e| format!("[spaces_sync]: {e}"))?,
-        ),
+    let sync: Option<SyncConfig> = match table.get("spaces_sync").cloned() {
+        Some(mut value) => {
+            if let Some(t) = value.as_table_mut() {
+                t.entry("enabled").or_insert(toml::Value::Boolean(false));
+            }
+            Some(
+                value
+                    .try_into()
+                    .map_err(|e| format!("[spaces_sync]: {e}"))?,
+            )
+        }
         None => None,
     };
     if spaces.is_empty() && sync.is_none() {
@@ -260,7 +290,7 @@ async fn import_zeroclaw(
         );
         return Ok(());
     }
-    let (added, skipped) = store
+    let (added, skipped, sync_copied) = store
         .update(|c| {
             let mut added = Vec::new();
             let mut skipped = Vec::new();
@@ -272,18 +302,28 @@ async fn import_zeroclaw(
                     added.push(id.clone());
                 }
             }
-            if let Some(sync) = &sync {
-                c.sync = sync.clone();
-            }
-            Ok((added, skipped))
+            // Settings already chosen here are kept unless --force.
+            let sync_copied = match &sync {
+                Some(sync) if force || c.sync == SyncConfig::default() => {
+                    c.sync = sync.clone();
+                    true
+                }
+                _ => false,
+            };
+            Ok((added, skipped, sync_copied))
         })
         .await?;
     println!("Imported into {}: spaces {added:?}", store.describe());
     if !skipped.is_empty() {
         println!("Kept the existing {skipped:?} (pass --force to replace them).");
     }
-    if sync.is_some() {
-        println!("Copied [spaces_sync] into [sync].");
+    if !unserved.is_empty() {
+        println!("Left out {unserved:?}: no `path`, so the fork didn't serve them.");
+    }
+    match (sync.is_some(), sync_copied) {
+        (true, true) => println!("Copied [spaces_sync] into [sync]."),
+        (true, false) => println!("Kept the existing [sync] (pass --force to replace it)."),
+        _ => {}
     }
     println!(
         "Next: remove [spaces.*] and [spaces_sync] from {} and run a ZeroClaw without the \
@@ -311,9 +351,11 @@ async fn spaces(store: ConfigStore) -> Result<(), String> {
         };
         let dir = resolved.dir.display().to_string();
         let bus = bus.clone();
-        let head = tokio::task::spawn_blocking(move || committer::open(&resolved, &bus)?.head())
-            .await
-            .map_err(|e| e.to_string())?;
+        // Only look: `head()` would commit the agents' pending edits.
+        let head =
+            tokio::task::spawn_blocking(move || committer::open(&resolved, &bus)?.committed_head())
+                .await
+                .map_err(|e| e.to_string())?;
         match head {
             Ok(head) => println!("{id}\t{}\t{dir}\t{head}", space.agent),
             Err(e) => println!("{id}\t{}\t{dir}\terror: {e}", space.agent),
