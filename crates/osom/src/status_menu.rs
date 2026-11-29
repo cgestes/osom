@@ -2,6 +2,7 @@
 //! ZeroClaw status, manual Refresh, Space management, and Connection Settings
 //! on both native desktop and web.
 use super::*;
+use crate::connection_settings::ConnectionSettings;
 use margin_ui::{MenuItem, MenuSeparator, Popover};
 
 /// Derived health dots and labels for the trigger pill and status menu rows.
@@ -54,30 +55,12 @@ impl ConnectionView {
     }
 }
 
-/// Validate a user-entered ZeroClaw gateway URL (either `http(s)://…` or a same-origin `/…` path).
-fn validate_gateway_url(raw: &str) -> Result<String, &'static str> {
-    let url = raw.trim().trim_end_matches('/');
-    if url.is_empty() {
-        return Err("Enter a ZeroClaw gateway URL.");
-    }
-    if url.starts_with("https://") || url.starts_with("http://") || url.starts_with('/') {
-        return Ok(url.to_string());
-    }
-    Err("Gateway URL must start with https://, http://, or /.")
-}
-
 /// Compact status trigger + popover menu for Space/ZeroClaw health, refresh,
 /// and connection settings.
 #[component]
 pub(super) fn StatusMenu() -> Element {
     let mut ui = use_context::<Ui>();
     let mut settings_view = use_signal(|| false);
-    let mut form_error = use_signal(|| None::<String>);
-    let mut space = use_signal(String::new);
-    let mut zeroclaw = use_signal(String::new);
-    let mut agent = use_signal(String::new);
-    let mut comment_agent = use_signal(String::new);
-
     let open = (ui.status_menu_open)();
     let live = ui.live();
     let sync = ui.sync.read().clone();
@@ -88,44 +71,7 @@ pub(super) fn StatusMenu() -> Element {
     let close = use_callback(move |()| {
         ui.status_menu_open.set(false);
         settings_view.set(false);
-        form_error.set(None);
     });
-
-    let open_settings = move |_| {
-        let current = ui.live().map(|l| l.endpoints).unwrap_or_else(default_endpoints);
-        space.set(current.space);
-        zeroclaw.set(current.zeroclaw);
-        agent.set(current.agent);
-        comment_agent.set(current.comment_agent);
-        form_error.set(None);
-        settings_view.set(true);
-    };
-
-    let save_settings = move |_| {
-        let url = match validate_gateway_url(&zeroclaw.peek()) {
-            Ok(u) => u,
-            Err(msg) => {
-                form_error.set(Some(msg.into()));
-                return;
-            }
-        };
-        let mut next = Endpoints::new(space.peek().trim(), &url, agent.peek().trim());
-        let ca = comment_agent.peek().trim().to_string();
-        if !ca.is_empty() {
-            next.comment_agent = ca;
-        }
-        if let Err(e) = next.save() {
-            form_error.set(Some(format!("Could not save settings: {e}")));
-            return;
-        }
-        match Live::new(next) {
-            Ok(next_live) => {
-                close.call(());
-                ui.apply_live(next_live, false);
-            }
-            Err(e) => form_error.set(Some(e)),
-        }
-    };
 
     let trigger_cls = if open {
         "border-line bg-surface text-ink"
@@ -148,7 +94,6 @@ pub(super) fn StatusMenu() -> Element {
                         close.call(());
                     } else {
                         settings_view.set(false);
-                        form_error.set(None);
                         ui.status_menu_open.set(true);
                     }
                 },
@@ -161,8 +106,8 @@ pub(super) fn StatusMenu() -> Element {
                 Popover {
                     id: "osom-status-menu".to_string(),
                     class: "absolute top-[calc(100%+6px)] right-0 z-[20] w-[272px] p-1.5 gap-0.5 text-ink font-sans text-[12.5px]".to_string(),
-                    role: "menu".to_string(),
-                    label: "Status and settings".to_string(),
+                    role: if settings_view() { "dialog".to_string() } else { "menu".to_string() },
+                    label: if settings_view() { "Connection settings".to_string() } else { "Status and settings".to_string() },
                     keep_focus: false,
                     if !settings_view() {
                         div { class: "flex flex-col gap-1.5 px-2 py-1.5",
@@ -185,11 +130,7 @@ pub(super) fn StatusMenu() -> Element {
                                         div { class: "flex items-center gap-2 min-w-0",
                                             span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
                                             span { class: "font-medium text-ink truncate",
-                                                if l.endpoints.agent.is_empty() {
-                                                    "ZeroClaw"
-                                                } else {
-                                                    "ZeroClaw · @{l.endpoints.agent}"
-                                                }
+                                                "ZeroClaw"
                                             }
                                         }
                                         span { class: "flex-none font-mono text-[10.5px] text-faint",
@@ -231,7 +172,7 @@ pub(super) fn StatusMenu() -> Element {
                             id: "osom-menu-settings".to_string(),
                             label: "Connection settings…".to_string(),
                             icon: Icon::Sliders,
-                            onclick: open_settings,
+                            onclick: move |_| settings_view.set(true),
                         }
                         if live.is_some() && !paired {
                             MenuSeparator {}
@@ -241,118 +182,19 @@ pub(super) fn StatusMenu() -> Element {
                                 icon: Icon::Spark,
                                 onclick: move |_| {
                                     close.call(());
-                                    ui.chat_open.set(true);
-                                    ui.column.set(Column::Chat);
-                                    ui.save_layout();
+                                    ui.open_pairing();
                                 },
                             }
                         }
                     } else {
-                        div { class: "flex items-center gap-1.5 px-1 pb-1",
-                            Button {
-                                label: "Back to status",
-                                icon: Icon::Back,
-                                variant: Variant::Icon,
-                                onclick: move |_| {
-                                    form_error.set(None);
-                                    settings_view.set(false);
-                                },
-                            }
-                            span { class: "font-semibold text-[12.5px] text-ink", "Connection settings" }
-                        }
-                        MenuSeparator {}
-                        div { class: "flex flex-col gap-2 px-1.5 py-1.5",
-                            if let Some(err) = form_error.read().clone() {
-                                div { id: "osom-settings-error", class: "text-alert text-[11.5px]", "{err}" }
-                            }
-                            SettingsField { label: "Space", value: space, placeholder: "home" }
-                            SettingsField { label: "ZeroClaw URL", value: zeroclaw, placeholder: "https://host.tailnet.ts.net" }
-                            SettingsField { label: "Agent alias", value: agent, placeholder: "home" }
-                            SettingsField { label: "Comment agent", value: comment_agent, placeholder: "scribe" }
-                            div { class: "flex items-center gap-1.5 pt-1",
-                                Button { id: "osom-settings-save".to_string(), label: "Save", variant: Variant::Primary, onclick: save_settings }
-                                {reset_or_cancel_button(settings_view, form_error, space, zeroclaw, agent, comment_agent)}
-                            }
+                        ConnectionSettings {
+                            onback: move |_| settings_view.set(false),
+                            onclose: close,
                         }
                     }
                 }
             }
         }
-    }
-}
-
-#[component]
-fn SettingsField(label: &'static str, value: Signal<String>, placeholder: &'static str) -> Element {
-    rsx! {
-        div { class: "flex flex-col gap-0.5",
-            span { class: "text-faint type-label uppercase", "{label}" }
-            div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
-                TextField { value, placeholder }
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn default_endpoints() -> Endpoints {
-    Endpoints::load().unwrap_or_else(|_| Endpoints::new("home", "", "home"))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn default_endpoints() -> Endpoints {
-    Endpoints::web_defaults()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn reset_or_cancel_button(
-    mut settings_view: Signal<bool>,
-    mut form_error: Signal<Option<String>>,
-    _space: Signal<String>,
-    _zeroclaw: Signal<String>,
-    _agent: Signal<String>,
-    _comment_agent: Signal<String>,
-) -> Element {
-    rsx! {
-        Button {
-            label: "Cancel",
-            variant: Variant::Ghost,
-            onclick: move |_| {
-                form_error.set(None);
-                settings_view.set(false);
-            },
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn reset_or_cancel_button(
-    mut settings_view: Signal<bool>,
-    mut form_error: Signal<Option<String>>,
-    mut space: Signal<String>,
-    mut zeroclaw: Signal<String>,
-    mut agent: Signal<String>,
-    mut comment_agent: Signal<String>,
-) -> Element {
-    let mut ui = use_context::<Ui>();
-    let reset = move |_| {
-        Endpoints::clear_saved();
-        ui.status_menu_open.set(false);
-        settings_view.set(false);
-        form_error.set(None);
-        spawn(async move {
-            if let Ok(e) = Endpoints::load_web().await {
-                space.set(e.space.clone());
-                zeroclaw.set(e.zeroclaw.clone());
-                agent.set(e.agent.clone());
-                comment_agent.set(e.comment_agent.clone());
-                if let Ok(next_live) = Live::new(e) {
-                    ui.apply_live(next_live, false);
-                }
-            }
-        });
-    };
-    rsx! {
-        Button { label: "Reset", variant: Variant::Ghost, onclick: reset }
     }
 }
 
@@ -379,15 +221,5 @@ mod tests {
         let v = ConnectionView::build(true, true, true, &offline_pending);
         assert_eq!(v.summary, "Offline · 3");
         assert_eq!(v.space_dot, "bg-warn");
-    }
-
-    #[test]
-    fn gateway_url_validation_accepts_http_https_and_relative_paths() {
-        assert_eq!(validate_gateway_url("https://box.ts.net/"), Ok("https://box.ts.net".into()));
-        assert_eq!(validate_gateway_url("http://127.0.0.1:42617"), Ok("http://127.0.0.1:42617".into()));
-        assert_eq!(validate_gateway_url("/_zeroclaw/"), Ok("/_zeroclaw".into()));
-        assert!(validate_gateway_url("").is_err());
-        assert!(validate_gateway_url("javascript:alert(1)").is_err());
-        assert!(validate_gateway_url("box.ts.net").is_err());
     }
 }

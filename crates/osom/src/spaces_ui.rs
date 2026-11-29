@@ -302,7 +302,7 @@ pub(super) fn SpacesDialog() -> Element {
                     text: if cfg!(target_arch = "wasm32") {
                         "Pair this browser with ZeroClaw to create, rename, or archive spaces."
                     } else {
-                        "Pair this Mac with ZeroClaw to create, rename, or archive spaces."
+                        "Pair this device with ZeroClaw to create, rename, or archive spaces."
                     },
                     tone: Tone::Warn,
                 }

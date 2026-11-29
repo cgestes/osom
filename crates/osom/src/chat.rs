@@ -625,9 +625,12 @@ pub(super) fn Pairing() -> Element {
         let mut chat = ui.chat;
         chat.write().error = Some("Pairing…".into());
         spawn(async move {
-            let endpoints = l.endpoints.clone();
-            // Opened again, the space and the agent read the new token.
-            match hub::pair(&endpoints, &c).await.and_then(|_| Live::new(endpoints)) {
+            let paired = hub::pair(&l.endpoints, &c).await;
+            let Some(current) = ui.live().filter(|now| now.endpoints.zeroclaw == l.endpoints.zeroclaw) else {
+                return;
+            };
+            // Keep the current space if it changed while the code was exchanged.
+            match paired.and_then(|_| Live::new(current.endpoints)) {
                 Ok(live) => {
                     code.set(String::new());
                     ui.apply_live(live, false);

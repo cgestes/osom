@@ -317,6 +317,10 @@ mod imp {
             if let Some(saved) = Self::load_saved() {
                 return Ok(saved);
             }
+            Ok(Self::site_defaults().await)
+        }
+
+        pub async fn site_defaults() -> Self {
             let client = http_client();
             if let Ok(r) = request(
                 &client,
@@ -332,9 +336,9 @@ mod imp {
                 if e.zeroclaw.is_empty() {
                     e.zeroclaw = "/_zeroclaw".into();
                 }
-                return Ok(tidy(e));
+                return tidy(e);
             }
-            Ok(Self::web_defaults())
+            Self::web_defaults()
         }
 
         pub fn save(&self) -> Result<()> {

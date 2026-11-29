@@ -13,6 +13,7 @@ pub mod commands;
 mod live;
 mod view;
 mod chat;
+mod connection_settings;
 mod pages;
 mod spaces_ui;
 mod status_menu;
@@ -328,6 +329,11 @@ impl Ui {
 
     /// Reset all space-scoped state and bind the window to `next_live`.
     fn apply_live(mut self, next_live: Live, go_today: bool) {
+        let changed_gateway = self.live.peek().as_ref().is_none_or(|old| old.endpoints.zeroclaw != next_live.endpoints.zeroclaw);
+        let needs_pairing = changed_gateway && !next_live.paired();
+        if changed_gateway {
+            self.spaces.set(Vec::new());
+        }
         chat::stop(self);
         self.ws.set(None);
         self.turns.set(HashMap::new());
@@ -347,6 +353,15 @@ impl Ui {
             self.refresh.call(());
         }
         self.refresh_spaces();
+        if needs_pairing {
+            self.open_pairing();
+        }
+    }
+
+    fn open_pairing(mut self) {
+        self.chat_open.set(true);
+        self.column.set(Column::Chat);
+        self.save_layout();
     }
 
     /// The current topic's title and chat context (or `None` when pinned to General).
@@ -483,7 +498,13 @@ impl Ui {
             return;
         }
         match resolve_active_space(expected_space, current.space.is_some(), list) {
-            SpaceResolution::Keep => {}
+            SpaceResolution::Keep => {
+                if let Some(active) = list.iter().find(|s| s.enabled && s.id == expected_space)
+                    && current.endpoints.with_space(active) != current.endpoints
+                {
+                    self.switch_space_inner(active.clone(), false);
+                }
+            }
             SpaceResolution::Switch(first) => {
                 let close_and_go = !*self.spaces_modal.peek();
                 self.switch_space_inner(first, close_and_go);
@@ -623,7 +644,7 @@ pub fn Shell(start: Start) -> Element {
             spawn(async move {
                 if let Ok(endpoints) = Endpoints::load_web().await {
                     let current = ui.live().map(|l| l.endpoints);
-                    if current.as_ref() != Some(&endpoints) {
+                    if current.as_ref() != Some(&endpoints) && Endpoints::load_saved().is_none() {
                         let mut live_sig = ui.live;
                         live_sig.set(Live::new(endpoints).ok());
                         ui.refresh.call(());
@@ -1483,6 +1504,12 @@ mod tests {
         assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_some());
         assert!(doc.inner.borrow().query_selector("#osom-settings-save").unwrap().is_some());
         assert!(doc.inner.borrow().query_selector("#osom-menu-refresh").unwrap().is_none());
+        {
+            let dom = doc.inner.borrow();
+            let inputs = dom.query_selector_all("#osom-status-menu input").unwrap();
+            assert_eq!(inputs.len(), 1, "connection settings only edit the gateway");
+            assert!(dom.query_selector("#osom-find-gateways").unwrap().is_some());
+        }
         // Clicking outside dismisses the menu.
         tap(&mut doc, "osom-panes");
         assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
@@ -1710,6 +1737,10 @@ mod tests {
         snap(&mut doc, "01-default-shell");
         tap(&mut doc, "osom-chat-tools-1");
         snap(&mut doc, "04-topic-chat-tools");
+        tap(&mut doc, "osom-status-trigger");
+        snap(&mut doc, "02-status-menu");
+        tap(&mut doc, "osom-menu-settings");
+        snap(&mut doc, "03-settings-menu");
     }
 
     #[test]

@@ -73,7 +73,9 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 
 To put Osom on your phone, you need an Apple Development profile for `dev.margin.osom` that includes the phone. `xcrun devicectl list devices` shows the identifiers `scripts/install-osom-ios.sh` takes.
 
-The installer uses the space, gateway URL and agent names from the Mac's Osom setup. Keep Tailscale connected to reach the space. In **Chat**, use **Pair** with a fresh ZeroClaw code to give the phone its own device token.
+On Mac and iPhone, open the title bar’s status menu → **Connection settings**. Enter a gateway URL or choose **Find on Tailscale**. Osom checks HTTPS ports 443 and 8444, the port in an entered MagicDNS URL, and individual TCP ports advertised by services named `osom` or `osom-…`. Choose a result and press **Save**. A new gateway opens pairing if needed. Use the sidebar to choose a space. Each space supplies its chat and review agents.
+
+The Mac reads the devices and named services visible to its Tailscale client. The iPhone looks up the MagicDNS name `osom` and checks the hostnames supplied by the Mac installer. It checks reachability from the phone each time. In the web app, **Check this site** checks the server hosting the page. In **Chat**, use **Pair** with a fresh ZeroClaw code to give each device its own token.
 
 ## Run the server beside ZeroClaw
 
