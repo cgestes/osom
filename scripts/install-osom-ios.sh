@@ -91,7 +91,10 @@ fi
 
 python3 - "$app" "$stage/icons.plist" "$config" <<'PY'
 import json
+import os
 import plistlib
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -114,6 +117,27 @@ if config.is_file():
         if not url.hostname or url.scheme not in ("http", "https") or url.username is not None or url.query or url.fragment:
             raise SystemExit("zeroclaw must be a base URL without credentials, a query, or a fragment")
     (app / "config.json").write_text(json.dumps(endpoints, indent=2) + "\n")
+
+# iOS cannot run the Tailscale CLI. Supply DNS names from the installing Mac
+# so the phone can check Osom's health endpoint itself, even before pairing.
+cli = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+def tailscale(*args):
+    return json.loads(subprocess.check_output([cli, *args, "--json"], timeout=5,
+                      env={**os.environ, "TAILSCALE_BE_CLI": "1"}, stderr=subprocess.DEVNULL))
+
+names = set()
+services = []
+try:
+    status = tailscale("status")
+    if status.get("BackendState") == "Running":
+        peers = [status.get("Self"), *(status.get("Peer") or {}).values()]
+        names.update(p.get("DNSName", "") for p in peers if p)
+        services = [{"Hostname": s["Hostname"], "Ports": s.get("Ports", [])}
+                    for s in tailscale("service", "list") if s.get("Hostname", "").endswith(".ts.net")]
+except (OSError, ValueError, subprocess.SubprocessError):
+    pass  # No CLI, disconnected, or an older CLI without "service list".
+hosts = sorted({name.rstrip(".") for name in names if name and name.rstrip(".").endswith(".ts.net")})
+(app / "tailnet-hosts.json").write_text(json.dumps({"hosts": hosts, "services": services}) + "\n")
 PY
 
 codesign --force --sign "$identity" --entitlements "$stage/entitlements.plist" \

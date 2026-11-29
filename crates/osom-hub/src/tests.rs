@@ -27,6 +27,23 @@ fn the_token_account_is_the_gateway_host() {
 }
 
 #[test]
+fn editing_the_gateway_keeps_only_its_own_space_and_agents() {
+    let mut saved = Endpoints::new("family", "https://one.ts.net", "family_agent");
+    saved.comment_agent = "family_reviewer".into();
+    assert_eq!(saved.with_gateway(" https://one.ts.net/ ").unwrap(), saved);
+    assert_eq!(saved.with_gateway("https://ONE.ts.net:443").unwrap(), saved);
+    let changed = saved.with_gateway("https://two.ts.net:8444").unwrap();
+    assert_eq!(changed, Endpoints::new("", "https://two.ts.net:8444", ""));
+    for bad in ["", "https://", "https:///path", "//other.test", "/_zeroclaw",
+        "https://user:pass@host", "https://host?q=1", "https://host/#part"] {
+        assert!(saved.with_gateway(bad).is_err(), "{bad}");
+    }
+    assert_eq!(gateway_url("/_zeroclaw/", true).unwrap(), "/_zeroclaw");
+    assert!(gateway_url("//other.test", true).is_err());
+    assert!(gateway_url(r"/\other.test", true).is_err());
+}
+
+#[test]
 fn a_space_folder_stays_inside_the_spaces_folder() {
     for bad in ["..", ".", "", "   "] {
         let mut e = Endpoints::new("personal", "https://h.ts.net/", "luc");

@@ -52,6 +52,10 @@ const dxUrl = new URL(`http://127.0.0.1:${dxPort}`);
 
 /** Where a request goes, and its path there. */
 function target(url) {
+  if (url === "/_osom/health") {
+    const root = gateway.pathname.replace(/\/+$/, "").replace(/\/_zeroclaw$/, "");
+    return { backend: gateway, path: root + url };
+  }
   if (url === "/_zeroclaw" || url.startsWith("/_zeroclaw/") || url.startsWith("/_zeroclaw?")) {
     const rest = url.slice("/_zeroclaw".length);
     const base = gateway.pathname.replace(/\/+$/, "");

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod api;
+pub mod discovery;
 #[cfg(not(target_arch = "wasm32"))]
 mod space;
 #[cfg(target_arch = "wasm32")]
@@ -84,6 +85,21 @@ impl Endpoints {
         }
     }
 
+    /// Keep the current space on a no-op save. A different gateway supplies
+    /// its own space and agents after pairing and space discovery.
+    pub fn with_gateway(&self, raw: &str) -> Result<Self> {
+        let gateway = gateway_url(raw, cfg!(target_arch = "wasm32"))?;
+        let same_address = !self.zeroclaw.is_empty()
+            && reqwest::Url::parse(&resolve_url(self.zeroclaw.trim_end_matches('/'))).is_ok_and(|current| {
+                reqwest::Url::parse(&resolve_url(gateway)).is_ok_and(|new| new == current)
+            });
+        if same_address {
+            Ok(self.clone())
+        } else {
+            Ok(Self::new("", gateway, ""))
+        }
+    }
+
     /// The Keychain / storage account for this gateway's token.
     pub fn account(&self) -> &str {
         self.zeroclaw.split("://").nth(1).unwrap_or(&self.zeroclaw)
@@ -121,6 +137,34 @@ impl Endpoints {
         let seg = space::safe_dir_segment(self.account()).unwrap_or_else(|_| "_".into());
         config_dir().join("spaces").join(seg)
     }
+}
+
+fn gateway_url(raw: &str, allow_relative: bool) -> Result<&str> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err("Enter a gateway URL.".into());
+    }
+    let url = value.trim_end_matches('/');
+    let relative = allow_relative && url.starts_with('/') && !url.starts_with("//");
+    let absolute = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))
+        .is_some_and(|authority| !authority.is_empty() && !authority.starts_with('/'));
+    if !(absolute || relative) {
+        return Err(if allow_relative {
+            "Use an HTTP or HTTPS URL, or a path on this site."
+        } else {
+            "Use an HTTP or HTTPS URL."
+        }.into());
+    }
+    if value.contains(['\\', '?', '#']) || value.chars().any(char::is_whitespace) || value.chars().any(char::is_control) {
+        return Err("Use a base URL without spaces, a query, or a fragment.".into());
+    }
+    if absolute {
+        let parsed = reqwest::Url::parse(url).map_err(|_| "Enter a valid gateway URL.")?;
+        if !parsed.has_host() || !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err("Enter a gateway URL without credentials.".into());
+        }
+    }
+    Ok(url)
 }
 
 fn default_true() -> bool {

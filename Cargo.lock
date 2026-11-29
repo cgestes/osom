@@ -5563,6 +5563,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "js-sys",
+ "libc",
  "margin-core",
  "osom-topics",
  "percent-encoding",
