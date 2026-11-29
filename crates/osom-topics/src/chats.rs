@@ -1,7 +1,7 @@
 //! The agent's conversations: sessions and where they came from, the threads
 //! of a topic, and a transcript's turns.
 use crate::routes::{Route, Source};
-use crate::space::Topic;
+use crate::space::{Topic, find};
 use serde::Deserialize;
 
 /// One entry of ZeroClaw's `GET /api/sessions`.
@@ -169,12 +169,14 @@ pub fn threads(topic: &Topic, routes: &[Route], sessions: &[Session]) -> Vec<Thr
 }
 
 /// Chats no route files under a topic: the Telegram DM, dashboard chats,
-/// channels missing from the README map. Margin's own chats are never
-/// unfiled. Most recent first.
-pub fn unfiled(routes: &[Route], sessions: &[Session]) -> Vec<Thread> {
+/// channels missing from the README map, and channels routed to a folder
+/// that is not a topic (`_planning/`, a folder not created yet). Margin's
+/// own chats are never unfiled. Most recent first.
+pub fn unfiled(topics: &[Topic], routes: &[Route], sessions: &[Session]) -> Vec<Thread> {
+    let filing: Vec<&Route> = routes.iter().filter(|r| find(topics, &r.target).is_some()).collect();
     let mut out: Vec<Thread> = sessions
         .iter()
-        .filter(|s| s.message_count > 0 && !routes.iter().any(|r| r.matches(s.key())))
+        .filter(|s| s.message_count > 0 && !filing.iter().any(|r| r.matches(s.key())))
         .filter_map(|s| {
             let origin = s.origin();
             let label = match &origin {

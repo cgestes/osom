@@ -33,8 +33,10 @@ pub struct Topic {
 }
 
 /// Roots that belong to SilverBullet itself, not to the agent's topics.
-/// Margin's own files (`_margin/comments/…`) are not a topic either.
-const HIDDEN: [&str; 3] = ["Library", "Repositories", margin_core::comments::ROOT];
+const HIDDEN: [&str; 2] = ["Library", "Repositories"];
+/// Roots starting with this belong to the space, not to a topic: its
+/// planning (`_planning/`), Margin's comments (`_margin/`).
+pub const SPACE_FOLDER_PREFIX: char = '_';
 /// Folders whose pages are each a topic (one file per person). Their README
 /// relates each page to its owner (`Relationship…` and `File` columns).
 pub const REGISTRIES: [&str; 1] = ["people"];
@@ -192,7 +194,11 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
     let mut roots: Vec<Topic> = Vec::new();
     for file in files {
         let parts: Vec<&str> = file.name.split('/').collect();
-        if parts.len() < 2 || HIDDEN.contains(&parts[0]) || parts.iter().any(|p| p.starts_with('.')) {
+        if parts.len() < 2
+            || HIDDEN.contains(&parts[0])
+            || parts[0].starts_with(SPACE_FOLDER_PREFIX)
+            || parts.iter().any(|p| p.starts_with('.'))
+        {
             continue;
         }
         let folder = folder_at(&mut roots, &parts[..parts.len() - 1], "");

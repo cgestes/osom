@@ -96,8 +96,9 @@ pub fn reminders(md: &str) -> Vec<Reminder> {
         .collect()
 }
 
-/// The same planning page the agent reads for its day brief.
-pub const PLANNING_PAGE: &str = "planning/README.md";
+/// The same planning page the agent reads for its day brief. It belongs to
+/// the space, not to a topic.
+pub const PLANNING_PAGE: &str = "_planning/README.md";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyDate {

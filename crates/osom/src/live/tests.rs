@@ -41,7 +41,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
             let (resp_status, body) = if target.starts_with("/api/spaces/home/changes") {
                 (
                     "200 OK",
-                    r#"{"head":"c1","full":true,"changes":[{"path":"house/README.md","blob":"b1"},{"path":"planning/README.md","blob":"b2"},{"path":"reminders.md","blob":"b3"}]}"#,
+                    r#"{"head":"c1","full":true,"changes":[{"path":"house/README.md","blob":"b1"},{"path":"_planning/README.md","blob":"b2"},{"path":"reminders.md","blob":"b3"}]}"#,
                 )
             } else if let Some(rest) = target.strip_prefix("/api/spaces/home/file?path=") {
                 let encoded_path = rest.split('&').next().unwrap_or("");
@@ -51,7 +51,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
                 } else {
                     match path.as_str() {
                         "house/README.md" => ("200 OK", "# House"),
-                        "planning/README.md" => ("200 OK", "## Key dates\n- 2031-04-08 Visit"),
+                        "_planning/README.md" => ("200 OK", "## Key dates\n- 2031-04-08 Visit"),
                         "reminders.md" => (
                             "200 OK",
                             "| ID | What | Deadline |\n|---|---|---|\n| house-1 | Visit | 2031-04-08 |",

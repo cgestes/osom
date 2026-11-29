@@ -424,7 +424,7 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
         owners: d.reminders.iter().map(|r| r.owner(&d.topics)).collect(),
         now,
     };
-    let inbox = model::unfiled(&d.routes, &chats.sessions)
+    let inbox = model::unfiled(&d.topics, &d.routes, &chats.sessions)
         .iter()
         .map(|th| {
             let row = thread_row(th, now, chats.turns.get(th.session.key()));

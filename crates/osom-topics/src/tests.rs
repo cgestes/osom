@@ -21,6 +21,7 @@ fn space() -> Vec<Topic> {
         "reminders.md",
         "Library/Std/Thing.md",
         "_margin/comments/car/log.md.json",
+        "_planning/README.md",
         "Repositories/Std.md",
         "car/log.md",
         "car/maintenance.md",
@@ -41,7 +42,7 @@ fn space() -> Vec<Topic> {
 fn folders_become_topics_and_people_become_page_topics() {
     let t = space();
     let ids: Vec<_> = t.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids, ["car", "house", "people", "wedding"]);
+    assert_eq!(ids, ["car", "house", "people", "wedding"], "`_` folders belong to the space");
     let people = find(&t, "people").unwrap();
     assert_eq!(people.home(), Some("people/README.md"));
     let kids: Vec<_> = people.children.iter().map(|t| t.title.as_str()).collect();
@@ -221,11 +222,14 @@ fn unrouted_chats_are_unfiled_but_margins_own_are_not() {
         message_count: n,
         ..Default::default()
     };
+    let readme = format!("{README}| Telegram Planning group | -1001000003 | `_planning/` |\n");
     let u = unfiled(
-        &routes(README),
+        &space(),
+        &routes(&readme),
         &[
             s("telegram_telegram_1000000001_cgestes", 69),
             s("telegram_telegram_-1001000001_cgestes", 50),
+            s("telegram_telegram_-1001000003_cgestes", 40),
             s("gw_08aac21c", 35),
             s("gw_topic-car", 4),
             s("gw_margin-general", 2),
@@ -233,7 +237,7 @@ fn unrouted_chats_are_unfiled_but_margins_own_are_not() {
         ],
     );
     let labels: Vec<_> = u.iter().map(|t| t.label.as_str()).collect();
-    assert_eq!(labels, ["Telegram DM", "Dashboard chat"]);
+    assert_eq!(labels, ["Telegram DM", "Telegram group", "Dashboard chat"], "a route to no topic files nothing");
 }
 
 #[test]
