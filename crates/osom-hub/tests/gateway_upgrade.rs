@@ -97,6 +97,19 @@ fn upgrade_a_saved_profile_while_using_a_different_startup_gateway() {
     other_space.save().unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     assert_eq!(saved["gateway_storage_version"], 2);
+    #[cfg(target_os = "macos")]
+    {
+        // A release build can still find the original Keychain account after a
+        // dev build has saved v2 settings and switched to a different URL.
+        let token_path = std::path::PathBuf::from(token::location(&previous.account().unwrap()));
+        let deferred = root
+            .join("keychain-upgrades-v2")
+            .join(token_path.file_name().unwrap());
+        assert_eq!(
+            fs::read_to_string(deferred).unwrap(),
+            "GATEWAY.test:443/site"
+        );
+    }
 
     // Repairing a broken config or entering a new URL cannot claim an orphan.
     let unassigned = Endpoints::new("", "https://unassigned.test", "");
@@ -108,5 +121,11 @@ fn upgrade_a_saved_profile_while_using_a_different_startup_gateway() {
     assert_eq!(
         fs::read(root.join("token-unassigned.test")).unwrap(),
         b"orphan"
+    );
+    assert!(unassigned.can_recover_gateway().unwrap());
+    assert_eq!(unassigned.recover_gateway().unwrap(), unassigned);
+    assert_eq!(
+        token::load(&unassigned.account().unwrap()).as_deref(),
+        Some("orphan")
     );
 }

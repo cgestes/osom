@@ -22,10 +22,13 @@ impl SavedGateway {
 
     // This must reproduce exactly how v1 looked up a token and named its directory.
     fn legacy_account(&self) -> Option<&str> {
-        let url = self.endpoints.zeroclaw.trim_end_matches('/');
-        (self.gateway_storage_version < 2 && !url.is_empty())
-            .then(|| url.split("://").nth(1).unwrap_or(url))
+        (self.gateway_storage_version < 2).then(|| legacy_account(&self.endpoints.zeroclaw))
     }
+}
+
+fn legacy_account(url: &str) -> &str {
+    let url = url.trim_end_matches('/');
+    url.split("://").nth(1).unwrap_or(url)
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -123,11 +126,15 @@ mod imp {
     fn adopt_saved_gateway(saved: &super::SavedGateway) -> Result<()> {
         let Some(old) = saved.legacy_account() else { return Ok(()) };
         let Ok(account) = gateway_identity(&saved.endpoints.zeroclaw) else { return Ok(()) };
-        super::migration::migrate_files(&config_dir(), &legacy_margin_dir(), old, &account, !token::KEYCHAIN)?;
+        adopt_gateway(old, &account)
+    }
+
+    fn adopt_gateway(old: &str, account: &str) -> Result<()> {
+        // Both Mac builds share the config. File-to-file adoption can finish
+        // in either build; only the signed release should open the Keychain.
+        super::migration::migrate_files(&config_dir(), &legacy_margin_dir(), old, account)?;
         #[cfg(target_os = "macos")]
-        if token::KEYCHAIN {
-            token::migrate_keychain(old, &account)?;
-        }
+        token::defer_keychain(old, account)?;
         Ok(())
     }
 
@@ -173,12 +180,47 @@ mod imp {
             if let Ok(exe) = std::env::current_exe() {
                 let path = exe.with_file_name("config.json");
                 match std::fs::read(&path) {
-                    Ok(bytes) => return serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+                    Ok(bytes) => {
+                        let bundled: Self = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                        return bundled.from_installer(&config_dir());
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => return Err(format!("{}: {e}", path.display())),
                 }
             }
             Ok(Endpoints::default())
+        }
+
+        #[cfg(any(target_os = "ios", test))]
+        pub(super) fn from_installer(self, root: &Path) -> Result<Self> {
+            // Opening a preselected space would create an independent replica
+            // before the user can identify which URL owns the existing one.
+            let account = self.account()?;
+            if super::migration::can_recover(root, super::legacy_account(&self.zeroclaw), &account)? {
+                Ok(self.without_space())
+            } else {
+                Ok(self)
+            }
+        }
+
+        /// Older native apps could pair and edit without saving a gateway URL.
+        pub fn can_recover_gateway(&self) -> Result<bool> {
+            let account = self.account()?;
+            super::migration::can_recover(&config_dir(), super::legacy_account(&self.zeroclaw), &account)
+        }
+
+        /// Called only after the user identifies the original URL in settings.
+        pub fn recover_gateway(&self) -> Result<Self> {
+            let account = self.account()?;
+            let old = super::legacy_account(&self.zeroclaw);
+            super::migration::confirm_owner(&config_dir(), old, &account)?;
+            adopt_gateway(old, &account)?;
+            #[cfg(target_os = "macos")]
+            token::finish_keychain(&account)?;
+            // A phone's original space selection may have come from its bundle.
+            let restored = Self::load().ok().filter(|e| e.uses_gateway(&self.zeroclaw)).unwrap_or_else(|| self.clone());
+            restored.save()?;
+            Ok(restored)
         }
 
         pub fn load() -> Result<Self> {
@@ -203,6 +245,8 @@ mod imp {
             e.space = space_id(&e.space);
             e.zeroclaw = e.zeroclaw.trim().trim_end_matches('/').into();
             let account = e.account()?;
+            #[cfg(target_os = "macos")]
+            token::finish_keychain(&account)?;
             token::bind_environment(&account);
             Ok(e)
         }
@@ -215,6 +259,8 @@ mod imp {
             {
                 adopt_saved_gateway(&saved)?;
             }
+            #[cfg(target_os = "macos")]
+            token::finish_keychain(&self.account()?)?;
             let text = serde_json::to_string_pretty(&super::SavedGateway::current(self)).map_err(|e| e.to_string())?;
             crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
@@ -276,6 +322,7 @@ mod imp {
             }
             #[cfg(target_os = "macos")]
             if KEYCHAIN {
+                let _ = finish_keychain(account);
                 let key = super::super::migration::filename(account);
                 return security_framework::passwords::get_generic_password(SERVICE, &key)
                     .ok().and_then(|bytes| String::from_utf8(bytes).ok());
@@ -292,7 +339,39 @@ mod imp {
                 return security_framework::passwords::set_generic_password(SERVICE, &key, token.trim().as_bytes())
                     .map_err(|e| e.to_string());
             }
-            super::super::migration::store_token(&file(account), token.trim().as_bytes(), true)
+            super::super::migration::write_private(&file(account), token.trim().as_bytes(), true)
+        }
+
+        #[cfg(target_os = "macos")]
+        fn pending_keychain(account: &str) -> std::path::PathBuf {
+            super::config_dir().join("keychain-upgrades-v2").join(super::super::migration::filename(account))
+        }
+
+        #[cfg(target_os = "macos")]
+        pub(super) fn defer_keychain(old: &str, account: &str) -> Result<()> {
+            if KEYCHAIN { return migrate_keychain(old, account); }
+            let path = pending_keychain(account);
+            if !path.try_exists().map_err(|e| e.to_string())? {
+                super::super::migration::write_private(&path, old.as_bytes(), false)?;
+            }
+            Ok(())
+        }
+
+        #[cfg(target_os = "macos")]
+        pub(super) fn finish_keychain(account: &str) -> Result<()> {
+            if !KEYCHAIN { return Ok(()); }
+            let path = pending_keychain(account);
+            let old = match std::fs::read_to_string(&path) {
+                Ok(old) => old,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            };
+            migrate_keychain(&old, account)?;
+            match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("{}: {e}", path.display())),
+            }
         }
 
         #[cfg(target_os = "macos")]
@@ -307,7 +386,8 @@ mod imp {
                 };
                 // These services are per user, including when OSOM_CONFIG points to another profile.
                 let root = super::home_config_dir("osom").join("keychain");
-                return super::super::migration::with_owner(&root, old, account, || {
+                let receipt = super::super::migration::filename(&old.to_ascii_lowercase());
+                return super::super::migration::with_owner(&root, &receipt, account, || {
                     let key = super::super::migration::filename(account);
                     match get_generic_password(SERVICE, &key) {
                         Ok(_) => return Ok(()),
@@ -573,6 +653,33 @@ mod tests {
     use std::path::Path;
 
     use crate::Endpoints;
+
+    #[test]
+    fn an_installed_iphone_profile_recovers_only_after_confirming_its_original_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old = "phone.test";
+        let saved = Endpoints::new("family", "https://phone.test", "family");
+        let other = Endpoints::new("family", "http://phone.test", "family");
+        let old_space = root.join("spaces").join(old).join("family");
+        let replica = crate::spaces::Replica::open(&old_space, "phone").unwrap();
+        replica.write("draft.md", b"offline", None).unwrap();
+        std::fs::write(root.join("token-phone.test"), b"phone-pairing").unwrap();
+
+        for bundle in [&saved, &other] {
+            assert!(bundle.clone().from_installer(root).unwrap().space.is_empty());
+            assert!(!super::migration::spaces(root, &bundle.account().unwrap()).exists());
+        }
+        let account = saved.account().unwrap();
+        super::migration::confirm_owner(root, old, &account).unwrap();
+        super::migration::migrate_files(root, &root.join("margin"), old, &account).unwrap();
+        assert_eq!(saved.clone().from_installer(root).unwrap(), saved);
+        let recovered = crate::spaces::Replica::open(&super::migration::spaces(root, &account).join("family"), "phone").unwrap();
+        assert_eq!(recovered.pending(), 1);
+        assert_eq!(recovered.read("draft.md").unwrap().unwrap(), b"offline");
+        assert_eq!(std::fs::read(super::migration::token_file(root, &account)).unwrap(), b"phone-pairing");
+        assert!(super::migration::confirm_owner(root, old, &other.account().unwrap()).is_err());
+    }
 
     #[test]
     fn the_site_keeps_its_space_offline_and_follows_a_published_gateway_change() {

@@ -335,6 +335,7 @@ impl Ui {
 
     fn bind_live(mut self, live: Live) {
         let space = live.space.clone();
+        self.chat.set(ChatState::default());
         self.sync.set(space.as_ref().map(hub::Space::status).unwrap_or_default());
         self.live.set(Some(live));
         self.start_sync.call(space);
@@ -354,7 +355,6 @@ impl Ui {
         self.ws.set(None);
         self.turns.set(HashMap::new());
         self.filed.set(HashMap::new());
-        self.chat.set(ChatState::default());
         self.pending.set(None);
         self.chat_scope.set(ChatScope::Context);
         self.error.set(None);
@@ -619,6 +619,10 @@ pub fn Shell(start: Start) -> Element {
         #[cfg(target_arch = "wasm32")]
         let loaded: Result<Option<Live>, String> = Ok(None);
         match loaded {
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(Some(live)) if live.endpoints.can_recover_gateway().unwrap_or(false) => (
+                Some(live), Some("Previous device data is available. Open Connection settings to confirm its original gateway URL.".into())
+            ),
             Ok(live) => (live, None),
             Err(error) => (None, Some(error)),
         }
@@ -709,7 +713,7 @@ pub fn Shell(start: Start) -> Element {
     use_future(move || ui.follow_sync(statuses.clone()));
     // The chat panel follows the current place and scope.
     use_effect(move || {
-        let Some(live) = ui.live() else { return };
+        let live = ui.live();
         let session = ui.session();
         let mut chat = ui.chat;
         if chat.peek().session == session {
@@ -728,7 +732,7 @@ pub fn Shell(start: Start) -> Element {
             lines: known.unwrap_or_default(),
             ..Default::default()
         });
-        if !fetch || !live.paired() || live.space.is_none() {
+        let Some(live) = live.filter(|l| fetch && l.paired() && l.space.is_some()) else {
             return;
         };
         chat.write().loading = true;

@@ -87,6 +87,7 @@ pub(super) fn ConnectionSettings(onback: EventHandler<()>, onclose: EventHandler
             if let Some(why) = error.read().as_ref() {
                 div { id: "osom-settings-error", role: "alert", class: "text-alert text-[11.5px]", "{why}" }
             }
+            {gateway_recovery(ui, &initial, &gateway.read(), onclose, error)}
             div { class: "flex",
                 Button {
                     id: "osom-find-gateways".to_string(), label: search_label, icon: Icon::Search,
@@ -130,6 +131,32 @@ pub(super) fn ConnectionSettings(onback: EventHandler<()>, onclose: EventHandler
             {site_reset(onclose, error)}
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn gateway_recovery(ui: Ui, initial: &Endpoints, draft: &str, onclose: EventHandler<()>, mut error: Signal<Option<String>>) -> Element {
+    let Ok(mut next) = initial.with_gateway(draft) else { return rsx! {} };
+    // A v1 filename can contain the original hostname spelling or an explicit default port.
+    next.zeroclaw = draft.trim().trim_end_matches('/').to_string();
+    if !next.can_recover_gateway().unwrap_or(false) { return rsx! {}; }
+    let url = next.account().unwrap_or_default();
+    rsx! {
+        div { class: "flex flex-col gap-1 text-muted text-[11.5px]",
+            p { class: "m-0 break-all", "Older data exists for this host. Recover its pairing and queued edits only if {url} is the original gateway URL." }
+            Button {
+                id: "osom-recover-gateway".to_string(), label: "Recover for this URL",
+                onclick: move |_| match next.recover_gateway().and_then(Live::new) {
+                    Ok(live) => { ui.apply_live(live, false); onclose.call(()); }
+                    Err(why) => error.set(Some(why)),
+                },
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn gateway_recovery(_: Ui, _: &Endpoints, _: &str, _: EventHandler<()>, _: Signal<Option<String>>) -> Element {
+    rsx! {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,6 +1,6 @@
 //! A saved v1 URL is the only evidence of which scheme owned a host-only
 //! account. Claim it before exposing any old data to an HTTP client.
-use crate::{Result, encode};
+use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -25,12 +25,32 @@ fn exists(path: &Path) -> Result<bool> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+fn receipt(root: &Path, name: &str) -> PathBuf {
+    // The receipt and the old encoded filename are on the same volume. Their
+    // names compare the same way on both case-sensitive and case-insensitive disks.
+    root.join("gateway-owners-v2").join("names").join(name)
+}
+
+fn owner(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(value) if crate::gateway_identity(&value).as_deref() == Ok(value.as_str()) => {
+            Ok(Some(value))
+        }
+        Ok(_) => Err(format!(
+            "Invalid gateway ownership record at {}",
+            path.display()
+        )),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 // A lock and an atomic, immutable receipt prevent two profiles or processes
 // from assigning the same old record to opposite transports. A process that
 // exits halfway releases the lock; the same owner can finish on the next run.
 pub(super) fn with_owner(
     root: &Path,
-    old: &str,
+    name: &str,
     account: &str,
     adopt: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -44,34 +64,22 @@ pub(super) fn with_owner(
         .open(claims.join(".lock"))
         .map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
-    // The older names were ASCII percent-encoded files on case-insensitive Apple volumes.
-    let receipt = claims.join(filename(&encode(old).to_ascii_lowercase()));
-    match fs::read_to_string(&receipt) {
-        Ok(owner) if owner == account => {}
-        Ok(owner) if crate::gateway_identity(&owner).as_deref() == Ok(owner.as_str()) => {
-            return Ok(());
-        }
-        Ok(_) => {
-            return Err(format!(
-                "Invalid gateway ownership record at {}",
-                receipt.display()
-            ));
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            crate::spaces::write_atomic(&receipt, account.as_bytes())?
-        }
-        Err(e) => return Err(format!("{}: {e}", receipt.display())),
+    let receipt = receipt(root, name);
+    match owner(&receipt)? {
+        Some(owner) if owner != account => return Ok(()),
+        Some(_) => {}
+        None => crate::spaces::write_atomic(&receipt, account.as_bytes())?,
     }
     adopt()
 }
 
-pub(super) fn store_token(path: &Path, token: &[u8], replace: bool) -> Result<()> {
-    let dir = path.parent().ok_or("Missing token directory")?;
+pub(super) fn write_private(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+    let dir = path.parent().ok_or("Missing parent directory")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // NamedTempFile is 0600. Publish only complete tokens, including when
     // pairing races with an upgrade importing an older credential.
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    temp.write_all(token)
+    temp.write_all(bytes)
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|e| e.to_string())?;
     let wrote = if replace {
@@ -96,7 +104,7 @@ fn adopt_token(from: &Path, to: &Path) -> Result<()> {
         return Ok(());
     }
     match fs::read_to_string(from) {
-        Ok(token) if !token.trim().is_empty() => store_token(to, token.trim().as_bytes(), false),
+        Ok(token) if !token.trim().is_empty() => write_private(to, token.trim().as_bytes(), false),
         Ok(_) => Ok(()),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => Ok(()),
         Err(e) => Err(format!("{}: {e}", from.display())),
@@ -135,13 +143,41 @@ fn link_replicas(root: &Path, old: &Path, account: &str) -> Result<()> {
     }
 }
 
-pub(super) fn migrate_files(
-    root: &Path,
-    margin: &Path,
-    old: &str,
-    account: &str,
-    file_tokens: bool,
-) -> Result<()> {
+pub(super) fn can_recover(root: &Path, old: &str, account: &str) -> Result<bool> {
+    let segment = crate::space::safe_dir_segment(old)?;
+    if segment.len() > 255 {
+        return Ok(false);
+    }
+    let token = format!("token-{segment}");
+    let previous = root.join("spaces").join(&segment);
+    let has_spaces = exists(&previous)?;
+    let has_token = token.len() <= 255 && exists(&root.join(token))?;
+    if !has_spaces && !has_token {
+        return Ok(false);
+    }
+    match owner(&receipt(root, &segment))? {
+        None => Ok(true),
+        Some(owner) if owner != account => Ok(false),
+        // Retry an interrupted adoption. Two independently edited replicas
+        // are left intact and reported by link_replicas.
+        Some(_) => Ok((has_spaces
+            && fs::canonicalize(spaces(root, account)).ok() != fs::canonicalize(previous).ok())
+            || (has_token && !exists(&token_file(root, account))?)),
+    }
+}
+
+pub(super) fn confirm_owner(root: &Path, old: &str, account: &str) -> Result<()> {
+    let segment = crate::space::safe_dir_segment(old)?;
+    if can_recover(root, old, account)? {
+        with_owner(root, &segment, account, || Ok(()))?;
+        if owner(&receipt(root, &segment))?.as_deref() == Some(account) {
+            return Ok(());
+        }
+    }
+    Err("There is no earlier device data available for this gateway.".into())
+}
+
+pub(super) fn migrate_files(root: &Path, margin: &Path, old: &str, account: &str) -> Result<()> {
     let segment = crate::space::safe_dir_segment(old)?;
     // Legacy Apple filenames were percent-encoded ASCII in a single component.
     // Longer names could never have been created on these filesystems.
@@ -152,10 +188,10 @@ pub(super) fn migrate_files(
     let old_name = format!("token-{segment}");
     let local = root.join(&old_name);
     let to = token_file(root, account);
-    let can_have_token = file_tokens && old_name.len() <= 255;
+    let can_have_token = old_name.len() <= 255;
     let has_token = can_have_token && exists(&local)?;
     if exists(&replicas)? || has_token {
-        with_owner(root, old, account, || {
+        with_owner(root, &segment, account, || {
             link_replicas(root, &replicas, account)?;
             if has_token {
                 adopt_token(&local, &to)?;
@@ -168,7 +204,7 @@ pub(super) fn migrate_files(
         if exists(&old_margin)? {
             // Claim the shared Margin fallback even if Osom already has the
             // pairing. Another profile must not adopt it for a different URL.
-            with_owner(margin, old, account, || adopt_token(&old_margin, &to))?;
+            with_owner(margin, &segment, account, || adopt_token(&old_margin, &to))?;
         }
     }
     Ok(())
@@ -177,6 +213,24 @@ pub(super) fn migrate_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encode;
+
+    #[test]
+    fn legacy_claims_follow_the_filesystems_case_sensitivity() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let upper = "box/Family";
+        let lower = "box/family";
+        let path = |old: &str| root.join("spaces").join(encode(old));
+        fs::create_dir_all(path(upper)).unwrap();
+        let distinct = !path(lower).exists();
+        fs::create_dir_all(path(lower)).unwrap();
+        let margin = root.join("margin");
+        migrate_files(root, &margin, upper, "https://box/Family").unwrap();
+        migrate_files(root, &margin, lower, "https://box/family").unwrap();
+        assert!(spaces(root, "https://box/Family").exists());
+        assert_eq!(spaces(root, "https://box/family").exists(), distinct);
+    }
 
     #[test]
     fn only_the_recorded_transport_inherits_pairing_index_and_pending_edits() {
@@ -196,8 +250,8 @@ mod tests {
         )
         .unwrap();
 
-        migrate_files(&root, &margin, old, https, true).unwrap();
-        migrate_files(&root, &margin, old, http, true).unwrap();
+        migrate_files(&root, &margin, old, https).unwrap();
+        migrate_files(&root, &margin, old, http).unwrap();
         assert_eq!(
             fs::read(token_file(&root, https)).unwrap(),
             b"previous pairing"
@@ -216,8 +270,8 @@ mod tests {
             b"still the same outbox"
         );
 
-        store_token(&token_file(&root, https), b"new pairing", true).unwrap();
-        migrate_files(&root, &margin, old, https, true).unwrap();
+        write_private(&token_file(&root, https), b"new pairing", true).unwrap();
+        migrate_files(&root, &margin, old, https).unwrap();
         assert_eq!(fs::read(token_file(&root, https)).unwrap(), b"new pairing");
 
         let alternate = root.join("spaces").join("other");
@@ -225,7 +279,7 @@ mod tests {
         let next = spaces(&root, "http://other");
         fs::create_dir_all(&next).unwrap();
         fs::write(next.join("new-edit"), b"local").unwrap();
-        assert!(migrate_files(&root, &margin, "other", "http://other", true).is_err());
+        assert!(migrate_files(&root, &margin, "other", "http://other").is_err());
         assert!(alternate.exists());
         assert_eq!(fs::read(next.join("new-edit")).unwrap(), b"local");
     }
@@ -241,12 +295,12 @@ mod tests {
         std::thread::scope(|scope| {
             for (root, account) in roots.iter().zip(accounts) {
                 let margin = &margin;
-                scope.spawn(move || migrate_files(root, margin, "box", account, true).unwrap());
+                scope.spawn(move || migrate_files(root, margin, "box", account).unwrap());
             }
         });
         let mut claimed = 0;
         for (root, account) in roots.iter().zip(accounts) {
-            migrate_files(root, &margin, "box", account, true).unwrap();
+            migrate_files(root, &margin, "box", account).unwrap();
             if token_file(root, account).exists() {
                 claimed += 1;
             }
@@ -256,8 +310,8 @@ mod tests {
         fs::write(margin.join("token-duplicate"), b"shared").unwrap();
         fs::create_dir_all(&roots[0]).unwrap();
         fs::write(roots[0].join("token-duplicate"), b"local").unwrap();
-        migrate_files(&roots[0], &margin, "duplicate", "https://duplicate", true).unwrap();
-        migrate_files(&roots[1], &margin, "duplicate", "http://duplicate", true).unwrap();
+        migrate_files(&roots[0], &margin, "duplicate", "https://duplicate").unwrap();
+        migrate_files(&roots[1], &margin, "duplicate", "http://duplicate").unwrap();
         assert!(!token_file(&roots[1], "http://duplicate").exists());
         assert_eq!(
             fs::read(token_file(&roots[0], "https://duplicate")).unwrap(),
