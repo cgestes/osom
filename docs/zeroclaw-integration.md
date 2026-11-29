@@ -56,7 +56,7 @@ It uses the gateway's documented HTTP API on loopback. It doesn't use the RPC cr
 
 ## Deploying on ctankerbook
 
-`procedures/` was split into two spaces on 2026-11-29, and each space has its own agent and reviewer: `ced` and `scribe_ced` for Cedric's space, `tka` and `scribe_tka` for the family's. luc, the single agent before, is retired. The two are fully separate: neither can see the other's workspace. `ced` keeps luc's credentials (Telegram, Slack, Google). `tka` has its own Telegram bot, `telegram.tka`, for the family chats and the family's jobs.
+`procedures/` was split into two spaces on 2026-11-29, and each space has its own agent and reviewer: `ced` and `scribe_ced` for Cedric's space, `tka` and `scribe_tka` for the family's. luc, the single agent before, is retired. The two are fully separate: neither can see the other's workspace. `ced` keeps luc's credentials (Telegram, Slack, Google). `tka` has its own Telegram bot, `telegram.tka`, for the family chats and the family's jobs, and no Slack: Slack is `ced`'s only.
 
 Already on the server: `~/.zeroclaw` without `procedures/`, `~/osom-web` (built on a Mac with `scripts/build-osom-web.sh`, as the server has no `dx`; its `config.json` opens the family space), and SilverBullet and its commit timer stopped and disabled.
 
@@ -66,8 +66,6 @@ To finish:
 3. With that ZeroClaw on `PATH` (or in `ZEROCLAW_BIN`) and ZeroClaw stopped: `cd ~/.zeroclaw && git pull --rebase --autostash && scripts/switch-to-space-agents.sh`. It is in p-zc-conf, and was tested end to end on a replica. It creates the four agents, gives `tka` its bot, and moves the channels and the two space clones (to `agents/<agent>/workspace/space`). It writes `~/.zeroclaw/osom/server.toml`, installs the `osom` skill bundle, and sets `trust_forwarded_headers`. It recreates luc's jobs: 7 for `tka`, plus a DM sweep and the day brief for `ced`. It turns auto-sync into a systemd timer, and deletes luc and scribe. Backups of `config.toml` and the jobs database come first.
 4. Start the unit below, or `scripts/osom-server-zeroclaw.sh` in a terminal. Then `osom-server pair`.
 5. `scripts/serve-osom-web.sh` puts it on HTTPS port 8444. Point the apps at it: `osom setup tka https://ctankerbook.<tailnet>.ts.net:8444 tka` (or `ced … ced`), then `osom pair <code>`.
-
-Later: a Slack app for `tka`, for the family's Slack channels (`#car`, pregnancy, `#to-buy`), which are still on `ced`'s.
 
 Any device paired with ZeroClaw can read both spaces. Until osom-server checks who may read which space, pair only Cedric's devices.
 
