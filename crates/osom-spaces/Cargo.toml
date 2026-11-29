@@ -1,0 +1,21 @@
+[package]
+name = "osom-spaces"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Git-backed, offline-first document spaces: client commits, lossless merges, safe working-tree writes."
+
+# Moved from the ZeroClaw fork's `zeroclaw-spaces` crate, unchanged apart from
+# its name. The git identities (`*@agents.zeroclaw.invalid`) and the lock file
+# (`<git dir>/zeroclaw-spaces.lock`) keep their names: existing history uses
+# them, and a fork daemon still running during the move takes the same lock.
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"

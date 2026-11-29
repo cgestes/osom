@@ -1,0 +1,423 @@
+//! ZeroClaw's gateway, on this machine: device tokens, agent turns, new
+//! agents, pairing and health. ZeroClaw stays the authority on who may do
+//! what: a client's own token is checked by it, and agents are created with
+//! the client's token.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use bytes::{Bytes, BytesMut};
+use http_body_util::BodyExt;
+use hyper::header::{self, HeaderName, HeaderValue};
+use hyper::{Method, Request, StatusCode};
+use hyper_util::client::legacy::{Client, connect::HttpConnector};
+use hyper_util::rt::TokioExecutor;
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+pub type HttpClient = Client<HttpConnector, Body>;
+
+/// A client for plain HTTP on this machine.
+pub fn http_client() -> HttpClient {
+    let mut connector = HttpConnector::new();
+    connector.set_connect_timeout(Some(Duration::from_secs(5)));
+    connector.set_nodelay(true);
+    Client::builder(TokioExecutor::new()).build(connector)
+}
+
+/// A token ZeroClaw accepted is not asked about again for this long.
+const TOKEN_FRESH: Duration = Duration::from_secs(60);
+/// A token ZeroClaw accepted keeps working this long while ZeroClaw is down,
+/// so the spaces stay usable without it.
+const TOKEN_OFFLINE: Duration = Duration::from_secs(24 * 3600);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TokenCheck {
+    Accepted,
+    Refused,
+    /// ZeroClaw could not be asked, and the token was not accepted recently.
+    Unavailable(String),
+}
+
+#[derive(Clone)]
+pub struct ZeroClaw {
+    base: String,
+    client: HttpClient,
+    /// Tokens ZeroClaw accepted, with when. `""` stands for "no token" when
+    /// ZeroClaw doesn't require pairing.
+    accepted: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+impl ZeroClaw {
+    pub fn new(url: &str) -> Self {
+        Self {
+            base: url.trim_end_matches('/').to_string(),
+            client: http_client(),
+            accepted: Arc::default(),
+        }
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn client(&self) -> &HttpClient {
+        &self.client
+    }
+
+    /// One request with a whole body each way, bounded by `timeout`.
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(HeaderName, String)],
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<(StatusCode, Bytes), String> {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.base));
+        for (name, value) in headers {
+            req = req.header(name, value);
+        }
+        let req = req
+            .body(body.map(Body::from).unwrap_or_else(Body::empty))
+            .map_err(|e| e.to_string())?;
+        let call = async {
+            let res = self.client.request(req).await.map_err(|e| e.to_string())?;
+            let status = res.status();
+            let bytes = res
+                .into_body()
+                .collect()
+                .await
+                .map_err(|e| e.to_string())?
+                .to_bytes();
+            Ok((status, bytes))
+        };
+        tokio::time::timeout(timeout, call)
+            .await
+            .map_err(|_| format!("{path}: no answer within {}s", timeout.as_secs()))?
+    }
+
+    /// Whether the gateway answers `/health`.
+    pub async fn healthy(&self) -> bool {
+        matches!(
+            self.send(Method::GET, "/health", &[], None, Duration::from_secs(3)).await,
+            Ok((s, _)) if s.is_success()
+        )
+    }
+
+    /// Ask ZeroClaw whether `token` (empty: none) may use its API, remembering
+    /// a yes for a while.
+    pub async fn check_token(&self, token: &str) -> TokenCheck {
+        let seen = self
+            .accepted
+            .lock()
+            .expect("token cache")
+            .get(token)
+            .copied();
+        if seen.is_some_and(|at| at.elapsed() < TOKEN_FRESH) {
+            return TokenCheck::Accepted;
+        }
+        let auth = bearer_header(token);
+        let answer = self
+            .send(
+                Method::GET,
+                "/api/status",
+                &auth,
+                None,
+                Duration::from_secs(10),
+            )
+            .await;
+        let why = match answer {
+            Ok((s, _)) if s.is_success() => {
+                self.accepted
+                    .lock()
+                    .expect("token cache")
+                    .insert(token.to_string(), Instant::now());
+                return TokenCheck::Accepted;
+            }
+            Ok((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _)) => {
+                self.accepted.lock().expect("token cache").remove(token);
+                return TokenCheck::Refused;
+            }
+            Ok((s, _)) => format!("ZeroClaw answered {s}"),
+            Err(e) => e,
+        };
+        if seen.is_some_and(|at| at.elapsed() < TOKEN_OFFLINE) {
+            TokenCheck::Accepted
+        } else {
+            TokenCheck::Unavailable(why)
+        }
+    }
+
+    /// Apply a JSON Patch to ZeroClaw's config with `token`, so ZeroClaw
+    /// decides whether that client may.
+    pub async fn patch_config(&self, token: &str, ops: &Value) -> Result<(), (StatusCode, String)> {
+        let mut headers = bearer_header(token);
+        headers.push((header::CONTENT_TYPE, "application/json".into()));
+        match self
+            .send(
+                Method::PATCH,
+                "/api/config",
+                &headers,
+                Some(ops.to_string().into_bytes()),
+                Duration::from_secs(30),
+            )
+            .await
+        {
+            Ok((s, _)) if s.is_success() => Ok(()),
+            Ok((s, body)) => Err((s, String::from_utf8_lossy(&body).into_owned())),
+            Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
+        }
+    }
+
+    /// Exchange a pairing code for a device token.
+    pub async fn pair(&self, code: &str) -> Result<String, String> {
+        let headers = [(
+            HeaderName::from_static("x-pairing-code"),
+            code.trim().to_string(),
+        )];
+        let (status, body) = self
+            .send(
+                Method::POST,
+                "/pair",
+                &headers,
+                None,
+                Duration::from_secs(15),
+            )
+            .await?;
+        let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        match v["token"].as_str() {
+            Some(token) if status.is_success() => Ok(token.to_string()),
+            _ => Err(format!(
+                "pairing refused ({status}): {}",
+                String::from_utf8_lossy(&body)
+            )),
+        }
+    }
+
+    /// Follow ZeroClaw's event stream and send the agent alias of every
+    /// finished turn (`agent_end`) to `turns`, reconnecting forever.
+    pub async fn follow_turns(self, token: String, turns: mpsc::Sender<String>) {
+        let mut wait = Duration::from_secs(2);
+        let mut said = None::<String>;
+        loop {
+            let mut connected = false;
+            let outcome = self
+                .read_turns(&token, &turns, || {
+                    connected = true;
+                    eprintln!("osom-server: following agent turns at {}", self.base);
+                })
+                .await;
+            if turns.is_closed() {
+                return;
+            }
+            if connected {
+                wait = Duration::from_secs(2);
+                said = None;
+            }
+            let msg = match outcome {
+                Ok(()) => "the stream ended".to_string(),
+                Err(e) => e,
+            };
+            // Say it once, not on every retry.
+            if said.as_deref() != Some(msg.as_str()) {
+                eprintln!("osom-server: following agent turns: {msg}; retrying");
+                said = Some(msg);
+            }
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(Duration::from_secs(60));
+        }
+    }
+
+    async fn read_turns(
+        &self,
+        token: &str,
+        turns: &mpsc::Sender<String>,
+        on_connect: impl FnOnce(),
+    ) -> Result<(), String> {
+        let mut req = Request::get(format!("{}/api/events", self.base))
+            .header(header::ACCEPT, "text/event-stream");
+        for (name, value) in bearer_header(token) {
+            req = req.header(name, value);
+        }
+        let req = req.body(Body::empty()).map_err(|e| e.to_string())?;
+        let res = tokio::time::timeout(Duration::from_secs(10), self.client.request(req))
+            .await
+            .map_err(|_| "no answer".to_string())?
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("/api/events answered {}", res.status()));
+        }
+        on_connect();
+        let mut body = res.into_body();
+        let mut buf = BytesMut::new();
+        loop {
+            // The gateway sends keep-alives; silence this long is a dead link.
+            let frame = tokio::time::timeout(Duration::from_secs(120), body.frame())
+                .await
+                .map_err(|_| "no event or keep-alive for 2 minutes".to_string())?;
+            let Some(frame) = frame else {
+                return Ok(());
+            };
+            let frame = frame.map_err(|e| e.to_string())?;
+            let Ok(data) = frame.into_data() else {
+                continue;
+            };
+            buf.extend_from_slice(&data);
+            while let Some(block) = next_sse_block(&mut buf) {
+                if let Some(alias) = agent_end_alias(&block)
+                    && turns.send(alias).await.is_err()
+                {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+/// `Authorization: Bearer <token>`, or nothing for an empty token.
+fn bearer_header(token: &str) -> Vec<(HeaderName, String)> {
+    if token.is_empty() {
+        Vec::new()
+    } else {
+        vec![(header::AUTHORIZATION, format!("Bearer {token}"))]
+    }
+}
+
+/// The next complete SSE event (up to a blank line), removed from `buf`.
+fn next_sse_block(buf: &mut BytesMut) -> Option<String> {
+    let text = std::str::from_utf8(buf).ok()?;
+    let normalized_end = text
+        .find("\n\n")
+        .map(|i| (i, 2))
+        .into_iter()
+        .chain(text.find("\r\n\r\n").map(|i| (i, 4)))
+        .min_by_key(|(i, _)| *i)?;
+    let (at, sep) = normalized_end;
+    let block = text[..at].to_string();
+    let _ = buf.split_to(at + sep);
+    Some(block)
+}
+
+/// The agent alias of an SSE event whose data is an `agent_end` frame.
+fn agent_end_alias(block: &str) -> Option<String> {
+    let data: Vec<&str> = block
+        .lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .map(|l| l.strip_prefix(' ').unwrap_or(l))
+        .collect();
+    if data.is_empty() {
+        return None;
+    }
+    let frame: Value = serde_json::from_str(&data.join("\n")).ok()?;
+    if frame.get("type")?.as_str()? != "agent_end" {
+        return None;
+    }
+    frame
+        .get("agent_alias")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Read this server's device token, if it has one.
+pub fn read_token(path: &Path) -> Option<String> {
+    if let Ok(token) = std::env::var("OSOM_ZEROCLAW_TOKEN")
+        && !token.trim().is_empty()
+    {
+        return Some(token.trim().to_string());
+    }
+    let token = std::fs::read_to_string(path).ok()?;
+    let token = token.trim();
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+/// Save this server's device token, readable only by its owner.
+pub fn write_token(path: &Path, token: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.write_all(token.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Ask the `zeroclaw` CLI for a fresh pairing code (it reads the gateway's
+/// admin token, which this server never sees).
+pub async fn mint_pairing_code(binary: &Path, zeroclaw_dir: &Path) -> Result<String, String> {
+    let out = tokio::process::Command::new(binary)
+        .arg("--config-dir")
+        .arg(zeroclaw_dir)
+        .args(["gateway", "get-paircode", "--new", "--json"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("{}: {e}", binary.display()))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .find_map(|v| v["pairing_code"].as_str().map(str::to_string))
+        .ok_or_else(|| {
+            format!(
+                "`zeroclaw gateway get-paircode` gave no code: {}{}",
+                stdout.trim(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+        })
+}
+
+/// A header value for `X-Forwarded-For`, appending `peer` to what came in.
+pub fn forwarded_for(
+    existing: Option<&HeaderValue>,
+    peer: std::net::IpAddr,
+) -> Option<HeaderValue> {
+    let value = match existing.and_then(|v| v.to_str().ok()) {
+        Some(prior) if !prior.trim().is_empty() => format!("{prior}, {peer}"),
+        _ => peer.to_string(),
+    };
+    HeaderValue::from_str(&value).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_end_frames_name_the_agent() {
+        let mut buf = BytesMut::from(
+            "event: message\ndata: {\"type\":\"agent_start\",\"agent_alias\":\"luc\"}\n\n\
+             data: {\"type\":\"agent_end\",\"source\":\"observability\",\"agent_alias\":\"luc\",\"turn_id\":\"t1\"}\n\n\
+             : keep-alive\n\ndata: {\"type\":\"agent_end\",\"agent_alias\":\"",
+        );
+        let blocks: Vec<String> = std::iter::from_fn(|| next_sse_block(&mut buf)).collect();
+        assert_eq!(blocks.len(), 3);
+        let aliases: Vec<String> = blocks.iter().filter_map(|b| agent_end_alias(b)).collect();
+        assert_eq!(aliases, vec!["luc"]);
+        assert!(!buf.is_empty(), "an unfinished event waits for the rest");
+    }
+
+    #[test]
+    fn crlf_separated_events_parse_too() {
+        let mut buf =
+            BytesMut::from("data: {\"type\":\"agent_end\",\"agent_alias\":\"fam\"}\r\n\r\n");
+        let block = next_sse_block(&mut buf).expect("a block");
+        assert_eq!(agent_end_alias(&block).as_deref(), Some("fam"));
+    }
+}

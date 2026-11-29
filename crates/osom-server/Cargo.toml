@@ -1,0 +1,38 @@
+[package]
+name = "osom-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Osom's server beside ZeroClaw: the spaces, their committer, osom-web, and a proxy to the gateway."
+
+[features]
+# Build osom-web into the binary. Build the bundle first
+# (`scripts/build-osom-web.sh`); `OSOM_WEB_DIST` names it at compile time
+# (default `target/osom-web`). Without the feature, `web_dir` serves it.
+embed-web = ["dep:include_dir"]
+
+[dependencies]
+osom-spaces = { path = "../osom-spaces" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+include_dir = { version = "0.7", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1"
+
+[target.'cfg(unix)'.dependencies]
+# SIGTERM to the ZeroClaw daemon this server started (tokio only sends SIGKILL).
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+tempfile = "3"
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }

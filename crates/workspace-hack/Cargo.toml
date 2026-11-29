@@ -20,13 +20,17 @@ publish = false
 #   cargo tree --workspace --all-features -e normal,build,dev -e features
 # for the crates under margin-editor.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1.54", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# osom-server adds `fs` and `process` (osom-web files, the ZeroClaw daemon).
+tokio = { version = "1.54", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 digest = { version = "0.10.7", default-features = false, features = ["mac"] }
 crypto-common = { version = "0.1.7", default-features = false, features = ["getrandom", "rand_core"] }
 # osom-hub's WebSocket (TLS) and its HTTP stack; Dioxus devtools share
 # tungstenite, and fastrand sits under the interface too.
 tungstenite = { version = "0.29", features = ["native-tls"] }
+# osom-server's HTTP server side (axum) on the hyper stack reqwest uses.
+hyper = { version = "1.9", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "http1", "server", "service", "tokio"] }
 fastrand = { version = "2.5", features = ["std"] }
 # clap (in margin and osom) turns on its default; it sits under the editor too.
 anstyle = "1.0.14"

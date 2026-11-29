@@ -1,0 +1,498 @@
+//! The server's own settings, `~/.config/osom/server.toml`: where ZeroClaw
+//! is, the spaces served, and the committer. Space changes made through
+//! `/api/spaces` rewrite this file (comments in it are not kept).
+//!
+//! A space is a folder in the workspace of the ZeroClaw agent that owns it.
+//! Workspaces come from ZeroClaw's own `config.toml`, read-only
+//! ([`Workspaces`]).
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServerConfig {
+    /// Address to listen on. Default `127.0.0.1:8445`; `tailscale serve`
+    /// puts HTTPS in front of it.
+    pub listen: String,
+    /// The osom-web bundle served at `/`. Unset: the bundle built into the
+    /// binary (feature `embed-web`), else none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_dir: Option<PathBuf>,
+    pub zeroclaw: ZeroClawConfig,
+    /// The committer (`[sync]`).
+    pub sync: SyncConfig,
+    /// The spaces (`[spaces.<id>]`).
+    pub spaces: BTreeMap<String, SpaceConfig>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            listen: "127.0.0.1:8445".into(),
+            web_dir: None,
+            zeroclaw: ZeroClawConfig::default(),
+            sync: SyncConfig::default(),
+            spaces: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DaemonMode {
+    /// Use a running ZeroClaw; start one when none answers.
+    #[default]
+    Auto,
+    /// Use a running ZeroClaw; never start one.
+    Attach,
+    /// Leave ZeroClaw alone entirely (no daemon checks).
+    Off,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ZeroClawConfig {
+    /// The gateway. Default `http://127.0.0.1:42617`. Plain HTTP only: it is
+    /// on this machine.
+    pub url: String,
+    /// ZeroClaw's folder (`--config-dir`): its `config.toml` and, by
+    /// default, `agents/<alias>/workspace`. Default `~/.zeroclaw`.
+    pub dir: PathBuf,
+    /// Whether this server starts ZeroClaw.
+    pub daemon: DaemonMode,
+    /// The `zeroclaw` executable. Unset: `$ZEROCLAW_BIN`, then next to this
+    /// binary, then `PATH`, then `~/.cargo/bin`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<PathBuf>,
+    /// This server's own device token, used to follow agent turns. Unset:
+    /// `~/.local/state/osom/zeroclaw-token` (written by `osom-server pair`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<PathBuf>,
+}
+
+impl Default for ZeroClawConfig {
+    fn default() -> Self {
+        Self {
+            url: "http://127.0.0.1:42617".into(),
+            dir: PathBuf::from("~/.zeroclaw"),
+            daemon: DaemonMode::Auto,
+            binary: None,
+            token_file: None,
+        }
+    }
+}
+
+impl ZeroClawConfig {
+    pub fn dir(&self) -> PathBuf {
+        expand_home(&self.dir)
+    }
+
+    pub fn token_file(&self) -> PathBuf {
+        self.token_file
+            .as_deref()
+            .map(expand_home)
+            .unwrap_or_else(|| state_dir().join("zeroclaw-token"))
+    }
+}
+
+/// The committer: the only thing that commits (and pushes) the repositories
+/// holding the spaces. Agents' edits inside a space are committed after
+/// `space_quiet_secs`, the rest of each repository after `quiet_secs`; with a
+/// `remote`, each round fetches, merges what others pushed and pushes (never
+/// force). Turn off other auto-commit jobs on the same repositories.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SyncConfig {
+    /// Run the committer. Default `true`.
+    pub enabled: bool,
+    /// Quiet period before agent edits inside a space are committed.
+    pub space_quiet_secs: u64,
+    /// Quiet period before other edits in the repository are committed.
+    pub quiet_secs: u64,
+    /// Commit pending edits after this long even if they keep changing.
+    pub max_wait_secs: u64,
+    /// Git remote to fetch from and push to. Empty: none.
+    pub remote: String,
+    /// Branch on the remote.
+    pub branch: String,
+    /// Seconds between remote rounds.
+    pub remote_interval_secs: u64,
+    /// Network timeout for one fetch or push.
+    pub timeout_secs: u64,
+    /// Repository-relative paths never committed or merged.
+    pub exclude: Vec<String>,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            space_quiet_secs: 5,
+            quiet_secs: 120,
+            max_wait_secs: 1800,
+            remote: String::new(),
+            branch: "main".into(),
+            remote_interval_secs: 300,
+            timeout_secs: 60,
+            exclude: vec!["config.toml".into()],
+        }
+    }
+}
+
+/// A space (`[spaces.<id>]`): a folder of an agent's workspace that clients
+/// sync offline-first through `/api/spaces/<id>`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpaceConfig {
+    /// Serve this space. `false` archives it; its repository stays.
+    pub enabled: bool,
+    /// Alias of the agent whose workspace holds the folder.
+    pub agent: String,
+    /// Agent that clients ask to answer comments. Passed to clients only.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub review_agent: String,
+    /// Folder relative to that workspace, e.g. `topics` or `.`.
+    pub path: String,
+    /// Name shown by clients. Default: the id.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+}
+
+impl Default for SpaceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            agent: String::new(),
+            review_agent: String::new(),
+            path: ".".into(),
+            title: String::new(),
+        }
+    }
+}
+
+/// `~/...` expanded against `$HOME`.
+pub fn expand_home(path: &Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) => home().join(rest),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `$OSOM_SERVER_CONFIG`, else `$XDG_CONFIG_HOME/osom/server.toml`, else
+/// `~/.config/osom/server.toml`.
+pub fn default_config_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("OSOM_SERVER_CONFIG") {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".config"));
+    base.join("osom").join("server.toml")
+}
+
+/// `$XDG_STATE_HOME/osom`, else `~/.local/state/osom`.
+pub fn state_dir() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/state"))
+        .join("osom")
+}
+
+/// A relative path with at least one component and no `..`, root or prefix.
+pub fn is_safe_relative(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return false;
+    }
+    Path::new(trimmed)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// The settings, shared and live: readers take a copy, changes are written
+/// to disk first and then published.
+#[derive(Clone)]
+pub struct ConfigStore {
+    current: Arc<RwLock<ServerConfig>>,
+    path: Option<PathBuf>,
+    write: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl ConfigStore {
+    /// Load `path`; a missing file is the defaults (written on the first
+    /// change).
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let config = match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ServerConfig::default(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        Ok(Self {
+            current: Arc::new(RwLock::new(config)),
+            path: Some(path.to_path_buf()),
+            write: Arc::default(),
+        })
+    }
+
+    /// Settings that are never saved (tests).
+    pub fn in_memory(config: ServerConfig) -> Self {
+        Self {
+            current: Arc::new(RwLock::new(config)),
+            path: None,
+            write: Arc::default(),
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn get(&self) -> ServerConfig {
+        self.current.read().expect("config lock").clone()
+    }
+
+    /// Change the settings: `f` edits a copy, which is saved and then
+    /// published. Changes are serialized; an error leaves everything as it was.
+    pub async fn update<T>(
+        &self,
+        f: impl FnOnce(&mut ServerConfig) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _guard = self.write.lock().await;
+        let mut next = self.get();
+        let out = f(&mut next)?;
+        if let Some(path) = &self.path {
+            save(path, &next)?;
+        }
+        *self.current.write().expect("config lock") = next;
+        Ok(out)
+    }
+}
+
+/// Write `config` to `path` through a synced temporary file and a rename.
+pub fn save(path: &Path, config: &ServerConfig) -> Result<(), String> {
+    use std::io::Write;
+    let text = toml::to_string_pretty(config).map_err(|e| e.to_string())?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = dir.join(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("server.toml"),
+        std::process::id()
+    ));
+    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Agents' workspaces, from ZeroClaw's `config.toml` (read-only, reread when
+/// it changes): `agents.<alias>.workspace.path`, else
+/// `<zeroclaw dir>/agents/<alias>/workspace`.
+pub struct Workspaces {
+    dir: PathBuf,
+    cache: Mutex<Option<(SystemTime, toml::Table)>>,
+}
+
+impl Workspaces {
+    pub fn new(zeroclaw_dir: PathBuf) -> Self {
+        Self {
+            dir: zeroclaw_dir,
+            cache: Mutex::new(None),
+        }
+    }
+
+    /// ZeroClaw's config, or an empty table when it is missing or unreadable.
+    fn table(&self) -> toml::Table {
+        let path = self.dir.join("config.toml");
+        let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
+            return toml::Table::new();
+        };
+        let mut cache = self.cache.lock().expect("workspaces lock");
+        if let Some((at, table)) = cache.as_ref()
+            && *at == modified
+        {
+            return table.clone();
+        }
+        let table = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .unwrap_or_default();
+        *cache = Some((modified, table.clone()));
+        table
+    }
+
+    /// `[agents.<alias>]` of ZeroClaw's config.
+    pub fn agent(&self, alias: &str) -> Option<toml::Table> {
+        self.table()
+            .get("agents")?
+            .as_table()?
+            .get(alias)?
+            .as_table()
+            .cloned()
+    }
+
+    /// The first enabled agent (an agent is enabled unless it says otherwise).
+    pub fn first_enabled_agent(&self) -> Option<toml::Table> {
+        let table = self.table();
+        let agents = table.get("agents")?.as_table()?;
+        agents
+            .values()
+            .filter_map(toml::Value::as_table)
+            .find(|a| a.get("enabled").and_then(toml::Value::as_bool) != Some(false))
+            .cloned()
+    }
+
+    pub fn agent_workspace(&self, alias: &str) -> PathBuf {
+        let custom = self.agent(alias).and_then(|a| {
+            a.get("workspace")?
+                .as_table()?
+                .get("path")?
+                .as_str()
+                .map(|p| expand_home(Path::new(p)))
+        });
+        match custom {
+            Some(p) if p.is_absolute() => p,
+            Some(p) => self.dir.join(p),
+            None => self.dir.join("agents").join(alias).join("workspace"),
+        }
+    }
+}
+
+/// A served space, resolved to its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedSpace {
+    pub id: String,
+    pub dir: PathBuf,
+    /// Alias of the agent whose workspace holds the space.
+    pub agent: String,
+}
+
+impl ResolvedSpace {
+    /// Space `id`, if it is declared, enabled, and stays inside its agent's
+    /// workspace.
+    pub fn resolve(config: &ServerConfig, workspaces: &Workspaces, id: &str) -> Option<Self> {
+        let space = config.spaces.get(id).filter(|s| s.enabled)?;
+        if space.agent.is_empty() || !is_safe_relative(&space.path) {
+            return None;
+        }
+        Some(Self {
+            id: id.to_string(),
+            dir: workspaces
+                .agent_workspace(&space.agent)
+                .join(space.path.trim()),
+            agent: space.agent.clone(),
+        })
+    }
+
+    /// Every declared, enabled and valid space.
+    pub fn all(config: &ServerConfig, workspaces: &Workspaces) -> Vec<Self> {
+        config
+            .spaces
+            .keys()
+            .filter_map(|id| Self::resolve(config, workspaces, id))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspaces_come_from_zeroclaw_config_or_its_default_layout() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            tmp.path().join("config.toml"),
+            "[agents.luc]\nmodel_provider = \"anthropic.main\"\n\
+             [agents.scribe.workspace]\npath = \"/srv/luc\"\n\
+             [agents.rel.workspace]\npath = \"elsewhere\"\n",
+        )
+        .expect("write");
+        let ws = Workspaces::new(tmp.path().to_path_buf());
+        assert_eq!(
+            ws.agent_workspace("luc"),
+            tmp.path().join("agents/luc/workspace")
+        );
+        assert_eq!(ws.agent_workspace("scribe"), PathBuf::from("/srv/luc"));
+        assert_eq!(ws.agent_workspace("rel"), tmp.path().join("elsewhere"));
+        assert_eq!(
+            ws.agent_workspace("unknown"),
+            tmp.path().join("agents/unknown/workspace")
+        );
+        assert!(ws.agent("luc").is_some());
+        assert!(ws.agent("unknown").is_none());
+    }
+
+    #[test]
+    fn a_space_cannot_leave_its_agents_workspace() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = Workspaces::new(tmp.path().to_path_buf());
+        let mut config = ServerConfig::default();
+        for (id, path) in [
+            ("ok", "topics"),
+            ("dot", "."),
+            ("up", "../family"),
+            ("abs", "/etc"),
+            ("empty", ""),
+        ] {
+            config.spaces.insert(
+                id.into(),
+                SpaceConfig {
+                    agent: "luc".into(),
+                    path: path.into(),
+                    ..SpaceConfig::default()
+                },
+            );
+        }
+        let resolved: Vec<String> = ResolvedSpace::all(&config, &ws)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(resolved, vec!["dot", "ok"]);
+    }
+
+    #[tokio::test]
+    async fn changes_are_saved_and_read_back() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("osom/server.toml");
+        let store = ConfigStore::load(&path).expect("defaults");
+        assert_eq!(store.get(), ServerConfig::default());
+        store
+            .update(|c| {
+                c.spaces.insert(
+                    "home".into(),
+                    SpaceConfig {
+                        agent: "luc".into(),
+                        path: "topics".into(),
+                        title: "Home".into(),
+                        ..SpaceConfig::default()
+                    },
+                );
+                Ok(())
+            })
+            .await
+            .expect("saved");
+        let again = ConfigStore::load(&path).expect("reloads");
+        assert_eq!(again.get(), store.get());
+        let failed: Result<(), String> = store.update(|_| Err("no".into())).await;
+        assert!(failed.is_err());
+        assert_eq!(
+            ConfigStore::load(&path).expect("still there").get(),
+            store.get()
+        );
+    }
+}
