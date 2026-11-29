@@ -5544,6 +5544,7 @@ dependencies = [
  "dioxus",
  "dioxus-native",
  "futures-util",
+ "gloo-timers",
  "margin-core",
  "margin-editor",
  "margin-runtime",
@@ -5579,6 +5580,7 @@ dependencies = [
  "libc",
  "margin-core",
  "osom-discovery",
+ "osom-integrations",
  "osom-topics",
  "percent-encoding",
  "rand 0.8.8",
@@ -5597,6 +5599,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "osom-integrations"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "osom-server"
 version = "0.1.0"
 dependencies = [
@@ -5610,11 +5619,15 @@ dependencies = [
  "hyper-util",
  "include_dir",
  "osom-discovery",
+ "osom-integrations",
  "osom-spaces",
  "percent-encoding",
+ "rand 0.8.8",
+ "reqwest",
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -6461,6 +6474,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-native-tls",

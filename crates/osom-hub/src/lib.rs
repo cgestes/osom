@@ -279,6 +279,8 @@ pub const CREATE_SPACE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// Payload for `POST /api/spaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateSpaceRequest {
+    #[serde(default, skip_serializing_if = "ConnectionChoices::empty")]
+    pub connections: ConnectionChoices,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -598,6 +600,9 @@ pub struct ZeroClaw {
     token: Option<String>,
     http: reqwest::Client,
 }
+
+pub use osom_integrations::{Access, ConnectionChoices, Connections, GoogleAccess, GoogleAccount, GoogleSignIn};
+mod integrations;
 
 impl ZeroClaw {
     /// `base` comes from `Endpoints`, without a trailing `/`.

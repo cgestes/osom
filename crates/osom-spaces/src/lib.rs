@@ -1256,6 +1256,16 @@ impl Space {
 
     /// A file at `at` (default HEAD).
     pub fn read(&self, rel: &str, at: Option<&str>) -> Result<File> {
+        self.read_with_limit(rel, at, None)
+    }
+
+    /// Read one file from the current commit without snapshotting other edits or
+    /// allocating a blob larger than the caller can accept.
+    pub fn read_committed(&self, rel: &str, max_bytes: u64) -> Result<File> {
+        self.read_with_limit(rel, Some(&self.committed_head()?), Some(max_bytes))
+    }
+
+    fn read_with_limit(&self, rel: &str, at: Option<&str>, max_bytes: Option<u64>) -> Result<File> {
         let full = self.full(rel)?;
         let commit = match at {
             Some(c) => self
@@ -1282,6 +1292,14 @@ impl Space {
                 });
             }
         };
+        if let Some(limit) = max_bytes {
+            let size = self.repo.git.run(&["cat-file", "-s", &entry.id])?;
+            let size = String::from_utf8_lossy(&size).trim().parse::<u64>()
+                .map_err(|_| Error::Invalid("git returned an invalid blob size".into()))?;
+            if size > limit {
+                return Err(Error::Invalid(format!("'{rel}' exceeds the {limit} byte limit")));
+            }
+        }
         Ok(File {
             path: rel.to_string(),
             blob: entry.id.clone(),

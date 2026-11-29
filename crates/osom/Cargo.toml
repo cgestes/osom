@@ -27,6 +27,7 @@ dioxus-native.workspace = true
 clap = { version = "4", features = ["derive"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.4", features = ["futures"] }
 dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["web"] }
 web-sys = { version = "0.3", features = ["Window", "Location", "Storage"] }
 

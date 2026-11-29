@@ -28,6 +28,9 @@ pub struct ServerConfig {
     /// binary (feature `embed-web`), else none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_dir: Option<PathBuf>,
+    /// Downloaded Google Web OAuth client JSON for space connections.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub google_client_file: Option<PathBuf>,
     pub zeroclaw: ZeroClawConfig,
     /// The committer (`[sync]`).
     pub sync: SyncConfig,
@@ -43,6 +46,7 @@ impl Default for ServerConfig {
             name: None,
             listen: "127.0.0.1:8445".into(),
             web_dir: None,
+            google_client_file: None,
             zeroclaw: ZeroClawConfig::default(),
             sync: SyncConfig::default(),
             tailscale: TailscaleConfig::default(),
@@ -175,6 +179,11 @@ impl Default for SyncConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct SpaceConfig {
+    #[serde(skip_serializing_if = "osom_integrations::ConnectionChoices::empty")]
+    pub connections: osom_integrations::ConnectionChoices,
+    /// Display names from Telegram getMe, keyed by the actual ZeroClaw channel.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub telegram_usernames: BTreeMap<String, String>,
     /// Serve this space. `false` archives it; its repository stays.
     pub enabled: bool,
     /// Alias of the agent whose workspace holds the folder.
@@ -192,6 +201,8 @@ pub struct SpaceConfig {
 impl Default for SpaceConfig {
     fn default() -> Self {
         Self {
+            connections: Default::default(),
+            telegram_usernames: Default::default(),
             enabled: true,
             agent: String::new(),
             review_agent: String::new(),
@@ -411,6 +422,19 @@ impl Workspaces {
             .get(alias)?
             .as_table()
             .cloned()
+    }
+
+    /// Check the grant ZeroClaw persisted, including changes made while a tool
+    /// process was running or after an interrupted disconnect.
+    pub(crate) fn has_mcp_bundle(&self, agent: &str, name: &str) -> bool {
+        let cfg = self.table();
+        // Use the same grant check as the settings API on ZeroClaw's stored TOML.
+        let relevant = serde_json::json!({
+            "agents": cfg.get("agents"),
+            "mcp": cfg.get("mcp"),
+            "mcp_bundles": cfg.get("mcp_bundles"),
+        });
+        crate::integrations::has_mcp_bundle(&relevant, agent, name)
     }
 
     /// The first enabled agent (an agent is enabled unless it says otherwise).

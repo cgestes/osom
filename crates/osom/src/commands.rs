@@ -143,6 +143,7 @@ fn space_cmd(action: &SpaceCommand) -> Result<(), String> {
                         path: None,
                         git_url: from.clone(),
                         branch: branch.clone(),
+                        ..Default::default()
                     })
                     .await?;
                 let verb = if from.is_some() { "Imported" } else { "Created" };

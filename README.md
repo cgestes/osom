@@ -120,6 +120,35 @@ zeroclaw skills install skills/osom-space --bundle osom
 
 Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 
+## Connect a space to Telegram and Google
+
+Open **Spaces → New space → Optional connections**. The same choices are available when importing a Git repository. For an existing space, open **Spaces** and choose **Connections** beside its name. Each service starts off. Select the access the space’s agent needs.
+
+| Service | Available access |
+| --- | --- |
+| Google Drive | Search and read files. **Read + upload** also uploads a committed file from this space, up to 5 MiB per file. |
+| Gmail | Search messages and read their contents. |
+| Google Docs | Find and read documents. **Read + edit** also creates and edits documents. |
+| Google Sheets | Find spreadsheets and read cells. **Read + edit** also creates spreadsheets and writes cell ranges. |
+
+**Telegram.** Choose **Add bot**, follow the BotFather link and use `/newbot` to create a bot for this space. Paste its token, enter your Telegram username or numeric user ID, then select **Connect bot**. Open the verified bot from Osom and tap **Start** to chat. To allow someone else to use the same bot, connect the same token with their identity. Disconnecting it removes the bot from the space. [Telegram’s BotFather guide](https://core.telegram.org/bots/features#botfather)
+
+**Google.** Select the services, choose **Set up Google sign-in**, then **Continue with Google**. Return to Osom and confirm the displayed email and permissions. Open a new chat with the space’s agent to see its tools. You can change access or disconnect from this screen at any time. Disconnecting removes this space’s credentials on the gateway.
+
+### Gateway setup for Google
+
+1. In a Google Cloud project, enable the Google Drive API and whichever of the Gmail, Google Docs, and Google Sheets APIs you will use. Configure the OAuth consent screen and add the intended accounts as test users if the app is in testing.
+2. Create an OAuth client of type **Web application**. Register the exact gateway callback URL that the sign-in browser can reach, for example `https://notes.example.com/_osom/google/callback`. For development on the gateway machine, `http://localhost:8445/_osom/google/callback` also works. Osom uses the first matching callback in the downloaded client file.
+3. Download the client JSON to an owner-readable file outside your repositories. Set its path at the top of `~/.zeroclaw/osom/server.toml`, before any section headers.
+
+   ```toml
+   google_client_file = "/absolute/path/to/google-client.json"
+   ```
+
+4. Enable MCP in ZeroClaw and give each connected space its own agent. With an older gateway, apply the [ZeroClaw configuration patch](scripts/patches/zeroclaw-config-array-test.patch) to the fork before building it. The patch lets Osom preserve multi-item channel and tool lists while updating them. From the Osom checkout, run `git -C /path/to/zeroclaw apply "$PWD/scripts/patches/zeroclaw-config-array-test.patch"` once on an unpatched fork, then build it using `scripts/osom-server-zeroclaw.sh --zeroclaw-src /path/to/zeroclaw`.
+
+The Google client serves all spaces on that gateway. Each space signs in separately and gets its own tool permissions. The gateway keeps refresh tokens in an owner-only directory beside the settings file, such as `server.toml.connections-private/`. [Google’s OAuth web-server setup](https://developers.google.com/identity/protocols/oauth2/web-server)
+
 ## Export Apple Notes
 
 [`tools/apple-notes-export`](tools/apple-notes-export/README.md) mirrors Apple Notes into a folder of Markdown files, attachments included, so they can go to Google Drive or into a space. It runs on the Mac that has the notes, with plain `python3`.

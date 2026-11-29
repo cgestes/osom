@@ -65,6 +65,8 @@ pub struct ListSpacesQuery {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateSpaceBody {
+    #[serde(default)]
+    pub connections: osom_integrations::ConnectionChoices,
     pub id: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -146,6 +148,7 @@ pub struct ChangeBody {
 
 /// An error answer, so handlers can use `?`: engine errors become their
 /// HTTP status.
+#[derive(Debug)]
 pub struct ApiError(Box<Response>);
 
 impl IntoResponse for ApiError {
@@ -160,13 +163,13 @@ impl From<SpaceError> for ApiError {
     }
 }
 
-type ApiResult<T = Response> = Result<T, ApiError>;
+pub(crate) type ApiResult<T = Response> = Result<T, ApiError>;
 
 fn error_json(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
-fn fail(status: StatusCode, msg: impl Into<String>) -> ApiError {
+pub(crate) fn fail(status: StatusCode, msg: impl Into<String>) -> ApiError {
     ApiError(Box::new(error_json(status, msg)))
 }
 
@@ -266,7 +269,7 @@ async fn open_space(state: &AppState, id: &str) -> ApiResult<Space> {
 /// Space ids and agent aliases are lowercase slugs (1..=64 chars of
 /// `[a-z0-9_-]`, starting with a letter or digit): safe as config keys, URL
 /// segments and folder names.
-fn is_valid_id(id: &str) -> bool {
+pub(crate) fn is_valid_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     (1..=64).contains(&bytes.len())
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
@@ -609,6 +612,8 @@ async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> 
     };
 
     let space = SpaceConfig {
+        connections: body.connections,
+        telegram_usernames: Default::default(),
         enabled: true,
         agent,
         review_agent,

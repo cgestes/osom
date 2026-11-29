@@ -20,6 +20,7 @@ mod new_topic;
 mod topic_telegram;
 mod pages;
 mod spaces_ui;
+mod space_connections;
 mod status_menu;
 mod today;
 mod topic;
@@ -1450,6 +1451,33 @@ mod tests {
         assert_eq!((s.place, s.tab, s.doc.as_deref(), s.spaces_open), (Place::Inbox, Tab::Questions, Some("car/log.md"), false));
         let s = Start::new(Some("spaces"), None, None);
         assert_eq!((s.place, s.spaces_open), (Place::Today, true));
+    }
+
+    #[test]
+    fn space_creation_keeps_independent_permissions_when_the_options_are_collapsed() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{attribute, click, has, render, tap};
+
+        let start = Start::new(Some("spaces"), None, None);
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig {
+            font_ctx: Some(margin_ui::typefaces::fonts()),
+            viewport: Some(Viewport { window_size: (1320, 960), ..Default::default() }),
+            ..Default::default()
+        });
+        doc.initial_build();
+        render(&mut doc);
+        click(&mut doc, "space-connection-options");
+        for service in ["Drive", "Gmail", "Docs", "Sheets"] {
+            assert_eq!(attribute(&doc, &format!("space-permission-{service}-0"), "aria-pressed").as_deref(), Some("true"));
+        }
+        tap(&mut doc, "space-permission-Docs-2");
+        click(&mut doc, "space-connection-options");
+        assert!(!has(&doc, "space-permission-Docs-2"));
+        click(&mut doc, "space-connection-options");
+        assert_eq!(attribute(&doc, "space-permission-Docs-2", "aria-pressed").as_deref(), Some("true"));
+        assert_eq!(attribute(&doc, "space-permission-Sheets-0", "aria-pressed").as_deref(), Some("true"));
     }
 
     #[test]

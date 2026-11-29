@@ -2,6 +2,7 @@
 //! create isolated spaces, switch active space cleanly with zero cross-space
 //! bleed, rename, archive (non-destructive), and restore archived spaces.
 use super::*;
+use crate::space_connections::{GooglePermissions, SpaceConnections};
 use osom_hub::{
     CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, default_agent_alias,
     repo_name_from_git_url, slugify_space_id,
@@ -88,6 +89,10 @@ pub(super) fn SpaceSwitcher() -> Element {
 #[component]
 pub(super) fn SpacesDialog() -> Element {
     let ui = use_context::<Ui>();
+    let mut configure = use_signal(|| None::<SpaceInfo>);
+    let mut optional = use_signal(|| false);
+    let mut add_bot = use_signal(|| false);
+    let mut access = use_signal(hub::GoogleAccess::default);
     let mut import_mode = use_signal(|| false);
     let mut git_url_input = use_signal(String::new);
     let mut git_branch = use_signal(String::new);
@@ -220,7 +225,13 @@ pub(super) fn SpacesDialog() -> Element {
         } else {
             None
         };
+        let connections = hub::ConnectionChoices {
+            telegram: *add_bot.peek(),
+            google: *access.peek(),
+        };
+        let needs_setup = !connections.empty();
         let req = CreateSpaceRequest {
+            connections,
             id: id.clone(),
             title,
             agent,
@@ -242,6 +253,9 @@ pub(super) fn SpacesDialog() -> Element {
                     custom_id.set(String::new());
                     custom_agent.set(String::new());
                     custom_review.set(String::new());
+                    access.set(Default::default());
+                    add_bot.set(false);
+                    optional.set(false);
                     let msg = if importing {
                         format!("Imported space \"{}\" (@{}).", created.display_title(), created.agent)
                     } else {
@@ -249,13 +263,19 @@ pub(super) fn SpacesDialog() -> Element {
                     };
                     notice.set(Some((msg, Tone::Ok)));
                     ui.refresh_spaces();
-                    ui.switch_space(created);
+                    if needs_setup {
+                        configure.set(Some(created.clone()));
+                        ui.switch_space_inner(created, false);
+                    } else {
+                        ui.switch_space(created);
+                    }
                 }
                 Err(e) => notice.set(Some((e, Tone::Alert))),
             }
         });
     });
 
+    let active_gateway = live.as_ref().map(|l| l.endpoints.zeroclaw.clone()).unwrap_or_default();
     let active_count = active_spaces.len();
     // Leaving mid-save would drop the task that finishes it.
     let close = move |()| {
@@ -263,6 +283,15 @@ pub(super) fn SpacesDialog() -> Element {
             ui.close_spaces();
         }
     };
+
+    if let Some(space) = configure() {
+        return rsx! {
+            ModalFrame {
+                id: "spaces-dialog", label: "Space connections", sizing: "max-w-[740px] max-h-[85vh]", onclose: close,
+                SpaceConnections { key: "{active_gateway}/{space.id}", space, onback: move |_| configure.set(None) }
+            }
+        };
+    }
 
     rsx! {
         Modal {
@@ -384,6 +413,23 @@ pub(super) fn SpacesDialog() -> Element {
                             onclick: move |_| show_advanced.set(!show_advanced()),
                         }
                     }
+                    div { class: "pt-2 border-0 border-t border-solid border-line",
+                        Button {
+                            id: "space-connection-options",
+                            label: "Optional connections",
+                            text: "Optional connections", icon: Icon::Link,
+                            expanded: Some(optional()), variant: Variant::Ghost,
+                            onclick: move |_| optional.toggle(),
+                        }
+                        if optional() {
+                            div { class: "flex flex-col gap-2 pt-2",
+                                Button { label: "Set up a Telegram bot", selected: Some(add_bot()), variant: Variant::Default,
+                                    onclick: move |_| add_bot.toggle() }
+                                GooglePermissions { access }
+                                div { class: PAGE_META, "After creating the space, finish the connections you select here." }
+                            }
+                        }
+                    }
                     if show_advanced() {
                         div { class: if is_import { "grid grid-cols-2 gap-2 pt-1" } else { "grid grid-cols-3 gap-2 pt-1" },
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
@@ -424,6 +470,7 @@ pub(super) fn SpacesDialog() -> Element {
                                 );
                                 let is_editing = renaming_id.read().as_deref() == Some(id.as_str());
                                 let switch_target = s.clone();
+                                let settings_target = s.clone();
                                 let id_for_edit = id.clone();
                                 let title_for_edit = title.clone();
                                 let id_for_save = id.clone();
@@ -434,7 +481,7 @@ pub(super) fn SpacesDialog() -> Element {
                                     .find(|other| other.enabled && other.id != id)
                                     .cloned();
                                 rsx! {
-                                    div { key: "{id}", class: "ui-row py-2.5 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
+                                    div { key: "{id}", class: "ui-row py-2.5 flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-line",
                                         div { class: "min-w-0 flex-auto",
                                             if is_editing {
                                                 div { class: "flex items-center gap-2",
@@ -482,6 +529,14 @@ pub(super) fn SpacesDialog() -> Element {
                                                     }
                                                 }
                                                 if paired {
+                                                    Button {
+                                                        label: format!("Connections for {title}"),
+                                                        text: "Connections",
+                                                        variant: Variant::Default,
+                                                        disabled: busy(),
+                                                        onclick: move |_| configure.set(Some(settings_target.clone())),
+
+                                                    }
                                                     Button {
                                                         label: "Rename",
                                                         icon: Icon::Pencil,

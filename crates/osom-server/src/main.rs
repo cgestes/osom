@@ -61,6 +61,8 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Google Workspace tools on stdio, granted to one space agent by ZeroClaw.
+    GoogleTools { space: String, agent: String },
     /// List the spaces, their folders and their heads.
     Spaces,
 }
@@ -85,6 +87,7 @@ fn main() -> std::process::ExitCode {
             } => serve(store, listen, web_dir, no_daemon, no_tailscale).await,
             Cmd::Pair { code } => pair(store, code).await,
             Cmd::ImportZeroclaw { from, force } => import_zeroclaw(store, from, force).await,
+            Cmd::GoogleTools { space, agent } => osom_server::integrations::serve_tools(store, &space, &agent).await,
             Cmd::Spaces => spaces(store).await,
         }
     });
@@ -173,6 +176,7 @@ async fn serve(
 
     let state = AppState {
         tailnet: Default::default(),
+        integrations: Default::default(),
         config: store.clone(),
         workspaces,
         bus,

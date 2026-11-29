@@ -10,6 +10,7 @@ publish = false
 # both native and wasm32.
 [dependencies]
 osom-discovery = { path = "../osom-discovery" }
+osom-integrations = { path = "../osom-integrations" }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 margin-core = { path = "../margin-core" }
 osom-topics = { path = "../osom-topics" }

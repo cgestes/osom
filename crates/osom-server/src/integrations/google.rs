@@ -1,0 +1,617 @@
+use super::*;
+use crate::api::ApiError;
+use crate::config::{ConfigStore, expand_home};
+use axum::extract::Query;
+use axum::response::{Html, IntoResponse, Response};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use osom_integrations::{Access, GoogleAccess, GoogleAccount, GoogleSignIn};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::{ErrorKind, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::time::Instant;
+
+const TTL: Duration = Duration::from_secs(600);
+const CALLBACK: &str = "/_osom/google/callback";
+
+pub(super) fn scopes(access: GoogleAccess) -> Vec<String> {
+    let mut scopes = vec!["userinfo.email"];
+    if access.drive != Access::Off {
+        scopes.push("drive.readonly");
+    } else if access.docs != Access::Off || access.sheets != Access::Off {
+        scopes.push("drive.metadata.readonly");
+    }
+    if access.drive == Access::Write {
+        scopes.push("drive.file");
+    }
+    if access.gmail {
+        scopes.push("gmail.readonly");
+    }
+    for (level, read, write) in [
+        (access.docs, "documents.readonly", "documents"),
+        (access.sheets, "spreadsheets.readonly", "spreadsheets"),
+    ] {
+        match level {
+            Access::Read => scopes.push(read),
+            Access::Write => scopes.push(write),
+            Access::Off => {}
+        }
+    }
+    scopes
+        .into_iter()
+        .map(|name| format!("https://www.googleapis.com/auth/{name}"))
+        .collect()
+}
+
+#[derive(Deserialize)]
+pub(super) struct ClientConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    redirect_uris: Vec<String>,
+}
+
+fn setup_error() -> ApiError {
+    fail(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Set google_client_file on the gateway to a Google Web OAuth client with an Osom callback URL.",
+    )
+}
+
+pub(super) fn client_config(store: &ConfigStore) -> ApiResult<ClientConfig> {
+    #[derive(Deserialize)]
+    struct Download {
+        web: ClientConfig,
+    }
+    let file = store
+        .get()
+        .google_client_file
+        .clone()
+        .ok_or_else(setup_error)?;
+    let base = store
+        .path()
+        .and_then(FsPath::parent)
+        .unwrap_or(FsPath::new("."));
+    let data = std::fs::read(base.join(expand_home(&file))).map_err(|_| setup_error())?;
+    let client = serde_json::from_slice::<Download>(&data)
+        .map_err(|_| setup_error())?
+        .web;
+    if client.client_id.is_empty() || client.client_secret.is_empty() || client.redirect().is_none()
+    {
+        return Err(setup_error());
+    }
+    Ok(client)
+}
+impl ClientConfig {
+    fn redirect(&self) -> Option<&str> {
+        self.redirect_uris
+            .iter()
+            .find(|raw| {
+                Url::parse(raw).is_ok_and(|u| {
+                    (u.scheme() == "https"
+                        || (u.scheme() == "http"
+                            && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))))
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                        && u.query().is_none()
+                        && u.fragment().is_none()
+                        && u.path().ends_with(CALLBACK)
+                })
+            })
+            .map(String::as_str)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Grant {
+    pub agent: String,
+    pub binding: String,
+    pub tool_key: String,
+    pub account: GoogleAccount,
+    pub refresh_token: String,
+    pub client_id: String,
+}
+
+fn grant_path(store: &ConfigStore, id: &str) -> ApiResult<PathBuf> {
+    if !is_valid_id(id) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid space ID."));
+    }
+    let path = store.path().ok_or_else(storage_error)?;
+    let mut private_dir = path.file_name().ok_or_else(storage_error)?.to_os_string();
+    private_dir.push(".connections-private");
+    Ok(path
+        .parent()
+        .unwrap_or(FsPath::new("."))
+        .join(private_dir)
+        .join(format!("{id}.json")))
+}
+fn storage_error() -> ApiError {
+    fail(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Could not access private connection storage on the gateway.",
+    )
+}
+pub(super) fn read_grant(store: &ConfigStore, id: &str) -> ApiResult<Option<Grant>> {
+    if store.path().is_none() {
+        return Ok(None);
+    }
+    match std::fs::read(grant_path(store, id)?) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| storage_error()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(storage_error()),
+    }
+}
+fn save_grant(store: &ConfigStore, id: &str, grant: &Grant) -> ApiResult<()> {
+    let path = grant_path(store, id)?;
+    let dir = path.parent().expect("private directory");
+    let mut mkdir = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        mkdir.mode(0o700);
+    }
+    mkdir
+        .recursive(true)
+        .create(dir)
+        .map_err(|_| storage_error())?;
+    std::fs::write(dir.join(".gitignore"), "*\n").map_err(|_| storage_error())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| storage_error())?;
+    serde_json::to_writer(&mut tmp, grant).map_err(|_| storage_error())?;
+    tmp.flush()
+        .and_then(|()| tmp.as_file().sync_all())
+        .map_err(|_| storage_error())?;
+    tmp.persist(path).map_err(|_| storage_error())?;
+    Ok(())
+}
+
+fn random() -> String {
+    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+}
+fn fingerprint(token: &Token) -> [u8; 32] {
+    Sha256::digest(token.0.as_bytes()).into()
+}
+fn binding(id: &str, agent: &str) -> String {
+    let digest = format!("{:x}", Sha256::digest(format!("{id}/{agent}")));
+    format!("osom_google_{}", &digest[..20])
+}
+
+pub(super) struct Flow {
+    agent: String,
+    state: String,
+    expires: Instant,
+    access: GoogleAccess,
+    stage: Stage,
+}
+enum Stage {
+    Waiting { url: String, verifier: String },
+    Exchanging,
+    Ready(Grant),
+    Failed(&'static str),
+}
+pub(super) fn pending(
+    service: &Integrations,
+    id: &str,
+    agent: &str,
+    device: &Token,
+) -> Option<GoogleSignIn> {
+    let mut flows = service.flows.lock().expect("OAuth flows");
+    flows.retain(|_, f| f.expires > Instant::now());
+    let f = flows
+        .get(&(id.to_owned(), fingerprint(device)))
+        .filter(|f| f.agent == agent)?;
+    match &f.stage {
+        Stage::Waiting { url, .. } => Some(GoogleSignIn::Waiting {
+            url: url.clone(),
+            access: f.access,
+        }),
+        Stage::Ready(grant) => Some(GoogleSignIn::Ready {
+            account: grant.account.clone(),
+            ticket: f.state.clone(),
+        }),
+        Stage::Failed(msg) => Some(GoogleSignIn::Failed {
+            message: (*msg).into(),
+        }),
+        Stage::Exchanging => Some(GoogleSignIn::Checking),
+    }
+}
+
+pub(super) async fn sign_in(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+) -> ApiResult<Json<Option<GoogleSignIn>>> {
+    let config = state.config.get();
+    let space = owner(&config, &id)?;
+    Ok(Json(pending(
+        &state.integrations,
+        &id,
+        &space.agent,
+        &device,
+    )))
+}
+
+pub(super) async fn start(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(access): Json<GoogleAccess>,
+) -> ApiResult<Json<Value>> {
+    if !access.any() {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Choose at least one Google service.",
+        ));
+    }
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    if cfg["mcp"]["enabled"] == false {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "Enable MCP in ZeroClaw to connect a space agent to Google.",
+        ));
+    }
+    let client = client_config(&state.config)?;
+    let nonce = random();
+    let verifier = random();
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("Google URL");
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", client.client_id.as_str()),
+        ("redirect_uri", client.redirect().unwrap()),
+        ("response_type", "code"),
+        ("access_type", "offline"),
+        ("prompt", "consent select_account"),
+        ("scope", &scopes(access).join(" ")),
+        ("state", &nonce),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+    ]);
+    let mut flows = state.integrations.flows.lock().expect("OAuth flows");
+    flows.retain(|_, f| f.expires > Instant::now());
+    flows.insert(
+        (id, fingerprint(&device)),
+        Flow {
+            agent,
+            state: nonce,
+            expires: Instant::now() + TTL,
+            access,
+            stage: Stage::Waiting {
+                url: url.into(),
+                verifier,
+            },
+        },
+    );
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct Callback {
+    state: String,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) -> Response {
+    fn page(ok: bool, message: &'static str) -> Response {
+        let body = format!(
+            "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Osom · Google sign-in</title><main><h1>Google sign-in</h1><p>{message}</p></main></html>"
+        );
+        (
+            if ok {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            [
+                (header::CACHE_CONTROL, "no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
+            Html(body),
+        )
+            .into_response()
+    }
+    let (key, agent, access, verifier) = {
+        let mut flows = state.integrations.flows.lock().expect("OAuth flows");
+        let Some((id, f)) = flows.iter_mut().find(|(_, f)| {
+            f.state == q.state
+                && f.expires > Instant::now()
+                && matches!(f.stage, Stage::Waiting { .. })
+        }) else {
+            return page(
+                false,
+                "This sign-in link has expired or was already used. Return to Osom to start again.",
+            );
+        };
+        let Stage::Waiting { verifier, .. } = std::mem::replace(&mut f.stage, Stage::Exchanging)
+        else {
+            unreachable!()
+        };
+        (id.clone(), f.agent.clone(), f.access, verifier)
+    };
+    let result = match (q.error, q.code) {
+        (None, Some(code)) => exchange(&state, &key.0, &agent, access, &verifier, &code).await,
+        _ => Err("Sign-in was canceled. You can start again in Osom."),
+    };
+    let mut flows = state.integrations.flows.lock().expect("OAuth flows");
+    let Some(flow) = flows
+        .get_mut(&key)
+        .filter(|f| f.state == q.state && f.expires > Instant::now())
+    else {
+        return page(
+            false,
+            "This sign-in has expired. Return to Osom to start again.",
+        );
+    };
+    match result {
+        Ok(grant) => {
+            flow.stage = Stage::Ready(grant);
+            page(
+                true,
+                "Return to the space in Osom to confirm this Google account.",
+            )
+        }
+        Err(msg) => {
+            flow.stage = Stage::Failed(msg);
+            page(false, msg)
+        }
+    }
+}
+
+async fn exchange(
+    state: &AppState,
+    id: &str,
+    agent: &str,
+    access: GoogleAccess,
+    verifier: &str,
+    code: &str,
+) -> Result<Grant, &'static str> {
+    let client = client_config(&state.config)
+        .map_err(|_| "Google setup changed. Return to Osom and start again.")?;
+    let err = "Google could not complete sign-in. Return to Osom and try again.";
+    let oauth: Value = state
+        .integrations
+        .http
+        .post(&state.integrations.google_token)
+        .form(&[
+            ("code", code),
+            ("code_verifier", verifier),
+            ("client_id", &client.client_id),
+            ("client_secret", &client.client_secret),
+            ("redirect_uri", client.redirect().unwrap()),
+            ("grant_type", "authorization_code"),
+        ])
+        .send()
+        .await
+        .map_err(|_| err)?
+        .error_for_status()
+        .map_err(|_| err)?
+        .json()
+        .await
+        .map_err(|_| err)?;
+    let granted = oauth["scope"]
+        .as_str()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    if !scopes(access).iter().all(|s| {
+        granted.contains(&s.as_str())
+            || (s.ends_with("/userinfo.email") && granted.contains(&"email"))
+    }) {
+        return Err(
+            "Google did not grant all selected permissions. Start again and select the services you want.",
+        );
+    }
+    let refresh = oauth["refresh_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("Google did not grant offline access. Start sign-in again.")?;
+    let user: Value = state
+        .integrations
+        .http
+        .get(&state.integrations.google_userinfo)
+        .bearer_auth(oauth["access_token"].as_str().ok_or(err)?)
+        .send()
+        .await
+        .map_err(|_| err)?
+        .error_for_status()
+        .map_err(|_| err)?
+        .json()
+        .await
+        .map_err(|_| err)?;
+    let email = user["email"]
+        .as_str()
+        .filter(|s| !s.is_empty() && user["verified_email"] == true)
+        .ok_or("Google did not confirm the account email address.")?;
+    Ok(Grant {
+        agent: agent.into(),
+        binding: binding(id, agent),
+        tool_key: random(),
+        account: GoogleAccount {
+            email: email.into(),
+            access,
+        },
+        refresh_token: refresh.into(),
+        client_id: client.client_id,
+    })
+}
+
+async fn attach(
+    state: &AppState,
+    id: &str,
+    token: &Token,
+    grant: &Grant,
+    cfg: &Value,
+) -> ApiResult<()> {
+    let agent = &grant.agent;
+    let name = &grant.binding;
+    if cfg["mcp"]["enabled"] == false {
+        return Err(fail(StatusCode::CONFLICT, "Enable MCP in ZeroClaw first."));
+    }
+    let config_path = std::path::absolute(state.config.path().ok_or_else(storage_error)?)
+        .map_err(|_| storage_error())?;
+    let args = json!(["--config", config_path, "google-tools", id, agent]);
+    let command = std::env::current_exe().map_err(|_| storage_error())?;
+    let conflict = || {
+        fail(
+            StatusCode::CONFLICT,
+            "The Google tool name is already assigned in ZeroClaw. Review the space's MCP bundle.",
+        )
+    };
+    // A pre-existing grant of our server through another bundle must never turn
+    // into access to a newly linked account.
+    if bound_to_other_agent(cfg, agent, name) {
+        return Err(conflict());
+    }
+    if strings(&cfg["agents"][agent]["mcp_bundles"])
+        .iter()
+        .any(|alias| strings(&cfg["mcp_bundles"][alias]["exclude"]).contains(name))
+    {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "This agent has a bundle that excludes its Google connection. Review its MCP bundles in ZeroClaw.",
+        ));
+    }
+    let bundle = &cfg["mcp_bundles"][name];
+    if !bundle.is_null()
+        && (strings(&bundle["servers"]) != [name.clone()]
+            || !strings(&bundle["exclude"]).is_empty())
+    {
+        return Err(conflict());
+    }
+    let row = cfg["mcp"]["servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["name"] == **name);
+    if let Some(row) = row {
+        if row["transport"].as_str().is_some_and(|t| t != "stdio")
+            || row["env"]
+                .as_object()
+                .is_some_and(|env| env.keys().any(|k| k != "OSOM_GOOGLE_TOOL_KEY"))
+        {
+            return Err(conflict());
+        }
+        if row["command"].as_str().is_some_and(|s| !s.is_empty())
+            && (row["command"] != json!(command) || row["args"] != args)
+        {
+            return Err(conflict());
+        }
+    } else {
+        gateway(
+            state,
+            token,
+            Method::POST,
+            &format!("/api/config/map-key?path=mcp.servers&key={name}"),
+            None,
+        )
+        .await?;
+    }
+    let mut ops = change_list(
+        agent,
+        "mcp_bundles",
+        strings(&cfg["agents"][agent]["mcp_bundles"]),
+        name,
+        true,
+    );
+    ops.extend([
+        field(format!("/mcp/servers/{name}/command"), command),
+        field(format!("/mcp/servers/{name}/args"), args),
+        field(
+            format!("/mcp/servers/{name}/env/OSOM_GOOGLE_TOOL_KEY"),
+            &grant.tool_key,
+        ),
+        field(format!("/mcp_bundles/{name}/servers"), [name]),
+    ]);
+    apply(state, token, ops).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct Confirm {
+    ticket: String,
+}
+
+pub(super) async fn confirm(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(body): Json<Confirm>,
+) -> ApiResult<Json<Value>> {
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let mut grant = {
+        let flows = state.integrations.flows.lock().expect("OAuth flows");
+        flows
+            .get(&(id.clone(), fingerprint(&device)))
+            .filter(|f| f.agent == agent && f.state == body.ticket && f.expires > Instant::now())
+            .and_then(|f| {
+                if let Stage::Ready(g) = &f.stage {
+                    Some(g.clone())
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                fail(
+                    StatusCode::CONFLICT,
+                    "Finish Google sign-in on this device, then confirm the account.",
+                )
+            })?
+    };
+    if let Some(old) = read_grant(&state.config, &id)?.filter(|old| old.agent == agent) {
+        grant.tool_key = old.tool_key;
+    }
+    attach(&state, &id, &device, &grant, &cfg).await?;
+    save_grant(&state.config, &id, &grant)?;
+    update_choices(&state, &id, &agent, |s| {
+        s.connections.google = grant.account.access
+    })
+    .await?;
+    state
+        .integrations
+        .flows
+        .lock()
+        .expect("OAuth flows")
+        .retain(|(space, _), _| space != &id);
+    Ok(Json(json!({})))
+}
+
+pub(super) async fn disconnect(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(_): Json<serde_json::Map<String, Value>>,
+) -> ApiResult<Json<Value>> {
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let name = binding(&id, &agent);
+    apply(
+        &state,
+        &device,
+        change_list(
+            &agent,
+            "mcp_bundles",
+            strings(&cfg["agents"][&agent]["mcp_bundles"]),
+            &name,
+            false,
+        ),
+    )
+    .await?;
+    match std::fs::remove_file(grant_path(&state.config, &id)?) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(storage_error()),
+    }
+    update_choices(&state, &id, &agent, |s| {
+        s.connections.google = Default::default()
+    })
+    .await?;
+    state
+        .integrations
+        .flows
+        .lock()
+        .expect("OAuth flows")
+        .retain(|(space, _), _| space != &id);
+    Ok(Json(json!({})))
+}

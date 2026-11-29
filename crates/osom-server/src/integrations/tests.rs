@@ -1,0 +1,717 @@
+use super::*;
+use crate::config::{ConfigStore, ServerConfig, SpaceConfig, Workspaces};
+use axum::body::{Body, to_bytes};
+use axum::extract::Request;
+use axum::response::IntoResponse;
+use axum::routing::any;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use osom_integrations::{Access, GoogleAccess, GoogleSignIn};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+
+const ACCESS: GoogleAccess = GoogleAccess {
+    drive: Access::Write,
+    gmail: true,
+    docs: Access::Read,
+    sheets: Access::Write,
+};
+const TOKEN: &str = "12345:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    app: Router,
+    state: AppState,
+    provider: Mock,
+}
+
+type RecordedCall = (String, String, Vec<u8>);
+
+#[derive(Clone)]
+struct Mock {
+    config_file: std::path::PathBuf,
+    cfg: Arc<Mutex<Value>>,
+    calls: Arc<Mutex<Vec<RecordedCall>>>,
+    next_error: Arc<Mutex<Option<(String, StatusCode)>>>,
+}
+
+async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
+    let path = req.uri().path().to_string();
+    let uri = req.uri().to_string();
+    let method = req.method().clone();
+    let auth = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let bytes = to_bytes(req.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap()
+        .to_vec();
+    if path.starts_with("/api/") && !matches!(auth.as_str(), "Bearer device-a" | "Bearer device-b")
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    m.calls
+        .lock()
+        .unwrap()
+        .push((method.to_string(), uri, bytes.clone()));
+    let failure = m.next_error.lock().unwrap().take_if(|(p, _)| p == &path);
+    if let Some((_, code)) = failure {
+        return code.into_response();
+    }
+    let val = match path.as_str() {
+        "/api/channels" => {
+            json!({"channels":[{"name":"slack.legacy","enabled":true},{"name":"discord.old","enabled":false}]})
+        }
+        "/gmail/abc" => {
+            json!({"payload":{"headers":[{"name":"Subject","value":"Plans"}],"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":"PGI-aGk8L2I-"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}})
+        }
+        "/api/status" => json!({}),
+        "/api/config" if method == Method::GET => m.cfg.lock().unwrap().clone(),
+        "/api/config/map-key" => json!({"created":true}),
+        "/api/config" => {
+            let ops: Value = serde_json::from_slice(&bytes).unwrap();
+            let mut cfg = m.cfg.lock().unwrap();
+            let mut next = cfg.clone();
+            for op in ops.as_array().unwrap() {
+                let path = op["path"].as_str().unwrap();
+                if op["op"] == "test" {
+                    assert_eq!(next.pointer(path).unwrap(), &op["value"]);
+                    continue;
+                }
+                let bits = path[1..].split('/').collect::<Vec<_>>();
+                if bits.starts_with(&["mcp", "servers"]) {
+                    let rows = next["mcp"]["servers"].as_array_mut().unwrap();
+                    if rows.is_empty() {
+                        rows.push(json!({"name":bits[2]}));
+                    }
+                    let mut v = &mut rows[0];
+                    for k in &bits[3..] {
+                        v = &mut v[*k];
+                    }
+                    *v = op["value"].clone();
+                } else {
+                    let mut v = &mut next;
+                    for k in &bits {
+                        v = &mut v[*k];
+                    }
+                    *v = op["value"].clone();
+                }
+            }
+            // Mirror the owning agent and bundle rows that ZeroClaw persists before replying.
+            let persisted = json!({"agents":next["agents"],"mcp_bundles":next["mcp_bundles"],"mcp":next["mcp"]});
+            std::fs::write(&m.config_file, toml::to_string(&persisted).unwrap()).unwrap();
+            *cfg = next;
+            json!({"saved":true})
+        }
+        "/token" => {
+            let form = String::from_utf8(bytes).unwrap();
+            let fields = reqwest::Url::parse(&format!("http://fixture/?{form}"))
+                .unwrap()
+                .query_pairs()
+                .into_owned()
+                .collect::<HashMap<_, _>>();
+            if fields["grant_type"] == "refresh_token" {
+                assert_eq!(fields["refresh_token"], "fixture-refresh");
+                json!({"access_token":"fixture-access","expires_in":3600})
+            } else {
+                assert_eq!(fields["client_id"], "fixture-client");
+                assert_eq!(fields["client_secret"], "fixture-secret");
+                let scope = match fields["code"].as_str() {
+                    "partial" => "email".into(),
+                    "editor" => google::scopes(GoogleAccess {
+                        docs: Access::Write,
+                        ..Default::default()
+                    })
+                    .join(" "),
+                    _ => google::scopes(ACCESS).join(" "),
+                };
+                json!({"access_token":"fixture-access","refresh_token":"fixture-refresh","scope":scope})
+            }
+        }
+        "/user" => {
+            assert_eq!(auth, "Bearer fixture-access");
+            json!({"verified_email":true,"email":"family@example.test"})
+        }
+        _ if path == format!("/bot{TOKEN}/getMe") => {
+            json!({"ok":true,"result":{"id":12345,"is_bot":true,"username":"fixture_bot"}})
+        }
+        _ => {
+            assert_eq!(auth, "Bearer fixture-access");
+            json!({"ok":true})
+        }
+    };
+    Json(val).into_response()
+}
+
+async fn fixture() -> Fixture {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = Mock {
+        config_file: tmp.path().join("config.toml"),
+        cfg: Arc::new(Mutex::new(
+            json!({"agents":{"family":{"enabled":true,"channels":["slack.main"],"mcp_bundles":["local"]},"other":{"enabled":true,"channels":[],"mcp_bundles":[]}},
+        "channels":{"telegram":{}},"peer_groups":{},"mcp":{"enabled":true,"servers":[]},"mcp_bundles":{"local":{"servers":["calendar"]}}}),
+        )),
+        calls: Default::default(),
+        next_error: Default::default(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let fake = Router::new().fallback(any(mock)).with_state(m.clone());
+    tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    std::fs::write(tmp.path().join("client.json"),json!({"web":{"client_id":"fixture-client","client_secret":"fixture-secret","redirect_uris":["http://localhost/_osom/google/callback"]}}).to_string()).unwrap();
+    let mut config = ServerConfig {
+        google_client_file: Some("client.json".into()),
+        ..Default::default()
+    };
+    config.zeroclaw.dir = tmp.path().into();
+    for name in ["family", "other"] {
+        config.spaces.insert(
+            name.into(),
+            SpaceConfig {
+                agent: name.into(),
+                ..Default::default()
+            },
+        );
+    }
+    let repo = tmp.path().join("agents/family/workspace");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["config", "user.name", "Osom"],
+        vec!["config", "user.email", "osom@example.test"],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    std::fs::write(repo.join("note.txt"), "fixture upload").unwrap();
+    for args in [vec!["add", "note.txt"], vec!["commit", "-qm", "Seed"]] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let path = tmp.path().join("server.toml");
+    crate::config::save(&path, &config).unwrap();
+    let state = AppState {
+        tailnet: Default::default(),
+        config: ConfigStore::load(&path).unwrap(),
+        zeroclaw: Some(crate::zeroclaw::ZeroClaw::new(&base)),
+        web: Arc::new(crate::web::WebSource::None),
+        bus: crate::committer::bus(),
+        workspaces: Arc::new(Workspaces::new(tmp.path().into())),
+        integrations: Integrations {
+            telegram_api: base.clone(),
+            google_token: format!("{base}/token"),
+            google_userinfo: format!("{base}/user"),
+            google_apis: tools::Endpoints {
+                drive: format!("{base}/drive"),
+                gmail: format!("{base}/gmail"),
+                docs: format!("{base}/docs"),
+                sheets: format!("{base}/sheets"),
+                upload: format!("{base}/upload"),
+            },
+            ..Default::default()
+        },
+    };
+    Fixture {
+        _tmp: tmp,
+        app: crate::router(state.clone()),
+        state,
+        provider: m,
+    }
+}
+
+impl Fixture {
+    async fn request(&self, path: &str, device: &str, body: Option<Value>) -> (StatusCode, String) {
+        let mut req = Request::builder()
+            .uri(path)
+            .method(if body.is_some() {
+                Method::POST
+            } else {
+                Method::GET
+            })
+            .header(header::CONTENT_TYPE, "application/json");
+        if !device.is_empty() {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {device}"));
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(
+                req.body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        (
+            response.status(),
+            String::from_utf8(
+                to_bytes(response.into_body(), 1_000_000)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap(),
+        )
+    }
+    async fn status(&self, space: &str, device: &str) -> Connections {
+        let (s, b) = self
+            .request(&format!("/api/spaces/{space}/connections"), device, None)
+            .await;
+        assert_eq!(s, 200, "{b}");
+        serde_json::from_str(&b).unwrap()
+    }
+    async fn signin(&self, code: &str, access: GoogleAccess) -> (String, String) {
+        let p = "/api/spaces/family/connections/google/start";
+        assert_eq!(
+            self.request(p, "device-a", Some(json!(access))).await.0,
+            200
+        );
+        let Some(GoogleSignIn::Waiting { url, .. }) =
+            self.status("family", "device-a").await.sign_in
+        else {
+            panic!()
+        };
+        let params = reqwest::Url::parse(&url)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect::<HashMap<_, _>>();
+        assert_eq!(params["scope"], google::scopes(access).join(" "));
+        assert_eq!(params["code_challenge_method"], "S256");
+        let callback = format!(
+            "/_osom/google/callback?state={}&code={code}",
+            params["state"]
+        );
+        let (s, _) = self.request(&callback, "", None).await;
+        assert_eq!(s, if code == "partial" { 400 } else { 200 });
+        assert_eq!(self.request(&callback, "", None).await.0, 400);
+        (params["state"].clone(), params["code_challenge"].clone())
+    }
+}
+
+#[tokio::test]
+async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirmation() {
+    let f = fixture().await;
+    let start = "/api/spaces/family/connections/google/start";
+    assert_eq!(f.request(start, "wrong", Some(json!(ACCESS))).await.0, 401);
+    assert_eq!(f.request(start, "device-a", Some(json!({}))).await.0, 400);
+    f.signin("partial", ACCESS).await;
+    assert!(matches!(
+        f.status("family", "device-a").await.sign_in,
+        Some(GoogleSignIn::Failed { .. })
+    ));
+    let (ticket, challenge) = f.signin("ok", ACCESS).await;
+    // Starting on a second device must leave the first sign-in intact.
+    assert_eq!(
+        f.request(start, "device-b", Some(json!(ACCESS))).await.0,
+        200
+    );
+    assert!(matches!(
+        f.status("family", "device-b").await.sign_in,
+        Some(GoogleSignIn::Waiting { .. })
+    ));
+    let form = f
+        .provider
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(_, p, _)| p == "/token")
+        .unwrap()
+        .2
+        .clone();
+    let form = String::from_utf8(form).unwrap();
+    let url = reqwest::Url::parse(&format!("http://fixture/?{form}")).unwrap();
+    let verifier = url
+        .query_pairs()
+        .find(|(k, _)| k == "code_verifier")
+        .unwrap()
+        .1;
+    assert_eq!(
+        challenge,
+        URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    );
+    let json = json!({"ticket":ticket});
+    let confirm = "/api/spaces/family/connections/google/confirm";
+    assert!(f.status("family", "device-a").await.google.is_none());
+    assert_eq!(
+        f.request(confirm, "device-b", Some(json.clone())).await.0,
+        409
+    );
+    assert_eq!(
+        f.request(
+            "/api/spaces/other/connections/google/confirm",
+            "device-a",
+            Some(json.clone())
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(f.request(confirm, "device-a", Some(json)).await.0, 200);
+    assert_eq!(
+        f.status("family", "device-a").await.google.unwrap().access,
+        ACCESS
+    );
+    assert!(f.status("other", "device-a").await.google.is_none());
+    assert!(f.status("family", "device-b").await.sign_in.is_none());
+    let grant = google::read_grant(&f.state.config, "family")
+        .unwrap()
+        .unwrap();
+    let cfg = f.provider.cfg.lock().unwrap().clone();
+    assert_eq!(
+        cfg["agents"]["family"]["mcp_bundles"],
+        json!(["local", grant.binding])
+    );
+    assert_eq!(cfg["agents"]["other"]["mcp_bundles"], json!([]));
+    assert!(!cfg.to_string().contains("fixture-refresh"));
+    let path = f
+        ._tmp
+        .path()
+        .join("server.toml.connections-private/family.json");
+    let other_path = f._tmp.path().join("second-server.toml");
+    crate::config::save(&other_path, &f.state.config.get()).unwrap();
+    assert!(
+        google::read_grant(&ConfigStore::load(&other_path).unwrap(), "family")
+            .unwrap()
+            .is_none()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(
+        std::fs::read_to_string(path.parent().unwrap().join(".gitignore")).unwrap(),
+        "*\n"
+    );
+    let wire = f
+        .request("/api/spaces/family/connections", "device-a", None)
+        .await
+        .1;
+    for secret in [
+        "fixture-refresh",
+        "fixture-access",
+        "fixture-secret",
+        grant.tool_key.as_str(),
+    ] {
+        assert!(!wire.contains(secret));
+    }
+
+    let mut cache = None;
+    let service = &f.state.integrations;
+    let store = &f.state.config;
+    let list = json!({"method":"tools/list"});
+    let dispatch = |space: &'static str, key: String| {
+        let req = list.clone();
+        async move {
+            tools::dispatch(&req, store, space, space, service, &key, &mut None)
+                .await
+                .unwrap()["tools"]
+                .clone()
+        }
+    };
+    assert_eq!(dispatch("other", grant.tool_key.clone()).await, json!([]));
+    assert_eq!(dispatch("family", "wrong".into()).await, json!([]));
+    let found = dispatch("family", grant.tool_key.clone()).await.to_string();
+    for allowed in [
+        "search_files",
+        "upload_file",
+        "read_gmail",
+        "read_document",
+        "create_spreadsheet",
+        "write_cells",
+    ] {
+        assert!(found.contains(allowed));
+    }
+    assert!(!found.contains("edit_document"));
+    assert!(!found.contains("send_gmail"));
+    for (name, args, expected) in [
+        ("read_gmail", json!({"id":"abc"}), "/gmail/abc"),
+        ("read_document", json!({"id":"doc"}), "/docs/doc"),
+        ("search_files", json!({"query":"roadmap"}), "/drive/files"),
+        ("create_spreadsheet", json!({"title":"Plan"}), "/sheets"),
+        (
+            "write_cells",
+            json!({"id":"sheet","range":"A1","values":[["one",2]]}),
+            "/sheets/sheet/values/A1",
+        ),
+        (
+            "upload_file",
+            json!({"path":"note.txt","mime_type":"text/plain"}),
+            "/upload",
+        ),
+    ] {
+        let req = json!({"method":"tools/call","params":{"name":name,"arguments":args}});
+        let res = tools::dispatch(
+            &req,
+            store,
+            "family",
+            "family",
+            service,
+            &grant.tool_key,
+            &mut cache,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res["isError"], false, "{res}");
+        if name == "read_gmail" {
+            let email: Value =
+                serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(email["text"], "Hello");
+            assert_eq!(email["headers"][0]["value"], "Plans");
+        }
+        assert!(
+            f.provider
+                .calls
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .1
+                .starts_with(expected)
+        );
+    }
+    assert!(
+        String::from_utf8(f.provider.calls.lock().unwrap().last().unwrap().2.clone())
+            .unwrap()
+            .contains("fixture upload")
+    );
+    let denied = json!({"method":"tools/call","params":{"name":"edit_document","arguments":{}}});
+    assert!(
+        tools::dispatch(
+            &denied,
+            store,
+            "family",
+            "family",
+            service,
+            &grant.tool_key,
+            &mut cache
+        )
+        .await
+        .is_err()
+    );
+    // A running agent must stop even if a disconnect was interrupted between
+    // removing the agent's bundle and deleting the refresh token.
+    let mut stale = f.provider.cfg.lock().unwrap().clone();
+    stale["agents"]["family"]["mcp_bundles"] = json!(["local"]);
+    std::fs::write(&f.provider.config_file, toml::to_string(&stale).unwrap()).unwrap();
+    assert_eq!(dispatch("family", grant.tool_key.clone()).await, json!([]));
+    assert!(path.exists());
+    assert_eq!(
+        f.request(
+            "/api/spaces/family/connections/google/disconnect",
+            "device-a",
+            Some(json!({}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(!path.exists());
+    assert_eq!(dispatch("family", grant.tool_key).await, json!([]));
+}
+
+#[tokio::test]
+async fn telegram_verifies_the_bot_and_preserves_existing_channels() {
+    let f = fixture().await;
+    let path = "/api/spaces/family/connections/telegram";
+    assert_eq!(
+        f.request(
+            path,
+            "device-a",
+            Some(json!({"token":TOKEN,"identity":"*"}))
+        )
+        .await
+        .0,
+        400
+    );
+    let setup = json!({"token":TOKEN,"identity":"@test_person"});
+    let (s, b) = f.request(path, "device-a", Some(setup.clone())).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(!b.contains(TOKEN));
+    let cfg = f.provider.cfg.lock().unwrap().clone();
+    assert_eq!(
+        cfg["agents"]["family"]["channels"],
+        json!(["slack.main", "telegram.osom_bot_12345"])
+    );
+    assert_eq!(
+        cfg["peer_groups"]["telegram_osom_bot_12345"]["external_peers"],
+        json!(["test_person"])
+    );
+    assert_eq!(
+        f.request(
+            "/api/spaces/other/connections/telegram",
+            "device-a",
+            Some(setup)
+        )
+        .await
+        .0,
+        409
+    );
+    let extra = json!({"token":TOKEN,"identity":"second_user"});
+    assert_eq!(f.request(path, "device-a", Some(extra)).await.0, 200);
+    assert_eq!(
+        f.provider.cfg.lock().unwrap()["peer_groups"]["telegram_osom_bot_12345"]["external_peers"],
+        json!(["test_person", "second_user"])
+    );
+    let (s, b) = f
+        .request(
+            &format!("{path}/disconnect"),
+            "device-a",
+            Some(json!({"channel":"telegram.osom_bot_12345"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(
+        f.provider.cfg.lock().unwrap()["agents"]["family"]["channels"],
+        json!(["slack.main"])
+    );
+    assert!(f.status("family", "device-a").await.telegram.is_empty());
+}
+
+#[tokio::test]
+async fn creation_saves_the_selected_services_without_authorizing_any() {
+    let f = fixture().await;
+    let selected = osom_integrations::ConnectionChoices {
+        telegram: true,
+        google: ACCESS,
+    };
+    let (code, body) = f
+        .request(
+            "/api/spaces",
+            "device-a",
+            Some(json!({"id":"garden","connections":selected})),
+        )
+        .await;
+    assert!(code.is_success(), "{code} {body}");
+    let persisted = ConfigStore::load(f.state.config.path().unwrap()).unwrap();
+    assert_eq!(persisted.get().spaces["garden"].connections, selected);
+    assert!(google::read_grant(&persisted, "garden").unwrap().is_none());
+    let status = f.status("garden", "device-a").await;
+    assert_eq!(status.choices, selected);
+    assert!(status.telegram.is_empty() && status.google.is_none() && status.sign_in.is_none());
+}
+
+#[tokio::test]
+async fn the_first_bot_preserves_implicit_channel_routing_and_respects_blocked_peers() {
+    let f = fixture().await;
+    f.provider.cfg.lock().unwrap()["agents"]["family"]["channels"] = json!([]);
+    let body = json!({"identity":"test_user", "token":TOKEN});
+    let endpoint = "/api/spaces/other/connections/telegram";
+    f.provider.cfg.lock().unwrap()["peer_groups"]["blocked"] =
+        json!({"channel":"telegram","ignore":["test_user"]});
+    assert_eq!(
+        f.request(endpoint, "device-a", Some(body.clone())).await.0,
+        409
+    );
+    f.provider.cfg.lock().unwrap()["peer_groups"] = json!({});
+    assert_eq!(f.request(endpoint, "device-a", Some(body)).await.0, 200);
+    let cfg = f.provider.cfg.lock().unwrap();
+    assert_eq!(cfg["agents"]["family"]["channels"], json!(["slack.legacy"]));
+    assert_eq!(
+        cfg["agents"]["other"]["channels"],
+        json!(["telegram.osom_bot_12345"])
+    );
+}
+
+#[tokio::test]
+async fn document_editors_can_create_and_edit_and_revoked_tokens_never_replay_writes() {
+    let f = fixture().await;
+    let access = GoogleAccess {
+        docs: Access::Write,
+        ..Default::default()
+    };
+    let (ticket, _) = f.signin("editor", access).await;
+    assert_eq!(
+        f.request(
+            "/api/spaces/family/connections/google/confirm",
+            "device-a",
+            Some(json!({"ticket":ticket}))
+        )
+        .await
+        .0,
+        200
+    );
+    let grant = google::read_grant(&f.state.config, "family")
+        .unwrap()
+        .unwrap();
+    let mut cache = None;
+    for (name, args, path, response) in [
+        ("create_document", json!({"title":"Plan"}), "/docs", None),
+        (
+            "edit_document",
+            json!({"id":"abc","requests":[{"insertText":{"text":"Hi","endOfSegmentLocation":{}}}]}),
+            "/docs/abc:batchUpdate",
+            None,
+        ),
+        (
+            "read_document",
+            json!({"id":"abc"}),
+            "/docs/abc",
+            Some(StatusCode::UNAUTHORIZED),
+        ),
+        (
+            "create_document",
+            json!({"title":"Later"}),
+            "/docs",
+            Some(StatusCode::UNAUTHORIZED),
+        ),
+    ] {
+        let count = || {
+            f.provider
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, p, _)| p == path)
+                .count()
+        };
+        let before = count();
+        *f.provider.next_error.lock().unwrap() = response.map(|code| (path.to_owned(), code));
+        let req = json!({"method":"tools/call","params":{"name":name,"arguments":args}});
+        let result = tools::dispatch(
+            &req,
+            &f.state.config,
+            "family",
+            "family",
+            &f.state.integrations,
+            &grant.tool_key,
+            &mut cache,
+        )
+        .await
+        .unwrap();
+        let retry_read = name == "read_document" && response.is_some();
+        assert_eq!(
+            result["isError"],
+            response.is_some() && !retry_read,
+            "{result}"
+        );
+        assert_eq!(count() - before, if retry_read { 2 } else { 1 });
+    }
+    let root = f._tmp.path().join("agents/family/workspace");
+    let space = osom_spaces::Space::open(&root).unwrap();
+    let head = space.committed_head().unwrap();
+    std::fs::write(root.join("note.txt"), "unsaved changes").unwrap();
+    assert_eq!(
+        space.read_committed("note.txt", 100).unwrap().bytes,
+        b"fixture upload"
+    );
+    assert!(space.read_committed("note.txt", 1).is_err());
+    assert!(space.read_committed("../client.json", 100).is_err());
+    assert_eq!(head, space.committed_head().unwrap());
+}

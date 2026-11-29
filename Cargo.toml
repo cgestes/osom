@@ -8,6 +8,7 @@ members = [
     "crates/margin-vault-cli",
     "crates/osom-discovery",
     "crates/osom-hub",
+    "crates/osom-integrations",
     "crates/osom-spaces",
     "crates/osom-server",
     "crates/margin-ui",

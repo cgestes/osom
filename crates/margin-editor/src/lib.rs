@@ -28,6 +28,7 @@ pub use notebook::{Comments, Host, HostAction, HostBar, InMemory, NoteStore, Not
 pub use margin_note::note::Note;
 // Markdown to read.
 pub use reading::MarkdownView;
+pub use platform::open_url;
 pub(crate) use reading::callout_icon;
 pub use notebook::page::{PageFiles, PageSource};
 use ui::Icon;
