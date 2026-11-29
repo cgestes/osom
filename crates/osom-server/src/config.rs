@@ -1,5 +1,6 @@
-//! The server's own settings, `~/.config/osom/server.toml`: where ZeroClaw
-//! is, the spaces served, and the committer. Space changes made through
+//! The server's own settings, `~/.zeroclaw/osom/server.toml` (beside the
+//! ZeroClaw it runs with): where ZeroClaw is, the spaces served, and the
+//! committer. Space changes made through
 //! `/api/spaces` rewrite this file (comments in it are not kept).
 //!
 //! A space is a folder in the workspace of the ZeroClaw agent that owns it.
@@ -70,7 +71,8 @@ pub struct ZeroClawConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary: Option<PathBuf>,
     /// This server's own device token, used to follow agent turns. Unset:
-    /// `~/.local/state/osom/zeroclaw-token` (written by `osom-server pair`).
+    /// `<dir>/osom/zeroclaw-token` (written by `osom-server pair`, which
+    /// keeps it out of git).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_file: Option<PathBuf>,
 }
@@ -96,7 +98,7 @@ impl ZeroClawConfig {
         self.token_file
             .as_deref()
             .map(expand_home)
-            .unwrap_or_else(|| state_dir().join("zeroclaw-token"))
+            .unwrap_or_else(|| self.dir().join("osom").join("zeroclaw-token"))
     }
 }
 
@@ -189,24 +191,13 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `$OSOM_SERVER_CONFIG`, else `$XDG_CONFIG_HOME/osom/server.toml`, else
-/// `~/.config/osom/server.toml`.
+/// `$OSOM_SERVER_CONFIG`, else `~/.zeroclaw/osom/server.toml`: the server's
+/// files live in ZeroClaw's folder, in `osom/`.
 pub fn default_config_path() -> PathBuf {
     if let Some(p) = std::env::var_os("OSOM_SERVER_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config"));
-    base.join("osom").join("server.toml")
-}
-
-/// `$XDG_STATE_HOME/osom`, else `~/.local/state/osom`.
-pub fn state_dir() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".local/state"))
-        .join("osom")
+    home().join(".zeroclaw").join("osom").join("server.toml")
 }
 
 /// A relative path with at least one component and no `..`, root or prefix.

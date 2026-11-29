@@ -60,7 +60,7 @@ Not done yet: changing the live server is a separate step.
 
 1. In a checkout of the fork's `main` (`~/src/zeroclaw` on the server), run `./install-ctaf-zeroclaw.sh`.
 2. `cargo install --locked --path crates/osom-server`. To build `osom-web` into the binary, run `scripts/build-osom-web.sh` and add `--features embed-web`.
-3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.config/osom/server.toml`. Then delete those sections from `~/.zeroclaw/config.toml`, and set `[gateway] trust_forwarded_headers = true` there.
+3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.zeroclaw/osom/server.toml`, the server's files in ZeroClaw's folder. `server.toml` holds no secret and may be committed with the rest of `~/.zeroclaw`. The device token beside it is kept out by a `.gitignore` there. Then delete those sections from `~/.zeroclaw/config.toml`, and set `[gateway] trust_forwarded_headers = true` there.
 4. `osom-server pair`.
 5. Replace the `zeroclaw` systemd user unit with one for `osom-server` (below). Or keep it: `osom-server` uses the running ZeroClaw.
 6. `scripts/serve-osom-web.sh`. Then point the Mac app at the server with `osom setup home https://ctankerbook.<tailnet>.ts.net:8444 luc`. Run `osom pair <code>` again, because the app keeps one token per address.

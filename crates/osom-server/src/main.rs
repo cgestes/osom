@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, watch};
 #[command(name = "osom-server", version)]
 struct Cli {
     /// Settings file. Default: `$OSOM_SERVER_CONFIG`, else
-    /// `~/.config/osom/server.toml`.
+    /// `~/.zeroclaw/osom/server.toml`.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]

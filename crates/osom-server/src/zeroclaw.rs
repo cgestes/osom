@@ -335,11 +335,15 @@ pub fn read_token(path: &Path) -> Option<String> {
     (!token.is_empty()).then(|| token.to_string())
 }
 
-/// Save this server's device token, readable only by its owner.
+/// Save this server's device token, readable only by its owner, with a
+/// `.gitignore` beside it: ZeroClaw's folder is often a git repository that
+/// gets pushed.
 pub fn write_token(path: &Path, token: &str) -> Result<(), String> {
     use std::io::Write;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        ignore_in_git(dir, name)?;
     }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -353,6 +357,23 @@ pub fn write_token(path: &Path, token: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     file.write_all(token.as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// List `name` in `dir/.gitignore`, unless it is there already.
+fn ignore_in_git(dir: &Path, name: &str) -> Result<(), String> {
+    let ignore = dir.join(".gitignore");
+    let current = std::fs::read_to_string(&ignore).unwrap_or_default();
+    let entry = format!("/{name}");
+    if current.lines().any(|l| l.trim() == entry || l.trim() == name) {
+        return Ok(());
+    }
+    let mut text = current;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&entry);
+    text.push('\n');
+    std::fs::write(&ignore, text).map_err(|e| format!("{}: {e}", ignore.display()))
 }
 
 /// Ask the `zeroclaw` CLI for a fresh pairing code (it reads the gateway's
@@ -422,6 +443,20 @@ mod tests {
             &buf[..],
             b"data: \xc3",
             "the cut character waits for the rest"
+        );
+    }
+
+    #[test]
+    fn the_token_is_kept_out_of_git() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("osom/zeroclaw-token");
+        write_token(&path, "zc_secret").expect("written");
+        write_token(&path, "zc_again").expect("rewritten");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "zc_again");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("osom/.gitignore")).expect("ignore"),
+            "/zeroclaw-token\n",
+            "listed once"
         );
     }
 

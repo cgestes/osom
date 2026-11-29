@@ -184,7 +184,7 @@ Devices that don't have the document open simply catch up through git.
 1. `osom-spaces`: git operations, merge rules, lock, committer, safe working-tree writes.
 2. Atomic `file_edit` (a ZeroClaw commit).
 3. `/api/spaces` routes.
-4. Settings `[spaces.<id>]` in `~/.config/osom/server.toml`.
+4. Settings `[spaces.<id>]` in `~/.zeroclaw/osom/server.toml`.
 
 **Phase 1, Margin:**
 1. A copy of each space kept on the device.
