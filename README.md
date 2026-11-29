@@ -81,7 +81,7 @@ The installer uses the space, gateway URL and agent names from the Mac's Osom se
 
 ## Run the server beside ZeroClaw
 
-`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)). The spaces are no longer part of it. The server is one process:
+`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)), built with its `install-ctaf-zeroclaw.sh`. The spaces are no longer part of it. The server is one process:
 
 - It serves the spaces at `/api/spaces` ([protocol](docs/spaces-protocol.md)).
 - It commits the agents' edits, as the agent that made them, and pushes when a remote is set.
@@ -97,8 +97,8 @@ ZeroClaw still decides who may connect: each request carries the device's ZeroCl
 | `osom-server pair` | Gives the server its own ZeroClaw device token, using `zeroclaw gateway get-paircode --new`. With it, an agent's edits are committed as soon as its turn ends; without it, after `space_quiet_secs` of quiet. |
 | `osom-server import-zeroclaw` | Copies `[spaces.*]` and `[spaces_sync]` from the old fork's ZeroClaw `config.toml` into `server.toml`. Remove them from ZeroClaw's config afterwards. |
 | `osom-server spaces` | Lists the spaces, their folders and their heads. |
-| `scripts/zeroclaw-build.sh` | Builds and installs ZeroClaw from the fork's `main` (`--ref` for another branch or commit). `--dev` makes a quick minimal debug build. |
-| `scripts/dev-osom-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw) in `~/.local/state/osom-zeroclaw-dev`. Then use `scripts/dev-osom`. |
+| `./install-ctaf-zeroclaw.sh` (in a checkout of the fork's `main`) | Builds and installs that ZeroClaw with our features and apps. |
+| `scripts/dev-osom-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw built from `~/src/osom/zeroclaw`, or `$ZEROCLAW_SRC`) in `~/.local/state/osom-zeroclaw-dev`. Then use `scripts/dev-osom`. |
 
 Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 

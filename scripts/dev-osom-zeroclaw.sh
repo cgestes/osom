@@ -14,7 +14,8 @@
 #   scripts/dev-osom-zeroclaw.sh --seed-only   # seed without starting
 #   scripts/dev-osom-zeroclaw.sh --port 18790  # ZeroClaw's port (default 18789)
 #
-# ZeroClaw: $ZEROCLAW_BIN, else a quick build of the fork's main (scripts/zeroclaw-build.sh --dev).
+# ZeroClaw: $ZEROCLAW_BIN, else a minimal debug build of a checkout of the fork's
+# main ($ZEROCLAW_SRC, default ~/src/osom/zeroclaw).
 # Then, in another terminal: scripts/dev-osom
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -224,8 +225,17 @@ fi
 
 BIN="${ZEROCLAW_BIN:-}"
 if [[ -z "$BIN" ]]; then
-  echo "Building a minimal ZeroClaw from the fork's main (scripts/zeroclaw-build.sh --dev) ..."
-  BIN="$("$ROOT/scripts/zeroclaw-build.sh" --dev | sed -n 's/^Built //p' | tail -1)"
+  SRC="${ZEROCLAW_SRC:-$HOME/src/osom/zeroclaw}"
+  [[ -f "$SRC/Cargo.toml" ]] || {
+    echo "No ZeroClaw checkout at $SRC: set ZEROCLAW_SRC, or ZEROCLAW_BIN to a zeroclaw binary." >&2
+    exit 1
+  }
+  echo "Building a minimal ZeroClaw in $SRC (agent-runtime, gateway, plugins-wasm-cranelift) ..."
+  (cd "$SRC" && cargo build --bin zeroclaw --no-default-features \
+    --features agent-runtime,gateway,plugins-wasm-cranelift)
+  TARGET_DIR="$(cd "$SRC" && cargo metadata --no-deps --format-version 1 |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+  BIN="${TARGET_DIR:-$SRC/target}/debug/zeroclaw"
 fi
 [[ -x "$BIN" ]] || { echo "No zeroclaw binary at '$BIN'" >&2; exit 1; }
 
