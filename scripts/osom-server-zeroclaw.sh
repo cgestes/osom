@@ -154,6 +154,11 @@ if [[ ! -f "$CONFIG" ]]; then
   echo "osom-server import-zeroclaw." >&2
 fi
 
+# osom-web's tools, before the long ZeroClaw build rather than after it.
+if [[ "$WEB" -eq 1 ]]; then
+  "$ROOT/scripts/build-osom-web.sh" --check
+fi
+
 URL="$(zeroclaw_setting url)"
 URL="${URL:-http://127.0.0.1:42617}"
 if [[ "$BUILD_ONLY" -eq 0 ]]; then
