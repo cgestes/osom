@@ -61,6 +61,31 @@ impl ConnectionChoices {
     }
 }
 
+/// A bot whose token Telegram verified. Only the public identity leaves the gateway.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedBot {
+    pub channel: String,
+    pub username: String,
+}
+
+impl VerifiedBot {
+    pub fn is_bot_identity(&self, identity: &str) -> bool {
+        let identity = identity.trim().trim_start_matches('@');
+        self.username.eq_ignore_ascii_case(identity)
+            || self.channel.strip_prefix("telegram.osom_bot_") == Some(identity)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TelegramHealth {
+    Listening,
+    Inactive,
+    Error,
+    Unsupported,
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TelegramChannel {
     pub channel: String,

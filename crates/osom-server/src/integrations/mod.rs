@@ -63,6 +63,14 @@ pub(crate) fn routes() -> Router<AppState> {
             post(telegram::connect),
         )
         .route(
+            "/api/spaces/{id}/connections/telegram/verify",
+            post(telegram::verify),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/status",
+            get(telegram::health),
+        )
+        .route(
             "/api/spaces/{id}/connections/telegram/disconnect",
             post(telegram::disconnect),
         )

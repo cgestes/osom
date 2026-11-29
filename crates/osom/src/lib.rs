@@ -20,7 +20,7 @@ mod new_topic;
 mod topic_telegram;
 mod pages;
 mod spaces_ui;
-mod space_connections;
+mod space_settings;
 mod status_menu;
 mod today;
 mod topic;

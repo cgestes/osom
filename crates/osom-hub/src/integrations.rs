@@ -13,6 +13,27 @@ impl ZeroClaw {
         Ok(())
     }
 
+    pub async fn verify_telegram(&self, id: &str, token: &str) -> Result<VerifiedBot> {
+        let path = format!("/api/spaces/{}/connections/telegram/verify", encode(id));
+        self.send_json(
+            Method::POST,
+            &path,
+            &json!({"token":token}),
+            "Verify Telegram bot",
+            None,
+        )
+        .await
+    }
+
+    pub async fn telegram_health(&self, id: &str, channel: &str) -> Result<TelegramHealth> {
+        self.get(&format!(
+            "/api/spaces/{}/connections/telegram/status?channel={}",
+            encode(id),
+            encode(channel)
+        ))
+        .await
+    }
+
     pub async fn connect_telegram(&self, id: &str, token: &str, identity: &str) -> Result<String> {
         #[derive(Deserialize)]
         struct Bot {

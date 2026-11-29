@@ -62,7 +62,16 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
     }
     let val = match path.as_str() {
         "/api/channels" => {
-            json!({"channels":[{"name":"slack.legacy","enabled":true},{"name":"discord.old","enabled":false}]})
+            let mut channels = vec![
+                json!({"name":"slack.legacy","enabled":true}),
+                json!({"name":"discord.old","enabled":false}),
+            ];
+            if m.cfg.lock().unwrap()["channels"]["telegram"]["osom_bot_12345"]["enabled"] == true {
+                channels.push(
+                    json!({"name":"telegram.osom_bot_12345","enabled":true,"status":"active"}),
+                );
+            }
+            json!({"channels":channels})
         }
         "/gmail/abc" => {
             json!({"payload":{"headers":[{"name":"Subject","value":"Plans"}],"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":"PGI-aGk8L2I-"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}})
@@ -524,6 +533,72 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
     );
     assert!(!path.exists());
     assert_eq!(dispatch("family", grant.tool_key).await, json!([]));
+}
+
+#[tokio::test]
+async fn telegram_onboarding_verifies_before_saving_and_checks_only_the_spaces_bot() {
+    let f = fixture().await;
+    let path = "/api/spaces/family/connections/telegram";
+    let verify = format!("{path}/verify");
+    let status = format!("{path}/status?channel=telegram.osom_bot_12345");
+    let token = json!({"token":TOKEN});
+    let before = f.provider.cfg.lock().unwrap().clone();
+    assert_eq!(
+        f.request(&verify, "wrong", Some(token.clone())).await.0,
+        401
+    );
+    assert_eq!(
+        f.request(&verify, "device-a", Some(json!({"token":"invalid"})))
+            .await
+            .0,
+        400
+    );
+    let (code, raw) = f.request(&verify, "device-a", Some(token)).await;
+    assert_eq!(code, 200);
+    assert!(!raw.contains(TOKEN));
+    assert_eq!(
+        serde_json::from_str::<Value>(&raw).unwrap(),
+        json!({"channel":"telegram.osom_bot_12345","username":"fixture_bot"})
+    );
+    assert_eq!(
+        f.request(
+            path,
+            "device-a",
+            Some(json!({"token":TOKEN,"identity":"@FIXTURE_bot"}))
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        f.request(
+            path,
+            "device-a",
+            Some(json!({"token":TOKEN,"identity":"12345"}))
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(*f.provider.cfg.lock().unwrap(), before);
+    assert_eq!(f.request(&status, "device-a", None).await.0, 404);
+    let (code, _) = f
+        .request(
+            path,
+            "device-a",
+            Some(json!({"token":TOKEN,"identity":"@personal_user"})),
+        )
+        .await;
+    assert_eq!(code, 200);
+    let (code, raw) = f.request(&status, "device-a", None).await;
+    assert_eq!(code, 200);
+    assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), "listening");
+    assert_eq!(
+        f.request(&status.replace("/family/", "/other/"), "device-a", None)
+            .await
+            .0,
+        404
+    );
 }
 
 #[tokio::test]

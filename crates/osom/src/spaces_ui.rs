@@ -2,9 +2,9 @@
 //! create isolated spaces, switch active space cleanly with zero cross-space
 //! bleed, rename, archive (non-destructive), and restore archived spaces.
 use super::*;
-use crate::space_connections::{GooglePermissions, SpaceConnections};
+use crate::space_settings::{GooglePermissions, SpaceSettings};
 use osom_hub::{
-    CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, default_agent_alias,
+    CreateSpaceRequest, SpaceInfo, SpaceRegistry, default_agent_alias,
     repo_name_from_git_url, slugify_space_id,
 };
 
@@ -89,7 +89,7 @@ pub(super) fn SpaceSwitcher() -> Element {
 #[component]
 pub(super) fn SpacesDialog() -> Element {
     let ui = use_context::<Ui>();
-    let mut configure = use_signal(|| None::<SpaceInfo>);
+    let mut configure = use_signal(|| None::<(SpaceInfo, bool)>);
     let mut optional = use_signal(|| false);
     let mut add_bot = use_signal(|| false);
     let mut access = use_signal(hub::GoogleAccess::default);
@@ -103,30 +103,9 @@ pub(super) fn SpacesDialog() -> Element {
     let mut show_advanced = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut notice = use_signal(|| None::<(String, Tone)>);
-    // Single top-level signal pair for inline rename (never allocate hooks inside loops).
-    let mut renaming_id = use_signal(|| None::<String>);
-    let mut edit_title = use_signal(String::new);
-
-    let on_rename_save = use_callback(move |target_id: String| {
-        let Some(live) = ui.live() else { return };
-        let new_title = edit_title.peek().trim().to_string();
-        if new_title.is_empty() {
-            return;
-        }
-        busy.set(true);
-        spawn(async move {
-            let req = UpdateSpaceRequest { title: Some(new_title), ..Default::default() };
-            let res = live.zc.update_space(&target_id, &req).await;
-            busy.set(false);
-            match res {
-                Ok(updated) => {
-                    renaming_id.set(None);
-                    notice.set(Some((format!("Renamed space to \"{}\".", updated.display_title()), Tone::Ok)));
-                    ui.refresh_spaces();
-                }
-                Err(e) => notice.set(Some((e, Tone::Alert))),
-            }
-        });
+    let edit = use_callback(move |space: SpaceInfo| {
+        notice.set(None);
+        configure.set(Some((space, false)));
     });
 
     // Refresh the full list (including archived spaces) when opening this page.
@@ -264,7 +243,7 @@ pub(super) fn SpacesDialog() -> Element {
                     notice.set(Some((msg, Tone::Ok)));
                     ui.refresh_spaces();
                     if needs_setup {
-                        configure.set(Some(created.clone()));
+                        configure.set(Some((created.clone(), connections.telegram)));
                         ui.switch_space_inner(created, false);
                     } else {
                         ui.switch_space(created);
@@ -277,35 +256,56 @@ pub(super) fn SpacesDialog() -> Element {
 
     let active_gateway = live.as_ref().map(|l| l.endpoints.zeroclaw.clone()).unwrap_or_default();
     let active_count = active_spaces.len();
-    // Leaving mid-save would drop the task that finishes it.
+
+    // A pending write belongs to this dialog and must finish before it closes.
     let close = move |()| {
         if !*busy.peek() {
             ui.close_spaces();
         }
     };
-
-    if let Some(space) = configure() {
-        return rsx! {
-            ModalFrame {
-                id: "spaces-dialog", label: "Space connections", sizing: "max-w-[740px] max-h-[85vh]", onclose: close,
-                SpaceConnections { key: "{active_gateway}/{space.id}", space, onback: move |_| configure.set(None) }
-            }
-        };
-    }
-
+    let back = move |()| {
+        if *busy.peek() {
+            return;
+        }
+        if configure.peek().is_some() {
+            configure.set(None);
+        } else {
+            close(());
+        }
+    };
     rsx! {
-        Modal {
-            id: "spaces-dialog",
-            label: "Manage spaces",
-            crumb: "Osom · Isolation",
-            title: "Spaces",
-            meta: "Each space has its own isolated git repository, agent, and read-only review agent.",
-            width: "max-w-[740px]",
-            onclose: close,
-            footer: rsx! {
-                span {}
-                Button { label: "Close", text: "Close", variant: Variant::Ghost, disabled: busy(), onclick: move |_| close(()) }
-            },
+        ModalFrame {
+            id: "spaces-dialog", label: if configure.read().is_some() { "Edit space" } else { "Manage spaces" },
+            sizing: "max-w-[740px] max-h-[85vh]", onclose: close, onescape: back,
+                if let Some((space, start_bot)) = configure() {
+                    SpaceSettings {
+                        key: "{active_gateway}/{space.id}/{space.enabled}",
+                        space,
+                        start_bot, busy,
+                        onupdated: move |updated| configure.set(Some((updated, false))),
+                        onback: move |message: Option<String>| {
+                            configure.set(None);
+                            notice.set(message.map(|text| (text, Tone::Info)));
+                        },
+                    }
+                } else {
+                div { class: "flex-none flex items-start justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
+                    div { class: "min-w-0",
+                        div { class: CRUMB, "Osom · Isolation" }
+                        h1 { tabindex: "-1", class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal",
+                            onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); }, "Spaces" }
+                        div { class: PAGE_META,
+                            "Each space has its own isolated git repository, agent, and read-only review agent."
+                        }
+                    }
+                    Button {
+                        label: "Close",
+                        text: "Close",
+                        variant: Variant::Ghost,
+                        disabled: busy(), onclick: move |_| close(()),
+                    }
+                }
+                div { class: "flex-auto min-h-0 overflow-y-auto p-5 flex flex-col gap-4",
 
             if let Some((text, tone)) = notice.read().clone() {
                 Banner { text, tone }
@@ -468,115 +468,24 @@ pub(super) fn SpacesDialog() -> Element {
                                     s.agent,
                                     s.review_agent_or("scribe")
                                 );
-                                let is_editing = renaming_id.read().as_deref() == Some(id.as_str());
                                 let switch_target = s.clone();
-                                let settings_target = s.clone();
-                                let id_for_edit = id.clone();
-                                let title_for_edit = title.clone();
-                                let id_for_save = id.clone();
-                                let id_for_enter = id.clone();
-                                let id_for_archive = id.clone();
-                                let fallback_space = spaces
-                                    .iter()
-                                    .find(|other| other.enabled && other.id != id)
-                                    .cloned();
                                 rsx! {
                                     div { key: "{id}", class: "ui-row py-2.5 flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-line",
                                         div { class: "min-w-0 flex-auto",
-                                            if is_editing {
-                                                div { class: "flex items-center gap-2",
-                                                    div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
-                                                        TextField {
-                                                            value: edit_title,
-                                                            placeholder: "Space title",
-                                                            onenter: move |()| on_rename_save.call(id_for_enter.clone()),
-                                                            onescape: move |()| renaming_id.set(None),
-                                                        }
-                                                    }
-                                                    Button {
-                                                        label: "Save",
-                                                        text: "Save",
-                                                        variant: Variant::Primary,
-                                                        disabled: busy(),
-                                                        onclick: move |_| on_rename_save.call(id_for_save.clone()),
-                                                    }
-                                                    Button {
-                                                        label: "Cancel",
-                                                        text: "Cancel",
-                                                        variant: Variant::Ghost,
-                                                        onclick: move |_| renaming_id.set(None),
-                                                    }
-                                                }
-                                            } else {
-                                                div { class: "flex items-center gap-2",
-                                                    Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
-                                                    strong { class: "text-[13.5px]", "{title}" }
-                                                    if is_current {
-                                                        Badge { text: "Current", tone: Tone::Accent }
-                                                    }
-                                                }
-                                                div { class: "mt-0.5 text-[11.5px] text-faint font-mono", "{meta}" }
+                                            div { class: "flex items-center gap-2",
+                                                Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
+                                                strong { class: "text-[13.5px]", "{title}" }
+                                                if is_current { Badge { text: "Current", tone: Tone::Accent } }
                                             }
+                                            div { class: "mt-0.5 text-[11.5px] text-faint font-mono", "{meta}" }
                                         }
-                                        if !is_editing {
-                                            div { class: "flex items-center gap-1 flex-none",
-                                                if !is_current {
-                                                    Button {
-                                                        label: "Open",
-                                                        text: "Open",
-                                                        variant: Variant::Default,
-                                                        onclick: move |_| ui.switch_space(switch_target.clone()),
-                                                    }
-                                                }
-                                                if paired {
-                                                    Button {
-                                                        label: format!("Connections for {title}"),
-                                                        text: "Connections",
-                                                        variant: Variant::Default,
-                                                        disabled: busy(),
-                                                        onclick: move |_| configure.set(Some(settings_target.clone())),
-
-                                                    }
-                                                    Button {
-                                                        label: "Rename",
-                                                        icon: Icon::Pencil,
-                                                        variant: Variant::Ghost,
-                                                        disabled: busy(),
-                                                        onclick: move |_| {
-                                                            edit_title.set(title_for_edit.clone());
-                                                            renaming_id.set(Some(id_for_edit.clone()));
-                                                        },
-                                                    }
-                                                    Button {
-                                                        label: "Archive",
-                                                        icon: Icon::Trash,
-                                                        variant: Variant::Ghost,
-                                                        disabled: busy() || active_count <= 1,
-                                                        onclick: move |_| {
-                                                            let Some(live) = ui.live() else { return };
-                                                            let target_id = id_for_archive.clone();
-                                                            let switch_after = if is_current { fallback_space.clone() } else { None };
-                                                            busy.set(true);
-                                                            spawn(async move {
-                                                                let res = live.zc.archive_space(&target_id).await;
-                                                                busy.set(false);
-                                                                match res {
-                                                                    Ok(()) => {
-                                                                        notice.set(Some((
-                                                                            format!("Archived space \"{target_id}\". Its git repository is preserved on disk."),
-                                                                            Tone::Info,
-                                                                        )));
-                                                                        ui.refresh_spaces();
-                                                                        if let Some(next) = switch_after {
-                                                                            ui.switch_space(next);
-                                                                        }
-                                                                    }
-                                                                    Err(e) => notice.set(Some((e, Tone::Alert))),
-                                                                }
-                                                            });
-                                                        },
-                                                    }
-                                                }
+                                        div { class: "flex items-center gap-1",
+                                            if !is_current {
+                                                Button { label: "Open", text: "Open", onclick: move |_| ui.switch_space(switch_target.clone()) }
+                                            }
+                                            if paired {
+                                                Button { label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
+                                                    disabled: busy(), onclick: move |_| edit.call(s.clone()) }
                                             }
                                         }
                                     }
@@ -595,7 +504,6 @@ pub(super) fn SpacesDialog() -> Element {
                             {
                                 let id = s.id.clone();
                                 let title = s.display_title().to_string();
-                                let id_restore = id.clone();
                                 rsx! {
                                     div { key: "{id}", class: "ui-row py-2 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
                                         div { class: "min-w-0 flex items-baseline gap-2",
@@ -603,32 +511,8 @@ pub(super) fn SpacesDialog() -> Element {
                                             span { class: "text-[11.5px] text-faint font-mono", "{id}" }
                                         }
                                         if paired {
-                                            Button {
-                                                label: "Restore",
-                                                text: "Restore",
-                                                variant: Variant::Default,
-                                                disabled: busy(),
-                                                onclick: move |_| {
-                                                    let Some(live) = ui.live() else { return };
-                                                    let target_id = id_restore.clone();
-                                                    busy.set(true);
-                                                    spawn(async move {
-                                                        let req = UpdateSpaceRequest { enabled: Some(true), ..Default::default() };
-                                                        let res = live.zc.update_space(&target_id, &req).await;
-                                                        busy.set(false);
-                                                        match res {
-                                                            Ok(restored) => {
-                                                                notice.set(Some((
-                                                                    format!("Restored space \"{}\".", restored.display_title()),
-                                                                    Tone::Ok,
-                                                                )));
-                                                                ui.refresh_spaces();
-                                                            }
-                                                            Err(e) => notice.set(Some((e, Tone::Alert))),
-                                                        }
-                                                    });
-                                                },
-                                            }
+                                            Button { label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
+                                                disabled: busy(), onclick: move |_| edit.call(s.clone()) }
                                         }
                                     }
                                 }
@@ -637,6 +521,8 @@ pub(super) fn SpacesDialog() -> Element {
                     }
                 }
             }
+                }
+                }
         }
     }
 }

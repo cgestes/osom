@@ -35,8 +35,10 @@ pub(super) fn ModalFrame(
     label: String,
     sizing: String,
     onclose: EventHandler<()>,
+    #[props(default)] onescape: Option<EventHandler<()>>,
     children: Element,
 ) -> Element {
+    let escape = onescape.unwrap_or(onclose);
     rsx! {
         div {
             id: "{id}-backdrop",
@@ -45,7 +47,7 @@ pub(super) fn ModalFrame(
             onkeydown: move |e| {
                 if e.key() == Key::Named(NamedKey::Escape) {
                     e.stop_propagation();
-                    onclose.call(());
+                    escape.call(());
                 }
             },
             div {

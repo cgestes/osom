@@ -1,5 +1,10 @@
 //! External accounts belong to a space. The creation form and account editor use the same choices.
+mod details;
+mod telegram;
+
 use super::*;
+use details::SpaceDetails;
+use telegram::{BotEntry, TelegramOnboarding};
 use hub::{Access, GoogleAccess, GoogleSignIn, SpaceInfo};
 
 #[derive(Clone, Copy, Debug)]
@@ -142,7 +147,6 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
 }
 
 enum Action {
-    AddBot(String, String),
     RemoveBot(String),
     Start(GoogleAccess),
     Confirm(String),
@@ -150,17 +154,22 @@ enum Action {
 }
 
 #[component]
-pub(super) fn SpaceConnections(
+pub(super) fn SpaceSettings(
     space: SpaceInfo,
-    onback: EventHandler<()>,
+    mut busy: Signal<bool>,
+    start_bot: bool,
+    onupdated: EventHandler<SpaceInfo>,
+    onback: EventHandler<Option<String>>,
 ) -> Element {
     let ui = use_context::<Ui>();
     let id = use_hook(|| space.id.clone());
     let resource_id = id.clone();
+    let enabled = space.enabled;
     let mut status = use_resource(move || {
         let live = ui.live();
         let id = resource_id.clone();
         async move {
+            if !enabled { return Err("Restore this space to manage its connections.".into()); }
             live.ok_or("Connect to the gateway to manage integrations.")?
                 .zc
                 .space_connections(&id)
@@ -168,7 +177,7 @@ pub(super) fn SpaceConnections(
         }
     });
     let mut access = use_signal(GoogleAccess::default);
-    let mut bot_form = use_signal(|| false);
+    let mut wizard = use_signal(|| start_bot.then_some(BotEntry::New));
     let mut initialized = use_signal(|| false);
     use_effect(move || {
         if !*initialized.peek()
@@ -184,16 +193,10 @@ pub(super) fn SpaceConnections(
                     .or_else(|| data.google.as_ref().map(|a| a.access))
                     .unwrap_or(data.choices.google),
             );
-            if data.choices.telegram && data.telegram.is_empty() {
-                bot_form.set(true);
-            }
             initialized.set(true);
         }
     });
-    let mut bot = use_signal(String::new);
-    let peer = use_signal(String::new);
 
-    let mut busy = use_signal(|| false);
     let mut notice = use_signal(|| None::<(String, Tone)>);
     let action = use_callback(move |action: Action| {
         if *busy.peek() {
@@ -207,15 +210,6 @@ pub(super) fn SpaceConnections(
         notice.set(None);
         spawn(async move {
             let res = match action {
-                Action::AddBot(token, identity) => live
-                    .zc
-                    .connect_telegram(&id, &token, &identity)
-                    .await
-                    .map(|name| {
-                        bot.set(String::new());
-                        bot_form.set(false);
-                        format!("@{name} is connected.")
-                    }),
                 Action::RemoveBot(channel) => live
                     .zc
                     .disconnect_telegram(&id, &channel)
@@ -249,12 +243,23 @@ pub(super) fn SpaceConnections(
         });
     });
     let data = status.read().clone();
+    if let Some(entry) = wizard() {
+        return rsx! { TelegramOnboarding {
+            space: space.clone(), entry, busy,
+            onconnected: move |_| status.restart(),
+            onclose: move |message: Option<String>| {
+                wizard.set(None);
+                if let Some(message) = message { notice.set(Some((message, Tone::Ok))); }
+            },
+        } };
+    }
     rsx! {
         div { class: "flex-none flex items-center justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
             div { class: "min-w-0",
-                div { class: CRUMB, "{space.display_title()}" }
-                h1 { class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal",
-                    "Space connections"
+                div { class: CRUMB, "Edit space" }
+                h1 { tabindex: "-1", class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal",
+                    onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); },
+                    "{space.display_title()}"
                 }
             }
             Button {
@@ -262,23 +267,23 @@ pub(super) fn SpaceConnections(
                 icon: Icon::Back,
                 text: "Spaces",
                 variant: Variant::Ghost,
-                onclick: move |_| onback.call(()),
+                disabled: busy(), onclick: move |_| onback.call(None),
             }
         }
         div { class: "flex-auto min-h-0 overflow-y-auto p-4 flex flex-col gap-3",
             if let Some((text, tone)) = notice() {
                 Banner { text, tone }
             }
-            match data {
+            if space.enabled { match data {
                 None => rsx! {
                     div { role: "status", class: PAGE_META, "Loading connections…" }
                 },
                 Some(Err(e)) => rsx! {
                     Banner { text: e, tone: Tone::Alert }
-                    Button {
-                        label: "Retry connections",
-                        text: "Retry",
-                        onclick: move |_| status.restart(),
+                    div { class: "flex flex-wrap gap-2",
+                        Button { label: "Retry connections", text: "Retry connections", onclick: move |_| status.restart() }
+                        Button { label: "Add Telegram bot", text: "Add bot", icon: Icon::Telegram,
+                            onclick: move |_| wizard.set(Some(BotEntry::New)) }
                     }
                 },
                 Some(Ok(data)) => rsx! {
@@ -286,27 +291,27 @@ pub(super) fn SpaceConnections(
                         div { class: "flex flex-wrap items-center justify-between gap-2",
                             strong { "Telegram bot" }
                             Button {
-                                label: if bot_form() { "Cancel bot setup" } else { "Add Telegram bot" },
-                                text: if bot_form() { "Cancel" } else { "Add bot" },
-                                variant: Variant::Default,
-                                disabled: busy(),
-                                onclick: move |_| {
-                                    bot_form.toggle();
-                                    bot.set(String::new());
-                                },
+                                label: "Add Telegram bot", text: "Add bot", icon: Icon::Plus,
+                                disabled: busy(), onclick: move |_| wizard.set(Some(BotEntry::New)),
                             }
+                        }
+                        if data.telegram.is_empty() {
+                            div { class: PAGE_META, "Chat with this space’s agent in Telegram." }
                         }
                         for bot in data.telegram {
                             div {
                                 key: "{bot.channel}",
-                                class: "pt-2 flex items-center justify-between gap-2",
+                                class: "pt-2 flex flex-wrap items-center gap-2",
                                 if let Some(name) = bot.username {
-                                    Button {
-                                        label: format!("Open @{name} in Telegram"),
-                                        text: format!("@{name}"),
-                                        icon: Icon::Open,
-                                        variant: Variant::Ghost,
-                                        onclick: move |_| margin_editor::open_url(&format!("https://t.me/{name}")),
+                                    {
+                                        let verified = hub::VerifiedBot { username: name.clone(), channel: bot.channel.clone() };
+                                        let url = format!("https://t.me/{name}");
+                                        rsx! {
+                                            Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
+                                                variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) }
+                                            Button { label: format!("Test @{name}"), text: "Test chat", variant: Variant::Default,
+                                                disabled: busy(), onclick: move |_| wizard.set(Some(BotEntry::Test(verified.clone()))) }
+                                        }
                                     }
                                 } else {
                                     span { class: PAGE_META, "{bot.channel}" }
@@ -319,54 +324,6 @@ pub(super) fn SpaceConnections(
                                         disabled: busy(),
                                         onclick: move |_| action.call(Action::RemoveBot(bot.channel.clone())),
                                     }
-                                }
-                            }
-                        }
-                        if bot_form() {
-                            div { class: "flex flex-col gap-2 pt-3",
-                                div { class: PAGE_META, "Open BotFather, send /newbot, then copy the bot token here." }
-                                Button {
-                                    label: "Open BotFather",
-                                    icon: Icon::Open,
-                                    variant: Variant::Default,
-                                    text: "Open BotFather",
-                                    onclick: move |_| margin_editor::open_url("https://t.me/BotFather"),
-                                }
-                                label { r#for: "space-bot-token", class: "text-[13px] font-medium", "Bot token" }
-                                div { class: "relative flex h-8 items-center px-2 border border-solid border-line rounded-md bg-surface",
-                                    input {
-                                        id: "space-bot-token",
-                                        r#type: "password",
-                                        autocomplete: "off",
-                                        spellcheck: "false",
-                                        class: "min-w-0 w-full border-0 bg-transparent text-transparent caret-ink",
-                                        value: "{bot}",
-                                        oninput: move |e| bot.set(e.value()),
-                                    }
-                                    if !bot.read().is_empty() {
-                                        span {
-                                            aria_hidden: "true",
-                                            class: "absolute left-2 pointer-events-none text-ink",
-                                            "••••••••"
-                                        }
-                                    }
-                                }
-                                label { r#for: "space-bot-peer", class: "text-[13px] font-medium",
-                                    "Your Telegram username or user ID"
-                                }
-                                div { class: "h-8 px-2 border border-solid border-line rounded-md bg-surface flex items-center",
-                                    TextField {
-                                        id: "space-bot-peer",
-                                        value: peer,
-                                        placeholder: "@username",
-                                    }
-                                }
-                                Button {
-                                    label: "Connect bot",
-                                    text: "Connect bot",
-                                    variant: Variant::Primary,
-                                    disabled: busy() || bot.read().trim().is_empty() || peer.read().trim().is_empty(),
-                                    onclick: move |_| action.call(Action::AddBot(bot.peek().clone(), peer.peek().clone())),
                                 }
                             }
                         }
@@ -451,7 +408,8 @@ pub(super) fn SpaceConnections(
                         }
                     }
                 },
-            }
+            } }
+            SpaceDetails { space, busy, onupdated, onback }
         }
     }
 }

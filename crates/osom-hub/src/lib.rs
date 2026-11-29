@@ -35,7 +35,7 @@ pub use space_web::{Space, SyncHandle};
 pub use storage::config_dir;
 pub use storage::{UiLayout, local_tz_offset_secs, token};
 #[cfg(target_arch = "wasm32")]
-pub use storage::copy_to_clipboard;
+pub use storage::{copy_to_clipboard, copy_to_clipboard_confirmed};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws::block_on;
 
@@ -601,7 +601,7 @@ pub struct ZeroClaw {
     http: reqwest::Client,
 }
 
-pub use osom_integrations::{Access, ConnectionChoices, Connections, GoogleAccess, GoogleAccount, GoogleSignIn};
+pub use osom_integrations::{Access, ConnectionChoices, Connections, GoogleAccess, GoogleAccount, GoogleSignIn, VerifiedBot, TelegramHealth};
 mod integrations;
 
 impl ZeroClaw {

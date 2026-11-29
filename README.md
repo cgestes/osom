@@ -122,7 +122,7 @@ Build with `--features embed-web` to put `osom-web` inside the binary. Run `scri
 
 ## Connect a space to Telegram and Google
 
-Open **Spaces → New space → Optional connections**. The same choices are available when importing a Git repository. For an existing space, open **Spaces** and choose **Connections** beside its name. Each service starts off. Select the access the space’s agent needs.
+Open **Spaces → New space → Optional connections**. The same choices are available when importing a Git repository. For an existing space, open **Spaces → Edit** beside its name. This window holds its connections. Expand **Space details** to rename it, change its review agent, or archive it. To restore one, choose **Edit** in the archived list. Each service starts off. Select the access the space’s agent needs.
 
 | Service | Available access |
 | --- | --- |
@@ -131,7 +131,25 @@ Open **Spaces → New space → Optional connections**. The same choices are ava
 | Google Docs | Find and read documents. **Read + edit** also creates and edits documents. |
 | Google Sheets | Find spreadsheets and read cells. **Read + edit** also creates spreadsheets and writes cell ranges. |
 
-**Telegram.** Choose **Add bot**, follow the BotFather link and use `/newbot` to create a bot for this space. Paste its token, enter your Telegram username or numeric user ID, then select **Connect bot**. Open the verified bot from Osom and tap **Start** to chat. To allow someone else to use the same bot, connect the same token with their identity. Disconnecting it removes the bot from the space. [Telegram’s BotFather guide](https://core.telegram.org/bots/features#botfather)
+### Add and test a Telegram bot
+
+Choose **Add bot** in the space editor. Selecting Telegram when you create a space opens the same guide. The examples below use a space named Family.
+
+| Step | Where | What to do | What to look for |
+| --- | --- | --- | --- |
+| 1. Create | Telegram → **@BotFather** | Send `/newbot`. When prompted, send a display name, such as `Family assistant`, then a unique username ending in `bot`, such as `family_osom_bot`. | BotFather sends a message containing the bot token. For an existing bot, choose **Use an existing bot**, send `/mybots`, select it, and open **API Token**. |
+| 2. Verify | Osom | Select **I have a bot token**, paste the token, and choose **Verify bot**. | Osom displays the bot’s verified @username. |
+| 3. Allow your account | Osom | Enter your personal Telegram @username from **Settings → Edit Profile**, or your numeric Telegram user ID. Choose **Connect bot**. | Osom opens the chat test for that bot. |
+| 4. Test | Telegram → **your bot** | Tap **Start** or send `/start`, then send `Reply with the word pong.` | Look for a reply containing `pong`. Return to Osom and choose **I received a reply**. If it stays silent, **No reply? Check gateway** checks the listener. |
+
+You can repeat the chat test from **Spaces → Edit → Test chat**. Each bot connects to one space. To authorize another person, repeat setup with the same token and their Telegram identity. [Telegram’s BotFather guide](https://core.telegram.org/bots/features#botfather)
+
+Run the gateway and native onboarding tests locally, including during a gateway migration.
+
+```sh
+cargo test --locked -p osom-server --lib telegram
+cargo test --locked -p osom --lib telegram_onboarding
+```
 
 **Google.** Select the services, choose **Set up Google sign-in**, then **Continue with Google**. Return to Osom and confirm the displayed email and permissions. Open a new chat with the space’s agent to see its tools. You can change access or disconnect from this screen at any time. Disconnecting removes this space’s credentials on the gateway.
 

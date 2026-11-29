@@ -669,28 +669,32 @@ mod imp {
         -(mins_west.round() as i64) * 60
     }
 
-    /// Best-effort write to the browser clipboard (`navigator.clipboard.writeText`).
-    pub fn copy_to_clipboard(text: &str) -> bool {
+    fn clipboard_write(text: &str) -> Option<js_sys::Promise> {
         use wasm_bindgen::JsCast;
-        let Some(win) = web_sys::window() else {
-            return false;
-        };
-        let Ok(clipboard) = js_sys::Reflect::get(&win.navigator(), &"clipboard".into()) else {
-            return false;
-        };
-        let Ok(write) = js_sys::Reflect::get(&clipboard, &"writeText".into())
-            .and_then(|v| v.dyn_into::<js_sys::Function>())
-        else {
-            return false;
-        };
-        write.call1(&clipboard, &JsValue::from_str(text)).is_ok()
+        let clipboard = js_sys::Reflect::get(&web_sys::window()?.navigator(), &"clipboard".into()).ok()?;
+        let write = js_sys::Reflect::get(&clipboard, &"writeText".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+        write.call1(&clipboard, &JsValue::from_str(text)).ok()?.dyn_into().ok()
+    }
+
+    pub fn copy_to_clipboard(text: &str) -> bool {
+        clipboard_write(text).is_some()
+    }
+
+    /// Show successful copy feedback only after the browser has written the text.
+    pub fn copy_to_clipboard_confirmed(text: &str) -> impl Future<Output = bool> + use<> {
+        // Start the write inside the click handler while the browser grants user activation.
+        let write = clipboard_write(text);
+        async move {
+            let Some(write) = write else { return false };
+            wasm_bindgen_futures::JsFuture::from(write).await.is_ok()
+        }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use imp::config_dir;
 #[cfg(target_arch = "wasm32")]
-pub use imp::copy_to_clipboard;
+pub use imp::{copy_to_clipboard, copy_to_clipboard_confirmed};
 pub use imp::{local_tz_offset_secs, token};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

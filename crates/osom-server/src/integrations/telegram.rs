@@ -1,4 +1,5 @@
 use super::*;
+use osom_integrations::{TelegramHealth, VerifiedBot};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -101,19 +102,12 @@ async fn bind_channel(
     Ok(ops)
 }
 
-pub(super) async fn connect(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Extension(device): Extension<Token>,
-    Json(body): Json<Setup>,
-) -> ApiResult<Json<Value>> {
-    let peer = identity(&body.identity).ok_or_else(|| {
-        fail(
-            StatusCode::BAD_REQUEST,
-            "Enter your Telegram username or numeric user ID.",
-        )
-    })?;
-    let token = body.token.trim();
+#[derive(Deserialize)]
+pub(super) struct BotToken {
+    token: String,
+}
+
+async fn verify_token(state: &AppState, token: &str) -> ApiResult<VerifiedBot> {
     let Some((number, secret)) = token.split_once(':') else {
         return Err(invalid_token());
     };
@@ -126,8 +120,6 @@ pub(super) async fn connect(
     {
         return Err(invalid_token());
     }
-    let _guard = state.integrations.changes.lock().await;
-    let (agent, cfg) = config_for(&state, &id, &device).await?;
     let response = state
         .integrations
         .http
@@ -164,8 +156,83 @@ pub(super) async fn connect(
     if me["is_bot"] != true || bot["ok"] != true {
         return Err(invalid_token());
     }
-    let alias = format!("osom_bot_{bot_id}");
-    let channel = format!("telegram.{alias}");
+    Ok(VerifiedBot {
+        channel: format!("telegram.osom_bot_{bot_id}"),
+        username: username.to_owned(),
+    })
+}
+
+pub(super) async fn verify(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(body): Json<BotToken>,
+) -> ApiResult<Json<VerifiedBot>> {
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let bot = verify_token(&state, body.token.trim()).await?;
+    check_owner(&cfg, &agent, &bot.channel)?;
+    Ok(Json(bot))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Check {
+    channel: String,
+}
+
+pub(super) async fn health(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    axum::extract::Query(query): axum::extract::Query<Check>,
+) -> ApiResult<Json<TelegramHealth>> {
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let channel = &query.channel;
+    if !channel.starts_with("telegram.")
+        || !strings(&cfg["agents"][&agent]["channels"]).contains(channel)
+    {
+        return Err(fail(
+            StatusCode::NOT_FOUND,
+            "This bot is not connected to this space.",
+        ));
+    }
+    let channels = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
+    let row = channels["channels"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == channel.as_str()));
+    let health = match row.and_then(|r| r["status"].as_str()) {
+        Some("active") => TelegramHealth::Listening,
+        Some("inactive") => TelegramHealth::Inactive,
+        Some("error") => TelegramHealth::Error,
+        Some("not_compiled") => TelegramHealth::Unsupported,
+        _ => TelegramHealth::Unknown,
+    };
+    Ok(Json(health))
+}
+
+pub(super) async fn connect(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(body): Json<Setup>,
+) -> ApiResult<Json<Value>> {
+    let peer = identity(&body.identity).ok_or_else(|| {
+        fail(
+            StatusCode::BAD_REQUEST,
+            "Enter your Telegram username or numeric user ID.",
+        )
+    })?;
+    let token = body.token.trim();
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let verified = verify_token(&state, token).await?;
+    if verified.is_bot_identity(peer) {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Enter your personal Telegram username or numeric ID. This identity belongs to the bot.",
+        ));
+    }
+    let VerifiedBot { channel, username } = verified;
+    let alias = channel.trim_start_matches("telegram.");
     let channels = strings(&cfg["agents"][&agent]["channels"]);
     check_owner(&cfg, &agent, &channel)?;
     let group = format!("telegram_{alias}");
@@ -219,7 +286,8 @@ pub(super) async fn connect(
     apply(&state, &device, ops).await?;
     update_choices(&state, &id, &agent, |s| {
         s.connections.telegram = true;
-        s.telegram_usernames.insert(channel, username.to_owned());
+        s.telegram_usernames
+            .insert(channel.clone(), username.clone());
     })
     .await?;
     Ok(Json(json!({"username":username})))
