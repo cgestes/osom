@@ -529,6 +529,7 @@ async fn a_new_space_can_be_imported_from_a_git_repository() {
         json!({ "id": "bad3", "git_url": "--upload-pack=evil" }),
         json!({ "id": "bad4", "branch": "main" }),
         json!({ "id": "bad5", "git_url": "https://example.com/r.git", "branch": "--evil" }),
+        json!({ "id": "bad6", "git_url": "fd::0" }),
     ] {
         let (s, _, _) = call(
             &f.app,
@@ -597,7 +598,11 @@ async fn a_new_space_can_be_imported_from_a_git_repository() {
         ),
     )
     .await;
-    assert_ne!(s, StatusCode::CREATED);
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a bad repository is the client's error"
+    );
     assert!(
         seen.lock().expect("seen").patches.is_empty(),
         "failed clone must not create orphan agents"
@@ -623,6 +628,7 @@ async fn a_new_space_can_be_imported_from_a_git_repository() {
     let created = json_of(&b);
     assert_eq!(created["id"], "imported");
     assert_eq!(created["head"], expected_head);
+    assert_eq!(created["imported"], true);
     assert_eq!(seen.lock().expect("seen").patches.len(), 1);
 
     let (s, _, b) = call(&f.app, with_token("/api/spaces/imported/tree", "GET", None)).await;

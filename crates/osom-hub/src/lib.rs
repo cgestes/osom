@@ -210,7 +210,15 @@ pub struct SpaceInfo {
     pub head: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Set by `POST /api/spaces` when it cloned the space from `git_url`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
+
+/// How long creating a space may take: longer than osom-server allows a
+/// clone (at most 5 minutes), so an import never looks failed while the
+/// server is still finishing it.
+pub const CREATE_SPACE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Payload for `POST /api/spaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,10 +442,25 @@ pub(crate) async fn request(
     headers: Vec<(String, String)>,
     body: Option<String>,
 ) -> Result<Reply> {
+    request_within(client, method, url, headers, body, None).await
+}
+
+/// [`request`], given `timeout` instead of the client's.
+pub(crate) async fn request_within(
+    client: &reqwest::Client,
+    method: Method,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    timeout: Option<std::time::Duration>,
+) -> Result<Reply> {
     let client = client.clone();
     let url = resolve_url(&url);
     ws::io(async move {
         let mut req = client.request(method, &url);
+        if let Some(timeout) = timeout {
+            req = req.timeout(timeout);
+        }
         for (k, v) in headers {
             req = req.header(k, v);
         }
@@ -526,10 +549,11 @@ impl ZeroClaw {
         path: &str,
         body: &impl Serialize,
         label: &str,
+        timeout: Option<std::time::Duration>,
     ) -> Result<T> {
         let auth = format!("Bearer {}", self.token()?);
         let payload = serde_json::to_string(body).map_err(|e| e.to_string())?;
-        let r = ok(request(
+        let r = ok(request_within(
             &self.http,
             method,
             format!("{}{path}", self.base),
@@ -538,6 +562,7 @@ impl ZeroClaw {
                 ("Content-Type".into(), "application/json".into()),
             ],
             Some(payload),
+            timeout,
         )
         .await?)?;
         serde_json::from_str(&r.body).map_err(|e| format!("{label}: {e}"))
@@ -572,14 +597,25 @@ impl ZeroClaw {
     }
 
     /// Create a new isolated space on the gateway (`POST /api/spaces`).
+    /// Importing one clones a repository, so this waits longer than other
+    /// calls: [`CREATE_SPACE_TIMEOUT`].
     pub async fn create_space(&self, req: &CreateSpaceRequest) -> Result<SpaceInfo> {
-        self.send_json(Method::POST, "/api/spaces", req, "create_space").await
+        let space: SpaceInfo = self
+            .send_json(Method::POST, "/api/spaces", req, "create_space", Some(CREATE_SPACE_TIMEOUT))
+            .await?;
+        if req.git_url.is_some() && !space.imported {
+            return Err(format!(
+                "the server made an empty space '{}' instead of importing: update osom-server, then archive it",
+                space.id
+            ));
+        }
+        Ok(space)
     }
 
     /// Update a space's title, review agent, or enabled state (`PATCH /api/spaces/{id}`).
     pub async fn update_space(&self, id: &str, req: &UpdateSpaceRequest) -> Result<SpaceInfo> {
         let path = format!("/api/spaces/{}", encode(id));
-        self.send_json(Method::PATCH, &path, req, "update_space").await
+        self.send_json(Method::PATCH, &path, req, "update_space", None).await
     }
 
     /// Archive (disable) a space without deleting its git repository (`DELETE /api/spaces/{id}`).

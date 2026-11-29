@@ -161,6 +161,10 @@ pub(super) fn SpacesDialog() -> Element {
     let can_create = paired && !busy() && !effective_id.is_empty() && (!is_import || has_git_url);
 
     let on_create = use_callback(move |()| {
+        // Enter in a field fires even while the button is disabled.
+        if *busy.peek() {
+            return;
+        }
         let Some(live) = ui.live() else {
             notice.set(Some(("Osom is not configured yet.".into(), Tone::Alert)));
             return;

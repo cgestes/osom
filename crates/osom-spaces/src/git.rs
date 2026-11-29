@@ -84,8 +84,14 @@ impl Git {
         env: &[(&str, &str)],
         timeout: Option<Duration>,
     ) -> Result<Output, Error> {
-        let mut child = self
-            .command(args, env)
+        let mut command = self.command(args, env);
+        // A timed command runs in its own process group, so a timeout stops
+        // its helpers (`ssh`, `git-remote-https`, `index-pack`) too.
+        #[cfg(unix)]
+        if timeout.is_some() {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let mut child = command
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -133,6 +139,11 @@ impl Git {
                         break status;
                     }
                     if started.elapsed() >= limit {
+                        #[cfg(unix)]
+                        let _ = rustix::process::kill_process_group(
+                            rustix::process::Pid::from_child(&child),
+                            rustix::process::Signal::KILL,
+                        );
                         let _ = child.kill();
                         let _ = child.wait();
                         return Err(Error::Timeout(args.join(" ")));

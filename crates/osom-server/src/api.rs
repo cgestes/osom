@@ -51,6 +51,10 @@ pub struct SpaceInfo {
     pub head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Set when `POST /api/spaces` cloned the space from its `git_url`, so a
+    /// client can tell an import from a server that ignored the URL.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -350,6 +354,7 @@ fn space_info(id: &str, space: &SpaceConfig, head: Option<String>) -> SpaceInfo 
         enabled: space.enabled,
         head,
         error: None,
+        imported: false,
     }
 }
 
@@ -420,14 +425,57 @@ fn new_agent_ops(
     ops
 }
 
+/// The longest an import may spend cloning; clients wait longer
+/// (`osom_hub::CREATE_SPACE_TIMEOUT`).
+const MAX_CLONE_TIME: Duration = Duration::from_secs(300);
+
 /// `POST /api/spaces`: create a space: its agents in ZeroClaw if missing
 /// (with the client's own token, so ZeroClaw decides), its git repository,
-/// then its entry here.
+/// then its entry here. It runs to the end even if the client goes away, so
+/// a slow import still either registers its space or removes its clone.
 pub async fn handle_create(
     State(state): State<AppState>,
     Extension(Token(token)): Extension<Token>,
     Json(body): Json<CreateSpaceBody>,
 ) -> ApiResult {
+    tokio::spawn(create_space(state, token, body))
+        .await
+        .map_err(|e| {
+            fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("creating the space stopped: {e}"),
+            )
+        })?
+}
+
+/// Why an import failed: the repository's or the URL's doing, not the server's.
+fn clone_failure(e: SpaceError) -> ApiError {
+    match e {
+        SpaceError::Git { stderr, .. } => {
+            let reason = stderr
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("git clone failed");
+            fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("could not clone the repository: {}", reason.trim()),
+            )
+        }
+        SpaceError::Timeout(_) => fail(
+            StatusCode::GATEWAY_TIMEOUT,
+            "cloning the repository took too long",
+        ),
+        e => e.into(),
+    }
+}
+
+/// Remove a folder off the async workers: a clone can hold many files.
+async fn remove_dir(dir: std::path::PathBuf) {
+    let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
+}
+
+async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> ApiResult {
     let id = body.id.trim().to_string();
     if !is_valid_id(&id) || id == "default" {
         return Err(fail(
@@ -513,7 +561,8 @@ pub async fn handle_create(
         ));
     }
 
-    let timeout = std::time::Duration::from_secs(config.sync.timeout_secs.max(60));
+    let timeout = Duration::from_secs(config.sync.timeout_secs)
+        .clamp(Duration::from_secs(60), MAX_CLONE_TIME);
     let author = Author::agent(&agent);
     let cloned = git_url.is_some();
     let head = if let Some(url) = git_url {
@@ -532,11 +581,12 @@ pub async fn handle_create(
                 timeout,
             )
         })
-        .await?;
+        .await
+        .map_err(clone_failure)?;
         if !ops.is_empty() {
             let zc = state.zeroclaw.as_ref().expect("checked above");
             if let Err((status, msg)) = zc.patch_config(&token, &Value::Array(ops)).await {
-                let _ = std::fs::remove_dir_all(&dir);
+                remove_dir(dir).await;
                 return Err(fail(
                     status,
                     format!("ZeroClaw refused the new agents: {msg}"),
@@ -574,27 +624,26 @@ pub async fn handle_create(
             c.spaces.insert(id.clone(), space.clone());
             Ok(true)
         })
-        .await
-        .map_err(|e| {
-            if cloned {
-                let _ = std::fs::remove_dir_all(&dir);
-            }
-            fail(StatusCode::INTERNAL_SERVER_ERROR, e)
-        })?;
-    if !added {
-        if cloned {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-        return Err(fail(
+        .await;
+    let failure = match added {
+        Ok(true) => None,
+        Ok(false) => Some(fail(
             StatusCode::CONFLICT,
             format!("space '{id}' already exists"),
-        ));
+        )),
+        Err(e) => Some(fail(StatusCode::INTERNAL_SERVER_ERROR, e)),
+    };
+    if let Some(failure) = failure {
+        if cloned {
+            remove_dir(dir).await;
+        }
+        return Err(failure);
     }
-    Ok((
-        StatusCode::CREATED,
-        Json(space_info(&id, &space, Some(head))),
-    )
-        .into_response())
+    let info = SpaceInfo {
+        imported: cloned,
+        ..space_info(&id, &space, Some(head))
+    };
+    Ok((StatusCode::CREATED, Json(info)).into_response())
 }
 
 /// `PATCH /api/spaces/{id}`: change the title or review agent, or archive or

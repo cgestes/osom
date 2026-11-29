@@ -19,7 +19,7 @@ mod git;
 pub mod merge;
 mod worktree;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
@@ -766,8 +766,9 @@ pub fn init_space(dir: &Path, title: &str, author: &Author) -> Result<String> {
 /// Validate a remote git URL accepted for importing a space.
 ///
 /// Allows `https://`, `http://`, `ssh://`, and SCP-style `[user@]host:path`
-/// URLs. Rejects `file://`, local filesystem paths, whitespace/control chars,
-/// and values starting with `-` (git option injection).
+/// URLs. Rejects `file://`, local filesystem paths, git's
+/// `<transport>::<address>` remote-helper syntax, whitespace/control chars,
+/// and a URL, user or host starting with `-` (option injection).
 pub fn validate_remote_url(raw: &str) -> Result<&str> {
     let url = raw.trim();
     if url.is_empty() {
@@ -776,13 +777,17 @@ pub fn validate_remote_url(raw: &str) -> Result<&str> {
     if url.starts_with('-') || url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return Err(Error::Invalid("invalid git URL".into()));
     }
+    // `[user@]host`, with a host that can't pass for an option or a path.
+    let valid_authority = |authority: &str| {
+        let (user, host) = authority.rsplit_once('@').unwrap_or(("", authority));
+        !host.is_empty() && !host.starts_with(['.', '-']) && !user.starts_with('-')
+    };
     if let Some(rest) = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .or_else(|| url.strip_prefix("ssh://"))
     {
-        let host = rest.split('/').next().unwrap_or("");
-        if host.is_empty() || host.starts_with('.') {
+        if !valid_authority(rest.split('/').next().unwrap_or("")) {
             return Err(Error::Invalid("git URL must include a host".into()));
         }
         return Ok(url);
@@ -792,18 +797,36 @@ pub fn validate_remote_url(raw: &str) -> Result<&str> {
             "git URL must use https://, http://, ssh://, or user@host:path".into(),
         ));
     }
-    if let Some((host_part, path_part)) = url.split_once(':')
-        && !host_part.is_empty()
-        && !host_part.contains('/')
-        && !host_part.starts_with('.')
-        && !path_part.is_empty()
-        && !path_part.starts_with('/')
+    // SCP-style; `host::address` would run a git remote helper instead.
+    if let Some((authority, path)) = url.split_once(':')
+        && !authority.contains('/')
+        && valid_authority(authority)
+        && !path.is_empty()
+        && !path.starts_with(['/', ':'])
     {
         return Ok(url);
     }
     Err(Error::Invalid(
         "git URL must use https://, http://, ssh://, or user@host:path".into(),
     ))
+}
+
+/// `url` without the secrets it may carry: an `http(s)://` URL loses its
+/// whole `user[:password]@` (tokens often stand in for the user), an
+/// `ssh://` URL keeps its user but loses any password.
+pub fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let Some((userinfo, host)) = authority.rsplit_once('@') else {
+        return url.to_string();
+    };
+    match userinfo.split_once(':') {
+        _ if scheme != "ssh" => format!("{scheme}://{host}{path}"),
+        Some((user, _)) => format!("{scheme}://{user}@{host}{path}"),
+        None => url.to_string(),
+    }
 }
 
 /// Validate an optional git branch name for cloning.
@@ -818,9 +841,7 @@ pub fn validate_git_branch(raw: &str) -> Result<&str> {
         || branch.contains("//")
         || branch.contains("@{")
         || branch.bytes().any(|b| {
-            b <= 0x20
-                || b == 0x7f
-                || matches!(b, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+            b <= 0x20 || b == 0x7f || matches!(b, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
         })
     {
         return Err(Error::Invalid(format!("invalid git branch '{branch}'")));
@@ -828,12 +849,27 @@ pub fn validate_git_branch(raw: &str) -> Result<&str> {
     Ok(branch)
 }
 
+/// The remote an imported space keeps for where it came from. Not `origin`,
+/// so a server-wide `sync.remote = "origin"` never fetches from or pushes to
+/// the imported repository.
+pub const IMPORT_REMOTE: &str = "upstream";
+
+/// The protocols a space may be imported over (`GIT_ALLOW_PROTOCOL`): this
+/// also refuses every remote helper but these.
+const IMPORT_PROTOCOLS: &str = "https:http:ssh";
+
+/// Make git check out exactly the bytes it stores, the way the engine reads
+/// and writes files (`--no-filters`): no eol conversion, no LFS or other
+/// filters, whatever the imported `.gitattributes` say.
+const RAW_ATTRIBUTES: &str = "* -text -eol -filter -ident -working-tree-encoding\n";
+
 /// Clone a remote git repository into `dir` as a new space and return its
 /// `HEAD` commit SHA.
 ///
-/// Refuses to overwrite a non-empty `dir`, clones into a sibling staging folder
-/// first so failures leave no partial state behind, and seeds an initial commit
-/// only when the cloned remote repository is completely empty (0 commits).
+/// Refuses a non-empty `dir` (or one another import is filling), and removes
+/// what it cloned on any failure. Seeds starter files only when the remote
+/// is completely empty (on `branch`, when given). The space keeps the remote
+/// as [`IMPORT_REMOTE`], without the URL's credentials.
 pub fn clone_space(
     dir: &Path,
     url: &str,
@@ -847,7 +883,67 @@ pub fn clone_space(
         Some(b) => Some(validate_git_branch(b)?),
         None => None,
     };
-    clone_space_inner(dir, url, branch, title, author, timeout, true)
+    clone_space_inner(dir, url, branch, title, author, timeout, IMPORT_PROTOCOLS)
+}
+
+/// Folders an import is filling in this process.
+static IMPORTING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// An import's hold on its folder: it owns `dir` until dropped, and removes
+/// it then unless the import [`Self::succeeded`].
+struct Claim {
+    dir: PathBuf,
+    keep: bool,
+}
+
+impl Claim {
+    /// Hold `dir`, creating it, or taking over an empty one.
+    fn new(dir: &Path) -> Result<Self> {
+        let busy = || Error::Invalid(format!("target folder {} is not empty", dir.display()));
+        if !IMPORTING
+            .lock()
+            .expect("imports lock")
+            .insert(dir.to_path_buf())
+        {
+            return Err(busy());
+        }
+        // Until the folder is ours, dropping the claim only releases it.
+        let mut claim = Self {
+            dir: dir.to_path_buf(),
+            keep: true,
+        };
+        if dir.exists() && std::fs::read_dir(dir)?.next().is_some() {
+            return Err(busy());
+        }
+        std::fs::create_dir_all(dir)?;
+        claim.keep = false;
+        Ok(claim)
+    }
+
+    /// Start over in an empty folder.
+    fn clear(&self) -> Result<()> {
+        std::fs::remove_dir_all(&self.dir)?;
+        Ok(std::fs::create_dir(&self.dir)?)
+    }
+
+    fn succeeded(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if !self.keep {
+            // A timed-out clone's helpers may still be exiting: retry a little.
+            for _ in 0..10 {
+                if std::fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        IMPORTING.lock().expect("imports lock").remove(&self.dir);
+    }
 }
 
 fn clone_space_inner(
@@ -857,88 +953,73 @@ fn clone_space_inner(
     title: &str,
     author: &Author,
     timeout: Duration,
-    forbid_file_protocol: bool,
+    protocols: &str,
 ) -> Result<String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
     let dir = normalize_space_dir(dir);
-    if dir.exists() {
-        let non_empty = std::fs::read_dir(&dir)?.next().is_some();
-        if non_empty {
-            return Err(Error::Invalid(format!(
-                "target folder {} is not empty",
-                dir.display()
-            )));
+    let claim = Claim::new(&dir)?;
+    let git = Git::new(&dir);
+    let env = [("GIT_ALLOW_PROTOCOL", protocols)];
+    let clone = |branch: Option<&str>| {
+        let mut args = vec![
+            "clone",
+            "--no-checkout",
+            "--no-hardlinks",
+            "--origin",
+            IMPORT_REMOTE,
+        ];
+        if let Some(b) = branch {
+            args.extend(["--branch", b]);
         }
-    }
-    let parent = dir
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-
-    let staging_name = format!(
-        ".osom-clone-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    );
-    let staging = parent.join(&staging_name);
-    let _ = std::fs::remove_dir_all(&staging);
-
-    let mut args: Vec<&str> = Vec::new();
-    if forbid_file_protocol {
-        args.extend(["-c", "protocol.file.allow=never"]);
-    }
-    args.extend(["clone", "--no-hardlinks"]);
-    if let Some(b) = branch {
-        args.extend(["--branch", b]);
-    }
-    args.extend(["--", url, &staging_name]);
-
-    let out = Git::new(parent).output(&args, None, &[], Some(timeout));
-    let out = match out {
-        Ok(o) => o,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(e);
-        }
+        args.extend(["--", url, "."]);
+        git.output(&args, None, &env, Some(timeout))
     };
+
+    let mut out = clone(branch)?;
+    // `--branch` fails on a remote with no commits: clone it as it is and
+    // seed the branch asked for.
+    let mut seed_on = None;
+    if out.code != 0
+        && let Some(b) = branch
+    {
+        let heads = git.output(&["ls-remote", "--", url], None, &env, Some(timeout))?;
+        if heads.code == 0 && heads.stdout.trim_ascii().is_empty() {
+            claim.clear()?;
+            out = clone(None)?;
+            seed_on = Some(b);
+        }
+    }
+    let clean_url = without_credentials(url);
     if out.code != 0 {
-        let _ = std::fs::remove_dir_all(&staging);
         return Err(Error::Git {
             args: "clone".into(),
             code: out.code,
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr)
+                .replace(url, &clean_url)
+                .trim()
+                .to_string(),
         });
     }
+    std::fs::create_dir_all(dir.join(".git/info"))?;
+    std::fs::write(dir.join(".git/info/attributes"), RAW_ATTRIBUTES)?;
+    if clean_url != url {
+        git.run(&["remote", "set-url", IMPORT_REMOTE, &clean_url])?;
+    }
 
-    // If the remote repository was empty (unborn HEAD), seed starter files so
-    // the space is immediately usable. Otherwise keep its exact history.
-    let head = match Git::new(&staging).resolve("HEAD") {
-        Ok(Some(sha)) => sha,
-        Ok(None) => match seed_initial_commit(&staging, title, author) {
-            Ok(sha) => sha,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&staging);
-                return Err(e);
+    let head = match git.resolve("HEAD")? {
+        Some(sha) => {
+            git.run(&["reset", "-q", "--hard"])?;
+            sha
+        }
+        None => {
+            if let Some(b) = seed_on {
+                git.run(&["symbolic-ref", "HEAD", &format!("refs/heads/{b}")])?;
             }
-        },
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(e);
+            seed_initial_commit(&dir, title, author)?
         }
     };
-
-    if dir.exists() {
-        std::fs::remove_dir(&dir)?;
-    }
-    if let Err(e) = std::fs::rename(&staging, &dir) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(e.into());
-    }
     // Verify the cloned directory opens cleanly as a Space.
-    let _ = Space::open(&dir)?;
+    Space::open(&dir)?;
+    claim.succeeded();
     Ok(head)
 }
 
@@ -1553,9 +1634,111 @@ mod tests {
             "https://github.com/org/repo\n--evil",
             "https://",
             "ftp://example.com/repo.git",
+            "fd::0",
+            "ext::sh",
+            "helper::https://example.com/repo.git",
+            "git@-oProxyCommand=evil:repo.git",
+            "-oProxyCommand=evil@host:repo.git",
+            "ssh://-oProxyCommand=evil/repo.git",
+            "ssh://-user@host/repo.git",
+            "https://-host/repo.git",
+            "https://user@/repo.git",
         ] {
             assert!(validate_remote_url(bad).is_err(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn remote_urls_lose_their_credentials() {
+        for (url, clean) in [
+            (
+                "https://user:ghp_secret@github.com/o/r.git",
+                "https://github.com/o/r.git",
+            ),
+            (
+                "https://ghp_secret@github.com/o/r.git",
+                "https://github.com/o/r.git",
+            ),
+            ("ssh://git:pw@host/o/r.git", "ssh://git@host/o/r.git"),
+            ("ssh://git@host/o/r.git", "ssh://git@host/o/r.git"),
+            ("git@github.com:o/r.git", "git@github.com:o/r.git"),
+            ("https://github.com/o/r.git", "https://github.com/o/r.git"),
+        ] {
+            assert_eq!(without_credentials(url), clean, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_import_keeps_raw_bytes_never_leaves_a_folder_behind_and_holds_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        let g = Git::new(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        g.run(&["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(work.join(".gitattributes"), "* text eol=crlf\n").unwrap();
+        std::fs::write(work.join("notes.md"), "a\nb\n").unwrap();
+        g.run(&["add", "-A"]).unwrap();
+        let env = [
+            ("GIT_AUTHOR_NAME", "Tester"),
+            ("GIT_AUTHOR_EMAIL", "t@example.invalid"),
+        ];
+        assert_eq!(
+            g.output(&["commit", "-q", "-m", "init"], None, &env, None)
+                .unwrap()
+                .code,
+            0
+        );
+        let clone = |dir: &Path, url: &str, branch: Option<&str>| {
+            clone_space_inner(
+                dir,
+                url,
+                branch,
+                "",
+                &Author::agent("t"),
+                Duration::from_secs(30),
+                "file",
+            )
+        };
+
+        // Bytes on disk are the stored blob, whatever `.gitattributes` asks.
+        let imported = tmp.path().join("imported");
+        clone(&imported, work.to_str().unwrap(), None).unwrap();
+        assert_eq!(std::fs::read(imported.join("notes.md")).unwrap(), b"a\nb\n");
+        let remotes = Git::new(&imported).run(&["remote"]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&remotes).trim(), IMPORT_REMOTE);
+
+        // A failed clone removes the folder it made.
+        let missing = tmp.path().join("missing");
+        assert!(clone(&missing, tmp.path().join("nope").to_str().unwrap(), None).is_err());
+        assert!(!missing.exists());
+
+        // An empty remote cloned on a branch is seeded on that branch, in
+        // the space's own name.
+        let empty = tmp.path().join("empty.git");
+        std::fs::create_dir_all(&empty).unwrap();
+        Git::new(&empty)
+            .run(&["init", "-q", "--bare", "-b", "main"])
+            .unwrap();
+        let seeded = tmp.path().join("family-notes");
+        clone(&seeded, empty.to_str().unwrap(), Some("notes")).unwrap();
+        let branch = Git::new(&seeded)
+            .run(&["symbolic-ref", "--short", "HEAD"])
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&branch).trim(), "notes");
+        assert!(
+            std::fs::read_to_string(seeded.join("README.md"))
+                .unwrap()
+                .starts_with("# family-notes\n")
+        );
+
+        // A folder another import holds is refused, and left alone.
+        let held = tmp.path().join("held");
+        let claim = Claim::new(&held).unwrap();
+        assert!(clone(&held, work.to_str().unwrap(), None).is_err());
+        assert!(held.exists());
+        drop(claim);
+        assert!(!held.exists(), "an abandoned claim removes its folder");
+        clone(&held, work.to_str().unwrap(), None).unwrap();
     }
 
     #[test]
@@ -1563,7 +1746,9 @@ mod tests {
         for ok in ["main", "develop", "release/v1.0", "feature_x-1"] {
             assert_eq!(validate_git_branch(ok).ok(), Some(ok));
         }
-        for bad in ["", "-b", "--evil", "a..b", "a b", "foo~1", "foo:bar", "/leading"] {
+        for bad in [
+            "", "-b", "--evil", "a..b", "a b", "foo~1", "foo:bar", "/leading",
+        ] {
             assert!(validate_git_branch(bad).is_err(), "{bad:?} must be refused");
         }
     }
@@ -1574,7 +1759,9 @@ mod tests {
         let origin = tmp.path().join("origin.git");
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&origin).unwrap();
-        Git::new(&origin).run(&["init", "-q", "--bare", "-b", "main"]).unwrap();
+        Git::new(&origin)
+            .run(&["init", "-q", "--bare", "-b", "main"])
+            .unwrap();
 
         // Clone an empty remote -> seeds README.md + reminders.md with an initial commit.
         let seeded = tmp.path().join("seeded");
@@ -1585,7 +1772,7 @@ mod tests {
             "Seeded",
             &Author::agent("seeded"),
             Duration::from_secs(30),
-            false,
+            "file",
         )
         .unwrap();
         assert!(!seeded_head.is_empty());
@@ -1598,16 +1785,30 @@ mod tests {
         g.run(&["init", "-q", "-b", "main"]).unwrap();
         std::fs::write(work.join("README.md"), "# Imported\n").unwrap();
         g.run(&["add", "-A"]).unwrap();
-        let env = [("GIT_AUTHOR_NAME", "Tester"), ("GIT_AUTHOR_EMAIL", "t@example.invalid")];
-        assert_eq!(g.output(&["commit", "-q", "-m", "init"], None, &env, None).unwrap().code, 0);
+        let env = [
+            ("GIT_AUTHOR_NAME", "Tester"),
+            ("GIT_AUTHOR_EMAIL", "t@example.invalid"),
+        ];
+        assert_eq!(
+            g.output(&["commit", "-q", "-m", "init"], None, &env, None)
+                .unwrap()
+                .code,
+            0
+        );
         let main_head = g.resolve("HEAD").unwrap().unwrap();
-        g.run(&["remote", "add", "origin", origin.to_str().unwrap()]).unwrap();
+        g.run(&["remote", "add", "origin", origin.to_str().unwrap()])
+            .unwrap();
         g.run(&["push", "-q", "origin", "main"]).unwrap();
 
         g.run(&["checkout", "-q", "-b", "notes"]).unwrap();
         std::fs::write(work.join("topic.md"), "# Branch topic\n").unwrap();
         g.run(&["add", "-A"]).unwrap();
-        assert_eq!(g.output(&["commit", "-q", "-m", "branch"], None, &env, None).unwrap().code, 0);
+        assert_eq!(
+            g.output(&["commit", "-q", "-m", "branch"], None, &env, None)
+                .unwrap()
+                .code,
+            0
+        );
         let notes_head = g.resolve("HEAD").unwrap().unwrap();
         g.run(&["push", "-q", "origin", "notes"]).unwrap();
 
@@ -1620,11 +1821,14 @@ mod tests {
             "Imported",
             &Author::agent("imported"),
             Duration::from_secs(30),
-            false,
+            "file",
         )
         .unwrap();
         assert_eq!(head, main_head);
-        assert_eq!(std::fs::read_to_string(imported.join("README.md")).unwrap(), "# Imported\n");
+        assert_eq!(
+            std::fs::read_to_string(imported.join("README.md")).unwrap(),
+            "# Imported\n"
+        );
 
         // Clone specific branch `notes`.
         let on_branch = tmp.path().join("on-branch");
@@ -1635,7 +1839,7 @@ mod tests {
             "Notes",
             &Author::agent("notes"),
             Duration::from_secs(30),
-            false,
+            "file",
         )
         .unwrap();
         assert_eq!(bhead, notes_head);
@@ -1653,10 +1857,13 @@ mod tests {
                 "Occupied",
                 &Author::agent("occupied"),
                 Duration::from_secs(30),
-                false,
+                "file",
             )
             .is_err()
         );
-        assert_eq!(std::fs::read_to_string(occupied.join("keep.txt")).unwrap(), "precious");
+        assert_eq!(
+            std::fs::read_to_string(occupied.join("keep.txt")).unwrap(),
+            "precious"
+        );
     }
 }
