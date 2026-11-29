@@ -34,19 +34,4 @@ gh release create "$tag" \
   "$macos_zip" \
   "$web_tar" \
   --title "Osom $tag" \
-  --notes "$(cat <<NOTES
-## Osom $tag
-
-### macOS app
-Download \`$(basename "$macos_zip")\`, unzip, and drag **Osom.app** to \`/Applications\`.
-
-### Web app (self-hosted on your ZeroClaw machine via Tailscale)
-Unpack \`$(basename "$web_tar")\` on the machine where ZeroClaw runs, then serve it over your tailnet:
-\`\`\`sh
-mkdir -p ~/osom-web && tar -xzf $(basename "$web_tar") -C ~/osom-web
-tailscale serve --bg --https=8444 --set-path=/_zeroclaw http://127.0.0.1:42617
-tailscale serve --bg --https=8444 --set-path=/          ~/osom-web
-\`\`\`
-Then open \`https://<your-host>.<tailnet>.ts.net:8444\` and pair with \`zeroclaw gateway get-paircode --new\`.
-NOTES
-)"
+  --notes "$("$root/scripts/lib/release-notes.sh" "$tag" "$(basename "$macos_zip")" "$(basename "$web_tar")")"

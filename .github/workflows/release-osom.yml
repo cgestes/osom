@@ -93,6 +93,9 @@ jobs:
     needs: [macos, web]
     runs-on: ubuntu-latest
     steps:
+      # For scripts/lib/release-notes.sh.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -103,16 +106,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.event.inputs.tag || github.ref_name }}"
+          scripts/lib/release-notes.sh "$tag" "Osom-${tag}-macos-arm64.zip" "osom-web-${tag}.tar.gz" > notes.md
           gh release create "$tag" dist/* \
             --repo "${{ github.repository }}" \
             --title "Osom $tag" \
-            --notes "### macOS app
-          Download \`Osom-${tag}-macos-arm64.zip\`, unzip, and move **Osom.app** to \`/Applications\`.
-
-          ### Web app (self-hosted on your ZeroClaw machine via Tailscale)
-          Unpack \`osom-web-${tag}.tar.gz\` on your ZeroClaw host and expose it over Tailscale Serve:
-          \`\`\`sh
-          mkdir -p ~/osom-web && tar -xzf osom-web-${tag}.tar.gz -C ~/osom-web
-          tailscale serve --bg --https=8444 --set-path=/_zeroclaw http://127.0.0.1:42617
-          tailscale serve --bg --https=8444 --set-path=/          ~/osom-web
-          \`\`\`"
+            --notes-file notes.md
