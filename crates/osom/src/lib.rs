@@ -297,6 +297,11 @@ impl Ui {
         self.live.peek().as_ref().is_some_and(|now| std::sync::Arc::ptr_eq(&now.zc, &live.zc))
     }
 
+    /// A refresh belongs to the window even when the menu that started it closes.
+    fn spawn_refresh(&self, task: impl Future<Output = ()> + 'static) {
+        dioxus_vdom::Runtime::current().spawn(self.live.origin_scope(), task);
+    }
+
     /// Display title of the currently active space (or empty when unconfigured).
     fn active_space_title(&self) -> String {
         let active_id = self.live().map(|l| l.endpoints.space).unwrap_or_default();
@@ -325,7 +330,7 @@ impl Ui {
             return;
         };
         let agent = live.endpoints.agent.clone();
-        spawn(async move {
+        self.spawn_refresh(async move {
             let model = live.zc.agent_model(&agent).await.ok().flatten();
             if self.is_current(&live) && self.live.peek().as_ref().is_some_and(|l| l.endpoints.agent == agent) {
                 self.agent_model.set(model.map(|m| (agent, m)));
@@ -481,7 +486,7 @@ impl Ui {
         let Some(live) = self.live() else { return };
         let expected_gateway = live.endpoints.zeroclaw.clone();
         let expected_space = live.endpoints.space.clone();
-        spawn(async move {
+        self.spawn_refresh(async move {
             let (list, online) = load_spaces_list(&live).await;
             if !self.is_current(&live) {
                 return;
@@ -1553,6 +1558,52 @@ mod tests {
         // Clicking outside dismisses the menu.
         tap(&mut doc, "osom-panes");
         assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+    }
+
+    #[cfg(all(debug_assertions, not(target_os = "ios")))]
+    #[test]
+    fn saving_a_gateway_loads_its_cached_spaces_after_settings_closes() {
+        use margin_editor::testing::{commit_text, open, select, tap};
+        use std::process::Command;
+
+        // Isolate the device settings and pairing store from other tests and the user's profile.
+        if std::env::var_os("OSOM_TEST_SETTINGS_SAVE").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::saving_a_gateway_loads_its_cached_spaces_after_settings_closes"])
+                .env("OSOM_TEST_SETTINGS_SAVE", "1")
+                .env("OSOM_CONFIG", dir.path().join("config.json"))
+                .env("HOME", dir.path())
+                .env_remove("ZEROCLAW_TOKEN")
+                .env_remove("OSOM_ZEROCLAW_URL")
+                .env_remove("MARGIN_ZEROCLAW_URL")
+                .env_remove("OSOM_SPACE")
+                .env_remove("MARGIN_SPACE")
+                .output().unwrap();
+            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+
+        let previous = Endpoints::new("", "https://previous.invalid", "");
+        let next = Endpoints::new("", "https://next.invalid", "");
+        previous.save().unwrap();
+        let cached = hub::SpaceInfo { id: "family".into(), enabled: true, ..Default::default() };
+        hub::SpaceRegistry::for_endpoints(&next).unwrap().save_cache(std::slice::from_ref(&cached)).unwrap();
+
+        let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) }));
+        tap(&mut doc, "osom-status-trigger");
+        tap(&mut doc, "osom-menu-settings");
+        tap(&mut doc, "osom-gateway-url");
+        select(&doc, "osom-gateway-url", [0, previous.zeroclaw.len()]);
+        commit_text(&mut doc, &next.zeroclaw);
+        tap(&mut doc, "osom-settings-save");
+
+        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            assert_eq!(ui.live().unwrap().endpoints.zeroclaw, next.zeroclaw);
+            assert_eq!(&*ui.spaces.read(), &[cached]);
+        });
     }
 
     #[test]
