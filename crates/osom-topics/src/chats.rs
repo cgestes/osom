@@ -231,10 +231,10 @@ pub fn transcript(messages: &[Message]) -> Vec<Turn> {
             .unwrap_or_default();
         match m.role.as_str() {
             "user" => {
-                let (stamp, text) = split_stamp(&m.content);
+                let (stamp, text) = strip_user_prefixes(&m.content);
                 out.push(Turn {
                     from_user: true,
-                    text: strip_preamble(text).trim().into(),
+                    text: text.trim().into(),
                     at: stamp.unwrap_or(at),
                     tools: Vec::new(),
                 });
@@ -271,6 +271,27 @@ pub fn transcript(messages: &[Message]) -> Vec<Turn> {
     out
 }
 
+/// Strip leading timestamp tags and Margin context preambles in either order.
+fn strip_user_prefixes(mut text: &str) -> (Option<String>, &str) {
+    let mut stamp = None;
+    loop {
+        let trimmed = text.trim_start();
+        if let (Some(found), rest) = split_stamp(trimmed) {
+            if stamp.is_none() {
+                stamp = Some(found);
+            }
+            text = rest;
+            continue;
+        }
+        let after = strip_preamble(trimmed);
+        if after.len() < trimmed.len() {
+            text = after;
+            continue;
+        }
+        return (stamp, trimmed);
+    }
+}
+
 /// Margin's context ahead of a message: the topic line or a comment's page.
 fn strip_preamble(text: &str) -> &str {
     if let Some(rest) = margin_core::comments::request::strip_preamble(text) {
@@ -281,14 +302,42 @@ fn strip_preamble(text: &str) -> &str {
         .map_or(text, |(_, after)| after)
 }
 
-/// `[2026-11-24 14:56:19 +01:00] Done` → (`2026-11-24 14:56`, `Done`).
+/// `[2026-11-24 14:56:19 +01:00] Done` or
+/// `[CURRENT DATE & TIME: 2026-11-29 03:11:14 +01:00] Done`
+/// → (`2026-11-29 03:11`, `Done`).
 fn split_stamp(s: &str) -> (Option<String>, &str) {
-    if let Some(rest) = s.strip_prefix('[')
-        && let Some(end) = rest.find("] ")
-        && rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
-    {
-        let stamp = &rest[..end];
-        return (Some(stamp.get(..16).unwrap_or(stamp).to_string()), &rest[end + 2..]);
+    let Some(rest) = s.strip_prefix('[') else {
+        return (None, s);
+    };
+    let Some(end) = rest.find(']') else {
+        return (None, s);
+    };
+    let after = &rest[end + 1..];
+    if !after.is_empty() && !after.starts_with(char::is_whitespace) {
+        return (None, s);
     }
-    (None, s)
+    let inside = rest[..end].trim();
+    let candidate = if inside.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        inside
+    } else if let Some((label, value)) = inside.split_once(':')
+        && label.trim().eq_ignore_ascii_case("CURRENT DATE & TIME")
+        && value.trim_start().as_bytes().first().is_some_and(u8::is_ascii_digit)
+    {
+        value.trim()
+    } else {
+        return (None, s);
+    };
+    // Require a leading `YYYY-MM-DD` date prefix so arbitrary `[123]` brackets are left alone.
+    let b = candidate.as_bytes();
+    let is_iso_date = b.len() >= 10
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[7] == b'-'
+        && b[8..10].iter().all(u8::is_ascii_digit);
+    if !is_iso_date {
+        return (None, s);
+    }
+    let stamp = candidate.get(..16).unwrap_or(candidate).replace('T', " ");
+    (Some(stamp), after.trim_start())
 }

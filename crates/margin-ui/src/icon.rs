@@ -69,11 +69,14 @@ pub enum Icon {
     Important,
     AlertTriangle,
     AlertOctagon,
+    PanelLeft,
+    PanelRight,
+    Refresh,
 }
 
 impl Icon {
     /// Every icon, for the gallery.
-    pub const ALL: [Icon; 60] = [
+    pub const ALL: [Icon; 63] = [
         Icon::Bold,
         Icon::Italic,
         Icon::Strike,
@@ -134,6 +137,9 @@ impl Icon {
         Icon::Important,
         Icon::AlertTriangle,
         Icon::AlertOctagon,
+        Icon::PanelLeft,
+        Icon::PanelRight,
+        Icon::Refresh,
     ];
 
     /// The glyph of a conversation's channel.
@@ -228,6 +234,9 @@ impl Icon {
             Self::Important => "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2ZM12 7v4M12 15h.01",
             Self::AlertTriangle => "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3ZM12 9v4M12 17h.01",
             Self::AlertOctagon => "M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86ZM12 8v4M12 16h.01",
+            Self::PanelLeft => "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9 3v18",
+            Self::PanelRight => "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM15 3v18",
+            Self::Refresh => "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5",
         }
     }
 

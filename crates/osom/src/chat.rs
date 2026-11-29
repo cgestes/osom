@@ -1,6 +1,45 @@
 //! The chat with the agent, and pairing Osom with ZeroClaw.
 use super::*;
 
+/// Current UTC timestamp as `YYYY-MM-DD HH:MM`, matching `Turn::at`.
+fn now_stamp() -> String {
+    let s = dates::rfc3339(dates::now());
+    s.get(..16).unwrap_or(&s).replace('T', " ")
+}
+
+/// Extract the `YYYY-MM-DD` day prefix from a `Turn::at` timestamp.
+fn day_of(at: &str) -> Option<&str> {
+    let day = at.get(..10)?;
+    dates::parse_date(day)?;
+    Some(day)
+}
+
+/// Extract `HH:MM` from `YYYY-MM-DD HH:MM` (or keep a non-empty short timestamp).
+fn clock_of(at: &str) -> Option<String> {
+    let trimmed = at.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() >= 16 && day_of(trimmed).is_some() {
+        Some(trimmed[11..16].to_string())
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Label for a day divider in the chat stream: `Today`, `Yesterday`, or `24 Nov`.
+fn day_divider_label(day: &str, today: &str) -> String {
+    if day == today {
+        return "Today".into();
+    }
+    if let (Some(d), Some(t)) = (dates::parse_date(day), dates::parse_date(today))
+        && t - d == 1
+    {
+        return "Yesterday".into();
+    }
+    calendar::day_month(day)
+}
+
 /// Send a message in the current place's chat; the reply streams into
 /// `Ui::pending` and joins the lines when it is done.
 pub(super) fn send(ui: Ui, text: String) {
@@ -28,6 +67,7 @@ pub(super) fn send(ui: Ui, text: String) {
         c.lines.push(ChatLine {
             from_user: true,
             text,
+            at: now_stamp(),
             ..Default::default()
         });
         c.reply = Some(reply);
@@ -55,6 +95,7 @@ pub(super) fn send(ui: Ui, text: String) {
                         if !text.trim().is_empty() && chat.peek().session == session {
                             chat.write().lines.push(ChatLine {
                                 text,
+                                at: now_stamp(),
                                 tools: streamed.tools,
                                 ..Default::default()
                             });
@@ -83,22 +124,37 @@ pub(super) fn send(ui: Ui, text: String) {
 
 /// The reply while it streams in: plain text until it is done.
 #[component]
-pub(super) fn PendingReply() -> Element {
+pub(super) fn PendingReply(author: String) -> Element {
     let ui = use_context::<Ui>();
     let pending = ui.pending.read();
     let Some(p) = pending.as_ref() else {
         return rsx! {};
     };
-    rsx! { Message { author: "agent", body: p.text.clone(), ai: true, pending: true, tools: p.tools.clone() } }
+    rsx! { Message { author, body: p.text.clone(), ai: true, pending: true, tools: p.tools.clone() } }
 }
 
 #[component]
 pub(super) fn ChatPanel() -> Element {
-    let ui = use_context::<Ui>();
+    let mut ui = use_context::<Ui>();
     let brief = use_memo(move || ui.topic_brief());
     let session = use_memo(move || ui.session());
     let (name, context) = brief().unwrap_or_else(|| ("General".into(), "General · all topics".into()));
-    let agent = ui.ws.read().as_ref().map(|w| w.agent.clone()).unwrap_or_default();
+    let agent = ui
+        .ws
+        .read()
+        .as_ref()
+        .map(|w| w.agent.clone())
+        .filter(|a| !a.is_empty())
+        .or_else(|| ui.live().map(|l| l.endpoints.agent))
+        .unwrap_or_default();
+    let agent_author = if agent.is_empty() { "agent".to_string() } else { agent.clone() };
+    let today = ui
+        .ws
+        .read()
+        .as_ref()
+        .map(|w| w.today.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| dates::iso_date(dates::now()));
     let paired = ui.live.read().as_ref().is_some_and(Live::paired);
     let busy = ui.pending.read().is_some();
     let actions: &[&str] = if brief.read().is_some() {
@@ -117,22 +173,90 @@ pub(super) fn ChatPanel() -> Element {
     };
     let chat = ui.chat.read();
     let live_dot = if busy { "bg-ok" } else { "bg-line-strong" };
+    let width_px = (ui.chat_width)().round() as i32;
+    let is_resizing = matches!((ui.dragging)(), Some(DragEdge::Chat { .. }));
+    let mut last_day: Option<&str> = None;
+    let mut items: Vec<(Option<String>, usize, &ChatLine)> = Vec::with_capacity(chat.lines.len());
+    for (i, line) in chat.lines.iter().enumerate() {
+        let divider = day_of(&line.at).and_then(|d| {
+            if last_day == Some(d) {
+                None
+            } else {
+                last_day = Some(d);
+                Some(day_divider_label(d, &today))
+            }
+        });
+        items.push((divider, i, line));
+    }
     rsx! {
-        section { class: "flex flex-col flex-[0_0_300px] w-[300px] h-full min-w-0 bg-surface border-0 border-l border-solid border-line",
-            div { class: "flex-none pt-4 px-4 pb-3 border-0 border-b border-solid border-line",
-                div { class: "flex items-center gap-[7px] font-semibold", {ui::icon(Icon::Chat)} "Chat · {name}"
-                    span { class: "flex items-center gap-[5px] ml-auto text-faint font-mono text-[10.5px] leading-[normal] font-normal", b { class: "w-1.5 h-1.5 rounded-[3px] {live_dot}" } if busy { "streaming" } else { "idle" } }
+        section {
+            id: "osom-chat",
+            class: "relative flex flex-col h-full min-w-0 bg-surface border-0 border-l border-solid border-line",
+            style: "flex: 0 0 {width_px}px; width: {width_px}px;",
+            div {
+                id: "osom-resize-chat",
+                class: "osom-resize-handle absolute top-0 left-[-3px] bottom-0 z-10 w-[7px] cursor-col-resize select-none group",
+                title: "Drag to resize chat · double-click to reset",
+                onpointerdown: move |e| {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    ui.dragging.set(Some(DragEdge::Chat {
+                        start_x: e.client_coordinates().x,
+                        start_width: *ui.chat_width.peek(),
+                    }));
+                },
+                ondoubleclick: move |_| {
+                    ui.chat_width.set(DEFAULT_CHAT_WIDTH);
+                    ui.save_layout();
+                },
+                div {
+                    class: if is_resizing {
+                        "mx-auto w-[2px] h-full bg-accent"
+                    } else {
+                        "mx-auto w-[2px] h-full bg-transparent group-hover:bg-accent/60"
+                    },
                 }
-                div { class: "mt-[3px] text-faint font-mono text-[10.5px] leading-[normal] font-normal", "session {session} · agent {agent} · /ws/chat" }
+            }
+            div { class: "flex-none pt-3.5 px-4 pb-2.5 border-0 border-b border-solid border-line",
+                div { class: "flex items-center gap-[7px] font-semibold", {ui::icon(Icon::Chat)} "Chat · {name}"
+                    span { class: "flex items-center gap-[5px] ml-auto text-faint font-mono text-[10.5px] leading-[normal] font-normal",
+                        b { class: "w-1.5 h-1.5 rounded-[3px] {live_dot}" }
+                        if busy { "streaming" } else { "idle" }
+                    }
+                }
+                div { class: "mt-[3px] text-faint font-mono text-[10.5px] leading-[normal] font-normal truncate",
+                    if agent.is_empty() { "{session}" } else { "@{agent} · {session}" }
+                }
             }
             div { class: "flex flex-col gap-3 flex-auto min-h-0 py-3.5 px-4 overflow-y-auto",
-                div { class: "flex items-center gap-[7px] py-[7px] px-2.5 border border-dashed border-line-strong rounded-md text-muted text-[11.5px] [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent", {ui::icon(Icon::Spark)} "Context — {context}" }
-                if chat.loading { div { class: "py-6 text-faint", "Loading the conversation…" } }
-                for (i, l) in chat.lines.iter().enumerate() {
-                    Message { key: "{i}", author: "agent", body: l.text.clone(), ai: !l.from_user, tools: l.tools.clone(),
-                        rich: rsx! { MarkdownView { text: l.text.clone(), compact: true } } }
+                div { class: "flex items-center gap-[7px] py-[7px] px-2.5 border border-dashed border-line-strong rounded-md text-muted text-[11.5px] [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent",
+                    {ui::icon(Icon::Spark)} "Context — {context}"
                 }
-                PendingReply {}
+                if chat.loading {
+                    div { class: "py-6 text-faint", "Loading the conversation…" }
+                } else if items.is_empty() && !busy {
+                    div { class: "py-4 text-faint text-[12px] text-center", "No messages yet. Ask {agent_author} below or pick a quick prompt." }
+                }
+                for (divider, i, l) in items {
+                    Fragment { key: "{i}",
+                        if let Some(day_label) = divider {
+                            div { class: "flex items-center gap-2 my-0.5 text-faint font-mono text-[10px] uppercase tracking-[0.06em]",
+                                span { class: "flex-1 h-[1px] bg-line" }
+                                span { "{day_label}" }
+                                span { class: "flex-1 h-[1px] bg-line" }
+                            }
+                        }
+                        Message {
+                            author: if l.from_user { "you".to_string() } else { agent_author.clone() },
+                            body: l.text.clone(),
+                            ai: !l.from_user,
+                            at: clock_of(&l.at),
+                            tools: l.tools.clone(),
+                            rich: rsx! { MarkdownView { text: l.text.clone(), compact: true } },
+                        }
+                    }
+                }
+                PendingReply { author: agent_author }
                 if let Some((tool, summary)) = chat.approval.as_ref() {
                     div { class: "flex flex-col gap-2",
                         Banner { text: if summary.is_empty() { format!("The agent wants to run {tool}.") } else { format!("The agent wants to run {tool}: {summary}") }, tone: Tone::Warn }
@@ -192,5 +316,22 @@ pub(super) fn Pairing() -> Element {
             div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[13px]/[30px] font-normal", TextField { value: code, placeholder: "Pairing code", onenter: pair } }
             Button { label: "Pair", variant: Variant::Primary, onclick: move |_| pair(()) }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_timestamps_format_clock_and_day_dividers() {
+        assert_eq!(day_of("2026-11-29 03:11"), Some("2026-11-29"));
+        assert_eq!(day_of(""), None);
+        assert_eq!(clock_of("2026-11-29 03:11").as_deref(), Some("03:11"));
+        assert_eq!(clock_of("03:11").as_deref(), Some("03:11"));
+        assert_eq!(clock_of("  "), None);
+        assert_eq!(day_divider_label("2026-11-29", "2026-11-29"), "Today");
+        assert_eq!(day_divider_label("2026-11-28", "2026-11-29"), "Yesterday");
+        assert_eq!(day_divider_label("2026-11-24", "2026-11-29"), "24 Nov");
     }
 }

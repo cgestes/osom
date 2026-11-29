@@ -2,6 +2,51 @@
 //! and the macOS Keychain on native (reading what Margin left in
 //! `~/.config/margin/` when there is nothing newer), `localStorage` and an
 //! optional `config.json` beside the page in a browser.
+use serde::{Deserialize, Serialize};
+
+/// Persisted shell panel layout (open state and pixel widths).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UiLayout {
+    #[serde(default = "default_true")]
+    pub left_open: bool,
+    #[serde(default = "default_true")]
+    pub chat_open: bool,
+    #[serde(default = "default_left_width")]
+    pub left_width: f64,
+    #[serde(default = "default_chat_width")]
+    pub chat_width: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_left_width() -> f64 {
+    220.0
+}
+
+fn default_chat_width() -> f64 {
+    300.0
+}
+
+impl Default for UiLayout {
+    fn default() -> Self {
+        Self {
+            left_open: true,
+            chat_open: true,
+            left_width: default_left_width(),
+            chat_width: default_chat_width(),
+        }
+    }
+}
+
+impl UiLayout {
+    pub fn clamped(mut self) -> Self {
+        self.left_width = self.left_width.clamp(170.0, 420.0);
+        self.chat_width = self.chat_width.clamp(260.0, 640.0);
+        self
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
@@ -84,6 +129,25 @@ mod imp {
 
         pub fn save(&self) -> Result<()> {
             let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+            crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
+        }
+    }
+
+    impl super::UiLayout {
+        fn path() -> PathBuf {
+            config_dir().join("ui-state.json")
+        }
+
+        pub fn load() -> Self {
+            std::fs::read(Self::path())
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+                .map(Self::clamped)
+                .unwrap_or_default()
+        }
+
+        pub fn save(&self) -> Result<()> {
+            let text = serde_json::to_string_pretty(&self.clamped()).map_err(|e| e.to_string())?;
             crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
     }
@@ -247,6 +311,24 @@ mod imp {
             if let Some(s) = storage() {
                 let _ = s.remove_item(ENDPOINTS_KEY);
             }
+        }
+    }
+
+    const LAYOUT_KEY: &str = "osom.layout";
+
+    impl super::UiLayout {
+        pub fn load() -> Self {
+            storage()
+                .and_then(|s| s.get_item(LAYOUT_KEY).ok().flatten())
+                .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
+                .map(Self::clamped)
+                .unwrap_or_default()
+        }
+
+        pub fn save(&self) -> Result<()> {
+            let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
+            let text = serde_json::to_string(&self.clamped()).map_err(|e| e.to_string())?;
+            s.set_item(LAYOUT_KEY, &text).map_err(js_err)
         }
     }
 

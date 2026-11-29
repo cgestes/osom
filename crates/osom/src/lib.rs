@@ -15,6 +15,7 @@ mod view;
 mod chat;
 mod pages;
 mod spaces_ui;
+mod status_menu;
 mod today;
 mod topic;
 use margin_editor::CommentAgent;
@@ -23,6 +24,7 @@ use crate::view::*;
 use chat::*;
 use pages::*;
 use spaces_ui::*;
+use status_menu::*;
 use today::*;
 use topic::*;
 use margin_ui as ui;
@@ -53,6 +55,19 @@ const EMPTY_SMALL: &str = "p-3 border border-dashed border-line-strong rounded-l
 const TWO_COL: &str = "flex flex-wrap items-start gap-3.5 [&>.ui-card]:flex-none [&>.ui-card]:w-[calc(50%-7px)] max-[1080px]:[&>.ui-card]:w-full";
 const PANEBAR: &str = "sticky top-0 z-[6] flex items-center justify-start gap-2 min-h-10 pb-2 bg-page border-0 border-b border-solid border-line";
 const PANEBAR_CRUMB: &str = "min-w-0 overflow-hidden text-muted type-mono-ui whitespace-nowrap";
+
+pub(crate) const DEFAULT_LEFT_WIDTH: f64 = 220.0;
+pub(crate) const MIN_LEFT_WIDTH: f64 = 170.0;
+pub(crate) const MAX_LEFT_WIDTH: f64 = 420.0;
+pub(crate) const DEFAULT_CHAT_WIDTH: f64 = 300.0;
+pub(crate) const MIN_CHAT_WIDTH: f64 = 260.0;
+pub(crate) const MAX_CHAT_WIDTH: f64 = 640.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DragEdge {
+    Left { start_x: f64, start_width: f64 },
+    Chat { start_x: f64, start_width: f64 },
+}
 
 // ── Start ───────────────────────────────────────────────────────────────────
 
@@ -210,9 +225,46 @@ struct Ui {
     sync: Signal<hub::Status>,
     /// Discovered spaces on the gateway (active + archived when online).
     spaces: Signal<Vec<hub::SpaceInfo>>,
+    /// Whether the left sidebar is open on desktop.
+    left_open: Signal<bool>,
+    /// Whether the right chat panel is open on desktop.
+    chat_open: Signal<bool>,
+    /// Desktop width of the left sidebar in logical pixels.
+    left_width: Signal<f64>,
+    /// Desktop width of the right chat panel in logical pixels.
+    chat_width: Signal<f64>,
+    /// Active panel resize drag, if any.
+    dragging: Signal<Option<DragEdge>>,
+    /// Whether the titlebar status & settings menu popover is open.
+    status_menu_open: Signal<bool>,
 }
 
 impl Ui {
+    fn save_layout(&self) {
+        #[cfg(not(test))]
+        {
+            let layout = hub::UiLayout {
+                left_open: *self.left_open.peek(),
+                chat_open: *self.chat_open.peek(),
+                left_width: *self.left_width.peek(),
+                chat_width: *self.chat_width.peek(),
+            };
+            let _ = layout.save();
+        }
+    }
+
+    fn toggle_left(mut self) {
+        let next = !*self.left_open.peek();
+        self.left_open.set(next);
+        self.save_layout();
+    }
+
+    fn toggle_chat(mut self) {
+        let next = !*self.chat_open.peek();
+        self.chat_open.set(next);
+        self.save_layout();
+    }
+
     fn live(&self) -> Option<Live> {
         self.live.read().clone()
     }
@@ -355,10 +407,20 @@ pub fn Shell(start: Start) -> Element {
     let boot = use_hook(|| Endpoints::load().and_then(Live::new));
     #[cfg(target_arch = "wasm32")]
     let boot = use_hook(|| Live::new(Endpoints::load_saved().unwrap_or_else(Endpoints::web_defaults)));
+    let initial_layout = use_hook(|| {
+        #[cfg(not(test))]
+        {
+            hub::UiLayout::load()
+        }
+        #[cfg(test)]
+        {
+            hub::UiLayout::default()
+        }
+    });
     let (request, refreshes) = use_hook(|| watch::channel(()));
     let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
     let pulled = request.clone();
-    let ui = Ui {
+    let mut ui = Ui {
         ws: use_signal(|| None),
         error: use_signal(|| boot.clone().err()),
         live: use_signal(|| boot.clone().ok()),
@@ -374,6 +436,12 @@ pub fn Shell(start: Start) -> Element {
         turns: use_signal(HashMap::new),
         sync: use_signal(|| boot.as_ref().map(|l| l.space.status()).unwrap_or_default()),
         spaces: use_signal(Vec::new),
+        left_open: use_signal(|| initial_layout.left_open),
+        chat_open: use_signal(|| initial_layout.chat_open),
+        left_width: use_signal(|| initial_layout.left_width),
+        chat_width: use_signal(|| initial_layout.chat_width),
+        dragging: use_signal(|| None),
+        status_menu_open: use_signal(|| false),
     };
     use_context_provider(|| ui);
     #[cfg(target_arch = "wasm32")]
@@ -453,25 +521,179 @@ pub fn Shell(start: Start) -> Element {
             }
         });
     });
-    let mut column = ui.column;
-    let shown = column().name();
+    let shown = (ui.column)().name();
+    let left_closed = !(ui.left_open)();
+    let chat_closed = !(ui.chat_open)();
+    let is_dragging = (ui.dragging)().is_some();
     rsx! {
         style { "{ui::CSS}" }
         style { "{SHELL_CSS}" }
-        div { id: "osom-shell", class: "show-{shown} flex flex-row w-full h-screen overflow-hidden font-sans text-[13px]/[1.45] font-normal text-ink bg-page",
-            nav { aria_label: "Osom navigation", class: "items-center gap-1 px-2 bg-rail",
+        div {
+            id: "osom-shell",
+            class: "show-{shown} flex flex-col w-full h-screen overflow-hidden font-sans text-[13px]/[1.45] font-normal text-ink bg-page",
+            class: if left_closed { "left-closed" },
+            class: if chat_closed { "chat-closed" },
+            class: if is_dragging { "select-none cursor-col-resize" },
+            onpointerdown: move |_| {
+                if *ui.status_menu_open.peek() {
+                    ui.status_menu_open.set(false);
+                }
+            },
+            onpointermove: move |e| {
+                if let Some(edge) = *ui.dragging.peek() {
+                    let x = e.client_coordinates().x;
+                    match edge {
+                        DragEdge::Left { start_x, start_width } => {
+                            let next = (start_width + (x - start_x)).clamp(MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
+                            ui.left_width.set(next);
+                        }
+                        DragEdge::Chat { start_x, start_width } => {
+                            let next = (start_width - (x - start_x)).clamp(MIN_CHAT_WIDTH, MAX_CHAT_WIDTH);
+                            ui.chat_width.set(next);
+                        }
+                    }
+                }
+            },
+            onpointerup: move |_| {
+                if ui.dragging.peek().is_some() {
+                    ui.dragging.set(None);
+                    ui.save_layout();
+                }
+            },
+            onpointercancel: move |_| {
+                if ui.dragging.peek().is_some() {
+                    ui.dragging.set(None);
+                }
+            },
+            onkeydown: move |e| {
+                if e.is_composing() {
+                    return;
+                }
+                let mods = e.modifiers();
+                if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.status_menu_open.peek() {
+                    e.prevent_default();
+                    ui.status_menu_open.set(false);
+                    return;
+                }
+                let primary = mods.intersects(Modifiers::META | Modifiers::CONTROL) && !mods.alt() && !mods.shift();
+                if primary && !e.is_auto_repeating() {
+                    match e.key() {
+                        Key::Character(ref k) if k == "\\" => {
+                            e.prevent_default();
+                            ui.toggle_left();
+                        }
+                        Key::Character(ref k) if k.eq_ignore_ascii_case("l") => {
+                            e.prevent_default();
+                            ui.toggle_chat();
+                        }
+                        _ => {}
+                    }
+                }
+            },
+            Titlebar {}
+            div { id: "osom-panes", class: "flex flex-row flex-auto min-h-0 overflow-hidden",
+                Sidebar {}
+                main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
+                    if let Some(e) = ui.error.read().clone() { Banner { text: e, tone: Tone::Alert } }
+                    if let Some(w) = ui.live().and_then(|l| sync_warning(&ui.sync.read(), l.space.rejected_dir().as_deref())) { Banner { text: w, tone: Tone::Warn } }
+                    Center {}
+                }
+                ChatPanel {}
+            }
+        }
+    }
+}
+
+// ── Titlebar ────────────────────────────────────────────────────────────────
+
+#[component]
+fn Titlebar() -> Element {
+    let ui = use_context::<Ui>();
+    let mut column = ui.column;
+    let left_open = (ui.left_open)();
+    let chat_open = (ui.chat_open)();
+    let space_title = {
+        let active_id = ui.live().map(|l| l.endpoints.space).unwrap_or_default();
+        ui.spaces
+            .read()
+            .iter()
+            .find(|s| s.id == active_id)
+            .map(|s| s.display_title().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(active_id)
+    };
+    let place_title = match (ui.place)() {
+        Place::Today => "Today".to_string(),
+        Place::Inbox => ui
+            .ws
+            .read()
+            .as_ref()
+            .map(|w| w.inbox_title.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Inbox".into()),
+        Place::Spaces => "Spaces".to_string(),
+        Place::Topic(id) => ui
+            .ws
+            .read()
+            .as_ref()
+            .and_then(|w| w.find(&id))
+            .map(|t| t.title.clone())
+            .unwrap_or(id),
+    };
+    let doc_crumb = match (ui.pane)() {
+        Pane::Doc(path) => Some(model::basename(&path).to_string()),
+        Pane::Thread(_, title) => Some(title),
+        Pane::Tab => None,
+    };
+    rsx! {
+        header {
+            id: "osom-titlebar",
+            class: "relative z-[15] flex items-center justify-between gap-2 flex-none h-10 px-2.5 bg-rail border-0 border-b border-solid border-line select-none",
+            // Narrow / phone pane switcher (hidden on desktop by `osom.css`).
+            nav { aria_label: "Osom navigation",
                 for (mode, label, icon) in Column::ALL {
                     Button { key: "{label}", id: format!("osom-show-{}", mode.name()), label, text: label, icon,
                         variant: Variant::Segment, selected: Some(column() == mode), onclick: move |_| column.set(mode) }
                 }
             }
-            Sidebar {}
-            main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
-                if let Some(e) = ui.error.read().clone() { Banner { text: e, tone: Tone::Alert } }
-                if let Some(w) = ui.live().and_then(|l| sync_warning(&ui.sync.read(), l.space.rejected_dir().as_deref())) { Banner { text: w, tone: Tone::Warn } }
-                Center {}
+            // Desktop left controls: sidebar toggle + calm place breadcrumb.
+            div { class: "osom-desktop-only flex items-center gap-2 min-w-0",
+                Button {
+                    id: "osom-toggle-sidebar",
+                    label: if left_open { "Hide sidebar" } else { "Show sidebar" },
+                    icon: Icon::PanelLeft,
+                    variant: Variant::Icon,
+                    selected: Some(left_open),
+                    tip: Some(if left_open { "Hide sidebar (⌘\\)".into() } else { "Show sidebar (⌘\\)".into() }),
+                    onclick: move |_| ui.toggle_left(),
+                }
+                div { class: "flex items-center gap-1.5 min-w-0 text-[12.5px] truncate",
+                    if !space_title.is_empty() {
+                        span { class: "text-muted font-medium truncate", "{space_title}" }
+                        span { class: "text-faint", "/" }
+                    }
+                    span { class: "text-ink font-medium truncate", "{place_title}" }
+                    if let Some(sub) = doc_crumb {
+                        span { class: "text-faint", "›" }
+                        span { class: "text-muted font-mono text-[11.5px] truncate", "{sub}" }
+                    }
+                }
             }
-            ChatPanel {}
+            // Right controls: cute status/refresh/settings menu + desktop chat toggle.
+            div { class: "flex items-center gap-1 flex-none",
+                StatusMenu {}
+                span { class: "osom-desktop-only flex items-center",
+                    Button {
+                        id: "osom-toggle-chat",
+                        label: if chat_open { "Hide chat" } else { "Show chat" },
+                        icon: Icon::PanelRight,
+                        variant: Variant::Icon,
+                        selected: Some(chat_open),
+                        tip: Some(if chat_open { "Hide chat (⌘L)".into() } else { "Show chat (⌘L)".into() }),
+                        onclick: move |_| ui.toggle_chat(),
+                    }
+                }
+            }
         }
     }
 }
@@ -483,10 +705,6 @@ fn host(url: &str) -> String {
     let name = host.split('.').next().unwrap_or(host);
     if port.is_empty() { name.into() } else { format!("{name} :{port}") }
 }
-
-/// How many characters of a hint's mono type fit beside a topic's tile in
-/// the rail. A nested topic has 2 fewer and an unread dot takes 3.
-const HINT_CHARS: usize = 23;
 
 /// `hint` in at most `n` characters, ending in "…" when it is cut. A
 /// trailing `· date` stays whole; the text before it gives way.
@@ -512,7 +730,7 @@ fn date_box(iso: &str, today: &str) -> Element {
 
 #[component]
 fn Sidebar() -> Element {
-    let ui = use_context::<Ui>();
+    let mut ui = use_context::<Ui>();
     let query = use_signal(String::new);
     let today_count = use_memo(move || {
         ui.ws.read().as_ref().map_or(0, |w| {
@@ -522,6 +740,9 @@ fn Sidebar() -> Element {
     let q = query.read().trim().to_lowercase();
     let ws = ui.ws.read();
     let place = (ui.place)();
+    let width_px = (ui.left_width)().round() as i32;
+    let is_resizing = matches!((ui.dragging)(), Some(DragEdge::Left { .. }));
+    let hint_chars = (((width_px - 80).max(80)) / 6) as usize;
     let inbox_left = ws.as_ref().map_or(0, |w| {
         let filed = ui.filed.read();
         w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).count()
@@ -529,7 +750,10 @@ fn Sidebar() -> Element {
     let row = |t: &TopicView, child: bool| {
         let id = t.id.clone();
         let on = place == Place::Topic(id.clone());
-        let room = if child { HINT_CHARS - 2 } else { HINT_CHARS } - if t.unread { 3 } else { 0 };
+        let room = hint_chars
+            .saturating_sub(if child { 2 } else { 0 })
+            .saturating_sub(if t.unread { 3 } else { 0 })
+            .max(10);
         let hint = fit(if child { &t.subtitle } else { &t.next }, room);
         let (icon, hue) = (t.icon, t.hue);
         rsx! {
@@ -538,30 +762,11 @@ fn Sidebar() -> Element {
                 onclick: move |_| ui.go(Place::Topic(id.clone())) }
         }
     };
-    let footer = match ui.live() {
-        Some(l) => {
-            let paired = l.zc.paired();
-            let sync = ui.sync.read();
-            let state = match (&sync.offline, sync.syncing) {
-                (_, true) => " · syncing…",
-                (Some(_), _) => " · offline",
-                _ => "",
-            };
-            let space_dot = if sync.pending == 0 && sync.offline.is_none() { "bg-ok" } else { "bg-warn" };
-            let zc_dot = if paired { "bg-ok" } else { "bg-alert" };
-            rsx! {
-                span { class: "inline-block w-[7px] h-[7px] mr-1.5 rounded-sm {space_dot}" } strong { "Space" } " · " strong { "{l.endpoints.space}" }
-                "{state}"
-                if sync.pending > 0 { {format!(" · {} pending", sync.pending)} }
-                br {}
-                span { class: "inline-block w-[7px] h-[7px] mr-1.5 rounded-sm {zc_dot}" } strong { "ZeroClaw" } " · agent " strong { "{l.endpoints.agent}" } br {}
-                if paired { {format!("{} · paired", host(&l.endpoints.zeroclaw))} } else { "not paired" }
-            }
-        }
-        None => rsx! {},
-    };
     rsx! {
-        aside { class: "flex flex-col gap-0.5 flex-[0_0_220px] w-[220px] h-full pt-4 px-2.5 pb-3 overflow-hidden bg-rail border-0 border-r border-solid border-line",
+        aside {
+            id: "osom-sidebar",
+            class: "relative flex flex-col gap-0.5 h-full pt-3.5 px-2.5 pb-3 overflow-hidden bg-rail border-0 border-r border-solid border-line",
+            style: "flex: 0 0 {width_px}px; width: {width_px}px;",
             SpaceSwitcher {}
             div { class: "flex items-center gap-2 w-full h-8 mb-2 px-2.5 border border-solid border-line rounded-md bg-surface text-faint leading-[22px] [&_input]:h-[22px]",
                 {ui::icon(Icon::Search)}
@@ -572,7 +777,6 @@ fn Sidebar() -> Element {
             NavItem { label: ws.as_ref().map(|w| w.inbox_title.clone()).unwrap_or_default(), selected: place == Place::Inbox,
                 count: (inbox_left, Tone::Alert), leading: ui::icon(Icon::Inbox), onclick: move |_| ui.go(Place::Inbox) }
             div { class: "mt-3.5 mx-2 mb-1 text-faint type-label uppercase", "Topics" }
-            // Only the topics scroll: the search, Today and the footer stay put.
             div { class: "flex flex-col gap-0.5 flex-auto min-h-0 overflow-y-auto",
                 if let Some(w) = ws.as_ref() {
                     if q.is_empty() {
@@ -589,101 +793,28 @@ fn Sidebar() -> Element {
                     div { class: "py-6 text-faint", "Loading the space…" }
                 }
             }
-            div { class: "flex-none mt-1 pt-2.5 px-2 pb-0.5 border-0 border-t border-solid border-line text-faint font-mono text-[10.5px]/[1.6] font-normal [&_strong]:text-ink [&_strong]:font-semibold",
-                {footer}
-                div { class: "flex items-center gap-1 mt-1",
-                    Button { label: "Refresh", variant: Variant::Ghost, onclick: ui.refresh }
-                    {web_settings_control()}
-                }
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn web_settings_control() -> Element {
-    rsx! {}
-}
-
-#[cfg(target_arch = "wasm32")]
-fn web_settings_control() -> Element {
-    rsx! { WebSettings {} }
-}
-
-#[cfg(target_arch = "wasm32")]
-#[component]
-fn WebSettings() -> Element {
-    let ui = use_context::<Ui>();
-    let mut open = use_signal(|| false);
-    let current = ui.live().map(|l| l.endpoints).unwrap_or_else(Endpoints::web_defaults);
-    let mut space = use_signal(|| current.space.clone());
-    let mut zeroclaw = use_signal(|| current.zeroclaw.clone());
-    let mut agent = use_signal(|| current.agent.clone());
-    let mut comment_agent = use_signal(|| current.comment_agent.clone());
-    let save = move |_| {
-        let mut next = Endpoints::new(space.peek().trim(), zeroclaw.peek().trim(), agent.peek().trim());
-        let ca = comment_agent.peek().trim().to_string();
-        if !ca.is_empty() {
-            next.comment_agent = ca;
-        }
-        if next.space.is_empty() || next.zeroclaw.is_empty() {
-            return;
-        }
-        let _ = next.save();
-        let mut live_sig = ui.live;
-        live_sig.set(Live::new(next).ok());
-        open.set(false);
-        ui.refresh.call(());
-    };
-    let reset = move |_| {
-        Endpoints::clear_saved();
-        let mut live_sig = ui.live;
-        open.set(false);
-        spawn(async move {
-            if let Ok(e) = Endpoints::load_web().await {
-                space.set(e.space.clone());
-                zeroclaw.set(e.zeroclaw.clone());
-                agent.set(e.agent.clone());
-                comment_agent.set(e.comment_agent.clone());
-                live_sig.set(Live::new(e).ok());
-                ui.refresh.call(());
-            }
-        });
-    };
-    rsx! {
-        Button {
-            label: if open() { "Close" } else { "Settings" },
-            variant: Variant::Ghost,
-            onclick: move |_| {
-                if !open() {
-                    if let Some(l) = ui.live() {
-                        space.set(l.endpoints.space);
-                        zeroclaw.set(l.endpoints.zeroclaw);
-                        agent.set(l.endpoints.agent);
-                        comment_agent.set(l.endpoints.comment_agent);
-                    }
-                }
-                open.toggle();
-            }
-        }
-        if open() {
-            div { class: "fixed bottom-12 left-3 z-[20] flex flex-col gap-2 w-[260px] p-3 border border-solid border-line rounded-lg bg-surface text-ink font-sans text-[12px] shadow-pop",
-                div { class: "font-semibold", "Connection" }
-                div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
-                    TextField { value: space, placeholder: "Space (home)" }
-                }
-                div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
-                    TextField { value: zeroclaw, placeholder: "ZeroClaw URL (/_zeroclaw)" }
-                }
-                div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
-                    TextField { value: agent, placeholder: "Agent alias (home)" }
-                }
-                div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px]",
-                    TextField { value: comment_agent, placeholder: "Comment agent (scribe)" }
-                }
-                div { class: "flex gap-1.5 pt-0.5",
-                    Button { label: "Save", variant: Variant::Primary, onclick: save }
-                    Button { label: "Reset", variant: Variant::Ghost, onclick: reset }
+            div {
+                id: "osom-resize-left",
+                class: "osom-resize-handle absolute top-0 right-[-3px] bottom-0 z-10 w-[7px] cursor-col-resize select-none group",
+                title: "Drag to resize sidebar · double-click to reset",
+                onpointerdown: move |e| {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    ui.dragging.set(Some(DragEdge::Left {
+                        start_x: e.client_coordinates().x,
+                        start_width: *ui.left_width.peek(),
+                    }));
+                },
+                ondoubleclick: move |_| {
+                    ui.left_width.set(DEFAULT_LEFT_WIDTH);
+                    ui.save_layout();
+                },
+                div {
+                    class: if is_resizing {
+                        "mx-auto w-[2px] h-full bg-accent"
+                    } else {
+                        "mx-auto w-[2px] h-full bg-transparent group-hover:bg-accent/60"
+                    },
                 }
             }
         }
@@ -852,20 +983,193 @@ mod tests {
             let id = dom.query_selector(selector).unwrap().unwrap();
             dom.get_client_bounding_rect(id).map_or(0.0, |rect| rect.width)
         };
-        assert_eq!(width(&doc, "#osom-shell > main"), 375.0, "Today fills the mini at launch");
+        assert_eq!(width(&doc, "#osom-panes > main"), 375.0, "Today fills the mini at launch");
         tap(&mut doc, "osom-show-chat");
-        assert_eq!(width(&doc, "#osom-shell > section"), 375.0);
+        assert_eq!(width(&doc, "#osom-panes > section"), 375.0);
         tap(&mut doc, "osom-show-topics");
         assert_eq!(width(&doc, "aside"), 375.0);
         doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().go(Place::Today));
         render(&mut doc);
-        assert_eq!(width(&doc, "#osom-shell > main"), 375.0, "reselecting Today opens the page");
+        assert_eq!(width(&doc, "#osom-panes > main"), 375.0, "reselecting Today opens the page");
 
         doc.inner.borrow_mut().set_viewport(viewport(1320));
         render(&mut doc);
         assert_eq!(width(&doc, "aside"), 220.0);
-        assert_eq!(width(&doc, "#osom-shell > section"), 300.0);
-        assert_eq!(width(&doc, "#osom-shell > main"), 800.0);
+        assert_eq!(width(&doc, "#osom-panes > section"), 300.0);
+        assert_eq!(width(&doc, "#osom-panes > main"), 800.0);
+    }
+
+    #[test]
+    fn titlebar_toggles_and_resizing_adjust_left_and_chat_panes() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{render, tap};
+
+        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig {
+            viewport: Some(viewport),
+            ..Default::default()
+        });
+        doc.initial_build();
+        render(&mut doc);
+        let width = |doc: &DioxusDocument, selector: &str| {
+            let dom = doc.inner.borrow();
+            let id = dom.query_selector(selector).unwrap().unwrap();
+            dom.get_client_bounding_rect(id).map_or(0.0, |rect| rect.width)
+        };
+
+        // Default three-pane widths.
+        assert_eq!(width(&doc, "#osom-sidebar"), 220.0);
+        assert_eq!(width(&doc, "#osom-chat"), 300.0);
+        assert_eq!(width(&doc, "#osom-panes > main"), 800.0);
+
+        // Toggle left sidebar closed from the titlebar.
+        tap(&mut doc, "osom-toggle-sidebar");
+        assert_eq!(width(&doc, "#osom-sidebar"), 0.0);
+        assert_eq!(width(&doc, "#osom-panes > main"), 1020.0);
+
+        // Toggle chat panel closed from the titlebar.
+        tap(&mut doc, "osom-toggle-chat");
+        assert_eq!(width(&doc, "#osom-chat"), 0.0);
+        assert_eq!(width(&doc, "#osom-panes > main"), 1320.0);
+
+        // Reopen both and adjust their widths.
+        tap(&mut doc, "osom-toggle-sidebar");
+        tap(&mut doc, "osom-toggle-chat");
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.left_width.set(280.0);
+            ui.chat_width.set(380.0);
+        });
+        render(&mut doc);
+        assert_eq!(width(&doc, "#osom-sidebar"), 280.0);
+        assert_eq!(width(&doc, "#osom-chat"), 380.0);
+        assert_eq!(width(&doc, "#osom-panes > main"), 660.0);
+
+        // Open the titlebar status & settings menu and switch into connection settings.
+        tap(&mut doc, "osom-status-trigger");
+        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-menu-refresh").unwrap().is_some());
+        tap(&mut doc, "osom-menu-settings");
+        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-settings-save").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-menu-refresh").unwrap().is_none());
+        // Clicking outside dismisses the menu.
+        tap(&mut doc, "osom-panes");
+        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+    }
+
+    /// Render deterministic fixture screenshots of the reworked shell & status menu into `target/ux-preview/`.
+    /// `cargo test -p osom ux_rework_preview_shots -- --ignored --nocapture`
+    #[test]
+    #[ignore = "writes screenshots"]
+    fn ux_rework_preview_shots() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{render, tap};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("workspace root")
+            .join("target/ux-preview");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (w, h) = (1320u32, 860u32);
+        let config = DocumentConfig {
+            font_ctx: Some(margin_ui::typefaces::fonts()),
+            viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
+            ..Default::default()
+        };
+        let mut doc = DioxusDocument::new(
+            VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("today"), None, None) }),
+            config,
+        );
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.error.set(None);
+            ui.spaces.set(vec![
+                hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
+                hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
+            ]);
+            ui.ws.set(Some(Workspace {
+                today: "2026-11-29".into(),
+                agent: "personal".into(),
+                inbox_title: "Inbox".into(),
+                inbox_note: "Unfiled conversations".into(),
+                topics: vec![
+                    TopicView {
+                        id: "car".into(),
+                        title: "Mazda".into(),
+                        icon: Icon::Car,
+                        hue: Hue::Slate,
+                        next: "WOF · 14 Dec".into(),
+                        unread: true,
+                        agenda: vec![Agenda { title: "Book contrôle technique".into(), sort: "2026-12-03".into(), primary: true, deliver_to: "Telegram · Car".into(), ..Default::default() }],
+                        ..Default::default()
+                    },
+                    TopicView {
+                        id: "house".into(),
+                        title: "House".into(),
+                        icon: Icon::Home,
+                        hue: Hue::Clay,
+                        next: "Plumber · Thu".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }));
+            let transcript = model::transcript(&[
+                model::Message {
+                    role: "user".into(),
+                    content: "[2026-11-28 19:40:10 +01:00] Remind me about the WOF next week".into(),
+                    created_at: None,
+                },
+                model::Message {
+                    role: "assistant".into(),
+                    content: "Added a reminder for **14 Dec** under `car/`.".into(),
+                    created_at: Some("2026-11-28T19:40:25+01:00".into()),
+                },
+                model::Message {
+                    role: "user".into(),
+                    content: "[CURRENT DATE & TIME: 2026-11-29 03:11:14 +01:00] what spaces and topics do we have?".into(),
+                    created_at: None,
+                },
+                model::Message {
+                    role: "assistant".into(),
+                    content: "You have **2 spaces** (`Personal`, `Family`) and **2 active topics** here: **Mazda** and **House**.".into(),
+                    created_at: Some("2026-11-29T03:11:22+01:00".into()),
+                },
+            ]);
+            ui.chat.set(ChatState {
+                session: model::GENERAL_CHAT.into(),
+                lines: transcript,
+                ..Default::default()
+            });
+        });
+
+        let snap = |doc: &mut DioxusDocument, name: &str| {
+            render(doc);
+            let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+                |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
+                w,
+                h,
+            );
+            let path = dir.join(format!("{name}.png"));
+            let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(&pixels).unwrap();
+            println!("{}", path.display());
+        };
+
+        snap(&mut doc, "01-default-shell");
+        tap(&mut doc, "osom-status-trigger");
+        snap(&mut doc, "02-status-menu");
+        tap(&mut doc, "osom-menu-settings");
+        snap(&mut doc, "03-settings-menu");
     }
 
     #[test]

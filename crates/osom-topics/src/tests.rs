@@ -263,6 +263,31 @@ fn transcripts_keep_what_people_said() {
 }
 
 #[test]
+fn transcripts_strip_current_date_and_time_stamps() {
+    let m = |content: &str| Message {
+        role: "user".into(),
+        content: content.into(),
+        created_at: None,
+    };
+    let with_preamble = format!(
+        "[CURRENT DATE & TIME: 2026-11-29 03:11:14 +01:00]\n{}\n\nList open items",
+        preamble(&chat_context("Car", "car/", 1, 0))
+    );
+    let t = transcript(&[
+        m("[CURRENT DATE & TIME: 2026-11-29 03:11:14 +01:00] what spaces and topics do we have?"),
+        m(&with_preamble),
+        m("[1] keep normal bracketed lists"),
+    ]);
+    assert_eq!(t.len(), 3);
+    assert_eq!(t[0].text, "what spaces and topics do we have?");
+    assert_eq!(t[0].at, "2026-11-29 03:11");
+    assert_eq!(t[1].text, "List open items");
+    assert_eq!(t[1].at, "2026-11-29 03:11");
+    assert_eq!(t[2].text, "[1] keep normal bracketed lists");
+    assert_eq!(t[2].at, "");
+}
+
+#[test]
 fn registries_relate_pages_to_people() {
     let readme = "## Index\n| Person | Relationship to me | Circle | File |\n|---|---|---|---|\n| Nikki Sample | Wife | Family | [nikki-sample.md](nikki-sample.md) |\n| Dr A | Doctor (pregnancy) | Professional | [a.md](a.md) |\n";
     let r = relations(readme, "people");

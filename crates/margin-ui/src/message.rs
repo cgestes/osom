@@ -77,20 +77,29 @@ pub fn Message(
         _ => "text-accent font-sans text-[10.5px] font-semibold tracking-[0.06em] uppercase",
     };
     let initial = author.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    if style == MessageStyle::Bubble && !ai {
+        return rsx! {
+            div { class: "self-end flex flex-col items-end gap-1 max-w-[88%] min-w-0 text-[13px]",
+                div { class: "max-w-full py-2 px-[11px] rounded-[12px_12px_3px_12px] bg-pale",
+                    {text}
+                }
+                if let Some(at) = at {
+                    span { class: "px-0.5 text-faint font-mono text-[10px] leading-none font-normal", "{at}" }
+                }
+                {children}
+            }
+        };
+    }
     rsx! {
         div { class: "flex flex-col gap-[3px] min-w-0 text-[13px] {wrap_cls}",
-            if style == MessageStyle::Bubble && !ai {
-                {text}
-            } else {
-                div { class: "flex items-center gap-1.5 [&>.i]:w-3 [&>.i]:h-3 [&>.i]:text-accent",
-                    if style == MessageStyle::Thread { Avatar { ai, initial } }
-                    else if ai { {Icon::Sparkle.svg("i")} }
-                    span { class: "{author_cls}", "{author}" }
-                    if let Some(at) = at { span { class: "text-faint font-mono text-[10.5px] font-normal", "{at}" } }
-                    if let Some(t) = tools { span { class: "text-faint font-mono text-[10.5px] font-normal", "{t}" } }
-                }
-                {text}
+            div { class: "flex items-center gap-1.5 [&>.i]:w-3 [&>.i]:h-3 [&>.i]:text-accent",
+                if style == MessageStyle::Thread { Avatar { ai, initial } }
+                else if ai { {Icon::Sparkle.svg("i")} }
+                span { class: "{author_cls}", "{author}" }
+                if let Some(at) = at { span { class: "text-faint font-mono text-[10.5px] font-normal", "{at}" } }
+                if let Some(t) = tools { span { class: "text-faint font-mono text-[10.5px] font-normal", "{t}" } }
             }
+            {text}
             {children}
         }
     }

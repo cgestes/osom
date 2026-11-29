@@ -150,8 +150,8 @@ pub fn Gallery(children: Element) -> Element {
             {section("Messages", rsx! {
                 div { class: GRID,
                     div { class: "flex flex-col gap-3 p-3 border border-solid border-line rounded-lg bg-surface",
-                        Message { author: "you", body: "Is 60 °C the right setpoint?" }
-                        Message { author: "luc", ai: true, body: "Yes, keep it at 60 °C or above; see house/systems.md.", tools: vec!["file_read".to_string()] }
+                        Message { author: "you", body: "Is 60 °C the right setpoint?", at: "09:14".to_string() }
+                        Message { author: "luc", ai: true, body: "Yes, keep it at 60 °C or above; see house/systems.md.", at: "09:14".to_string(), tools: vec!["file_read".to_string()] }
                         Message { author: "luc", ai: true, pending: true, body: "" }
                         Message { author: "luc", ai: true, failed: true, body: "luc couldn’t answer: the connection closed" }
                     }
