@@ -766,10 +766,11 @@ pub fn Shell(start: Start) -> Element {
 
 #[component]
 fn Titlebar() -> Element {
-    let ui = use_context::<Ui>();
+    let mut ui = use_context::<Ui>();
     let mut column = ui.column;
     let left_open = (ui.left_open)();
     let chat_open = (ui.chat_open)();
+    let integrated = margin_runtime::integrated_titlebar();
     let space_title = ui.active_space_title();
     let place_title = match (ui.place)() {
         Place::Today => "Today".to_string(),
@@ -793,27 +794,51 @@ fn Titlebar() -> Element {
         Pane::Thread(_, title) => Some(title),
         Pane::Tab => None,
     };
+    let bar_pad = if integrated { "h-[38px] pl-[78px] pr-2.5" } else { "h-10 px-2.5" };
     rsx! {
         header {
             id: "osom-titlebar",
-            class: "relative z-[15] flex items-center justify-between gap-2 flex-none h-10 px-2.5 bg-rail border-0 border-b border-solid border-line select-none",
+            class: "relative z-[15] flex items-center justify-between gap-2 flex-none {bar_pad} bg-rail border-0 border-b border-solid border-line select-none",
+            onpointerdown: move |e| {
+                if integrated && e.trigger_button().is_some_and(|b| b.into_web_code() == 0) {
+                    margin_runtime::drag_window();
+                }
+            },
+            ondoubleclick: move |_| {
+                if integrated {
+                    margin_runtime::toggle_zoom();
+                }
+            },
             // Narrow / phone pane switcher (hidden on desktop by `osom.css`).
-            nav { aria_label: "Osom navigation",
+            nav {
+                aria_label: "Osom navigation",
+                onpointerdown: move |e| e.stop_propagation(),
+                ondoubleclick: move |e| e.stop_propagation(),
                 for (mode, label, icon) in Column::ALL {
                     Button { key: "{label}", id: format!("osom-show-{}", mode.name()), label, text: label, icon,
                         variant: Variant::Segment, selected: Some(column() == mode), onclick: move |_| column.set(mode) }
                 }
             }
-            // Desktop left controls: sidebar toggle + calm place breadcrumb.
+            // Desktop left controls: sidebar toggle + calm place breadcrumb (breadcrumb stays draggable).
             div { class: "osom-desktop-only flex items-center gap-2 min-w-0",
-                Button {
-                    id: "osom-toggle-sidebar",
-                    label: if left_open { "Hide sidebar" } else { "Show sidebar" },
-                    icon: Icon::PanelLeft,
-                    variant: Variant::Icon,
-                    selected: Some(left_open),
-                    tip: Some(if left_open { "Hide sidebar (⌘\\)".into() } else { "Show sidebar (⌘\\)".into() }),
-                    onclick: move |_| ui.toggle_left(),
+                span {
+                    class: "flex items-center",
+                    onpointerdown: move |e| {
+                        e.stop_propagation();
+                        if *ui.status_menu_open.peek() {
+                            ui.status_menu_open.set(false);
+                        }
+                    },
+                    ondoubleclick: move |e| e.stop_propagation(),
+                    Button {
+                        id: "osom-toggle-sidebar",
+                        label: if left_open { "Hide sidebar" } else { "Show sidebar" },
+                        icon: Icon::PanelLeft,
+                        variant: Variant::Icon,
+                        selected: Some(left_open),
+                        tip: Some(if left_open { "Hide sidebar (⌘\\)".into() } else { "Show sidebar (⌘\\)".into() }),
+                        onclick: move |_| ui.toggle_left(),
+                    }
                 }
                 div { class: "flex items-center gap-1.5 min-w-0 text-[12.5px] truncate",
                     if !space_title.is_empty() {
@@ -828,9 +853,18 @@ fn Titlebar() -> Element {
                 }
             }
             // Right controls: cute status/refresh/settings menu + desktop chat toggle.
-            div { class: "flex items-center gap-1 flex-none",
+            div {
+                class: "flex items-center gap-1 flex-none",
+                ondoubleclick: move |e| e.stop_propagation(),
                 StatusMenu {}
-                span { class: "osom-desktop-only flex items-center",
+                span {
+                    class: "osom-desktop-only flex items-center",
+                    onpointerdown: move |e| {
+                        e.stop_propagation();
+                        if *ui.status_menu_open.peek() {
+                            ui.status_menu_open.set(false);
+                        }
+                    },
                     Button {
                         id: "osom-toggle-chat",
                         label: if chat_open { "Hide chat" } else { "Show chat" },

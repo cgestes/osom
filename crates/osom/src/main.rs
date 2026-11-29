@@ -17,7 +17,7 @@ fn main() {
     fn app() -> Element {
         rsx! { Shell { start: Start::from_cli(osom::cli::current().topics_args()) } }
     }
-    margin_runtime::launch("Osom", (1320.0, 860.0), app);
+    margin_runtime::launch_integrated("Osom", (1320.0, 860.0), app);
 }
 
 #[cfg(target_arch = "wasm32")]
