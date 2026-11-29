@@ -76,7 +76,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
         loading.join().unwrap().unwrap()
     });
     assert_eq!(synced.offline.is_some(), failed.is_some());
-    let loaded = osom_hub::block_on(load(&live)).unwrap();
+    let loaded = osom_hub::block_on(load(&live, None)).unwrap();
     let space = live.space.as_ref().unwrap();
     let warning = sync_warning(&space.status(), space.rejected_dir().as_deref());
     (tmp, loaded, warning)
@@ -100,8 +100,12 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
         space: Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))),
         zc: Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)),
     };
-    let offline = osom_hub::block_on(load(&offline_live)).expect("offline boot from replica");
+    let offline = osom_hub::block_on(load(&offline_live, None)).expect("offline boot from replica");
     assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 2);
+    // An edit of the space reloads only the space, with the conversations it had.
+    let again = osom_hub::block_on(load(&offline_live, Some(offline.chats.clone()))).unwrap();
+    assert!(again.turns.is_none() && Arc::ptr_eq(&again.chats, &offline.chats));
+    assert_eq!(again.ws.find("house").unwrap().agenda.len(), 2);
     assert_eq!(offline.ws.key_dates.len(), 1);
     assert!(!offline.ws.reminders_unavailable);
 }
@@ -114,4 +118,55 @@ fn partial_pull_failure_keeps_already_fetched_topics_usable_and_says_so() {
     assert!(loaded.ws.reminders_unavailable, "reminders that never arrived are unavailable, not empty");
     let warning = warning.expect("the window says the copy is incomplete");
     assert!(warning.contains("not on this Mac yet") && warning.contains("503"), "{warning}");
+}
+
+#[test]
+fn a_new_topic_asks_for_a_telegram_group_and_links_the_one_shared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
+    let space = Space::with(replica, SpaceApi::new("http://127.0.0.1:1", "home", None));
+    osom_hub::block_on(async {
+        space.write("README.md", "# Home\n", None).await.unwrap();
+        let id = crate::new_topic::create_topic(&space, None, "Boat", "Sailing.").await.unwrap();
+        assert_eq!(id, "boat");
+        assert_eq!(space.read("boat/README.md").await.unwrap().text, "# Boat\n\nSailing.\n");
+        let again = crate::new_topic::create_topic(&space, None, "boat", "").await;
+        assert_eq!(again, Err("The space already has boat.".into()));
+        space.write("Library/README.md", "# Library\n", None).await.unwrap();
+        let shadowed = crate::new_topic::create_topic(&space, None, "Library", "").await;
+        assert_eq!(shadowed, Err("The space already has library.".into()), "a Mac's disk ignores case");
+        let crew = crate::new_topic::create_topic(&space, Some("boat"), "Crew", "").await.unwrap();
+        assert_eq!(crew, "boat/crew");
+        let readme = space.read("README.md").await.unwrap();
+        let asked = model::request_group(&readme.text, "boat", dates::now(), "telegram.home", 1);
+        space.write("README.md", &asked, readme.etag.as_deref()).await.unwrap();
+
+        let mut data = load_space(&space).await.unwrap();
+        assert_eq!(model::group_requests(&data.readme.as_ref().unwrap().text)[0].topic, "boat");
+        let dm = "telegram_home_1000000001_cgestes";
+        let shared = ChatLine {
+            from_user: true,
+            text: "[Shared chat · chat_id -1003 · request 1 · title \"Boat\"]".into(),
+            timestamp: Some(dates::now() + 5),
+            ..Default::default()
+        };
+        let chats = Chats {
+            sessions: vec![Session {
+                session_id: dm.into(),
+                session_key: dm.into(),
+                message_count: 2,
+                ..Default::default()
+            }],
+            turns: HashMap::from([(dm.to_string(), vec![shared])]),
+        };
+        link_groups(&space, "luc", &mut data, &chats).await.unwrap();
+        let readme = space.read("README.md").await.unwrap().text;
+        assert!(readme.contains("| Telegram · Boat | -1003 | `boat/` |"), "{readme}");
+        assert!(model::group_requests(&readme).is_empty());
+        assert!(data.routes.iter().any(|r| r.target == "boat" && r.channel == "-1003"));
+        // Nothing left to link: no second write.
+        let version = space.read("README.md").await.unwrap().etag;
+        link_groups(&space, "luc", &mut data, &chats).await.unwrap();
+        assert_eq!(space.read("README.md").await.unwrap().etag, version);
+    });
 }

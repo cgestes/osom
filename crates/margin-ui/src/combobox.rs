@@ -157,15 +157,17 @@ fn capture_handle(e: &MountedEvent) -> Option<DomHandle> {
     Some(e.data())
 }
 
+/// Focus the element that just mounted.
 #[cfg(not(target_arch = "wasm32"))]
-fn focus_mounted_input(e: &MountedEvent) {
+pub fn focus_mounted(e: &MountedEvent) {
     if let Some(handle) = e.downcast::<NodeHandle>() {
         handle.doc_mut().set_focus_to(handle.node_id());
     }
 }
 
+/// Focus the element that just mounted.
 #[cfg(target_arch = "wasm32")]
-fn focus_mounted_input(e: &MountedEvent) {
+pub fn focus_mounted(e: &MountedEvent) {
     let input = e.data();
     spawn(async move {
         let _ = input.set_focus(true).await;
@@ -407,7 +409,7 @@ pub fn Combobox(
                                 aria_autocomplete: "list",
                                 aria_controls: list_id.clone(),
                                 value: "{q}",
-                                onmounted: move |e| focus_mounted_input(&e),
+                                onmounted: move |e| focus_mounted(&e),
                                 oninput: move |e| {
                                     e.stop_propagation();
                                     query.set(e.value());

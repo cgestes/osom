@@ -189,6 +189,50 @@ pub fn title_from_slug(slug: &str) -> String {
         .join(" ")
 }
 
+/// A topic folder name for a title: `Car & bikes` → `car-bikes`. Accented
+/// Latin letters lose their accent; other characters separate words.
+pub fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.trim().chars().flat_map(char::to_lowercase) {
+        let plain = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => "a",
+            'ç' => "c",
+            'è' | 'é' | 'ê' | 'ë' => "e",
+            'ì' | 'í' | 'î' | 'ï' => "i",
+            'ñ' => "n",
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => "o",
+            'ù' | 'ú' | 'û' | 'ü' => "u",
+            'ý' | 'ÿ' => "y",
+            'æ' => "ae",
+            'œ' => "oe",
+            'ß' => "ss",
+            c if c.is_ascii_alphanumeric() => {
+                out.push(c);
+                continue;
+            }
+            _ => {
+                if !out.is_empty() && !out.ends_with('-') {
+                    out.push('-');
+                }
+                continue;
+            }
+        };
+        out.push_str(plain);
+    }
+    out.truncate(64);
+    out.trim_matches('-').to_string()
+}
+
+/// A new topic's README: its title, then what it is about when given.
+pub fn topic_readme(title: &str, about: &str) -> String {
+    let (title, about) = (title.trim(), about.trim());
+    if about.is_empty() {
+        format!("# {title}\n")
+    } else {
+        format!("# {title}\n\n{about}\n")
+    }
+}
+
 /// Build the topic tree from the space listing.
 pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
     let mut roots: Vec<Topic> = Vec::new();

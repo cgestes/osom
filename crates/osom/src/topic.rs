@@ -58,6 +58,12 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
             }
         }
         div { class: "my-4", Tabs { items, selected, onselect: move |i: usize| ui.set_tab(keys[i]) } }
+        TopicTelegram {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            links: t.telegram.clone(),
+            requested: t.telegram_requested,
+        }
         // A doc or a conversation replaces the tab's content; the header and
         // the tabs stay where they are.
         match (ui.pane)() {

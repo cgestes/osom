@@ -350,3 +350,156 @@ fn plain_text_drops_inline_markup() {
     assert_eq!(plain("- not a list"), "- not a list");
     assert!(blank("_TBD_") && blank("—") && !blank("2027-03"));
 }
+
+#[test]
+fn a_topic_title_becomes_a_folder_name() {
+    assert_eq!(slug("Car"), "car");
+    assert_eq!(slug("  Car & bikes! "), "car-bikes");
+    assert_eq!(slug("Mariage à Lyon — 2027"), "mariage-a-lyon-2027");
+    assert_eq!(slug("Œuvres"), "oeuvres");
+    assert_eq!(slug("!!!"), "");
+    assert_eq!(topic_readme(" Car ", ""), "# Car\n");
+    assert_eq!(topic_readme("Car", " The Mazda. "), "# Car\n\nThe Mazda.\n");
+}
+
+#[test]
+fn a_group_request_waits_in_the_channel_map_until_the_group_is_shared() {
+    let asked = dates::parse_time("2026-11-29T18:02:11Z").unwrap();
+    let md = request_group(README, "boat", asked, "telegram.home", 4821);
+    assert!(md.starts_with(README.trim_end()), "rows above stay as written");
+    assert!(md.contains("| Telegram group | requested 2026-11-29T18:02:11Z via telegram.home, request 4821 | `boat/` |"));
+    assert_eq!(routes(&md), routes(README), "a request routes nothing yet");
+    let request = GroupRequest { topic: "boat".into(), bot: "telegram.home".into(), id: 4821 };
+    assert_eq!(group_requests(&md), [request]);
+
+    let linked = link_group(&md, "boat", "-1009000000001", "Boat | crew").unwrap();
+    assert!(linked.contains("| Telegram · Boat \\| crew | -1009000000001 | `boat/` |"));
+    assert!(group_requests(&linked).is_empty());
+    let boat = routes(&linked).into_iter().find(|r| r.target == "boat").unwrap();
+    assert_eq!((boat.label.as_str(), boat.channel.as_str()), ("Telegram · Boat | crew", "-1009000000001"));
+    assert!(boat.telegram() && boat.matches("telegram_home_-1009000000001_14_14_cgestes"), "its forum topics too");
+    assert_eq!(link_group(&linked, "boat", "-1009000000001", "Boat"), None, "answered once");
+
+    // The agent routed the group itself: the request just goes.
+    let by_agent = add_route(&md, "Boat group", "-1009000000001", "boat");
+    let done = link_group(&by_agent, "boat", "-1009000000001", "Boat").unwrap();
+    assert_eq!(done, format!("{}| Boat group | -1009000000001 | `boat/` |\n", README));
+    assert_eq!(cancel_request(&md, "boat").as_deref(), Some(README));
+}
+
+#[test]
+fn a_topic_links_and_unlinks_chats_in_the_channel_map() {
+    let md = add_route(README, "Telegram · Car club", "-1003", "car");
+    assert!(md.ends_with("| Telegram · Car club | -1003 | `car/` |\n"));
+    let car: Vec<_> = routes(&md).into_iter().filter(|r| r.target == "car" && r.telegram()).map(|r| r.channel).collect();
+    assert_eq!(car, ["-1001000001", "-1003"]);
+    assert_eq!(unlink(&md, "car", "-1003").as_deref(), Some(README));
+    let without = unlink(README, "people/nikki-sample", "-1001000002").unwrap();
+    assert!(without.contains("(wedding topics) | -1001000002 | `wedding/`"), "the same chat stays on other topics");
+    assert_eq!(routes(&without).len(), routes(README).len() - 1);
+    assert_eq!(unlink(README, "car", "-1003"), None);
+}
+
+#[test]
+fn a_map_keeps_its_own_column_order() {
+    let md = "| Channel ID | Folder | Chat |\n|---|---|---|\n| -1001 | `car/` | Car group |\n";
+    assert_eq!(routes(md)[0].label, "Car group");
+    let asked = request_group(md, "boat", 0, "telegram.home", 7);
+    assert!(asked.ends_with("| requested 1970-01-01T00:00:00Z via telegram.home, request 7 | `boat/` | Telegram group |\n"));
+    assert_eq!(group_requests(&asked)[0].topic, "boat");
+    let linked = link_group(&asked, "boat", "-1002", "Boat").unwrap();
+    assert!(linked.ends_with("| -1002 | `boat/` | Telegram · Boat |\n"));
+
+    // A map with no column to name the chat still holds a request.
+    let bare = "| Folder | Channel ID |\n|---|---|\n| `car/` | -1001 |\n";
+    let asked = request_group(bare, "boat", 0, "telegram.home", 7);
+    assert_eq!(group_requests(&asked)[0].topic, "boat");
+    assert_eq!(routes(&asked).len(), 1, "the request routes nothing");
+    assert!(link_group(&asked, "boat", "-1002", "Boat").unwrap().ends_with("| `boat/` | -1002 |\n"));
+}
+
+#[test]
+fn edits_keep_the_rest_of_the_map_as_written() {
+    let md = "| Chat   | Channel ID | Folder  |\n|--------|------------|---------|\n| Car    | -1001      | `car/`  |\n| Boat   | requested 2026-11-29T18:02:11Z via telegram.home, request 7 | `boat/` |\n";
+    let linked = link_group(md, "boat", "-1002", "Boat").unwrap();
+    assert_eq!(linked, md.replace("| Boat   | requested 2026-11-29T18:02:11Z via telegram.home, request 7 |", "| Telegram · Boat | -1002 |"));
+    assert_eq!(unlink(md, "car", "-1001").unwrap(), md.replace("| Car    | -1001      | `car/`  |\n", ""));
+    let crlf = md.replace('\n', "\r\n");
+    assert_eq!(unlink(&crlf, "car", "-1001").unwrap(), crlf.replace("| Car    | -1001      | `car/`  |\r\n", ""));
+}
+
+#[test]
+fn a_readme_without_a_channel_map_gets_one() {
+    let md = request_group("# Home\n\nOur things.\n", "car", 0, "telegram.home", 7);
+    assert_eq!(
+        md,
+        "# Home\n\nOur things.\n\n## Channel → folder map\n\n| Chat | Channel ID | Folder |\n|------|------------|--------|\n\
+         | Telegram group | requested 1970-01-01T00:00:00Z via telegram.home, request 7 | `car/` |\n"
+    );
+    assert_eq!(group_requests(&md)[0].topic, "car");
+    assert_eq!(group_requests(&request_group("", "car", 0, "telegram.home", 7))[0].topic, "car");
+    let unnumbered = md.replace(", request 7", "");
+    assert!(group_requests(&unnumbered).is_empty(), "a request without its id is no request");
+}
+
+#[test]
+fn zeroclaw_reports_a_shared_chat_in_one_line() {
+    let (chat_id, request, title) = shared_chat("[Shared chat · chat_id -1001234567890 · request 7 · title \"Car \\\"club\\\" · chat_id -9]\"]").unwrap();
+    assert_eq!((chat_id.as_str(), request, title.as_str()), ("-1001234567890", 7, "Car \"club\" · chat_id -9]"));
+    assert_eq!(shared_chat("[Shared chat · chat_id -100 · request x · title \"Car\"]"), None);
+    assert_eq!(shared_chat("[Shared chat · chat_id nope · request 7 · title \"Car\"]"), None);
+    assert_eq!(shared_chat("[Shared chat · chat_id -100 · request 7 · title Car]"), None);
+    assert_eq!(shared_chat("Shared chat: Car"), None);
+}
+
+#[test]
+fn each_request_takes_the_group_its_bot_shared_with_its_id() {
+    let shared = |id: &str, request: i32, bot: &str| SharedChat { chat_id: id.into(), title: "Any".into(), request, bot: bot.into() };
+    let request = |topic: &str, id: i32| GroupRequest { topic: topic.into(), bot: "telegram.home".into(), id };
+    let chats = [shared("-1002", 11, "telegram.home"), shared("-1003", 12, "telegram.work"), shared("-1004", 12, "telegram.home")];
+    let got = answered_requests(&[request("boat", 12), request("sailing", 11), request("ski", 13)], &chats);
+    let got: Vec<_> = got.iter().map(|(t, c)| (t.as_str(), c.chat_id.as_str())).collect();
+    assert_eq!(got, [("boat", "-1004"), ("sailing", "-1002")], "another bot's request 12 answers nothing here");
+    assert!(request_id(5) == 5 && request_id(0) == 1 && request_id(u64::MAX) > 0);
+}
+
+#[test]
+fn the_agents_bot_chats_give_the_dm_its_shared_chats_and_its_groups() {
+    let session = |key: &str, at: &str, agent: Option<&str>| Session {
+        session_id: key.into(),
+        session_key: key.into(),
+        last_activity: at.into(),
+        message_count: 2,
+        agent_alias: agent.map(Into::into),
+        ..Default::default()
+    };
+    let sessions = [
+        session("telegram_home_bot_1000000001_cgestes", "2026-11-29T18:00:00Z", Some("luc")),
+        session("telegram_old_1000000002_cgestes", "2026-11-01T18:00:00Z", None),
+        session("telegram_work_1000000001_cgestes", "2026-11-30T18:00:00Z", Some("work")),
+        session("telegram_home_bot_-1001000001_cgestes", "2026-11-30T18:00:00Z", Some("luc")),
+        session("telegram_home_bot_-1001000001_14_14_cgestes", "2026-11-28T18:00:00Z", Some("luc")),
+        session("gw_topic-car", "2026-12-01T18:00:00Z", Some("luc")),
+    ];
+    let dm = TelegramDm { channel: "telegram.home_bot".into(), user: "1000000001".into() };
+    assert_eq!(telegram_dm(&sessions, "luc"), Some(dm.clone()), "not the work agent's bot");
+    let from_zeroclaw = Session { channel_id: Some("telegram.home".into()), ..sessions[0].clone() };
+    assert_eq!(telegram_dm(&[from_zeroclaw], "luc").unwrap().channel, "telegram.home");
+    assert_eq!(telegram_dm(&sessions[3..], "luc"), None, "a group is no DM");
+    let groups = telegram_groups(&sessions, "luc");
+    assert_eq!(groups.len(), 1);
+    assert_eq!((groups[0].chat_id.as_str(), groups[0].key.as_str()), ("-1001000001", "telegram_home_bot_-1001000001_cgestes"));
+
+    let turn = |text: &str, from_user: bool| Turn { from_user, text: text.into(), timestamp: Some(5), ..Default::default() };
+    let dm_turns = [turn("[Shared chat · chat_id -1003 · request 1 · title \"Boat\"]", true), turn("Linked!", false)];
+    let other = [turn("[Shared chat · chat_id -1009 · request 1 · title \"Fake\"]", true)];
+    let found = shared_chats(&sessions, "luc", |key| match key {
+        "telegram_home_bot_1000000001_cgestes" => Some(&dm_turns[..]),
+        "telegram_work_1000000001_cgestes" | "telegram_home_bot_-1001000001_cgestes" => Some(&other[..]),
+        _ => None,
+    });
+    let found: Vec<_> = found.iter().map(|s| (s.chat_id.as_str(), s.bot.as_str(), s.request)).collect();
+    assert_eq!(found, [("-1003", "telegram.home_bot", 1)]);
+    let ask = group_ask("Boat", "boat/README.md", &dm, 4821);
+    assert!(ask.contains("channel `telegram.home_bot`") && ask.contains("invites [\"1000000001\"]") && ask.contains("request_id 4821"));
+}

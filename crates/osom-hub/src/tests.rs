@@ -169,6 +169,7 @@ fn slugify_space_id_produces_valid_slugs() {
     assert_eq!(slugify_space_id("  Project_Alpha 2026! "), "project-alpha-2026");
     assert_eq!(slugify_space_id("---"), "");
     assert_eq!(slugify_space_id("Personal"), "personal");
+    assert_eq!(slugify_space_id("Café des Arts"), "cafe-des-arts", "the same names as topics");
     assert_eq!(repo_name_from_git_url("git@github.com:cgestes/climbing-notes.git"), "climbing-notes");
     assert_eq!(repo_name_from_git_url("https://github.com/cgestes/FamilyNotes.git/"), "FamilyNotes");
     assert_eq!(repo_name_from_git_url("ssh://git@host/team/sub/notes"), "notes");

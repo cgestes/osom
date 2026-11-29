@@ -257,41 +257,26 @@ pub(super) fn SpacesDialog() -> Element {
     });
 
     let active_count = active_spaces.len();
+    // Leaving mid-save would drop the task that finishes it.
+    let close = move |()| {
+        if !*busy.peek() {
+            ui.close_spaces();
+        }
+    };
 
     rsx! {
-        div {
-            id: "spaces-dialog-backdrop",
-            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center p-5 bg-[#0f0e0c6b]",
-            onclick: move |_| ui.close_spaces(),
-            onkeydown: move |e| {
-                if e.key() == Key::Named(NamedKey::Escape) {
-                    e.stop_propagation();
-                    ui.close_spaces();
-                }
+        Modal {
+            id: "spaces-dialog",
+            label: "Manage spaces",
+            crumb: "Osom · Isolation",
+            title: "Spaces",
+            meta: "Each space has its own isolated git repository, agent, and read-only review agent.",
+            width: "max-w-[740px]",
+            onclose: close,
+            footer: rsx! {
+                span {}
+                Button { label: "Close", text: "Close", variant: Variant::Ghost, disabled: busy(), onclick: move |_| close(()) }
             },
-            div {
-                id: "spaces-dialog",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Manage spaces",
-                class: "w-full max-w-[740px] max-h-[85vh] flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "flex-none flex items-start justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
-                    div { class: "min-w-0",
-                        div { class: CRUMB, "Osom · Isolation" }
-                        h1 { class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal", "Spaces" }
-                        div { class: PAGE_META,
-                            "Each space has its own isolated git repository, agent, and read-only review agent."
-                        }
-                    }
-                    Button {
-                        label: "Close",
-                        text: "Close",
-                        variant: Variant::Ghost,
-                        onclick: move |_| ui.close_spaces(),
-                    }
-                }
-                div { class: "flex-auto min-h-0 overflow-y-auto p-5 flex flex-col gap-4",
 
             if let Some((text, tone)) = notice.read().clone() {
                 Banner { text, tone }
@@ -333,6 +318,7 @@ pub(super) fn SpacesDialog() -> Element {
                                     value: git_url_input,
                                     placeholder: "Git repository URL (git@github.com:org/repo.git or https://…)",
                                     onenter: on_create,
+                                    onescape: close,
                                 }
                             }
                             Button {
@@ -353,6 +339,7 @@ pub(super) fn SpacesDialog() -> Element {
                                     format!("Space name (optional, defaults to {suggested_repo})")
                                 },
                                 onenter: on_create,
+                                onescape: close,
                             }
                         }
                     } else {
@@ -362,6 +349,7 @@ pub(super) fn SpacesDialog() -> Element {
                                     value: title_input,
                                     placeholder: "Space name (e.g. Family, Climbing, Project A)",
                                     onenter: on_create,
+                                    onescape: close,
                                 }
                             }
                             Button {
@@ -399,17 +387,17 @@ pub(super) fn SpacesDialog() -> Element {
                     if show_advanced() {
                         div { class: if is_import { "grid grid-cols-2 gap-2 pt-1" } else { "grid grid-cols-3 gap-2 pt-1" },
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_id, placeholder: "Custom slug id (optional)" }
+                                TextField { value: custom_id, placeholder: "Custom slug id (optional)", onescape: close }
                             }
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_agent, placeholder: "Agent alias (default: id, _ for -)" }
+                                TextField { value: custom_agent, placeholder: "Agent alias (default: id, _ for -)", onescape: close }
                             }
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_review, placeholder: "Review agent (default: scribe_<id>)" }
+                                TextField { value: custom_review, placeholder: "Review agent (default: scribe_<id>)", onescape: close }
                             }
                             if is_import {
                                 div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                    TextField { value: git_branch, placeholder: "Branch (default: repo default)" }
+                                    TextField { value: git_branch, placeholder: "Branch (default: repo default)", onescape: close }
                                 }
                             }
                         }
@@ -455,6 +443,7 @@ pub(super) fn SpacesDialog() -> Element {
                                                             value: edit_title,
                                                             placeholder: "Space title",
                                                             onenter: move |()| on_rename_save.call(id_for_enter.clone()),
+                                                            onescape: move |()| renaming_id.set(None),
                                                         }
                                                     }
                                                     Button {
@@ -591,8 +580,6 @@ pub(super) fn SpacesDialog() -> Element {
                             }
                         }
                     }
-                }
-            }
                 }
             }
         }

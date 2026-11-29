@@ -14,15 +14,21 @@ mod live;
 mod view;
 mod chat;
 mod connection_settings;
+mod modal;
+mod new_topic;
+mod topic_telegram;
 mod pages;
 mod spaces_ui;
 mod status_menu;
 mod today;
 mod topic;
 use margin_editor::CommentAgent;
-use crate::live::{Live, load, sync_warning};
+use crate::live::{Chats, Live, load, new_topic_view, sync_warning};
 use crate::view::*;
 use chat::*;
+use modal::*;
+use new_topic::*;
+use topic_telegram::*;
 use pages::*;
 use spaces_ui::*;
 use status_menu::*;
@@ -30,7 +36,7 @@ use today::*;
 use topic::*;
 use margin_ui as ui;
 use margin_ui::{
-    self, Badge, Banner, Button, Card, CardTitle, CheckItem, Chip, Composer, DateBox, Message,
+    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, Chip, Combobox, ComboboxItem, Composer, DateBox, Message,
     MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, TextField, Tile, TileSize, Tone, Variant,
 };
 use margin_runtime::worker::{ApprovalReply, batch, turn_with_approval};
@@ -219,6 +225,14 @@ struct ChatState {
     error: Option<String>,
 }
 
+/// What the window was asked to reload: counters, so requests made during
+/// a load merge into one more. A space-only request never hides a full one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Reloads {
+    full: u64,
+    space: u64,
+}
+
 #[derive(Clone, Copy)]
 struct Ui {
     /// What the window talks to; `None` when Osom is not set up.
@@ -232,7 +246,10 @@ struct Ui {
     filter: Signal<Option<Source>>,
     filed: Signal<HashMap<String, String>>,
     error: Signal<Option<String>>,
+    /// Reload the space and the agent's conversations.
     refresh: Callback<()>,
+    /// Reload only the space, after an edit of it from this window.
+    reload_space: Callback<()>,
     chat: Signal<ChatState>,
     /// The agent's reply while it streams in.
     pending: Signal<Option<ChatLine>>,
@@ -260,6 +277,10 @@ struct Ui {
     spaces_modal: Signal<bool>,
     /// The model the window's agent answers with, as `(alias, model)`.
     agent_model: Signal<Option<(String, String)>>,
+    /// Whether the New topic dialog is open on top of the window.
+    new_topic_modal: Signal<bool>,
+    /// A message for the agent waiting for the chat panel to show its session.
+    queued_ask: Signal<Option<QueuedAsk>>,
 }
 
 impl Ui {
@@ -448,28 +469,53 @@ impl Ui {
         }
     }
 
-    async fn load_workspaces(mut self, mut requests: watch::Receiver<()>) {
+    /// Load the workspace on each request. A load that only the space asked
+    /// for reuses the conversations of the last load of the same space.
+    async fn load_workspaces(mut self, mut requests: watch::Receiver<Reloads>) {
         requests.mark_changed(); // Load once when the window opens.
+        let mut last: Option<(Endpoints, u64, Arc<Chats>)> = None;
         while requests.changed().await.is_ok() {
+            let wanted = *requests.borrow_and_update();
             let Some(live) = self.live() else { continue };
             if live.space.is_none() {
                 self.ws.set(None);
                 self.turns.set(HashMap::new());
                 continue;
             }
-            let result = load(&live).await;
+            let reuse = last
+                .as_ref()
+                .filter(|(endpoints, full, _)| *endpoints == live.endpoints && *full == wanted.full)
+                .map(|(_, _, chats)| chats.clone());
+            let result = load(&live, reuse).await;
             // Requests received during the read become one follow-up load.
             if requests.has_changed().unwrap_or(true) || !self.is_current(&live) {
                 continue;
             }
             match result {
                 Ok(loaded) => {
+                    last = Some((live.endpoints.clone(), wanted.full, loaded.chats));
                     self.ws.set(Some(loaded.ws));
-                    self.turns.set(loaded.turns);
+                    if let Some(turns) = loaded.turns {
+                        self.turns.set(turns);
+                    }
                     self.error.set(loaded.warning);
                 }
                 Err(e) => self.error.set(Some(e)),
             }
+        }
+    }
+
+    /// Show a topic the next load will read, until it does.
+    fn show_topic(mut self, topic: TopicView) {
+        let mut ws = self.ws.write();
+        let Some(w) = ws.as_mut() else { return };
+        let siblings = match topic.id.rsplit_once('/').and_then(|(parent, _)| w.find_mut(parent)) {
+            Some(parent) => &mut parent.children,
+            None => &mut w.topics,
+        };
+        if !siblings.iter().any(|t| t.id == topic.id) {
+            siblings.push(topic);
+            siblings.sort_by(|a, b| a.id.cmp(&b.id));
         }
     }
 
@@ -502,6 +548,20 @@ impl Ui {
 
     fn close_spaces(mut self) {
         self.spaces_modal.set(false);
+    }
+
+    /// Where the agent's bot can reach the user on Telegram, once paired.
+    fn telegram_dm(&self) -> Option<model::TelegramDm> {
+        let paired = self.live().is_some_and(|l| l.paired());
+        self.ws.read().as_ref().and_then(|w| w.telegram.clone()).filter(|_| paired)
+    }
+
+    fn open_new_topic(mut self) {
+        self.new_topic_modal.set(true);
+    }
+
+    fn close_new_topic(mut self) {
+        self.new_topic_modal.set(false);
     }
 
     /// Keep the active space aligned with an authoritative server list:
@@ -640,7 +700,7 @@ pub fn Shell(start: Start) -> Element {
             hub::UiLayout::default()
         }
     });
-    let (request, refreshes) = use_hook(|| watch::channel(()));
+    let (request, refreshes) = use_hook(|| watch::channel(Reloads::default()));
     let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
     let pulled = request.clone();
     let mut syncing = use_signal(|| None::<hub::SyncHandle>);
@@ -656,7 +716,7 @@ pub fn Shell(start: Start) -> Element {
                     new
                 });
                 if files_changed {
-                    pulled.send_replace(());
+                    pulled.send_modify(|r| r.full += 1);
                 }
             })
         }));
@@ -672,7 +732,11 @@ pub fn Shell(start: Start) -> Element {
         column: use_signal(|| Column::Workspace),
         filter: use_signal(|| None),
         filed: use_signal(HashMap::new),
-        refresh: use_callback(move |()| request.send_replace(())),
+        refresh: use_callback({
+            let request = request.clone();
+            move |()| request.send_modify(|r| r.full += 1)
+        }),
+        reload_space: use_callback(move |()| request.send_modify(|r| r.space += 1)),
         chat: use_signal(ChatState::default),
         pending: use_signal(|| None),
         turns: use_signal(HashMap::new),
@@ -687,6 +751,8 @@ pub fn Shell(start: Start) -> Element {
         chat_scope: use_signal(|| ChatScope::Context),
         spaces_modal: use_signal(|| start.spaces_open),
         agent_model: use_signal(|| None),
+        new_topic_modal: use_signal(|| false),
+        queued_ask: use_signal(|| None),
     };
     use_context_provider(|| ui);
     use_hook(move || {
@@ -714,43 +780,49 @@ pub fn Shell(start: Start) -> Element {
     });
     use_future(move || ui.load_workspaces(refreshes.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
-    // The chat panel follows the current place and scope.
+    // The chat panel follows the current place and scope, and sends what was
+    // asked in its chat (`QueuedAsk`). A turn started here belongs to the
+    // window, so closing the dialog that asked does not end it.
     use_effect(move || {
         let live = ui.live();
         let session = ui.session();
+        let asked = ui.queued_ask.read().as_ref().is_some_and(|q| q.session == session);
         let mut chat = ui.chat;
-        if chat.peek().session == session {
-            return;
+        if chat.peek().session != session {
+            // Stop any in-flight turn from the previous session so streamed chunks
+            // never bleed into the newly selected conversation.
+            chat::stop(ui);
+            let mut pending = ui.pending;
+            pending.set(None);
+            let key = model::session_key(&session);
+            let known = ui.turns.read().get(&key).cloned();
+            let fetch = known.is_none() && !asked;
+            chat.set(ChatState {
+                session: session.clone(),
+                lines: known.unwrap_or_default(),
+                ..Default::default()
+            });
+            if let Some(live) = live.filter(|l| fetch && l.paired() && l.space.is_some()) {
+                chat.write().loading = true;
+                let session = session.clone();
+                spawn(async move {
+                    let result = live.zc.messages(&key).await;
+                    if chat.peek().session != session || !ui.is_current(&live) {
+                        return;
+                    }
+                    let mut c = chat.write();
+                    c.loading = false;
+                    match result {
+                        Ok(messages) => c.lines = model::transcript(&messages),
+                        Err(e) => c.error = Some(e),
+                    }
+                });
+            }
         }
-        // Stop any in-flight turn from the previous session so streamed chunks
-        // never bleed into the newly selected conversation.
-        chat::stop(ui);
-        let mut pending = ui.pending;
-        pending.set(None);
-        let key = model::session_key(&session);
-        let known = ui.turns.read().get(&key).cloned();
-        let fetch = known.is_none();
-        chat.set(ChatState {
-            session: session.clone(),
-            lines: known.unwrap_or_default(),
-            ..Default::default()
-        });
-        let Some(live) = live.filter(|l| fetch && l.paired() && l.space.is_some()) else {
-            return;
-        };
-        chat.write().loading = true;
-        spawn(async move {
-            let result = live.zc.messages(&key).await;
-            if chat.peek().session != session || !ui.is_current(&live) {
-                return;
-            }
-            let mut c = chat.write();
-            c.loading = false;
-            match result {
-                Ok(messages) => c.lines = model::transcript(&messages),
-                Err(e) => c.error = Some(e),
-            }
-        });
+        let mut queued = ui.queued_ask;
+        if asked && let Some(q) = queued.take() {
+            chat::send(ui, q.text);
+        }
     });
     let shown = (ui.column)().name();
     let left_closed = !(ui.left_open)();
@@ -801,11 +873,6 @@ pub fn Shell(start: Start) -> Element {
                     return;
                 }
                 let mods = e.modifiers();
-                if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.spaces_modal.peek() {
-                    e.prevent_default();
-                    ui.close_spaces();
-                    return;
-                }
                 if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.status_menu_open.peek() {
                     e.prevent_default();
                     ui.status_menu_open.set(false);
@@ -838,6 +905,9 @@ pub fn Shell(start: Start) -> Element {
             }
             if (ui.spaces_modal)() {
                 SpacesDialog {}
+            }
+            if (ui.new_topic_modal)() {
+                NewTopicDialog {}
             }
         }
     }
@@ -1091,7 +1161,17 @@ fn Sidebar() -> Element {
                 leading: ui::icon(Icon::Calendar), onclick: move |_| ui.go(Place::Today) }
             NavItem { label: ws.as_ref().map(|w| w.inbox_title.clone()).unwrap_or_default(), selected: place == Place::Inbox,
                 count: (inbox_left, Tone::Alert), leading: ui::icon(Icon::Inbox), onclick: move |_| ui.go(Place::Inbox) }
-            div { class: "mt-3.5 mx-2 mb-1 text-faint type-label uppercase", "Topics" }
+            div { class: "flex items-center justify-between mt-2 mb-0.5 ml-2",
+                span { class: "text-faint type-label uppercase", "Topics" }
+                Button {
+                    label: "New topic",
+                    icon: Icon::Plus,
+                    variant: Variant::Icon,
+                    id: "new-topic",
+                    disabled: ws.is_none(),
+                    onclick: move |_| ui.open_new_topic(),
+                }
+            }
             div { class: "flex flex-col gap-0.5 flex-auto min-h-0 overflow-y-auto",
                 if let Some(w) = ws.as_ref() {
                     if q.is_empty() {
@@ -1458,6 +1538,18 @@ mod tests {
         assert!(!body_text.contains("no space 'personal'"), "must not show stale 404 sync warning: {body_text}");
     }
 
+    /// Detach a test window from this machine's Osom setup, which `Shell`
+    /// boots from: a load or sync of the real space would change the page
+    /// under the test. The refresh drops a load already under way.
+    fn offline(doc: &mut dioxus_native::DioxusDocument) {
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
+            ui.error.set(None);
+            ui.refresh.call(());
+        });
+    }
+
     #[test]
     fn phone_navigation_gives_each_pane_the_screen() {
         use blitz_traits::shell::Viewport;
@@ -1471,6 +1563,7 @@ mod tests {
             ..Default::default()
         });
         doc.initial_build();
+        offline(&mut doc);
         render(&mut doc);
         let width = |doc: &DioxusDocument, selector: &str| {
             let dom = doc.inner.borrow();
@@ -1506,6 +1599,7 @@ mod tests {
             ..Default::default()
         });
         doc.initial_build();
+        offline(&mut doc);
         render(&mut doc);
         let width = |doc: &DioxusDocument, selector: &str| {
             let dom = doc.inner.borrow();
@@ -1603,6 +1697,119 @@ mod tests {
             let ui = consume_context::<Ui>();
             assert_eq!(ui.live().unwrap().endpoints.zeroclaw, next.zeroclaw);
             assert_eq!(&*ui.spaces.read(), &[cached]);
+        });
+    }
+
+    #[test]
+    fn new_topic_dialog_names_the_folder_and_explains_the_telegram_group() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{commit_text, has, press, render, tap, text};
+
+        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        render(&mut doc);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
+            ui.error.set(None);
+            ui.ws.set(Some(Workspace {
+                topics: vec![TopicView { id: "car".into(), title: "Car".into(), vault_path: "car/".into(), ..Default::default() }],
+                telegram: Some(model::TelegramDm { channel: "telegram.home".into(), user: "1000000001".into() }),
+                ..Default::default()
+            }));
+        });
+        render(&mut doc);
+
+        // The dialog takes the focus, so Escape closes it before any field is touched.
+        tap(&mut doc, "new-topic");
+        assert!(has(&doc, "new-topic-dialog"));
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(!has(&doc, "new-topic-dialog"));
+
+        tap(&mut doc, "new-topic");
+        let dialog = text(&doc, "new-topic-dialog");
+        assert!(dialog.contains("Create a Telegram group for it"), "{dialog}");
+        tap(&mut doc, "new-topic-title");
+        commit_text(&mut doc, "Mariage à Lyon");
+        assert!(text(&doc, "new-topic-dialog").contains("mariage-a-lyon/README.md"));
+
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(!has(&doc, "new-topic-dialog"));
+    }
+
+    #[test]
+    fn a_topic_lists_its_telegram_chats_and_links_a_group_the_bot_is_in() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{has, render, tap, text};
+
+        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
+            ui.error.set(None);
+            ui.ws.set(Some(Workspace {
+                topics: vec![TopicView {
+                    id: "car".into(),
+                    title: "Car".into(),
+                    vault_path: "car/".into(),
+                    telegram: vec![TelegramLink { chat_id: "-1001".into(), label: "Telegram · Car".into() }],
+                    ..Default::default()
+                }],
+                telegram_groups: vec![
+                    TelegramGroupRow { chat_id: "-1001".into(), label: "Telegram · Car".into(), topics: vec!["car".into()], ..Default::default() },
+                    TelegramGroupRow { chat_id: "-1002".into(), label: "Telegram group".into(), snippet: "Tyres on Friday?".into(), ..Default::default() },
+                ],
+                ..Default::default()
+            }));
+        });
+        render(&mut doc);
+
+        let row = text(&doc, "topic-telegram");
+        assert!(row.contains("Telegram · Car") && row.contains("Unlink"), "{row}");
+        tap(&mut doc, "topic-telegram-link");
+        let dialog = text(&doc, "link-telegram-dialog");
+        assert!(dialog.contains("-1002") && dialog.contains("Tyres on Friday?"), "{dialog}");
+        assert!(!dialog.contains("-1001"), "a chat linked already is not offered again");
+        assert!(dialog.contains("Message the agent's Telegram bot once") || dialog.contains("Pair Osom"), "{dialog}");
+        tap(&mut doc, "link-telegram-close");
+        assert!(!has(&doc, "link-telegram-dialog"));
+    }
+
+    #[test]
+    fn spaces_dialog_closes_on_escape_and_a_new_topic_shows_before_the_reload() {
+        use dioxus_native::DioxusDocument;
+        use margin_editor::testing::{has, press, render};
+
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("spaces"), None, None) });
+        let mut doc = DioxusDocument::new(dom, Default::default());
+        doc.initial_build();
+        offline(&mut doc);
+        render(&mut doc);
+        assert!(has(&doc, "spaces-dialog"));
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(!has(&doc, "spaces-dialog"), "the dialog took the focus when it opened");
+
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.ws.set(Some(Workspace {
+                topics: vec![TopicView { id: "boat".into(), title: "Boat".into(), ..Default::default() }],
+                ..Default::default()
+            }));
+            ui.show_topic(new_topic_view("boat/crew", "Crew"));
+            ui.show_topic(new_topic_view("ant", "Ant"));
+            ui.show_topic(new_topic_view("ant", "Ant"));
+            let ws = ui.ws.peek();
+            let w = ws.as_ref().unwrap();
+            let ids: Vec<&str> = w.topics.iter().map(|t| t.id.as_str()).collect();
+            assert_eq!(ids, ["ant", "boat"]);
+            assert_eq!(w.find("boat/crew").map(|t| t.chat_context.as_str()), Some("Crew · space path boat/crew/ · 0 reminders · 0 open questions"));
         });
     }
 

@@ -59,7 +59,11 @@ const WORKERS: usize = 8;
 #[derive(Default)]
 struct SpaceData {
     topics: Vec<Topic>,
+    /// The space README, which holds the channel map.
+    readme: Option<Page>,
     routes: Vec<model::Route>,
+    /// Topics waiting for the Telegram group Osom asked for.
+    requests: Vec<model::GroupRequest>,
     reminders: Vec<Reminder>,
     /// Listed agenda pages still unreadable after a retry.
     agenda_errors: Vec<(String, String)>,
@@ -92,9 +96,10 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
     )
     .await;
     let files = files?;
-    let readme = pages.remove("README.md").map(|p| p.text).unwrap_or_default();
+    let readme = pages.remove("README.md");
     let mut topics = model::topics(&files);
-    let routes = model::routes(&readme);
+    let map = readme.as_ref().map_or("", |p| p.text.as_str());
+    let (routes, requests) = (model::routes(map), model::group_requests(map));
     model::promote_routed_pages(&mut topics, &routes);
     let wanted: Vec<String> = model::all(&topics)
         .into_iter()
@@ -140,7 +145,9 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
         .collect();
     Ok(SpaceData {
         topics,
+        readme,
         routes,
+        requests,
         reminders,
         reminders_unavailable,
         agenda_errors,
@@ -152,7 +159,7 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
 
 /// The conversations ZeroClaw keeps, with what was said in each.
 #[derive(Default)]
-struct Chats {
+pub(super) struct Chats {
     sessions: Vec<Session>,
     turns: HashMap<String, Vec<ChatLine>>,
 }
@@ -177,40 +184,74 @@ async fn load_chats(zc: &ZeroClaw) -> Result<Chats, String> {
 /// what could not be read.
 pub(super) struct Loaded {
     pub ws: Workspace,
-    pub turns: HashMap<String, Vec<ChatLine>>,
+    /// The transcripts read this time; `None` when the load reused them.
+    pub turns: Option<HashMap<String, Vec<ChatLine>>>,
+    /// The conversations the workspace was built from, for a later load
+    /// that reads only the space.
+    pub chats: Arc<Chats>,
     pub warning: Option<String>,
 }
 
 /// Read the space and the agent's conversations concurrently, and build the
-/// workspace (one shared async loader for both native and wasm32).
-pub(super) async fn load(live: &Live) -> Result<Loaded, String> {
+/// workspace (one shared async loader for both native and wasm32). With
+/// `reuse`, read only the space: an edit of the space changes nothing in
+/// ZeroClaw.
+pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>) -> Result<Loaded, String> {
     let space = live.space.as_ref().ok_or_else(|| "No active space selected.".to_string())?;
+    let fresh = reuse.is_none();
     let chats_fut = async {
-        if live.zc.paired() {
-            Some(load_chats(&live.zc).await)
-        } else {
-            None
+        match reuse {
+            Some(chats) => Ok(chats),
+            None if live.zc.paired() => load_chats(&live.zc).await.map(Arc::new),
+            None => Ok(Arc::default()),
         }
     };
-    let (space, chats) = futures_util::future::join(load_space(space), chats_fut).await;
-    let data = space.map_err(|e| format!("Space: {e}"))?;
+    let (data, chats) = futures_util::future::join(load_space(space), chats_fut).await;
+    let mut data = data.map_err(|e| format!("Space: {e}"))?;
     let (chats, warning) = match chats {
-        Some(Ok(c)) => (c, None),
-        Some(Err(e)) => (Chats::default(), Some(format!("ZeroClaw: {e}"))),
-        None => (Chats::default(), None),
+        Ok(c) => (c, None),
+        Err(e) => (Arc::default(), Some(format!("ZeroClaw: {e}"))),
     };
+    let link_error = link_groups(space, &live.alias(), &mut data, &chats).await.err();
     let ws = live_workspace(&data, &chats, live, dates::now());
     let warnings: Vec<_> = data
         .agenda_errors
         .into_iter()
         .map(|(path, error)| format!("Could not read {path} ({error})"))
         .chain(warning)
+        .chain(link_error)
         .collect();
     Ok(Loaded {
         ws,
-        turns: chats.turns,
+        turns: fresh.then(|| chats.turns.clone()),
+        chats,
         warning: (!warnings.is_empty()).then(|| warnings.join("\n")),
     })
+}
+
+/// Put each Telegram group the user made for a topic into the space
+/// README's channel map (see `osom_topics::telegram`). A save that fails is
+/// tried again on the next load.
+async fn link_groups(space: &Space, agent: &str, data: &mut SpaceData, chats: &Chats) -> Result<(), String> {
+    let Some(readme) = data.readme.as_ref().filter(|_| !data.requests.is_empty()) else { return Ok(()) };
+    let shared = model::shared_chats(&chats.sessions, agent, |key| chats.turns.get(key).map(Vec::as_slice));
+    let mut text = readme.text.clone();
+    for (topic, chat) in model::answered_requests(&data.requests, &shared) {
+        if let Some(linked) = model::link_group(&text, &topic, &chat.chat_id, &chat.title) {
+            text = linked;
+        }
+    }
+    if text == readme.text {
+        return Ok(());
+    }
+    let etag = space
+        .write("README.md", &text, readme.etag.as_deref())
+        .await
+        .map_err(|e| format!("Could not link a Telegram group in README.md ({e})"))?;
+    data.routes = model::routes(&text);
+    data.requests = model::group_requests(&text);
+    data.readme = Some(Page { etag: Some(etag), text, ..readme.clone() });
+    Ok(())
 }
 
 /// What the window says about the space's sync, when anything needs
@@ -257,6 +298,31 @@ fn icon_for(t: &Topic, relation: &str) -> (Icon, Hue) {
         "pregnancy" | "baby" => (Icon::Sprout, Hue::Plum),
         "dm" => (Icon::Chat, Hue::Slate),
         _ => (Icon::Folder, Hue::Ochre),
+    }
+}
+
+/// A topic the window shows before the next load reads it: a new folder
+/// with only its README.
+pub(super) fn new_topic_view(id: &str, title: &str) -> TopicView {
+    let topic = Topic {
+        id: id.into(),
+        title: title.into(),
+        subtitle: String::new(),
+        kind: Kind::Folder,
+        files: vec![format!("{id}/README.md")],
+        children: Vec::new(),
+    };
+    let (icon, hue) = icon_for(&topic, "");
+    let vault_path = format!("{id}/");
+    TopicView {
+        id: id.into(),
+        title: title.into(),
+        icon,
+        hue,
+        overview_path: Some(format!("{id}/README.md")),
+        chat_context: model::chat_context(title, &vault_path, 0, 0),
+        vault_path,
+        ..Default::default()
     }
 }
 
@@ -373,6 +439,8 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         lists,
         questions,
         vault_path,
+        telegram: telegram_links(&d.routes, &t.id),
+        telegram_requested: d.requests.iter().any(|r| r.topic == t.id),
         children: t.children.iter().map(|c| live_topic(c, cx)).collect(),
         ..Default::default()
     }
@@ -458,7 +526,37 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
         agent: live.endpoints.agent.clone(),
         today: dates::iso_date(now),
         general_chat: Vec::new(),
+        telegram: model::telegram_dm(&chats.sessions, &live.alias()),
+        telegram_groups: telegram_groups(d, chats, &live.alias(), now),
     }
+}
+
+/// The Telegram chats the channel map routes to `topic`, each once.
+fn telegram_links(routes: &[model::Route], topic: &str) -> Vec<TelegramLink> {
+    let mut out: Vec<TelegramLink> = Vec::new();
+    for r in routes.iter().filter(|r| r.target == topic && r.telegram()) {
+        if !out.iter().any(|l| l.chat_id == r.channel) {
+            out.push(TelegramLink { chat_id: r.channel.clone(), label: r.label.clone() });
+        }
+    }
+    out
+}
+
+/// The groups `agent`'s bot is in, named as the channel map names them.
+fn telegram_groups(d: &SpaceData, chats: &Chats, agent: &str, now: i64) -> Vec<TelegramGroupRow> {
+    model::telegram_groups(&chats.sessions, agent)
+        .into_iter()
+        .map(|g| {
+            let routed: Vec<&model::Route> = d.routes.iter().filter(|r| r.channel == g.chat_id).collect();
+            TelegramGroupRow {
+                label: routed.first().map_or_else(|| "Telegram group".into(), |r| r.label.clone()),
+                snippet: chats.turns.get(&g.key).and_then(|t| t.last()).map(|t| first_line(&t.text, 120)).unwrap_or_default(),
+                when: dates::parse_time(&g.last_activity).map(|t| calendar::ago(now, t)).unwrap_or_default(),
+                topics: routed.iter().map(|r| r.target.clone()).collect(),
+                chat_id: g.chat_id,
+            }
+        })
+        .collect()
 }
 
 fn kb(size: u64) -> String {

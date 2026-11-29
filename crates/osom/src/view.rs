@@ -113,6 +113,11 @@ pub struct TopicView {
     pub chat_context: String,
     /// Folder in the space: `topics/house`, `procedures/car`.
     pub vault_path: String,
+    /// The Telegram chats routed to this topic.
+    pub telegram: Vec<TelegramLink>,
+    /// Osom asked the bot for this topic's Telegram group, and the user has
+    /// not chosen it yet.
+    pub telegram_requested: bool,
     pub children: Vec<TopicView>,
 }
 
@@ -175,6 +180,30 @@ pub struct Workspace {
     pub today: String,
     /// Turns of the general (non-topic) chat.
     pub general_chat: Vec<ChatLine>,
+    /// Where the bot can reach the user on Telegram, when it has before.
+    pub telegram: Option<osom_topics::TelegramDm>,
+    /// The Telegram groups the agent's bot is in, most recent first.
+    pub telegram_groups: Vec<TelegramGroupRow>,
+}
+
+/// A Telegram chat routed to a topic: a row of the channel map.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TelegramLink {
+    pub chat_id: String,
+    pub label: String,
+}
+
+/// A Telegram group the agent's bot is in, to link to a topic.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TelegramGroupRow {
+    pub chat_id: String,
+    /// Its name in the channel map, else `Telegram group`.
+    pub label: String,
+    /// The last thing said there.
+    pub snippet: String,
+    pub when: String,
+    /// Topics it is routed to already.
+    pub topics: Vec<String>,
 }
 
 impl Workspace {

@@ -1,0 +1,153 @@
+//! A topic's own Telegram group, and the chats the agent's bot is in.
+//!
+//! Telegram bots cannot create groups, so Osom asks the agent to have its
+//! bot send the user a button that creates one, with Topics on and the bot
+//! as an admin (`channel_room create_room` with no parent and the user as
+//! the only invite, and a request id Osom picks), and leaves a request row
+//! with that id in the channel map (`request_group`). ZeroClaw writes the
+//! group the user made into the bot's private chat with them, as
+//! `[Shared chat · chat_id <id> · request <n> · title "<title>"]`, and Osom
+//! fills in the row of the request with that id (`link_group`).
+use crate::chats::{Origin, Session, Turn};
+use crate::routes::GroupRequest;
+
+/// How ZeroClaw's line for a shared chat starts.
+const SHARED: &str = "[Shared chat · chat_id ";
+
+/// The Telegram chat of a session: its bot's channel key (`telegram.home`)
+/// and the chat id. Keys are `telegram_<alias>_<chat>_…`.
+fn telegram_chat(s: &Session) -> Option<(String, String)> {
+    let Origin::Telegram { chat } = s.origin() else { return None };
+    if chat.is_empty() {
+        return None;
+    }
+    let bot = s.channel_id.clone().filter(|c| c.starts_with("telegram")).unwrap_or_else(|| {
+        let alias: Vec<&str> = s.key().split('_').skip(1).take_while(|p| *p != chat).collect();
+        match alias.join("_") {
+            a if a.is_empty() => "telegram".into(),
+            a => format!("telegram.{a}"),
+        }
+    });
+    Some((bot, chat))
+}
+
+/// The Telegram sessions `agent` answers (all of them where ZeroClaw does
+/// not say), with their bot and chat, that have messages.
+fn agent_chats<'s>(sessions: &'s [Session], agent: &'s str) -> impl Iterator<Item = (&'s Session, String, String)> {
+    sessions
+        .iter()
+        .filter(move |s| s.message_count > 0 && s.agent_alias.as_deref().is_none_or(|a| a == agent))
+        .filter_map(|s| telegram_chat(s).map(|(bot, chat)| (s, bot, chat)))
+}
+
+/// A chat the user shared with the bot through its button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedChat {
+    pub chat_id: String,
+    pub title: String,
+    /// The request it answers.
+    pub request: i32,
+    /// The bot it was shared with (`telegram.home`).
+    pub bot: String,
+}
+
+/// Read ZeroClaw's line for a shared chat, as (chat id, request, title):
+/// `[Shared chat · chat_id -1001234567890 · request 7 · title "Car"]`. The
+/// user named the group, so its title comes last, as a JSON string.
+pub fn shared_chat(text: &str) -> Option<(String, i32, String)> {
+    let rest = &text[text.find(SHARED)? + SHARED.len()..];
+    let (chat_id, rest) = rest.split_once(" · request ")?;
+    chat_id.parse::<i64>().ok()?;
+    let (request, title) = rest.split_once(" · title ")?;
+    let title = serde_json::Deserializer::from_str(title).into_iter::<String>().next()?.ok()?;
+    Some((chat_id.into(), request.parse().ok()?, title.trim().to_string()))
+}
+
+/// Chats the user shared in `agent`'s private Telegram chats.
+pub fn shared_chats<'t>(sessions: &[Session], agent: &str, turns: impl Fn(&str) -> Option<&'t [Turn]>) -> Vec<SharedChat> {
+    agent_chats(sessions, agent)
+        .filter(|(_, _, chat)| !chat.starts_with('-'))
+        .filter_map(|(s, bot, _)| Some((turns(s.key())?, bot)))
+        .flat_map(|(turns, bot)| {
+            turns.iter().filter(|t| t.from_user).filter_map(move |t| {
+                shared_chat(&t.text).map(|(chat_id, request, title)| SharedChat { chat_id, title, request, bot: bot.clone() })
+            })
+        })
+        .collect()
+}
+
+/// The group each request got: (topic, chat), the chat its bot shared with
+/// its id.
+pub fn answered_requests(requests: &[GroupRequest], shared: &[SharedChat]) -> Vec<(String, SharedChat)> {
+    requests
+        .iter()
+        .filter_map(|req| {
+            let chat = shared.iter().find(|s| s.request == req.id && s.bot == req.bot)?;
+            Some((req.topic.clone(), chat.clone()))
+        })
+        .collect()
+}
+
+/// A request id for a group: any positive 32-bit number the bot's other
+/// open requests are unlikely to have. `seed` is the time in milliseconds.
+pub fn request_id(seed: u64) -> i32 {
+    i32::try_from(seed % (i32::MAX as u64)).unwrap_or(1).max(1)
+}
+
+/// The bot's private chat with the user, where its buttons go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelegramDm {
+    /// ZeroClaw's channel key: `telegram.<alias>`.
+    pub channel: String,
+    /// The user's Telegram id, which is also the chat's.
+    pub user: String,
+}
+
+/// `agent`'s most recently active private Telegram chat.
+pub fn telegram_dm(sessions: &[Session], agent: &str) -> Option<TelegramDm> {
+    agent_chats(sessions, agent)
+        .filter(|(_, _, chat)| !chat.starts_with('-'))
+        .max_by(|a, b| a.0.last_activity.cmp(&b.0.last_activity))
+        .map(|(_, channel, user)| TelegramDm { channel, user })
+}
+
+/// A Telegram group `agent`'s bot is in, from the sessions there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelegramGroup {
+    pub chat_id: String,
+    /// The most recently active session in it.
+    pub key: String,
+    pub last_activity: String,
+}
+
+/// The groups `agent`'s bot talked in, most recently active first.
+pub fn telegram_groups(sessions: &[Session], agent: &str) -> Vec<TelegramGroup> {
+    let mut out: Vec<TelegramGroup> = Vec::new();
+    for (s, _, chat) in agent_chats(sessions, agent).filter(|(_, _, chat)| chat.starts_with('-')) {
+        match out.iter_mut().find(|g| g.chat_id == chat) {
+            Some(g) if g.last_activity >= s.last_activity => {}
+            Some(g) => {
+                g.key = s.key().into();
+                g.last_activity = s.last_activity.clone();
+            }
+            None => out.push(TelegramGroup { chat_id: chat, key: s.key().into(), last_activity: s.last_activity.clone() }),
+        }
+    }
+    out.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
+    out
+}
+
+/// What Osom asks the agent, in the topic's chat, to get the topic a
+/// Telegram group. `page` is the topic's README.
+pub fn group_ask(title: &str, page: &str, dm: &TelegramDm, request: i32) -> String {
+    format!(
+        "Please get the topic \"{title}\" ({page}) its own Telegram group. \
+         Telegram bots can't create groups, so call `channel_room` with action `create_room`, \
+         channel `{channel}`, name \"{title}\", invites [\"{user}\"] and request_id {request}: the bot then sends me a button \
+         in our Telegram chat that creates the group (or picks one of mine), with the bot as an admin \
+         and Topics on. Osom links the group to this topic once I've chosen it, so leave the channel map \
+         as it is. Then tell me in one line to check Telegram.",
+        channel = dm.channel,
+        user = dm.user,
+    )
+}

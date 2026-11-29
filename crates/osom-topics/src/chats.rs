@@ -18,6 +18,12 @@ pub struct Session {
     pub message_count: u64,
     #[serde(default)]
     pub name: Option<String>,
+    /// The agent that answers it, when ZeroClaw says.
+    #[serde(default)]
+    pub agent_alias: Option<String>,
+    /// Its channel (`telegram.home`), when ZeroClaw says.
+    #[serde(default)]
+    pub channel_id: Option<String>,
 }
 
 /// Where a session's messages come from, read from its key.

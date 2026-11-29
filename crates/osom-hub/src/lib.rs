@@ -186,27 +186,10 @@ fn default_true() -> bool {
 }
 
 /// Convert a human-friendly space title into a valid lowercase space id slug
-/// (1..=64 chars of `[a-z0-9-]`, starting with ASCII alphanumeric).
+/// (1..=64 chars of `[a-z0-9-]`, starting with ASCII alphanumeric): the
+/// name a topic of that title gets too.
 pub fn slugify_space_id(raw: &str) -> String {
-    let mut out = String::new();
-    let mut prev_dash = false;
-    for c in raw.trim().chars() {
-        let low = c.to_ascii_lowercase();
-        if low.is_ascii_lowercase() || low.is_ascii_digit() {
-            out.push(low);
-            prev_dash = false;
-        } else if (low == '-' || low == '_' || low.is_whitespace() || low == '&' || low == '/')
-            && !out.is_empty()
-            && !prev_dash
-        {
-            out.push('-');
-            prev_dash = true;
-        }
-        if out.len() >= 64 {
-            break;
-        }
-    }
-    out.trim_matches('-').to_string()
+    osom_topics::slug(raw)
 }
 
 /// Extract the repository name from a git URL (e.g.

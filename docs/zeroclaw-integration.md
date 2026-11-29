@@ -1,7 +1,7 @@
 # ZeroClaw integration
 
 Status: 2026-11-29. Everything Osom adds to ZeroClaw lives in this repo. What lives where:
-- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits. `scripts/osom-server-zeroclaw.sh` builds it with our features.
+- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus five commits. `scripts/osom-server-zeroclaw.sh` builds it with our features.
 - The spaces, their committer, `osom-web` and a proxy to ZeroClaw are one binary, `osom-server`, which runs beside ZeroClaw and starts it.
 
 ## What lives where
@@ -9,7 +9,7 @@ Status: 2026-11-29. Everything Osom adds to ZeroClaw lives in this repo. What li
 | Piece | Where | Why there |
 |---|---|---|
 | Agents, sessions, chat, channels, devices | ZeroClaw | Its job. |
-| File watchers and command hook, Telegram forum topics, atomic `file_edit` | Commits on the fork's `main` ([below](#zeroclaws-own-commits)) | They change ZeroClaw's runtime, channels and tools. Nothing outside the process can reach those. |
+| File watchers and command hook, Telegram forum topics and group requests, atomic `file_edit` | Commits on the fork's `main` ([below](#zeroclaws-own-commits)) | They change ZeroClaw's runtime, channels and tools. Nothing outside the process can reach those. |
 | Spaces: `/api/spaces`, merges, committer, pushes | `osom-server` (`crates/osom-spaces`, `crates/osom-server`) | They need git, the agents' folders and an HTTP server. ZeroClaw's plugins get none of these (below). |
 | `osom-web` | Served by `osom-server` at `/` | ZeroClaw serves one bundle, its own dashboard. |
 | ZeroClaw's client API for browsers | Forwarded by `osom-server` under `/_zeroclaw` and at the root | One origin, no CORS, one address for the Mac app. |
@@ -23,6 +23,7 @@ The fork's `main` is upstream `master` plus these commits, rebased when upstream
 |---|---|---|
 | File watchers and command hook | `[file_watchers.<name>]` watches a folder from the daemon, debounces changes, fires an `on_file_changed` hook and can mirror files to the live canvas. `[hooks.builtin.command_hook]` runs a shell command once matching tool calls or file changes go quiet. | It adds a `HookHandler` method, a builtin hook that sees every tool call, and a daemon task that writes into the gateway's canvas store. The committer replaced its git use, so it may go. |
 | Telegram: create forum topics | `channel_room create_room` on Telegram creates a forum topic in an existing chat. | It changes the channel API and the Telegram channel. |
+| Telegram: ask for a group | `channel_room create_room` on Telegram with no parent and one invited user ID sends that user a button that creates a group, with Topics on and the bot as an admin (`request_chat`). The caller may pick the request id (`request_id`); it returns `request:<id>`. The group arrives as `[Shared chat · chat_id <id> · request <id> · title "<title>"]` in the user's chat with the bot (the title last, as a JSON string, so a group's name can't fake the fields), which Osom reads to link the group to the topic it was made for. On branch `cgestes/telegram-group-request` until merged. | It changes the Telegram channel's `create_room` and update parsing. |
 | Telegram: label topic messages | Inbound forum-topic messages start with `[Topic: <name> #<id>]`. | It runs in the Telegram channel's update parsing. |
 | Atomic `file_edit` | `file_edit` writes a synced temp file and renames it, as `file_write` does. Before, a crash or a full disk could leave the file truncated. | `file_edit` is a built-in tool. |
 

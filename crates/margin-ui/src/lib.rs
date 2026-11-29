@@ -31,7 +31,7 @@ mod scroll;
 pub mod typefaces;
 
 pub use button::{Button, Chip, Segment, Segmented, TabItem, Tabs, Variant};
-pub use combobox::{Combobox, ComboboxItem};
+pub use combobox::{Combobox, ComboboxItem, focus_mounted};
 pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, Rows, SubItem, Tile, TileSize};
 pub use field::{CheckItem, Checkbox, Composer, TextField};
 pub use icon::{Icon, icon};
