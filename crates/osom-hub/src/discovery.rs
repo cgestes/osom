@@ -188,12 +188,36 @@ mod native {
     }
 
     pub(super) async fn candidates(current: &str) -> Result<BTreeSet<String>> {
-        let urls = candidate_urls(hints().await?, current);
+        candidates_from(hints().await, current)
+    }
+
+    fn candidates_from(hints: Result<Hints>, current: &str) -> Result<BTreeSet<String>> {
+        let urls = match hints {
+            Ok(hints) => candidate_urls(hints, current),
+            Err(error) => {
+                let configured = candidate_urls(Hints::default(), current);
+                if configured.is_empty() {
+                    return Err(error);
+                }
+                configured
+            }
+        };
         #[cfg(target_os = "ios")]
         if urls.is_empty() {
             return Err("No Osom host found. Connect Tailscale or enter a gateway URL.".into());
         }
         Ok(urls)
+    }
+
+    #[test]
+    fn a_known_gateway_can_still_be_checked_when_tailscale_cannot_list_peers() {
+        let unavailable = || Err("Tailscale unavailable".to_string());
+        let urls = candidates_from(unavailable(), "https://mac.net.ts.net:9443").unwrap();
+        assert!(urls.contains("https://mac.net.ts.net:9443"));
+        assert_eq!(
+            candidates_from(unavailable(), ""),
+            Err("Tailscale unavailable".into())
+        );
     }
 
     #[cfg(target_os = "ios")]
