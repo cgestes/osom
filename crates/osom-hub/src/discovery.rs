@@ -59,20 +59,16 @@ async fn answers(client: &Client, health: &str) -> bool {
     {
         return false;
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut reply = reply;
-        let mut count = 0;
-        loop {
-            match reply.chunk().await {
-                Ok(Some(bytes)) if b"ok"[count..].starts_with(&bytes) => count += bytes.len(),
-                Ok(None) => return count == 2,
-                _ => return false,
-            }
-        }
+    let mut expected = b"ok".as_slice();
+    let mut chunks = std::pin::pin!(reply.bytes_stream());
+    while let Some(chunk) = chunks.next().await {
+        let Ok(bytes) = chunk else { return false };
+        let Some(rest) = expected.strip_prefix(bytes.as_ref()) else {
+            return false;
+        };
+        expected = rest;
     }
-    #[cfg(target_arch = "wasm32")]
-    reply.bytes().await.is_ok_and(|body| body.as_ref() == b"ok")
+    expected.is_empty()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -84,11 +80,28 @@ fn only_the_public_osom_health_response_identifies_a_gateway() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let health = format!("http://{}/_osom/health", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for (status, mime, body) in [
-            ("200 OK", "text/plain; charset=utf-8", "ok"),
-            ("200 OK", "text/html", "ok"),
-            ("200 OK", "text/plain", "no"),
-            ("401 Unauthorized", "text/plain", "ok"),
+        for (status, mime, framing, body) in [
+            (
+                "200 OK",
+                "text/plain; charset=utf-8",
+                "Content-Length: 2",
+                "ok",
+            ),
+            ("200 OK", "text/html", "Content-Length: 2", "ok"),
+            ("200 OK", "text/plain", "Content-Length: 2", "no"),
+            ("401 Unauthorized", "text/plain", "Content-Length: 2", "ok"),
+            (
+                "200 OK",
+                "text/plain",
+                "Transfer-Encoding: chunked",
+                "1\r\no\r\n1\r\nk\r\n0\r\n\r\n",
+            ),
+            (
+                "200 OK",
+                "text/plain",
+                "Transfer-Encoding: chunked",
+                "2\r\nok\r\n1\r\n!\r\n0\r\n\r\n",
+            ),
         ] {
             let (mut socket, _) = listener.accept().unwrap();
             let mut lines = BufReader::new(&socket).lines().map(|l| l.unwrap());
@@ -100,12 +113,12 @@ fn only_the_public_osom_health_response_identifies_a_gateway() {
                     "authorization" | "cookie" | "x-pairing-code"
                 ));
             }
-            write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{body}").unwrap();
+            write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\n{framing}\r\nConnection: close\r\n\r\n{body}").unwrap();
         }
     });
     crate::block_on(async {
         let client = Client::new();
-        for expected in [true, false, false, false] {
+        for expected in [true, false, false, false, true, false] {
             assert_eq!(answers(&client, &health).await, expected);
         }
     });
@@ -148,7 +161,18 @@ mod native {
         .then_some(host)
     }
 
-    fn candidate_urls(hints: Hints, current: &str) -> BTreeSet<String> {
+    fn configured_gateway(raw: &str) -> Option<reqwest::Url> {
+        let url = reqwest::Url::parse(crate::gateway_url(raw, false).ok()?).ok()?;
+        (url.scheme() == "https" && magic_name(url.host_str()?).is_some()).then_some(url)
+    }
+
+    fn candidate_urls(hints: Result<Hints>, current: &str) -> Result<BTreeSet<String>> {
+        let configured = configured_gateway(current);
+        let hints = if configured.is_some() {
+            hints.unwrap_or_default()
+        } else {
+            hints?
+        };
         let mut urls = BTreeSet::new();
         for service in hints.services {
             let Some(host) = magic_name(&service.hostname) else {
@@ -166,42 +190,23 @@ mod native {
                 }
             }
         }
-        for host in hints.hosts.iter().filter_map(|h| magic_name(h)) {
+        let hosts = hints
+            .hosts
+            .iter()
+            .map(String::as_str)
+            .chain(configured.as_ref().and_then(|u| u.host_str()));
+        for host in hosts.filter_map(magic_name) {
             urls.insert(format!("https://{host}"));
             urls.insert(format!("https://{host}:8444"));
         }
         // A saved MagicDNS gateway can use a custom HTTPS port or path.
-        if let Ok(raw) = crate::gateway_url(current, false)
-            && let Ok(url) = reqwest::Url::parse(raw)
-            && url.scheme() == "https"
-            && let Some(host) = url.host_str().and_then(magic_name)
-        {
-            urls.insert(format!("https://{host}"));
-            urls.insert(format!("https://{host}:8444"));
+        if let Some(url) = configured {
             let base = url.as_str().trim_end_matches('/');
             if let Some(origin) = base.strip_suffix("/_zeroclaw") {
                 urls.remove(origin);
             }
             urls.insert(base.to_owned());
         }
-        urls
-    }
-
-    pub(super) async fn candidates(current: &str) -> Result<BTreeSet<String>> {
-        candidates_from(hints().await, current)
-    }
-
-    fn candidates_from(hints: Result<Hints>, current: &str) -> Result<BTreeSet<String>> {
-        let urls = match hints {
-            Ok(hints) => candidate_urls(hints, current),
-            Err(error) => {
-                let configured = candidate_urls(Hints::default(), current);
-                if configured.is_empty() {
-                    return Err(error);
-                }
-                configured
-            }
-        };
         #[cfg(target_os = "ios")]
         if urls.is_empty() {
             return Err("No Osom host found. Connect Tailscale or enter a gateway URL.".into());
@@ -209,13 +214,17 @@ mod native {
         Ok(urls)
     }
 
+    pub(super) async fn candidates(current: &str) -> Result<BTreeSet<String>> {
+        candidate_urls(hints().await, current)
+    }
+
     #[test]
     fn a_known_gateway_can_still_be_checked_when_tailscale_cannot_list_peers() {
         let unavailable = || Err("Tailscale unavailable".to_string());
-        let urls = candidates_from(unavailable(), "https://mac.net.ts.net:9443").unwrap();
+        let urls = candidate_urls(unavailable(), "https://mac.net.ts.net:9443").unwrap();
         assert!(urls.contains("https://mac.net.ts.net:9443"));
         assert_eq!(
-            candidates_from(unavailable(), ""),
+            candidate_urls(unavailable(), ""),
             Err("Tailscale unavailable".into())
         );
     }
@@ -372,12 +381,13 @@ mod native {
           "1":{"DNSName":"home.net.ts.net.","Online":true},"2":{"DNSName":"down.net.ts.net.","Online":false},
           "3":{"DNSName":"home.net.ts.net.","Online":true},"4":{"DNSName":"bad/path.ts.net","Online":true}}}"#;
         let urls = candidate_urls(
-            Hints {
+            Ok(Hints {
                 hosts: online_hosts(status).unwrap(),
                 ..Default::default()
-            },
+            }),
             "https://home.net.ts.net:9443/_zeroclaw",
-        );
+        )
+        .unwrap();
         assert_eq!(
             urls.into_iter().collect::<Vec<_>>(),
             [
@@ -394,12 +404,17 @@ mod native {
                 .unwrap()
                 .is_empty()
         );
-        assert!(candidate_urls(Hints::default(), "https://other.example/").is_empty());
+        assert!(
+            candidate_urls(Ok(Hints::default()), "https://other.example/")
+                .unwrap()
+                .is_empty()
+        );
         let advertised = br#"{"hosts": [], "services": [
             {"Hostname":"osom-work.net.ts.net","Ports":["tcp:9443","udp:9000","tcp:8000-8999"]},
             {"Hostname":"db.net.ts.net","Ports":["tcp:5432"]}]}"#;
         assert_eq!(
-            candidate_urls(serde_json::from_slice(advertised).unwrap(), "")
+            candidate_urls(Ok(serde_json::from_slice(advertised).unwrap()), "")
+                .unwrap()
                 .into_iter()
                 .collect::<Vec<_>>(),
             ["https://osom-work.net.ts.net:9443"]
