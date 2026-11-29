@@ -2,7 +2,7 @@
 //! create isolated spaces, switch active space cleanly with zero cross-space
 //! bleed, rename, archive (non-destructive), and restore archived spaces.
 use super::*;
-use osom_hub::{CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, slugify_space_id};
+use osom_hub::{CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, default_agent_alias, slugify_space_id};
 
 /// Compact space switcher pinned at the top of the sidebar.
 #[component]
@@ -256,8 +256,8 @@ pub(super) fn SpacesPage() -> Element {
                                 "Will scaffold an isolated git repo and dedicated agent."
                             } else {
                                 {format!("id: {effective_id} · agent: {} · review: {}",
-                                    if custom_agent.read().trim().is_empty() { effective_id.clone() } else { custom_agent.read().trim().to_string() },
-                                    if custom_review.read().trim().is_empty() { format!("scribe-{effective_id}") } else { custom_review.read().trim().to_string() }
+                                    if custom_agent.read().trim().is_empty() { default_agent_alias(&effective_id) } else { custom_agent.read().trim().to_string() },
+                                    if custom_review.read().trim().is_empty() { format!("scribe_{}", default_agent_alias(&effective_id)) } else { custom_review.read().trim().to_string() }
                                 )}
                             }
                         }
@@ -274,10 +274,10 @@ pub(super) fn SpacesPage() -> Element {
                                 TextField { value: custom_id, placeholder: "Custom slug id (optional)" }
                             }
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_agent, placeholder: "Agent alias (default: id)" }
+                                TextField { value: custom_agent, placeholder: "Agent alias (default: id, _ for -)" }
                             }
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_review, placeholder: "Review agent (default: scribe-<id>)" }
+                                TextField { value: custom_review, placeholder: "Review agent (default: scribe_<agent>)" }
                             }
                         }
                     }

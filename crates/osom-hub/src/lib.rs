@@ -139,6 +139,21 @@ pub fn slugify_space_id(raw: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// The agent alias `osom-server` gives a new space by default: its id with
+/// hyphens as underscores (`family-home` → `family_home`), since ZeroClaw
+/// aliases allow no hyphens. Its review agent is `scribe_<alias>`.
+pub fn default_agent_alias(space_id: &str) -> String {
+    let mut out = String::new();
+    for c in space_id.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_end_matches('_').to_string()
+}
+
 /// Metadata for one isolated space returned by `GET /api/spaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpaceInfo {

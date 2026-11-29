@@ -148,6 +148,12 @@ fn slugify_space_id_produces_valid_slugs() {
 }
 
 #[test]
+fn default_agent_aliases_have_no_hyphens() {
+    assert_eq!(default_agent_alias("family-home"), "family_home");
+    assert_eq!(default_agent_alias("climbing"), "climbing");
+}
+
+#[test]
 fn endpoints_with_space_rebinds_space_agent_and_review_agent() {
     let base = Endpoints::new("personal", "https://h.ts.net/", "personal");
     let target = SpaceInfo {
