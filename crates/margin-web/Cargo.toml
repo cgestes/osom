@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 # `margin-web`: the notebook in a browser page (Dioxus Web), installable as a
-# web app. `dx serve --web --package margin-web`; `scripts/deploy-web` publishes it.
+# web app. `dx serve --web --package margin-web`; `dx bundle` builds it as a static site.
 [[bin]]
 name = "margin-web"
 path = "src/main.rs"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch Osom against the local dev stack that `scripts/dev-osom-zeroclaw.sh`
+# Launch Osom against the local dev stack that `scripts/dev-osom-server-zeroclaw.sh`
 # runs (osom-server and ZeroClaw), without touching ~/.config/osom or live
 # tailnet data.
 #
@@ -26,7 +26,7 @@ fi
 
 if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
   echo "No local dev config found. Start the dev stack first with:" >&2
-  echo "  scripts/dev-osom-zeroclaw.sh" >&2
+  echo "  scripts/dev-osom-server-zeroclaw.sh" >&2
   echo "or set OSOM_CONFIG=/path/to/osom/config.json" >&2
   exit 1
 fi
@@ -34,6 +34,6 @@ fi
 echo "Using dev config: $OSOM_CONFIG" >&2
 if [[ "${1:-}" == "--web" ]]; then
   shift
-  exec node scripts/dev-osom-web.mjs "$@"
+  exec node scripts/lib/dev-osom-web.mjs "$@"
 fi
 exec cargo run --locked -p osom -- "$@"

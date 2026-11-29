@@ -16,9 +16,9 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$target/release/osom" "$app/Contents/MacOS/osom"
 
-# The icon, drawn by scripts/osom-icon.swift and packed by iconutil.
+# The icon, drawn by scripts/lib/osom-icon.swift and packed by iconutil.
 iconset="$(mktemp -d)/Osom.iconset"
-swift "$root/scripts/osom-icon.swift" "$iconset"
+swift "$root/scripts/lib/osom-icon.swift" "$iconset"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/Osom.icns"
 rm -rf "$(dirname "$iconset")"
 

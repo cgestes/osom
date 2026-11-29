@@ -4,7 +4,7 @@
 // Writes the iconset's PNGs into the directory it is given;
 // scripts/bundle-osom.sh packs them with iconutil.
 //
-//   swift scripts/osom-icon.swift OUT.iconset
+//   swift scripts/lib/osom-icon.swift OUT.iconset
 import AppKit
 
 let canvas: CGFloat = 1024
@@ -260,6 +260,6 @@ if args.first == "--ios", args.count == 2 {
         try png(px: size * 2).write(to: out.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
     }
 } else {
-    fputs("Usage: swift scripts/osom-icon.swift [--pwa] OUT_DIR | --ios OUT.png\n", stderr)
+    fputs("Usage: swift scripts/lib/osom-icon.swift [--pwa] OUT_DIR | --ios OUT.png\n", stderr)
     exit(2)
 }

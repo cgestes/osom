@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Run Osom's server on the agent's machine: osom-server, which serves the
+# spaces and osom-web and starts ZeroClaw. This is the real-server
+# counterpart of scripts/dev-osom-server-zeroclaw.sh: release builds,
+# ZeroClaw with our full feature set (FEATURES below), and the real folders:
+#   ~/.zeroclaw/                  ZeroClaw's config, data and agent workspaces
+#   ~/.zeroclaw/osom/server.toml  osom-server's settings and its spaces
+# Nothing is seeded or rewritten. Set those up once (README, "Run the
+# server beside ZeroClaw").
+#
+# Usage:
+#   scripts/osom-server-zeroclaw.sh                    # build both, then run
+#   scripts/osom-server-zeroclaw.sh --web              # also build osom-web into osom-server
+#   scripts/osom-server-zeroclaw.sh --config FILE      # osom-server's settings
+#   scripts/osom-server-zeroclaw.sh --zeroclaw-src DIR # ZeroClaw checkout to build
+#   scripts/osom-server-zeroclaw.sh --zeroclaw-bin BIN # a zeroclaw binary instead
+#
+# ZeroClaw is a release build of a checkout of the fork's main:
+# --zeroclaw-src, else $ZEROCLAW_SRC, else ~/src/osom/zeroclaw. Set
+# ZEROCLAW_SRC in your shell profile on a machine whose checkout is
+# elsewhere. --zeroclaw-bin (or $ZEROCLAW_BIN) skips the build.
+#
+# osom-server starts this ZeroClaw only when none answers at its
+# `[zeroclaw] url`, so stop a ZeroClaw that already runs (a systemd unit, a
+# terminal) first. Ctrl-C stops both.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+CONFIG="${OSOM_SERVER_CONFIG:-$HOME/.zeroclaw/osom/server.toml}"
+ZEROCLAW_SRC="${ZEROCLAW_SRC:-$HOME/src/osom/zeroclaw}"
+BIN="${ZEROCLAW_BIN:-}"
+WEB=0
+
+# Built on top of ZeroClaw's crate defaults: agent-runtime, default-channels
+# (acp-server, webhook, email, telegram, discord, filesystem), acp-bridge,
+# gateway, observability-prometheus, schema-export. Uncomment a line to
+# enable it. `./install.sh --list-features` in the checkout lists them all.
+FEATURES=(
+  # ── Channels ───────────────────────────────────────────────
+  channel-slack
+  channel-signal
+  channel-git
+  # channel-matrix
+  # channel-mattermost
+  # channel-irc
+  # channel-twitch
+  # channel-imessage
+  # channel-whatsapp-cloud
+  # whatsapp-web
+  # channel-voice-call
+  # channel-bluesky
+  # channel-twitter
+  # channel-reddit
+  # channel-notion
+  # channel-nostr
+  # channel-mqtt
+  # channel-amqp
+  # channel-nextcloud
+  # channel-linq
+  # channel-line
+  # channel-lark
+  # channel-feishu
+  # channel-dingtalk
+  # channel-qq
+  # channel-wechat
+  # channel-wecom
+  # channel-wecom-ws
+  # channel-mochat
+  # channel-clawdtalk
+  # channels-full           # every channel above except matrix/nostr/wechat/whatsapp-web
+  # voice-wake
+  provider-github         # git channel: GitHub provider
+  # provider-gitea          # git channel: Gitea provider
+
+  # ── Tools ──────────────────────────────────────────────────
+  tool-claude-code
+  tool-codex-cli
+  tool-google-workspace
+  tools-external          # web_search
+  # tool-claude-code-runner
+  # tool-gemini-cli
+  # tool-opencode-cli
+  # tools-coding-cli        # all coding CLIs (claude-code, runner, codex, gemini, opencode)
+  # tool-jira
+  # tool-notion
+  # tool-linkedin
+  # tool-composio
+  # tool-microsoft365
+  # tool-project-intel
+  # tools-saas              # jira, notion, linkedin, composio, google-workspace, ms365, project-intel
+  # tools-compat            # tools-saas + tools-coding-cli + tools-external
+  # browser-native
+
+  # ── Plugins ────────────────────────────────────────────────
+  plugins-wasm-cranelift  # WASM plugins (redact-text)
+  # plugins-wasm
+  # plugins-wasm-pulley
+  # plugins-wasm-runtime-only
+
+  # ── Platform / security ────────────────────────────────────
+  # sandbox-landlock
+  # sandbox-bubblewrap
+  # webauthn
+  # hardware
+  # peripheral-rpi
+  # probe
+  # dev-sim
+
+  # ── Storage / observability / UI ───────────────────────────
+  # memory-postgres
+  # observability-otel
+  # embedded-web            # bundle the dashboard into the binary (needs Node/npm)
+)
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --web) WEB=1; shift ;;
+    --config) CONFIG="$2"; shift 2 ;;
+    --zeroclaw-src) ZEROCLAW_SRC="$2"; shift 2 ;;
+    --zeroclaw-bin) BIN="$2"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+# KEY from the [zeroclaw] table of osom-server's settings, if set there.
+zeroclaw_setting() {
+  [[ -f "$CONFIG" ]] || return 0
+  awk -v key="$1" '
+    /^[ \t]*\[/ { section = $0; sub(/#.*/, "", section); gsub(/[ \t]/, "", section); next }
+    section == "[zeroclaw]" && $0 ~ "^[ \t]*" key "[ \t]*=" {
+      sub(/^[^=]*=[ \t]*"?/, ""); sub(/"?[ \t]*(#.*)?$/, ""); print; exit
+    }' "$CONFIG"
+}
+
+# The target folder cargo uses for the workspace in the current folder.
+target_dir() {
+  cargo metadata --no-deps --format-version 1 |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p'
+}
+
+if [[ ! -f "$CONFIG" ]]; then
+  echo "No settings at $CONFIG: osom-server starts with no spaces." >&2
+  echo "Add [spaces.<id>] there, or copy them from an old fork's config with" >&2
+  echo "osom-server import-zeroclaw." >&2
+fi
+
+URL="$(zeroclaw_setting url)"
+URL="${URL:-http://127.0.0.1:42617}"
+DAEMON="$(zeroclaw_setting daemon)"
+if [[ -n "$DAEMON" && "$DAEMON" != auto ]]; then
+  echo "$CONFIG sets [zeroclaw] daemon = \"$DAEMON\": osom-server would not start ZeroClaw." >&2
+  echo "Remove it (or set it to \"auto\") to run both from here." >&2
+  exit 1
+fi
+if [[ -n "$(zeroclaw_setting binary)" ]]; then
+  echo "$CONFIG sets [zeroclaw] binary, which osom-server would start instead of" >&2
+  echo "the ZeroClaw built here. Remove it to run this build." >&2
+  exit 1
+fi
+if curl -fsS -m 3 -o /dev/null "$URL/health" 2>/dev/null; then
+  echo "A ZeroClaw already answers at $URL. osom-server would use it, not this build." >&2
+  echo "Stop it first (e.g. systemctl --user stop zeroclaw), or run osom-server alone to keep it." >&2
+  exit 1
+fi
+
+if [[ -z "$BIN" ]]; then
+  SRC="${ZEROCLAW_SRC/#\~/$HOME}"
+  [[ -f "$SRC/Cargo.toml" ]] || {
+    echo "No ZeroClaw checkout at $SRC: pass --zeroclaw-src DIR (or set ZEROCLAW_SRC)," >&2
+    echo "or --zeroclaw-bin to use a zeroclaw binary." >&2
+    exit 1
+  }
+  echo "Building ZeroClaw in $SRC (release; $(IFS=,; echo "${FEATURES[*]}")) ..."
+  (cd "$SRC" && cargo build --locked --release --bin zeroclaw \
+    --features "$(IFS=,; echo "${FEATURES[*]}")")
+  TARGET_DIR="$(cd "$SRC" && target_dir)"
+  BIN="${TARGET_DIR:-$SRC/target}/release/zeroclaw"
+fi
+[[ -x "$BIN" ]] || { echo "No zeroclaw binary at '$BIN'" >&2; exit 1; }
+
+cd "$ROOT"
+SERVER_FEATURES=()
+if [[ "$WEB" -eq 1 ]]; then
+  echo "Building osom-web ..."
+  "$ROOT/scripts/build-osom-web.sh"
+  SERVER_FEATURES=(--features embed-web)
+fi
+echo "Building osom-server (release) ..."
+cargo build --locked --release -p osom-server ${SERVER_FEATURES[@]+"${SERVER_FEATURES[@]}"}
+SERVER_BIN="$(target_dir)/release/osom-server"
+
+echo ""
+echo "Osom server:"
+echo "  osom-server:  $SERVER_BIN  ($CONFIG)"
+echo "  ZeroClaw:     $BIN  ($URL)"
+echo ""
+
+# osom-server starts this ZeroClaw ($ZEROCLAW_BIN) and stops it on Ctrl-C.
+export ZEROCLAW_BIN="$BIN"
+exec "$SERVER_BIN" --config "$CONFIG" serve

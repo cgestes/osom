@@ -194,7 +194,7 @@ Devices that don't have the document open simply catch up through git.
 5. Removing SilverBullet.
 
 **Phase 1, server cutover:**
-1. Deploy `osom-server`, and ZeroClaw from the fork's `main` (`./install-ctaf-zeroclaw.sh` in that checkout).
+1. Deploy `osom-server`, and ZeroClaw from the fork's `main` (`scripts/osom-server-zeroclaw.sh` builds both).
 2. Declare the `home` space on `procedures/` (`osom-server import-zeroclaw` copies an existing declaration).
 3. Remove the autosync cron job and `commit-notes.timer`.
 4. Update AGENTS.md.

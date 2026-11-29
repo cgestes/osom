@@ -1,7 +1,7 @@
 # ZeroClaw integration
 
 Status: 2026-11-29. Everything Osom adds to ZeroClaw lives in this repo. What lives where:
-- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits, and its install script `install-ctaf-zeroclaw.sh`.
+- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits. `scripts/osom-server-zeroclaw.sh` builds it with our features.
 - The spaces, their committer, `osom-web` and a proxy to ZeroClaw are one binary, `osom-server`, which runs beside ZeroClaw and starts it.
 
 ## What lives where
@@ -26,7 +26,7 @@ The fork's `main` is upstream `master` plus these commits, rebased when upstream
 | Telegram: label topic messages | Inbound forum-topic messages start with `[Topic: <name> #<id>]`. | It runs in the Telegram channel's update parsing. |
 | Atomic `file_edit` | `file_edit` writes a synced temp file and renames it, as `file_write` does. Before, a crash or a full disk could leave the file truncated. | `file_edit` is a built-in tool. |
 
-`main` also holds `install-ctaf-zeroclaw.sh`, which builds and installs its checkout with our features and apps. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
+`scripts/osom-server-zeroclaw.sh` builds a checkout of `main` with our features (its `FEATURES` list) and runs it under `osom-server`. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
 
 ## Why not WASM plugins
 
@@ -58,7 +58,7 @@ It uses the gateway's documented HTTP API on loopback. It doesn't use the RPC cr
 
 Not done yet: changing the live server is a separate step.
 
-1. In a checkout of the fork's `main` (`~/src/zeroclaw` on the server), run `./install-ctaf-zeroclaw.sh`.
+1. Check out the fork's `main` (`~/src/zeroclaw` on the server; set `ZEROCLAW_SRC` to it). `scripts/osom-server-zeroclaw.sh` builds that ZeroClaw and `osom-server` and runs them in a terminal. The systemd unit below starts the same ZeroClaw through `ZEROCLAW_BIN`.
 2. `cargo install --locked --path crates/osom-server`. To build `osom-web` into the binary, run `scripts/build-osom-web.sh` and add `--features embed-web`.
 3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.zeroclaw/osom/server.toml`, the server's files in ZeroClaw's folder. `server.toml` holds no secret and may be committed with the rest of `~/.zeroclaw`. The device token beside it is kept out by a `.gitignore` there. Then delete those sections from `~/.zeroclaw/config.toml`, and set `[gateway] trust_forwarded_headers = true` there.
 4. `osom-server pair`.
@@ -73,6 +73,8 @@ After=network-online.target
 
 [Service]
 ExecStart=%h/.cargo/bin/osom-server
+# The ZeroClaw that scripts/osom-server-zeroclaw.sh built.
+Environment=ZEROCLAW_BIN=%h/src/zeroclaw/target/release/zeroclaw
 Restart=always
 RestartSec=3
 # osom-server stops ZeroClaw, which first finishes the turns in flight.

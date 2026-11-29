@@ -1,5 +1,5 @@
 # Dioxus CLI settings for the browser app (the `margin-web` binary).
-# `dx serve --web --package margin-web`; `scripts/deploy-web` publishes a release bundle.
+# `dx serve --web --package margin-web`; `dx bundle --web --release` builds a static site.
 [application]
 name = "Margin"
 

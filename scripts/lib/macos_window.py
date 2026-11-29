@@ -128,7 +128,7 @@ def run_window(root, run, env):
         except OSError:
             shutil.copy2(target / "debug/margin", exe)
         keys = tmp / "keys"
-        subprocess.run(["swiftc", root / "scripts/macos-test-keys.swift", "-o", keys], check=True)
+        subprocess.run(["swiftc", root / "scripts/lib/macos-test-keys.swift", "-o", keys], check=True)
         pid = subprocess.check_output([keys, "launch", bundle, reports], text=True, timeout=25).strip()
         failures = 0
         actions = []

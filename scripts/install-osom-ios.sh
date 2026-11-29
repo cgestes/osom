@@ -26,7 +26,7 @@ codesign -d --entitlements - --xml "$app" > "$stage/entitlements.plist"
 
 icons="$stage/Icons.xcassets/AppIcon.appiconset"
 mkdir -p "$icons"
-swift "$root/scripts/osom-icon.swift" --ios "$icons/Osom.png"
+swift "$root/scripts/lib/osom-icon.swift" --ios "$icons/Osom.png"
 cat > "$icons/Contents.json" <<'JSON'
 {"images":[{"filename":"Osom.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}
 JSON

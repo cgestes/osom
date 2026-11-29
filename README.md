@@ -61,11 +61,11 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | `osom` (or `osom topics`) | The live window. `--open <topic\|today\|inbox>`, `--tab <name>` and `--doc <path>` choose where it starts. |
 | `osom comment-test <page> "<quote>" "<request>"` | Asks the comment agent about a passage of a page, as a new comment thread would, and prints its reply and proposed edit. Uses a throwaway session. |
 | `osom topics --print` | Lists topics with their reminder, discussion, question and doc counts. |
-| `scripts/bundle-osom.sh` | Builds `target/Osom.app`, the Topics window as a double-clickable macOS app. Its icon is drawn at build time by `scripts/osom-icon.swift`. |
+| `scripts/bundle-osom.sh` | Builds `target/Osom.app`, the Topics window as a double-clickable macOS app. Its icon is drawn at build time by `scripts/lib/osom-icon.swift`. |
 | `scripts/install-osom-ios.sh DEVICE` | Installs and opens the signed native Osom build on a paired iPhone. The phone opens Today and has controls for Topics, Workspace, and Chat. |
 | `scripts/build-osom-web.sh` | Builds `target/osom-web/`, the Dioxus Web build of Osom (same UI, live only — no Margin or demos) ready for Tailscale hosting. |
 | `scripts/serve-osom-web.sh` | Configures `tailscale serve` on the ZeroClaw host to put `osom-server` on one HTTPS origin (tailnet only). It serves `osom-web`, the spaces, and ZeroClaw's client API under `/_zeroclaw`, with zero CORS setup. |
-| `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that stack first with `scripts/dev-osom-zeroclaw.sh`, or set `OSOM_CONFIG` to use another config. |
+| `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that stack first with `scripts/dev-osom-server-zeroclaw.sh`, or set `OSOM_CONFIG` to use another config. |
 | `scripts/release-osom.sh <tag>` | Builds `Osom.app` and `osom-web` and publishes them to a GitHub Release via `gh` (also automated on `osom-v*` tags in `.github/workflows/release-osom.yml`). |
 | `margin ui` | The design system's gallery: every component in every state, and Markdown as the editor crate draws it. `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`. [Design system](docs/design-system.md) |
 | `cargo test -p osom topics_shots -- --ignored` | Paints each view to `target/topics-shots`. Add `MARGIN_TOPICS_LIVE=1` for the live space. |
@@ -81,7 +81,7 @@ The installer uses the space, gateway URL and agent names from the Mac's Osom se
 
 ## Run the server beside ZeroClaw
 
-`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)), built with its `install-ctaf-zeroclaw.sh`. The spaces are no longer part of it. The server is one process:
+`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)), built with our features by `scripts/osom-server-zeroclaw.sh`. The spaces are no longer part of it. The server is one process:
 
 - It serves the spaces at `/api/spaces` ([protocol](docs/spaces-protocol.md)).
 - It commits the agents' edits, as the agent that made them, and pushes when a remote is set.
@@ -97,14 +97,14 @@ ZeroClaw still decides who may connect: each request carries the device's ZeroCl
 | `osom-server pair` | Gives the server its own ZeroClaw device token, using `zeroclaw gateway get-paircode --new`. With it, an agent's edits are committed as soon as its turn ends; without it, after `space_quiet_secs` of quiet. |
 | `osom-server import-zeroclaw` | Copies `[spaces.*]` and `[spaces_sync]` from the old fork's ZeroClaw `config.toml` into `server.toml`. Remove them from ZeroClaw's config afterwards. |
 | `osom-server spaces` | Lists the spaces, their folders and their heads. |
-| `./install-ctaf-zeroclaw.sh` (in a checkout of the fork's `main`) | Builds and installs that ZeroClaw with our features and apps. |
-| `scripts/dev-osom-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw) in `~/.local/state/osom-zeroclaw-dev`. It builds ZeroClaw from `~/src/osom/zeroclaw`; `--zeroclaw-src DIR` or `$ZEROCLAW_SRC` picks another checkout, `--zeroclaw-bin` a binary. Then use `scripts/dev-osom`. |
+| `scripts/osom-server-zeroclaw.sh` | Runs the real server: release builds of ZeroClaw (with the features listed in the script) and `osom-server`, with `~/.zeroclaw` and `~/.zeroclaw/osom/server.toml`. `osom-server` starts that ZeroClaw and stops it on Ctrl-C; the script refuses to start while another ZeroClaw answers. It builds ZeroClaw from `~/src/osom/zeroclaw`; `--zeroclaw-src DIR` or `$ZEROCLAW_SRC` picks another checkout, `--zeroclaw-bin` a binary. `--web` builds `osom-web` into the server. |
+| `scripts/dev-osom-server-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw) in `~/.local/state/osom-zeroclaw-dev`. It builds ZeroClaw from `~/src/osom/zeroclaw`; `--zeroclaw-src DIR` or `$ZEROCLAW_SRC` picks another checkout, `--zeroclaw-bin` a binary. Then use `scripts/dev-osom`. |
 
 Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 
 ## Test native Live editing
 
-Run `./scripts/test-editor --inspect` to open a fresh native note, or double-click the [macOS inspector launcher](scripts/inspect-editor.command). In an existing Live note, click in the text and press **F8** to toggle the inspector. On keyboards with media keys, use **Fn+F8** and **Fn+F9**. [Inspector preview](mockup/native-inspector.png)
+Run `./scripts/test-editor --inspect` to open a fresh native note. In an existing Live note, click in the text and press **F8** to toggle the inspector. On keyboards with media keys, use **Fn+F8** and **Fn+F9**. [Inspector preview](mockup/native-inspector.png)
 
 The inspector colors headings, blank lines and prose, outlines table controls and paints the active caret magenta. The header shows the focused field, Markdown line and column, directed UTF-8 byte selection and latest input. The native window title keeps the position visible when the header scrolls away. **Save report** or **F9** captures a JSON report with the starting and current Markdown, focus, text selection, selected table corners, field and caret rectangles, window scale and the last 48 groups of inputs. A frame can contain several inputs between draws. The launcher writes reports under `target/editor-tests/reports`. In a personal vault the report is an encrypted inbox attachment. Otherwise, as in demo mode or any build without the `vault` feature, it is a plain JSON file readable only by you, in the system temporary directory under `margin-reports`. Set `MARGIN_REPORT_DIR` for demo or test reports. Existing plaintext exports and inspector files from earlier versions remain in their original locations.
 
@@ -128,7 +128,7 @@ dx serve --web --package margin-web
 
 That is the notebook itself: Live and Rich editing, Source, tables, checkboxes, the slash menu, comments and Loro undo. Only `crates/margin-editor/src/platform/` differs. Natively it re-exports Blitz's document and Parley's text layouts. In a browser it answers the same calls from the DOM, and measures text with a hidden mirror of each field. It is the build without the `vault` feature: the page opens *Field notes*, keeps it in memory and says **Not saved** in the status bar, so a reload starts over. The vault, the relay and the space need an operating system. Comments are answered by the stand-in agent. The inspector's **Save report** downloads its JSON. [Platform layer](crates/margin-editor/src/platform/mod.rs) · [Browser side](crates/margin-editor/src/platform/web.rs)
 
-`scripts/deploy-web` bundles a release build and publishes it to GitHub Pages from the `gh-pages` branch. `crates/margin-web/public/` adds the web app manifest, icons and an offline worker, so **Share → Add to Home Screen** in Safari installs it full screen. One online visit is enough to open it offline afterwards.
+`dx bundle --web --release --package margin-web` builds it as a static site. `crates/margin-web/public/` adds the web app manifest, icons and an offline worker, so **Share → Add to Home Screen** in Safari installs it full screen. One online visit is enough to open it offline afterwards.
 
 On iPhone it is the Dioxus Native app. Install the Dioxus CLI from the commit `dioxus-native` is pinned to, then boot a simulator and serve the `margin` binary:
 

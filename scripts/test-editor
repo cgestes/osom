@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime
-from macos_window import run_window
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from macos_window import run_window  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "target" / "editor-tests"
@@ -43,7 +45,7 @@ def generate_report(run, log, passed, results):
     outcomes = "".join(f'<li><span>{html.escape(driver)}</span><strong class="{"ok" if result == "Passed" else "issue"}">{html.escape(result)}</strong></li>'
                        for driver, result in results)
     theme = (ROOT / "crates/margin-ui/assets/theme.css").read_text()
-    report_css = (ROOT / "scripts/report.css").read_text()
+    report_css = (ROOT / "scripts/lib/report.css").read_text()
     fonts = []
     for family, slug, weight in (("Instrument Serif", "instrument-serif", 400), ("DM Sans", "dm-sans", 400), ("DM Sans", "dm-sans", 600)):
         data = (ROOT / "crates/margin-ui/assets/fonts" / f"{slug}-latin-{weight}-normal.woff2").read_bytes()
