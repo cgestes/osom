@@ -1,0 +1,95 @@
+# ZeroClaw integration
+
+Status: 2026-11-29. Everything Osom adds to ZeroClaw lives in this repo. What lives where:
+- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits.
+- The spaces, their committer, `osom-web` and a proxy to ZeroClaw are one binary, `osom-server`, which runs beside ZeroClaw and starts it.
+
+## What lives where
+
+| Piece | Where | Why there |
+|---|---|---|
+| Agents, sessions, chat, channels, devices | ZeroClaw | Its job. |
+| File watchers and command hook, Telegram forum topics, atomic `file_edit` | Commits on the fork's `main` ([below](#zeroclaws-own-commits)) | They change ZeroClaw's runtime, channels and tools. Nothing outside the process can reach those. |
+| Spaces: `/api/spaces`, merges, committer, pushes | `osom-server` (`crates/osom-spaces`, `crates/osom-server`) | They need git, the agents' folders and an HTTP server. ZeroClaw's plugins get none of these (below). |
+| `osom-web` | Served by `osom-server` at `/` | ZeroClaw serves one bundle, its own dashboard. |
+| ZeroClaw's client API for browsers | Forwarded by `osom-server` under `/_zeroclaw` and at the root | One origin, no CORS, one address for the Mac app. |
+| Starting ZeroClaw | `osom-server` (`[zeroclaw] daemon = "auto"`) | One command runs everything. A running ZeroClaw (systemd, a terminal) is used as is. |
+
+## ZeroClaw's own commits
+
+The fork's `main` is upstream `master` plus these commits, rebased when upstream moves. Everything else Osom needs is in this repo.
+
+| Commit | What it does | Why it must be in ZeroClaw |
+|---|---|---|
+| File watchers and command hook | `[file_watchers.<name>]` watches a folder from the daemon, debounces changes, fires an `on_file_changed` hook and can mirror files to the live canvas. `[hooks.builtin.command_hook]` runs a shell command once matching tool calls or file changes go quiet. | It adds a `HookHandler` method, a builtin hook that sees every tool call, and a daemon task that writes into the gateway's canvas store. The committer replaced its git use, so it may go. |
+| Telegram: create forum topics | `channel_room create_room` on Telegram creates a forum topic in an existing chat. | It changes the channel API and the Telegram channel. |
+| Telegram: label topic messages | Inbound forum-topic messages start with `[Topic: <name> #<id>]`. | It runs in the Telegram channel's update parsing. |
+| Atomic `file_edit` | `file_edit` writes a synced temp file and renames it, as `file_write` does. Before, a crash or a full disk could leave the file truncated. | `file_edit` is a built-in tool. |
+
+`scripts/zeroclaw-build.sh` keeps a clone in `~/.cache/osom/zeroclaw-src`, checks out the fork's `main` and builds. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
+
+## Why not WASM plugins
+
+ZeroClaw's plugins are WASI components on wasmtime ([plugins](https://docs.zeroclaw.com/master/en/plugins/index.html), `wit/v0`, still experimental). Today a plugin is a tool, a channel or a memory backend, or a Markdown skill bundle. It gets no filesystem, it opens no listener, and its only HTTP way in is a channel's message webhook at `/plugin/{path}`.
+
+The plans keep these limits:
+- **Plugin runtime:** RFC [#10076](https://github.com/zeroclaw-labs/zeroclaw/issues/10076), accepted 2026-09-20, keeps "listener denial" and no ambient filesystem.
+- **Routes and workspaces:** they come later, as typed services the host owns.
+- **A plugin's UI:** in [#8832](https://github.com/zeroclaw-labs/zeroclaw/issues/8832) it is a declarative view that the host renders. Plugin HTML and JavaScript are excluded.
+- **Separate gateway:** [ADR-007](https://docs.zeroclaw.com/master/en/architecture/decisions/ADR-007-gateway-extraction.html), still proposed, moves the gateway to its own process. Trusted local programs talk to the runtime over its RPC.
+
+A git-backed spaces server can't be a plugin under any of these. A separate local process using ZeroClaw's API fits the direction.
+
+## Why not link ZeroClaw as a library
+
+The `zeroclaw` crate has a library target, but the daemon's startup and reload wiring sits in its 30,000-line `main.rs`. Linking it would track an unstable internal API and compile all of ZeroClaw into our build. It is the fork again under another name.
+
+## How osom-server talks to ZeroClaw
+
+It uses the gateway's documented HTTP API on loopback. It doesn't use the RPC crate, which pulls in ZeroClaw's whole config schema.
+
+- **Who may connect:** each request carries the device's ZeroClaw token. `osom-server` asks `GET /api/status` with it and remembers a yes for a minute. A token ZeroClaw accepted keeps working for 24 hours while ZeroClaw is down.
+- **Turn ends:** with its own token (`osom-server pair`), the server reads `/api/events` and commits an agent's spaces on `agent_end`. Without a token, the quiet-period commit still runs.
+- **New agents for a new space:** `PATCH /api/config` with the client's token, so ZeroClaw authorizes it. It adds field by field (`/agents/<alias>/enabled`); ZeroClaw refuses a whole object at `/agents/<alias>`. ZeroClaw aliases allow no hyphens, so `family-home` gets `family_home` and `scribe_family_home`.
+- **Workspaces:** read from ZeroClaw's `config.toml`: `agents.<alias>.workspace.path`, else `<dir>/agents/<alias>/workspace`.
+- **Forwarded:** `/api/*` (except the spaces), `/ws/*`, `POST /pair` and `/health`. Not forwarded: the dashboard, `/admin/*` and `/pair/code`. Forwarded requests reach ZeroClaw from loopback, which those routes trust.
+
+## Moving ctankerbook to it
+
+Not done yet: changing the live server is a separate step.
+
+1. `scripts/zeroclaw-build.sh` builds and installs ZeroClaw from the fork's `main`.
+2. `cargo install --locked --path crates/osom-server`. To build `osom-web` into the binary, run `scripts/build-osom-web.sh` and add `--features embed-web`.
+3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.config/osom/server.toml`. Then delete those sections from `~/.zeroclaw/config.toml`.
+4. `osom-server pair`.
+5. Replace the `zeroclaw` systemd user unit with one for `osom-server` (below). Or keep it: `osom-server` uses the running ZeroClaw.
+6. `scripts/serve-osom-web.sh`. Then point the Mac app at the server with `osom setup home https://ctankerbook.<tailnet>.ts.net:8444 luc`. Run `osom pair <code>` again, because the app keeps one token per address.
+
+```ini
+# ~/.config/systemd/user/osom.service
+[Unit]
+Description=Osom server and ZeroClaw
+After=network-online.target
+
+[Service]
+ExecStart=%h/.cargo/bin/osom-server
+Restart=always
+RestartSec=3
+# osom-server stops ZeroClaw, which first finishes the turns in flight.
+KillMode=mixed
+TimeoutStopSec=600
+
+[Install]
+WantedBy=default.target
+```
+
+## Upstream candidates
+
+- Atomic `file_edit`: a small bug fix.
+- Telegram forum topics.
+- `PATCH /api/config` can't create a hyphenated alias. Hyphenated ones written in `config.toml` load, though `validate_alias_key` rejects hyphens. Worth an issue.
+
+Watch:
+- the follow-up designs of #10076, for route and workspace services;
+- the projection contract in #8832, which could put a read-only Today view in ZeroClaw's dashboard;
+- ADR-007, for when the gateway leaves the runtime.

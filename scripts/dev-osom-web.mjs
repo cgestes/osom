@@ -141,7 +141,7 @@ server.listen(port, "127.0.0.1", async () => {
     if (!health.ok) throw new Error(`HTTP ${health.status}`);
   } catch (err) {
     console.warn(`  warning    ZeroClaw is not answering (${err.cause?.code || err.message}).`);
-    console.warn("             Start it with ./dev-osom-zeroclaw.sh in your zeroclaw checkout.");
+    console.warn("             Start the dev stack with scripts/dev-osom-zeroclaw.sh.");
   }
   console.log("  building osom-web with dx; the page is ready when dx says it is serving.\n");
 });

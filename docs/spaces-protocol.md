@@ -1,6 +1,6 @@
 # Spaces: offline-first topics on ZeroClaw and git
 
-Status: phase 1 server implemented in the fork (branch `margin-spaces`), 2026-11-25. It replaces SilverBullet's `/.fs` and the margin-hub plan in [topics-design.md](topics-design.md). The server side goes in the ZeroClaw fork (`cgestes/zeroclaw`, branch `margin-spaces`).
+Status: phase 1 server implemented, 2026-11-25. Since 2026-11-29 it is `osom-server` in this repo (`crates/osom-spaces` and `crates/osom-server`), beside an unforked ZeroClaw; before, it lived in the ZeroClaw fork (`cgestes/zeroclaw`, branch `margin-spaces`). It replaces SilverBullet's `/.fs` and the margin-hub plan in [topics-design.md](topics-design.md). [Why the server is beside ZeroClaw](zeroclaw-integration.md)
 
 Goals:
 - **Offline first.**
@@ -129,7 +129,7 @@ Margin's comment threads (`_margin/comments/*.json`) are JSON. Margin merges the
 Agents keep editing files on disk with their tools and shell.
 
 - **Snapshot first.** Before any client commit or merge, the committer commits the dirty files (step 2 of §4).
-  - Authorship comes from the fork's file tools, which record the last agent and session to write each path.
+  - An edit inside a space is authored by the agent that owns the space.
   - Anything else counts as `external`.
 - **Writing a file into the working tree:**
   1. Write a temporary file and `fsync` it.
@@ -137,15 +137,15 @@ Agents keep editing files on disk with their tools and shell.
   3. Read the file that was swapped out. If it isn't the blob the server expected, an agent or a shell wrote in the meantime. Commit that content as an `external` edit and merge again.
 
   A file is never truncated in place, and free disk space is checked first.
-- **`file_edit`** becomes atomic, using the same temp-file-and-rename as `file_write`.
+- **`file_edit`** becomes atomic, using the same temp-file-and-rename as `file_write` (a commit on the ZeroClaw fork's `main`).
 - **The periodic committer** replaces four things:
   - the autosync cron job;
   - `commit-notes.timer`;
   - luc's "commit + push" (luc gets a `commit_note` tool for its message);
   - `command_hook` used for git.
 
-  It commits after a short quiet period, and at least every 30 minutes.
-- **The lock** is an in-process mutex per repo, plus `flock` on `.git/zeroclaw-commit.lock` so scripts and `zeroclaw git -- <args>` wait their turn.
+  It commits after a short quiet period, and at least every 30 minutes. When ZeroClaw reports that an agent's turn ended (`agent_end` on its `/api/events`), it commits that agent's spaces at once.
+- **The lock** is an in-process mutex per repo, plus `flock` on `.git/zeroclaw-spaces.lock` so scripts can wait their turn. A commit that finds another git command's `index.lock` waits for it.
 - **GitHub is a mirror.** The server pushes after commits, retrying with backoff, and never force-pushes. Commits pushed by laptops are fetched and merged under the §5 rules, as if they were client commits whose base is the merge base.
 
 ## 7. Layer 2: live Loro sessions
@@ -180,11 +180,11 @@ Devices that don't have the document open simply catch up through git.
 
 ## 9. Work
 
-**Phase 1, fork:**
-1. `spaces` in `zeroclaw-runtime`: git operations, merge rules, lock, committer, safe working-tree writes.
-2. Atomic `file_edit`.
-3. `/api/spaces` routes in the gateway.
-4. Config `[spaces.<id>]`.
+**Phase 1, server (`osom-server`):**
+1. `osom-spaces`: git operations, merge rules, lock, committer, safe working-tree writes.
+2. Atomic `file_edit` (a ZeroClaw commit).
+3. `/api/spaces` routes.
+4. Settings `[spaces.<id>]` in `~/.config/osom/server.toml`.
 
 **Phase 1, Margin:**
 1. A copy of each space kept on the device.
@@ -194,8 +194,8 @@ Devices that don't have the document open simply catch up through git.
 5. Removing SilverBullet.
 
 **Phase 1, server cutover:**
-1. Deploy the fork.
-2. Declare the `home` space on `procedures/`.
+1. Deploy `osom-server` and a ZeroClaw built with `scripts/zeroclaw-build.sh`.
+2. Declare the `home` space on `procedures/` (`osom-server import-zeroclaw` copies an existing declaration).
 3. Remove the autosync cron job and `commit-notes.timer`.
 4. Update AGENTS.md.
 5. Stop SilverBullet.

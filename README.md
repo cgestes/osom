@@ -49,7 +49,7 @@ Use `margin-vault compact NOTE_ID` to request compaction immediately. `revoke --
 
 ## Browse your agent's topics
 
-`osom topics` (the Osom app) opens a three-pane window over a [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) agent and the space it keeps, reached over Tailscale. The Mac keeps a copy of the space and works offline; a background sync sends its edits to the gateway's `/api/spaces` and pulls the agent's. Topics are the space's folders (`car/`, `wedding/`) and person pages (`people/<name>`). Each topic page has an Overview (its README, read-only but open to comments; **Edit** opens it in the editor), Discussions (the Telegram groups, Slack threads and Margin chats the space README routes to it), Calendar (its rows of `reminders.md`), Questions (`questions.md`), Docs and Lists. The right pane chats with the agent in the session `topic-<id>`. Docs open in the Live editor and save to the copy, which refuses a save over a newer version of the page; the server merges each edit from the version it started from, so an edit never overwrites a newer change by the agent. Comments on those pages are answered by a read-only agent that proposes replacements. Margin applies them, and threads are saved next to the page in `_margin/comments/`. [Comments backend](docs/comments-backend.md) [Design](docs/topics-design.md) · [Native window](mockup/topics-native.png) · [Design mockup](mockup/topics.html)
+`osom topics` (the Osom app) opens a three-pane window over a [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) agent and the space it keeps, reached over Tailscale. The Mac keeps a copy of the space and works offline; a background sync sends its edits to `osom-server`'s `/api/spaces` and pulls the agent's. Topics are the space's folders (`car/`, `wedding/`) and person pages (`people/<name>`). Each topic page has an Overview (its README, read-only but open to comments; **Edit** opens it in the editor), Discussions (the Telegram groups, Slack threads and Margin chats the space README routes to it), Calendar (its rows of `reminders.md`), Questions (`questions.md`), Docs and Lists. The right pane chats with the agent in the session `topic-<id>`. Docs open in the Live editor and save to the copy, which refuses a save over a newer version of the page; the server merges each edit from the version it started from, so an edit never overwrites a newer change by the agent. Comments on those pages are answered by a read-only agent that proposes replacements. Margin applies them, and threads are saved next to the page in `_margin/comments/`. [Comments backend](docs/comments-backend.md) [Design](docs/topics-design.md) · [Native window](mockup/topics-native.png) · [Design mockup](mockup/topics.html)
 
 On **Today**, **Key dates** shows the next three weeks of entries from the `Key dates` section of `planning/README.md`. Give each list entry an ISO date such as `2031-04-08`. **Open Planning** opens the source for editing. **Coming up** shows open items from `reminders.md` by their next ping, or their deadline when no ping is set. Returning to Today or clicking **Refresh** rereads the space. ZeroClaw runs the notification jobs.
 
@@ -64,8 +64,8 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | `scripts/bundle-osom.sh` | Builds `target/Osom.app`, the Topics window as a double-clickable macOS app. Its icon is drawn at build time by `scripts/osom-icon.swift`. |
 | `scripts/install-osom-ios.sh DEVICE` | Installs and opens the signed native Osom build on a paired iPhone. The phone opens Today and has controls for Topics, Workspace, and Chat. |
 | `scripts/build-osom-web.sh` | Builds `target/osom-web/`, the Dioxus Web build of Osom (same UI, live only — no Margin or demos) ready for Tailscale hosting. |
-| `scripts/serve-osom-web.sh <dir>` | Configures `tailscale serve` on the ZeroClaw host to serve `osom-web` on one HTTPS origin (`/_zeroclaw` → ZeroClaw, whose `/api/spaces` serves the space, and `/` → static bundle) with zero CORS setup. |
-| `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that gateway first with `./dev-osom-zeroclaw.sh` in your zeroclaw checkout, or set `OSOM_CONFIG` to use another config. |
+| `scripts/serve-osom-web.sh` | Configures `tailscale serve` on the ZeroClaw host to put `osom-server` on one HTTPS origin (tailnet only). It serves `osom-web`, the spaces, and ZeroClaw's client API under `/_zeroclaw`, with zero CORS setup. |
+| `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that stack first with `scripts/dev-osom-zeroclaw.sh`, or set `OSOM_CONFIG` to use another config. |
 | `scripts/release-osom.sh <tag>` | Builds `Osom.app` and `osom-web` and publishes them to a GitHub Release via `gh` (also automated on `osom-v*` tags in `.github/workflows/release-osom.yml`). |
 | `margin ui` | The design system's gallery: every component in every state, and Markdown as the editor crate draws it. `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`. [Design system](docs/design-system.md) |
 | `cargo test -p osom topics_shots -- --ignored` | Paints each view to `target/topics-shots`. Add `MARGIN_TOPICS_LIVE=1` for the live space. |
@@ -78,6 +78,29 @@ scripts/install-osom-ios.sh "$DEVICE"
 ```
 
 The installer uses the space, gateway URL and agent names from the Mac's Osom setup. Keep Tailscale connected to reach the space. In **Chat**, use **Pair** with a fresh ZeroClaw code to give the phone its own device token.
+
+## Run the server beside ZeroClaw
+
+`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus four commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)). The spaces are no longer part of it. The server is one process:
+
+- It serves the spaces at `/api/spaces` ([protocol](docs/spaces-protocol.md)).
+- It commits the agents' edits, as the agent that made them, and pushes when a remote is set.
+- It serves `osom-web` at `/`.
+- It forwards ZeroClaw's client API (`/api/*`, `/ws/*`, `POST /pair`) under `/_zeroclaw` and at the root, so the browser and the Mac app use one address.
+- It starts ZeroClaw when no ZeroClaw answers, restarts it if it exits, and stops it when it stops.
+
+ZeroClaw still decides who may connect: each request carries the device's ZeroClaw token, and ZeroClaw checks it. A token it accepted keeps working for a day while ZeroClaw is down, so the spaces stay usable. Settings live in `~/.config/osom/server.toml`. [Why it is built this way](docs/zeroclaw-integration.md)
+
+| Command | What it does |
+| --- | --- |
+| `cargo run --locked -p osom-server` | Serves on `127.0.0.1:8445` and starts ZeroClaw if none runs (`[zeroclaw] daemon = "auto"`). `--no-daemon` leaves ZeroClaw alone. |
+| `osom-server pair` | Gives the server its own ZeroClaw device token, using `zeroclaw gateway get-paircode --new`. With it, an agent's edits are committed as soon as its turn ends; without it, after `space_quiet_secs` of quiet. |
+| `osom-server import-zeroclaw` | Copies `[spaces.*]` and `[spaces_sync]` from the old fork's ZeroClaw `config.toml` into `server.toml`. Remove them from ZeroClaw's config afterwards. |
+| `osom-server spaces` | Lists the spaces, their folders and their heads. |
+| `scripts/zeroclaw-build.sh` | Builds and installs ZeroClaw from the fork's `main` (`--ref` for another branch or commit). `--dev` makes a quick minimal debug build. |
+| `scripts/dev-osom-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw) in `~/.local/state/osom-zeroclaw-dev`. Then use `scripts/dev-osom`. |
+
+Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 
 ## Test native Live editing
 
@@ -177,6 +200,8 @@ A crate depends only on crates listed above it, and each heavy dependency enters
 | `crates/margin-vault` | The encrypted vault: keys, SQLite storage, relay and sync. `margin` uses it only with `--features vault`. | crypto, SQLite, tokio |
 | `crates/osom-topics` | Osom's model: the topics of the agent's space, its chats and reminders. It parses; the hub does the I/O. | none |
 | `crates/osom-hub` | Osom's access to the gateway: the space (a copy on the Mac synced with `/api/spaces`, a live client in a browser), the ZeroClaw agent, the device token. It implements the core's agent and page-file interfaces. | HTTP, WebSocket, SSE |
+| `crates/osom-spaces` | The spaces engine: git-backed folders that clients edit offline, with every client edit stored as a commit before a merge that never drops content | git (the CLI) |
+| `crates/osom-server` | `osom-server`: the spaces API, the committer, `osom-web`, the ZeroClaw proxy and supervisor | axum, hyper |
 | `crates/margin-ui` | The design system: tokens, components, fonts, the gallery. It uses no other workspace crate: it knows no Markdown and no app. | Dioxus |
 | `crates/margin-runtime` | What an app runs around its interface: the window it opens (`launch`, with the macOS key bridge), blocking work and agent turns off the UI thread (`worker`), and the restart into a newer build (`restart`). It knows no notebook. | Dioxus Native, Blitz |
 | `crates/margin-editor` | The Markdown editor: Rich, Live and Source views, tables, comments, undo, on Blitz (native) or Dioxus Web (browser). The app that opens it decides where the note lives (`NoteStore`: a vault, a sync file, a page on a server) and who answers comments (`AgentChat`). Also Markdown to read (`MarkdownView`). | Dioxus Native, Blitz |
