@@ -392,7 +392,7 @@ impl Writing {
         };
         let text = input.editor.raw_text();
         let proj = self.projection_peek(field);
-        if input.editor.is_composing() || text != proj.display {
+        if proj.tokens.is_empty() || input.editor.is_composing() || text != proj.display {
             return Vec::new();
         }
         let selection = input.editor.raw_selection().text_range();

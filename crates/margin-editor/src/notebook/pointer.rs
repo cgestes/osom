@@ -236,8 +236,12 @@ impl Writing {
         if self.links.dismissed.peek().is_some() && self.link_at_pos(hit.field, hit.pos).is_some() {
             self.links.dismissed.set(None);
         }
-        self.grid.menu.set(None);
-        self.grid.quiet.set(None);
+        if self.grid.menu.peek().is_some() {
+            self.grid.menu.set(None);
+        }
+        if self.grid.quiet.peek().is_some() {
+            self.grid.quiet.set(None);
+        }
         let previous = *self.active.peek();
         let prior_rect = *self.grid.cells.peek();
         if e.modifiers().shift()

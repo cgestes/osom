@@ -44,17 +44,22 @@
 .title-row .note-title.h4 ~ .md-ink { font: var(--font-h4); letter-spacing: var(--track-h4); }
 .title-row .note-title.h5 ~ .md-ink { font: var(--font-h5); letter-spacing: var(--track-h5); }
 .title-row .note-title.h6 ~ .md-ink { font: var(--font-h6); letter-spacing: var(--track-h6); }
-.block-handle-anchor {
-    position: absolute; left: -34px; width: 34px; padding-right: 14px; z-index: 5;
-    display: flex; align-items: center; user-select: none;
+.block-handle-anchor, .prose-handles {
+    position: absolute; right: 100%; width: var(--handle-width, 34px); z-index: 5;
+}
+.block-handle-anchor { display: flex; align-items: center; padding-right: 14px; user-select: none; }
+/* A touch in the text can skip the whole gutter during hit testing. */
+.prose-handles { top: 0; bottom: 0; pointer-events: none; }
+.prose-handles > .block-handle-anchor {
+    left: 0; right: auto; z-index: auto; pointer-events: auto;
 }
 .block-handle {
     width: 20px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-s);
     color: var(--muted); background: transparent; opacity: 0; cursor: grab; user-select: none;
 }
 .paper:hover .block-handle { opacity: 0.28; }
-.block-wrap:hover > .block-handle-anchor .block-handle,
-.block-wrap.is-active-block > .block-handle-anchor .block-handle,
+.block-wrap:hover > :is(.block-handle-anchor, .prose-handles) .block-handle,
+.block-wrap.is-active-block > :is(.block-handle-anchor, .prose-handles) .block-handle,
 .block-handle-anchor.menu-open .block-handle,
 .block-handle-anchor.is-dragging .block-handle,
 .block-handle:focus-visible { opacity: 0.72; }
@@ -268,8 +273,8 @@ textarea.body-editor {
 
 /* Hosted in another window (Topics): the page lines up with the host's column
    instead of centering itself. The block handles sit in the column's margin. */
-.notebook.embedded .paper { max-width: 760px; margin: var(--space-5) 0 0; padding: 0 0 64px; }
-.notebook.embedded .block-handle-anchor { left: -26px; width: 26px; padding-right: 6px; }
+.notebook.embedded .paper { --handle-width: 26px; max-width: 760px; margin: var(--space-5) 0 0; padding: 0 0 64px; }
+.notebook.embedded .block-handle-anchor { padding-right: 6px; }
 .notebook.embedded .block-drop-line { left: 0; right: 0; }
 
 /* Read-only: nothing to drag, insert or reshape. */

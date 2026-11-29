@@ -85,10 +85,8 @@ impl Writing {
         let Some(layout) = edit.try_layout() else {
             return Vec::new();
         };
-        let md = self.contents.read();
-        let proj = self.projection_peek(field);
-        let selection = edit.raw_selection().text_range();
-        let markers = if edit.is_composing() {
+        if edit.is_composing() {
+            let md = self.contents.read();
             let body = self.range(field, &md).start;
             let composing = markdown_markers(&format!("{}{}", &md[..body], edit.raw_text()));
             return composing
@@ -121,12 +119,15 @@ impl Writing {
                     })
                 })
                 .collect();
-        } else {
-            proj.checkboxes
-        };
-        if edit.raw_text() != proj.display {
+        }
+        if self.markers.read().is_empty() {
             return Vec::new();
         }
+        let proj = self.projection_peek(field);
+        if proj.checkboxes.is_empty() || edit.raw_text() != proj.display {
+            return Vec::new();
+        }
+        let selection = edit.raw_selection().text_range();
         let scale = layout.scale();
         let top = input.scroll_offset * scale;
         let bottom = top + node.final_layout().content_box_height() * scale;
@@ -140,7 +141,7 @@ impl Writing {
         let last_byte = visible
             .next_back()
             .map_or(first.text_range().end, |l| l.text_range().end);
-        markers
+        proj.checkboxes
             .into_iter()
             .filter(|m| !m.revealed && m.display.end > first_byte && m.display.start < last_byte)
             .filter_map(|token| {

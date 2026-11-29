@@ -2207,6 +2207,9 @@ fn a_read_only_notebook_takes_comments_but_no_edits() {
     for gone in ["rich-mode", "insert-table", "undo", "toggle-debug"] {
         assert!(!has(&doc, gone), "{gone} is for editing");
     }
+    for index in 0..blocks::split_blocks(SAMPLE).len() {
+        assert!(!has(&doc, &format!("block-handle-{index}")), "read-only block {index}");
+    }
 
     let open = SAMPLE.find("[ ]").unwrap();
     open_body_at(&mut doc, [open + 1; 2]);

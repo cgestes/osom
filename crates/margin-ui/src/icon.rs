@@ -165,7 +165,14 @@ impl Icon {
             Self::Image => {
                 "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM21 15l-5-5L5 21"
             }
-            Self::Grip | Self::DotsHorizontal | Self::DotsVertical => "",
+            // A single filled path keeps one SVG shape per paragraph handle.
+            Self::Grip => "M7.4 6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z
+                           M13.4 6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z
+                           M7.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z
+                           M13.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z
+                           M7.4 18a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z
+                           M13.4 18a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z",
+            Self::DotsHorizontal | Self::DotsVertical => "",
             Self::ChevronDown => "m6 9 6 6 6-6",
             Self::AlignLeft => "M4 6h16M4 12h10M4 18h14",
             Self::AlignCenter => "M4 6h16M7 12h10M5 18h14",
@@ -227,16 +234,6 @@ impl Icon {
     /// The bare `svg`, styled by `class` (its size comes from CSS).
     pub fn svg(self, class: &'static str) -> Element {
         match self {
-            Self::Grip => rsx! {
-                svg { class, width: "16", height: "16", view_box: "0 0 24 24", fill: "currentColor",
-                    circle { cx: "9", cy: "6", r: "1.6" }
-                    circle { cx: "15", cy: "6", r: "1.6" }
-                    circle { cx: "9", cy: "12", r: "1.6" }
-                    circle { cx: "15", cy: "12", r: "1.6" }
-                    circle { cx: "9", cy: "18", r: "1.6" }
-                    circle { cx: "15", cy: "18", r: "1.6" }
-                }
-            },
             Self::DotsHorizontal => rsx! {
                 svg { class, width: "16", height: "16", view_box: "0 0 24 24", fill: "currentColor",
                     circle { cx: "6", cy: "12", r: "1.8" }
@@ -251,7 +248,7 @@ impl Icon {
                     circle { cx: "12", cy: "18", r: "1.8" }
                 }
             },
-            Self::Sparkle => rsx! {
+            Self::Grip | Self::Sparkle => rsx! {
                 svg { class, width: "16", height: "16", view_box: "0 0 24 24", fill: "currentColor", path { d: self.path() } }
             },
             _ => rsx! {

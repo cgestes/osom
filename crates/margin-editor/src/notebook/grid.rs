@@ -584,7 +584,9 @@ pub fn Heading(writing: Writing, field: Field) -> Element {
     let ranges = writing.heading(field, &md);
     let hashes = ranges.as_ref().map_or("", |(h, _)| &md[h.clone()]).to_owned();
     drop(md);
-    let title = writing.projection(field).display;
+    let projection = writing.projection(field);
+    let handle = block_handle_at(writing, projection.field_start);
+    let title = projection.display;
     let level = hashes.len();
     let main = field == Field::Title;
     let label = if main {
@@ -619,12 +621,7 @@ pub fn Heading(writing: Writing, field: Field) -> Element {
     let height = measured.max(min_h);
     let style = format!("height: {height}px;");
     let is_focused = *writing.active.read() == Some(field);
-    let block_pos = writing.range(field, &writing.contents.read()).start;
-    let logical_blocks = writing.logical_blocks.read();
-    let block_idx = super::blocks::block_index_at(&logical_blocks, block_pos);
-    let total_blocks = logical_blocks.len();
-    drop(logical_blocks);
-    let dragging_this = block_idx.is_some_and(|b| {
+    let dragging_this = handle.is_some_and(|(b, _)| {
         writing
             .handles.drag
             .read()
@@ -632,8 +629,8 @@ pub fn Heading(writing: Writing, field: Field) -> Element {
     });
     rsx! {
         div { class: "title-row block-wrap", class: if !main { "section-heading" }, class: if is_focused { "is-active-block" }, class: if dragging_this { "is-dragging-source" },
-            if let Some(bidx) = block_idx {
-                BlockHandle { writing, block_idx: bidx, total: total_blocks, top: if main { 10 } else { 5 } }
+            if let Some((index, total)) = handle {
+                BlockHandle { writing, block_idx: index, total, top: if main { 10 } else { 5 } }
             }
             textarea { id, readonly: writing.read_only, class: "note-title h{level}", class: if !main { "section-title" },
                 aria_label: label, placeholder: if main { "Untitled" } else { "" }, value: "{title}", style,
@@ -656,10 +653,64 @@ pub fn Heading(writing: Writing, field: Field) -> Element {
         }
     }
 }
+
+fn block_handle_at(writing: Writing, pos: usize) -> Option<(usize, usize)> {
+    if writing.read_only {
+        return None;
+    }
+    let blocks = writing.logical_blocks.read();
+    Some((super::blocks::block_index_at(&blocks, pos)?, blocks.len()))
+}
+
+fn prose_handles(
+    writing: Writing,
+    field: Field,
+    projection: &super::projection::Projection,
+) -> (usize, Vec<(usize, i32)>) {
+    if writing.read_only {
+        return (0, Vec::new());
+    }
+    let md = writing.contents.read();
+    let range = writing.range(field, &md);
+    let blocks = writing.logical_blocks.read();
+    let first = blocks.partition_point(|b| b.end <= range.start);
+    let root = writing.root.read();
+    let doc = root.as_ref().map(|handle| handle.doc());
+    let layout = doc.as_deref().and_then(|doc| {
+        let node = doc.get_node(doc.get_element_by_id(&field.id())?)?;
+        let input = node.element_data()?.text_input_data()?;
+        Some((input.editor.try_layout()?, input.scroll_offset))
+    });
+    // Before layout is ready, place handles by source line. Blocks are in
+    // source order, so each fallback only counts newlines since the last one.
+    let mut counted_to = range.start;
+    let mut source_line = 0;
+    let mut handles = Vec::new();
+    for (i, block) in blocks[first..].iter().enumerate() {
+        if block.start >= range.end {
+            break;
+        }
+        let start = block.start.max(range.start);
+        let measured = layout.and_then(|(layout, scroll)| {
+            let cluster = text::Cluster::from_byte_index(layout, projection.source_to_display(start))?;
+            Some((cluster.line().metrics().block_min_coord / layout.scale() - scroll).round() as i32)
+        });
+        let y = measured.unwrap_or_else(|| {
+            source_line += md[counted_to..start].bytes().filter(|b| *b == b'\n').count() as i32;
+            counted_to = start;
+            source_line * 25
+        });
+        handles.push((first + i, (y + 1).max(0)));
+    }
+    (blocks.len(), handles)
+}
+
 #[component]
 pub fn Prose(writing: Writing, index: usize, segmented: bool) -> Element {
     let field = Field::Body(index);
-    let body = writing.projection(field).display;
+    let projection = writing.projection(field);
+    let (total_blocks, handles) = prose_handles(writing, field, &projection);
+    let body = projection.display;
     let min_h = if segmented { 26 } else { 235 };
     let height = writing
         .heights
@@ -675,47 +726,14 @@ pub fn Prose(writing: Writing, index: usize, segmented: bool) -> Element {
         .filter(|b| b.field == field && !b.revealed)
         .collect();
     let is_focused = *writing.active.read() == Some(field);
-    let md_ref = writing.contents.read();
-    let field_range = writing.range(field, &md_ref);
-    let logical_blocks = writing.logical_blocks.read();
-    let total_blocks = logical_blocks.len();
-    let proj = writing.projection(field);
-    let root_handle = writing.root.read().clone();
-    let prose_handles: Vec<(usize, i32)> = logical_blocks
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.end > field_range.start && r.start < field_range.end)
-        .map(|(bidx, r)| {
-            let start = r.start.max(field_range.start);
-            let measured_top = root_handle.as_ref().and_then(|h| {
-                let doc = h.doc();
-                let node = doc
-                    .get_element_by_id(&field.id())
-                    .and_then(|id| doc.get_node(id))?;
-                let input = node.element_data()?.text_input_data()?;
-                let layout = input.editor.try_layout()?;
-                let disp = proj.source_to_display(start);
-                let cluster = text::Cluster::from_byte_index(layout, disp)?;
-                let scale = layout.scale();
-                let y = (cluster.line().metrics().block_min_coord / scale - input.scroll_offset)
-                    .round() as i32;
-                Some(y + 1)
-            });
-            let fallback_top = (md_ref[field_range.start..start]
-                .bytes()
-                .filter(|b| *b == b'\n')
-                .count() as i32)
-                * 25
-                + 1;
-            (bidx, measured_top.unwrap_or(fallback_top).max(0))
-        })
-        .collect();
-    drop(logical_blocks);
-    drop(md_ref);
     rsx! {
         div { class: "prose-wrap block-wrap", class: if is_focused { "is-active-block" },
-            for (bidx, top) in prose_handles {
-                BlockHandle { key: "bh-{bidx}", writing, block_idx: bidx, total: total_blocks, top }
+            if !handles.is_empty() {
+                div { class: "prose-handles",
+                    for (bidx, top) in handles {
+                        BlockHandle { key: "bh-{bidx}", writing, block_idx: bidx, total: total_blocks, top }
+                    }
+                }
             }
             {(writing.callout_boxes)().into_iter().filter(|cb| cb.field == field).map(|cb| cb.draw())}
             {(writing.code_boxes)().into_iter().filter(|cb| cb.field == field).map(|cb| cb.draw())}
@@ -1305,10 +1323,7 @@ pub fn Grid(writing: Writing, index: usize) -> Element {
     } else {
         "Delete row"
     };
-    let logical_blocks = writing.logical_blocks.read();
-    let table_block_idx = super::blocks::block_index_at(&logical_blocks, grid.range.start);
-    let total_blocks = logical_blocks.len();
-    drop(logical_blocks);
+    let handle = block_handle_at(writing, grid.range.start);
     let weights_vec = weights.read().clone();
     let alignments_vec = grid.align.clone();
     let width_count = grid.width();
@@ -1327,7 +1342,7 @@ pub fn Grid(writing: Writing, index: usize) -> Element {
         Some(super::writing::TableMenu::Row(t, r)) if t == index && r < row_count => Some(r),
         _ => None,
     };
-    let dragging_this = table_block_idx.is_some_and(|b| {
+    let dragging_this = handle.is_some_and(|(b, _)| {
         writing
             .handles.drag
             .read()
@@ -1364,8 +1379,8 @@ pub fn Grid(writing: Writing, index: usize) -> Element {
             },
             onfocusin: move |_| { if !*within.peek() { within.set(true); } },
             onfocusout: move |_| { if *within.peek() { within.set(false); } },
-            if let Some(bidx) = table_block_idx {
-                BlockHandle { writing, block_idx: bidx, total: total_blocks, top: 6 }
+            if let Some((block_idx, total)) = handle {
+                BlockHandle { writing, block_idx, total, top: 6 }
             }
             ColStrip { writing, index, hovered, hovered_col, hovered_row, weights: weights_vec.clone(), alignments: alignments_vec, width_count, active_row, multi_active, open_col, tapped_col, scroll_x }
             RowStrip { writing, index, hovered, hovered_col, hovered_row, row_count, active_col, multi_active, open_row, tapped_row }

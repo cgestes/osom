@@ -200,98 +200,44 @@ impl Writing {
     }
 
     pub fn projection(self, field: Field) -> super::projection::Projection {
-        let md = self.contents.read();
-        let parsed = self.parsed.read();
-        let range = self.range(field, &md);
-        let markers = self.markers.read();
-        let mode = *self.edit_mode.read();
-        let is_heading = matches!(field, Field::Title | Field::Heading(_));
-        let drag = *self.drag.read();
-        let active_is_field = *self.active.read() == Some(field);
-        let span_covers = self.span.read().is_some_and(|[a, b]| {
-            let (lo, hi) = (a.min(b), a.max(b));
-            lo < range.end && hi > range.start
-        });
-        let (active_sel, mouse_box, literal) = if mode == super::projection::EditMode::Markdown {
-            if is_heading {
-                let dragging_from_other = drag.is_some_and(|d| d.field != field);
-                let show_prefix = !dragging_from_other
-                    && (active_is_field
-                        || span_covers
-                        || drag.is_some_and(|d| d.field == field));
-                if show_prefix {
-                    (
-                        (*self.cursor_source.read()).or(Some([range.start; 2])),
-                        *self.mouse_box.read(),
-                        *self.literal.read(),
-                    )
-                } else {
-                    (None, None, None)
-                }
-            } else if active_is_field {
-                (
-                    *self.cursor_source.read(),
-                    *self.mouse_box.read(),
-                    *self.literal.read(),
-                )
-            } else {
-                (None, None, None)
-            }
-        } else {
-            (None, None, None)
-        };
-        super::projection::Projection::build(
-            &md,
-            &parsed,
-            range,
-            &markers,
-            mode,
-            active_sel,
-            mouse_box,
-            literal,
-            matches!(field, Field::Body(_)),
-            matches!(field, Field::Cell(..)),
-        )
+        self.project(field, true)
     }
 
     pub fn projection_peek(self, field: Field) -> super::projection::Projection {
+        self.project(field, false)
+    }
+
+    fn project(self, field: Field, track_selection: bool) -> super::projection::Projection {
+        // Rendering subscribes to the UI state that changes the displayed
+        // Markdown. Geometry and event handlers only need its current value.
+        fn value<T: Copy + 'static>(signal: Signal<T>, track: bool) -> T {
+            if track { *signal.read() } else { *signal.peek() }
+        }
         let md = self.contents.read();
         let parsed = self.parsed.read();
         let range = self.range(field, &md);
         let markers = self.markers.read();
-        let mode = *self.edit_mode.peek();
+        let mode = value(self.edit_mode, track_selection);
         let is_heading = matches!(field, Field::Title | Field::Heading(_));
-        let drag = *self.drag.peek();
-        let active_is_field = *self.active.peek() == Some(field);
-        let span_covers = self.span.peek().is_some_and(|[a, b]| {
-            let (lo, hi) = (a.min(b), a.max(b));
-            lo < range.end && hi > range.start
-        });
-        let (active_sel, mouse_box, literal) = if mode == super::projection::EditMode::Markdown {
+        let reveal = mode == super::projection::EditMode::Markdown && {
+            let active = value(self.active, track_selection) == Some(field);
             if is_heading {
-                let dragging_from_other = drag.is_some_and(|d| d.field != field);
-                let show_prefix = !dragging_from_other
-                    && (active_is_field
-                        || span_covers
-                        || drag.is_some_and(|d| d.field == field));
-                if show_prefix {
-                    (
-                        (*self.cursor_source.peek()).or(Some([range.start; 2])),
-                        *self.mouse_box.peek(),
-                        *self.literal.peek(),
-                    )
-                } else {
-                    (None, None, None)
+                match value(self.drag, track_selection) {
+                    Some(drag) => drag.field == field,
+                    None => active || value(self.span, track_selection).is_some_and(|[a, b]| {
+                        a.min(b) < range.end && a.max(b) > range.start
+                    }),
                 }
-            } else if active_is_field {
-                (
-                    *self.cursor_source.peek(),
-                    *self.mouse_box.peek(),
-                    *self.literal.peek(),
-                )
             } else {
-                (None, None, None)
+                active
             }
+        };
+        let (active_sel, mouse_box, literal) = if reveal {
+            (
+                value(self.cursor_source, track_selection).or_else(|| is_heading.then_some([range.start; 2])),
+                value(self.mouse_box, track_selection),
+                value(self.literal, track_selection),
+            )
         } else {
             (None, None, None)
         };
@@ -555,16 +501,17 @@ impl Writing {
         if self.focus.peek().is_none()
             && let Some(range) = self.absolute_selection()
         {
-            let old_display = self.projection_peek(field).display;
             if self.drag.peek().is_none() && *self.cursor_source.peek() != Some(range) {
+                // Moving the caret can reveal Markdown delimiters in Live view.
+                let old_display = (*self.edit_mode.peek() == super::projection::EditMode::Markdown
+                    && self.span.peek().is_none())
+                    .then(|| self.projection_peek(field).display);
                 self.cursor_source.set(Some(range));
-                let next_proj = self.projection_peek(field);
-                if next_proj.display != old_display && self.span.peek().is_none() {
-                    let local = [
-                        next_proj.source_to_display(range[0]),
-                        next_proj.source_to_display(range[1]),
-                    ];
-                    self.focus.set(Some((field, local)));
+                if let Some(old_display) = old_display {
+                    let next = self.projection_peek(field);
+                    if next.display != old_display {
+                        self.focus.set(Some((field, range.map(|pos| next.source_to_display(pos)))));
+                    }
                 }
             }
             self.note.peek().remember_selection(range);
