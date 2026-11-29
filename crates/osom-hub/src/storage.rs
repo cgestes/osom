@@ -376,17 +376,23 @@ mod imp {
 
         #[cfg(target_os = "macos")]
         pub(super) fn migrate_keychain(old: &str, account: &str) -> Result<()> {
-            use security_framework::{os::macos::keychain::SecKeychain, passwords::get_generic_password};
+            use security_framework::{item::{ItemClass, ItemSearchOptions}, os::macos::keychain::SecKeychain, passwords::get_generic_password};
             use security_framework_sys::base::{errSecDuplicateItem, errSecItemNotFound};
             for service in ["Osom · ZeroClaw device token", "Margin · ZeroClaw device token"] {
-                let bytes = match get_generic_password(service, old) {
-                    Ok(bytes) => bytes,
+                // The stored account spelling identifies the physical item even
+                // when the Keychain matches a differently cased query.
+                let found = match ItemSearchOptions::new().class(ItemClass::generic_password())
+                    .service(service).account(old).load_attributes(true).limit(1).search() {
+                    Ok(found) => found,
                     Err(error) if error.code() == errSecItemNotFound => continue,
                     Err(error) => return Err(format!("Read the previous Keychain pairing: {error}")),
                 };
+                let original = found.first().and_then(|item| item.simplify_dict())
+                    .and_then(|mut attributes| attributes.remove("acct"))
+                    .ok_or("The previous Keychain pairing has no account name.")?;
                 // These services are per user, including when OSOM_CONFIG points to another profile.
                 let root = super::home_config_dir("osom").join("keychain");
-                let receipt = super::super::migration::filename(&old.to_ascii_lowercase());
+                let receipt = super::super::migration::filename(&original);
                 return super::super::migration::with_owner(&root, &receipt, account, || {
                     let key = super::super::migration::filename(account);
                     match get_generic_password(SERVICE, &key) {
@@ -394,6 +400,8 @@ mod imp {
                         Err(e) if e.code() == errSecItemNotFound => {}
                         Err(e) => return Err(format!("Read the gateway's Keychain pairing: {e}")),
                     }
+                    let bytes = get_generic_password(service, &original)
+                        .map_err(|e| format!("Read the previous Keychain pairing: {e}"))?;
                     match SecKeychain::default().and_then(|k| k.add_generic_password(SERVICE, &key, &bytes)) {
                         Ok(()) => Ok(()),
                         Err(e) if e.code() == errSecDuplicateItem => Ok(()),

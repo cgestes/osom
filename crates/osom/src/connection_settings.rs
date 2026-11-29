@@ -24,6 +24,10 @@ pub(super) fn ConnectionSettings(onback: EventHandler<()>, onclose: EventHandler
     let mut gateway = use_signal(|| initial.zeroclaw.clone());
     let mut error = use_signal(|| None::<String>);
     let mut lookup = use_signal(|| Lookup::Idle);
+    #[cfg(not(target_arch = "wasm32"))]
+    let recovery = gateway_recovery(ui, &initial, &gateway.read(), onclose, error);
+    #[cfg(target_arch = "wasm32")]
+    let recovery = rsx! {};
     let search = move |_| {
         if *lookup.peek() == Lookup::Searching {
             return;
@@ -87,7 +91,7 @@ pub(super) fn ConnectionSettings(onback: EventHandler<()>, onclose: EventHandler
             if let Some(why) = error.read().as_ref() {
                 div { id: "osom-settings-error", role: "alert", class: "text-alert text-[11.5px]", "{why}" }
             }
-            {gateway_recovery(ui, &initial, &gateway.read(), onclose, error)}
+            {recovery}
             div { class: "flex",
                 Button {
                     id: "osom-find-gateways".to_string(), label: search_label, icon: Icon::Search,
@@ -152,11 +156,6 @@ fn gateway_recovery(ui: Ui, initial: &Endpoints, draft: &str, onclose: EventHand
             }
         }
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn gateway_recovery(_: Ui, _: &Endpoints, _: &str, _: EventHandler<()>, _: Signal<Option<String>>) -> Element {
-    rsx! {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]

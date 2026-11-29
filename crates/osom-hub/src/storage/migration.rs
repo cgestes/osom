@@ -68,7 +68,15 @@ pub(super) fn with_owner(
     match owner(&receipt)? {
         Some(owner) if owner != account => return Ok(()),
         Some(_) => {}
-        None => crate::spaces::write_atomic(&receipt, account.as_bytes())?,
+        None => {
+            write_private(&receipt, account.as_bytes(), false)?;
+            if owner(&receipt)?.as_deref() != Some(account) {
+                return Err(format!(
+                    "Could not confirm gateway ownership at {}",
+                    receipt.display()
+                ));
+            }
+        }
     }
     adopt()
 }
@@ -223,8 +231,11 @@ mod tests {
         let lower = "box/family";
         let path = |old: &str| root.join("spaces").join(encode(old));
         fs::create_dir_all(path(upper)).unwrap();
-        let distinct = !path(lower).exists();
-        fs::create_dir_all(path(lower)).unwrap();
+        let distinct = match fs::create_dir(path(lower)) {
+            Ok(()) => true,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => false,
+            Err(e) => panic!("{e}"),
+        };
         let margin = root.join("margin");
         migrate_files(root, &margin, upper, "https://box/Family").unwrap();
         migrate_files(root, &margin, lower, "https://box/family").unwrap();
