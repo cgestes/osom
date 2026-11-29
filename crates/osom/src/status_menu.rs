@@ -15,7 +15,7 @@ struct ConnectionView {
 }
 
 impl ConnectionView {
-    fn build(configured: bool, paired: bool, sync: &hub::Status) -> Self {
+    fn build(configured: bool, has_space: bool, paired: bool, sync: &hub::Status) -> Self {
         if !configured {
             return Self {
                 trigger_dot: "bg-alert",
@@ -25,15 +25,19 @@ impl ConnectionView {
                 zc_dot: "bg-alert",
             };
         }
-        let (space_dot, space_state) = match (&sync.offline, sync.syncing, sync.pending) {
-            (_, true, _) => ("bg-warn", "Syncing…".into()),
-            (Some(_), false, n @ 1..) => ("bg-warn", format!("Offline · {n}")),
-            (Some(_), false, 0) => ("bg-warn", "Offline".into()),
-            (None, false, n @ 1..) => ("bg-warn", format!("{n} pending")),
-            (None, false, 0) => ("bg-ok", "Synced".into()),
+        let (space_dot, space_state) = if !has_space {
+            ("bg-line-strong", "No space".into())
+        } else {
+            match (&sync.offline, sync.syncing, sync.pending) {
+                (_, true, _) => ("bg-warn", "Syncing…".into()),
+                (Some(_), false, n @ 1..) => ("bg-warn", format!("Offline · {n}")),
+                (Some(_), false, 0) => ("bg-warn", "Offline".into()),
+                (None, false, n @ 1..) => ("bg-warn", format!("{n} pending")),
+                (None, false, 0) => ("bg-ok", "Synced".into()),
+            }
         };
         let zc_dot = if paired { "bg-ok" } else { "bg-alert" };
-        let (trigger_dot, summary) = if sync.syncing || sync.offline.is_some() {
+        let (trigger_dot, summary) = if has_space && (sync.syncing || sync.offline.is_some()) {
             (space_dot, space_state.clone())
         } else if !paired {
             ("bg-alert", "Unpaired".into())
@@ -78,7 +82,8 @@ pub(super) fn StatusMenu() -> Element {
     let live = ui.live();
     let sync = ui.sync.read().clone();
     let paired = live.as_ref().is_some_and(Live::paired);
-    let view = ConnectionView::build(live.is_some(), paired, &sync);
+    let has_space = live.as_ref().is_some_and(|l| l.space.is_some() && !l.endpoints.space.is_empty());
+    let view = ConnectionView::build(live.is_some(), has_space, paired, &sync);
 
     let close = use_callback(move |()| {
         ui.status_menu_open.set(false);
@@ -165,7 +170,13 @@ pub(super) fn StatusMenu() -> Element {
                                 div { class: "flex items-center justify-between gap-2",
                                     div { class: "flex items-center gap-2 min-w-0",
                                         span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.space_dot}" }
-                                        span { class: "font-medium text-ink truncate", "Space · {l.endpoints.space}" }
+                                        span { class: "font-medium text-ink truncate",
+                                            if l.endpoints.space.is_empty() {
+                                                "Space · none"
+                                            } else {
+                                                "Space · {l.endpoints.space}"
+                                            }
+                                        }
                                     }
                                     span { class: "flex-none font-mono text-[10.5px] text-faint", "{view.space_state}" }
                                 }
@@ -173,7 +184,13 @@ pub(super) fn StatusMenu() -> Element {
                                     div { class: "flex items-center justify-between gap-2",
                                         div { class: "flex items-center gap-2 min-w-0",
                                             span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
-                                            span { class: "font-medium text-ink truncate", "ZeroClaw · @{l.endpoints.agent}" }
+                                            span { class: "font-medium text-ink truncate",
+                                                if l.endpoints.agent.is_empty() {
+                                                    "ZeroClaw"
+                                                } else {
+                                                    "ZeroClaw · @{l.endpoints.agent}"
+                                                }
+                                            }
                                         }
                                         span { class: "flex-none font-mono text-[10.5px] text-faint",
                                             if paired { "Paired" } else { "Unpaired" }
@@ -205,7 +222,7 @@ pub(super) fn StatusMenu() -> Element {
                             icon: Icon::Folder,
                             onclick: move |_| {
                                 close.call(());
-                                ui.go(Place::Spaces);
+                                ui.open_spaces();
                             },
                         }
                         MenuItem {
@@ -344,19 +361,20 @@ mod tests {
     #[test]
     fn connection_view_derives_consistent_dots_and_summaries() {
         let ok = hub::Status::default();
-        assert_eq!(ConnectionView::build(false, false, &ok).summary, "Setup");
-        assert_eq!(ConnectionView::build(true, true, &ok).summary, "Synced");
-        assert_eq!(ConnectionView::build(true, false, &ok).summary, "Unpaired");
+        assert_eq!(ConnectionView::build(false, false, false, &ok).summary, "Setup");
+        assert_eq!(ConnectionView::build(true, true, true, &ok).summary, "Synced");
+        assert_eq!(ConnectionView::build(true, false, true, &ok).summary, "No space");
+        assert_eq!(ConnectionView::build(true, true, false, &ok).summary, "Unpaired");
 
         let syncing = hub::Status { syncing: true, ..Default::default() };
-        assert_eq!(ConnectionView::build(true, true, &syncing).summary, "Syncing…");
+        assert_eq!(ConnectionView::build(true, true, true, &syncing).summary, "Syncing…");
 
         let offline_pending = hub::Status {
             offline: Some("timeout".into()),
             pending: 3,
             ..Default::default()
         };
-        let v = ConnectionView::build(true, true, &offline_pending);
+        let v = ConnectionView::build(true, true, true, &offline_pending);
         assert_eq!(v.summary, "Offline · 3");
         assert_eq!(v.space_dot, "bg-warn");
     }

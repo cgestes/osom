@@ -62,10 +62,11 @@ fn default_comment_agent() -> String {
     "scribe".into()
 }
 
-/// The space id to use: `home` when unset or when it is an old SilverBullet URL.
+/// The space id to use: an old SilverBullet URL means `home`; empty means no
+/// space is selected yet.
 pub(crate) fn space_id(raw: &str) -> String {
     let raw = raw.trim();
-    if raw.is_empty() || raw.contains("://") {
+    if raw.contains("://") {
         "home".into()
     } else {
         raw.into()
@@ -102,6 +103,15 @@ impl Endpoints {
             next.agent = space.agent.clone();
         }
         next.comment_agent = space.review_agent_or(&self.comment_agent).to_string();
+        next
+    }
+
+    /// Return a copy of `self` with no active space selected (preserving the
+    /// gateway connection so spaces can still be discovered or created).
+    pub fn without_space(&self) -> Self {
+        let mut next = self.clone();
+        next.space.clear();
+        next.agent.clear();
         next
     }
 

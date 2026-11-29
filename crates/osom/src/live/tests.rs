@@ -15,11 +15,11 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
     let api = SpaceApi::new(&url, "home", Some("test-token".into()));
     let live = Live {
         endpoints: Endpoints::new("home", &url, "test"),
-        space: Space::with(replica, api),
+        space: Some(Space::with(replica, api)),
         zc: ZeroClaw::new(&url, None),
     };
     let synced = std::thread::scope(|scope| {
-        let loading = scope.spawn(|| osom_hub::block_on(live.space.sync()));
+        let loading = scope.spawn(|| osom_hub::block_on(live.space.as_ref().unwrap().sync()));
         while !loading.is_finished() {
             let mut stream = match listener.accept() {
                 Ok((stream, _)) => stream,
@@ -73,7 +73,8 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
     });
     assert_eq!(synced.offline.is_some(), failed.is_some());
     let loaded = osom_hub::block_on(load(&live)).unwrap();
-    let warning = sync_warning(&live.space.status(), live.space.rejected_dir().as_deref());
+    let space = live.space.as_ref().unwrap();
+    let warning = sync_warning(&space.status(), space.rejected_dir().as_deref());
     (tmp, loaded, warning)
 }
 
@@ -88,7 +89,7 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
     let offline_replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
     let offline_live = Live {
         endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-        space: Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None)),
+        space: Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))),
         zc: ZeroClaw::new("http://127.0.0.1:1", None),
     };
     let offline = osom_hub::block_on(load(&offline_live)).expect("offline boot from replica");

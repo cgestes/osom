@@ -15,6 +15,9 @@ fn an_old_silverbullet_url_means_the_home_space() {
     let e = Endpoints::new("https://h.ts.net:8443/", "https://h.ts.net/", "luc");
     assert_eq!(e.space, "home");
     assert_eq!(Endpoints::new("personal", "https://h.ts.net/", "luc").space, "personal");
+    assert_eq!(Endpoints::new("", "https://h.ts.net/", "").space, "");
+    let cleared = Endpoints::new("personal", "https://h.ts.net/", "luc").without_space();
+    assert_eq!((cleared.space.as_str(), cleared.agent.as_str(), cleared.zeroclaw.as_str()), ("", "", "https://h.ts.net"));
 }
 
 #[test]

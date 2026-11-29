@@ -82,12 +82,13 @@ pub(crate) enum ChatScope {
 // ── Start ───────────────────────────────────────────────────────────────────
 
 /// Where the window opens:
-/// `osom [--open <topic|today|inbox>] [--tab <name>] [--doc <path>]`.
+/// `osom [--open <topic|today|inbox|spaces>] [--tab <name>] [--doc <path>]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Start {
     place: Place,
     tab: Tab,
     doc: Option<String>,
+    spaces_open: bool,
 }
 
 impl Start {
@@ -104,17 +105,18 @@ impl Start {
     }
 
     fn build(open: Option<&str>, tab: Tab, doc: Option<&str>) -> Self {
-        let place = match open.filter(|s| !s.is_empty()) {
-            Some("today") => Place::Today,
-            Some("inbox") => Place::Inbox,
-            Some("spaces") => Place::Spaces,
-            Some(id) => Place::Topic(id.into()),
-            None => Place::Today,
+        let (place, spaces_open) = match open.filter(|s| !s.is_empty()) {
+            Some("today") => (Place::Today, false),
+            Some("inbox") => (Place::Inbox, false),
+            Some("spaces") => (Place::Today, true),
+            Some(id) => (Place::Topic(id.into()), false),
+            None => (Place::Today, false),
         };
         Self {
             place,
             tab,
             doc: doc.filter(|d| !d.is_empty()).map(String::from),
+            spaces_open,
         }
     }
 
@@ -131,7 +133,6 @@ impl Start {
 enum Place {
     Today,
     Inbox,
-    Spaces,
     Topic(String),
 }
 
@@ -253,6 +254,8 @@ struct Ui {
     status_menu_open: Signal<bool>,
     /// Whether chat follows the active topic or is pinned to General.
     chat_scope: Signal<ChatScope>,
+    /// Whether the "Manage & create spaces" dialog is open on top of the window.
+    spaces_modal: Signal<bool>,
 }
 
 impl Ui {
@@ -291,7 +294,7 @@ impl Ui {
         self.spaces
             .read()
             .iter()
-            .find(|s| s.id == active_id)
+            .find(|s| s.enabled && s.id == active_id)
             .map(|s| s.display_title().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or(active_id)
@@ -307,7 +310,7 @@ impl Ui {
         self.pending.set(None);
         self.chat_scope.set(ChatScope::Context);
         self.error.set(None);
-        self.sync.set(next_live.space.status());
+        self.sync.set(next_live.space.as_ref().map(hub::Space::status).unwrap_or_default());
         self.live.set(Some(next_live));
         if go_today && *self.place.peek() != Place::Today {
             self.go(Place::Today);
@@ -389,6 +392,11 @@ impl Ui {
         requests.mark_changed(); // Load once when the window opens.
         while requests.changed().await.is_ok() {
             let Some(live) = self.live() else { continue };
+            if live.space.is_none() {
+                self.ws.set(None);
+                self.turns.set(HashMap::new());
+                continue;
+            }
             let result = load(&live).await;
             // Requests received during the read become one follow-up load.
             if requests.has_changed().unwrap_or(true) {
@@ -412,27 +420,107 @@ impl Ui {
         }
     }
 
-    /// Refresh the list of spaces from ZeroClaw (falling back to the local cache).
+    /// Refresh the list of spaces from ZeroClaw (falling back to the local cache)
+    /// and reconcile the active space when the server answers authoritatively.
     fn refresh_spaces(mut self) {
         let Some(live) = self.live() else { return };
+        let expected_gateway = live.endpoints.zeroclaw.clone();
+        let expected_space = live.endpoints.space.clone();
         spawn(async move {
-            let list = load_spaces_list(&live).await;
-            self.spaces.set(list);
+            let (list, online) = load_spaces_list(&live).await;
+            let Some(current) = self.live() else { return };
+            if current.endpoints.zeroclaw != expected_gateway {
+                return;
+            }
+            self.spaces.set(list.clone());
+            self.reconcile_spaces(&expected_gateway, &expected_space, &list, online);
         });
+    }
+
+    fn open_spaces(mut self) {
+        self.spaces_modal.set(true);
+    }
+
+    fn close_spaces(mut self) {
+        self.spaces_modal.set(false);
+    }
+
+    /// Keep the active space aligned with an authoritative server list:
+    /// if the saved space is missing or archived on the server, switch to the
+    /// first active space or clear the active space when none exist.
+    fn reconcile_spaces(self, expected_gateway: &str, expected_space: &str, list: &[hub::SpaceInfo], online: bool) {
+        if !online {
+            return;
+        }
+        let Some(current) = self.live() else { return };
+        if current.endpoints.zeroclaw != expected_gateway || current.endpoints.space != expected_space {
+            return;
+        }
+        match resolve_active_space(expected_space, current.space.is_some(), list) {
+            SpaceResolution::Keep => {}
+            SpaceResolution::Switch(first) => {
+                let close_and_go = !*self.spaces_modal.peek();
+                self.switch_space_inner(first, close_and_go);
+            }
+            SpaceResolution::Clear => self.clear_active_space(),
+        }
+    }
+
+    /// Clear the active space when the server has no enabled spaces, stopping
+    /// background sync and dropping stale local space state.
+    fn clear_active_space(self) {
+        let Some(current) = self.live() else { return };
+        let next_endpoints = current.endpoints.without_space();
+        let Ok(next_live) = Live::new(next_endpoints.clone()) else {
+            return;
+        };
+        let _ = next_endpoints.save();
+        self.apply_live(next_live, false);
+        self.open_spaces();
     }
 
     /// Switch the active isolated space, clearing all space-scoped UI state so
     /// nothing bleeds across space boundaries.
-    fn switch_space(mut self, target: hub::SpaceInfo) {
+    fn switch_space(self, target: hub::SpaceInfo) {
+        self.switch_space_inner(target, true);
+    }
+
+    fn switch_space_inner(mut self, target: hub::SpaceInfo, close_and_go: bool) {
         let Some(current) = self.live() else { return };
         let next_endpoints = current.endpoints.with_space(&target);
         match Live::new(next_endpoints.clone()) {
             Ok(next_live) => {
                 let _ = next_endpoints.save();
-                self.apply_live(next_live, true);
+                if close_and_go {
+                    self.close_spaces();
+                }
+                self.apply_live(next_live, close_and_go);
             }
             Err(e) => self.error.set(Some(e)),
         }
+    }
+}
+
+/// What to do with the currently selected space after the server answers
+/// `GET /api/spaces?include_archived=true`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SpaceResolution {
+    Keep,
+    Switch(hub::SpaceInfo),
+    Clear,
+}
+
+fn resolve_active_space(current_space: &str, has_space: bool, list: &[hub::SpaceInfo]) -> SpaceResolution {
+    let active: Vec<&hub::SpaceInfo> = list.iter().filter(|s| s.enabled).collect();
+    if !current_space.is_empty() && active.iter().any(|s| s.id == current_space) {
+        return SpaceResolution::Keep;
+    }
+    if let Some(&first) = active.first() {
+        SpaceResolution::Switch(first.clone())
+    } else if !current_space.is_empty() || has_space {
+        SpaceResolution::Clear
+    } else {
+        SpaceResolution::Keep
     }
 }
 
@@ -489,7 +577,7 @@ pub fn Shell(start: Start) -> Element {
         chat: use_signal(ChatState::default),
         pending: use_signal(|| None),
         turns: use_signal(HashMap::new),
-        sync: use_signal(|| boot.as_ref().map(|l| l.space.status()).unwrap_or_default()),
+        sync: use_signal(|| boot.as_ref().ok().and_then(|l| l.space.as_ref()).map(hub::Space::status).unwrap_or_default()),
         spaces: use_signal(Vec::new),
         left_open: use_signal(|| initial_layout.left_open),
         chat_open: use_signal(|| initial_layout.chat_open),
@@ -498,6 +586,7 @@ pub fn Shell(start: Start) -> Element {
         dragging: use_signal(|| None),
         status_menu_open: use_signal(|| false),
         chat_scope: use_signal(|| ChatScope::Context),
+        spaces_modal: use_signal(|| start.spaces_open),
     };
     use_context_provider(|| ui);
     #[cfg(target_arch = "wasm32")]
@@ -521,9 +610,9 @@ pub fn Shell(start: Start) -> Element {
     // and pulled files reload the workspace.
     let mut syncing = use_signal(|| None::<hub::SyncHandle>);
     use_effect(move || {
-        let handle = ui.live.read().as_ref().map(|live| {
+        let handle = ui.live.read().as_ref().and_then(|live| live.space.as_ref()).map(|space| {
             let (status_tx, pulled) = (status_tx.clone(), pulled.clone());
-            live.space.start_sync(move |status, files_changed| {
+            space.start_sync(move |status, files_changed| {
                 status_tx.send_if_modified(|seen| {
                     let new = seen != status;
                     if new {
@@ -565,7 +654,7 @@ pub fn Shell(start: Start) -> Element {
             lines: known.unwrap_or_default(),
             ..Default::default()
         });
-        let Some(live) = ui.live().filter(|l| fetch && l.zc.paired()) else {
+        let Some(live) = ui.live().filter(|l| fetch && l.zc.paired() && l.space.is_some()) else {
             return;
         };
         chat.write().loading = true;
@@ -631,6 +720,11 @@ pub fn Shell(start: Start) -> Element {
                     return;
                 }
                 let mods = e.modifiers();
+                if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.spaces_modal.peek() {
+                    e.prevent_default();
+                    ui.close_spaces();
+                    return;
+                }
                 if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.status_menu_open.peek() {
                     e.prevent_default();
                     ui.status_menu_open.set(false);
@@ -656,10 +750,13 @@ pub fn Shell(start: Start) -> Element {
                 Sidebar {}
                 main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
                     if let Some(e) = ui.error.read().clone() { Banner { text: e, tone: Tone::Alert } }
-                    if let Some(w) = ui.live().and_then(|l| sync_warning(&ui.sync.read(), l.space.rejected_dir().as_deref())) { Banner { text: w, tone: Tone::Warn } }
+                    if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
                     Center {}
                 }
                 ChatPanel {}
+            }
+            if (ui.spaces_modal)() {
+                SpacesDialog {}
             }
         }
     }
@@ -683,7 +780,6 @@ fn Titlebar() -> Element {
             .map(|w| w.inbox_title.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Inbox".into()),
-        Place::Spaces => "Spaces".to_string(),
         Place::Topic(id) => ui
             .ws
             .read()
@@ -893,8 +989,10 @@ fn Sidebar() -> Element {
                             {row(t, false)}
                         }
                     }
-                } else if ui.error.read().is_none() {
-                    div { class: "py-6 text-faint", "Loading the space…" }
+                } else if ui.live().is_some_and(|l| l.space.is_none()) || ui.error.read().is_none() {
+                    div { class: "py-6 text-faint",
+                        if ui.live().is_some_and(|l| l.space.is_none()) { "No active space." } else { "Loading the space…" }
+                    }
                 }
             }
             ResizeHandle { side: ResizeSide::Left }
@@ -907,10 +1005,21 @@ fn Sidebar() -> Element {
 #[component]
 fn Center() -> Element {
     let ui = use_context::<Ui>();
-    if (ui.place)() == Place::Spaces {
-        return rsx! { SpacesPage {} };
-    }
     if ui.ws.read().is_none() {
+        if ui.live().is_some_and(|l| l.space.is_none()) {
+            return rsx! {
+                div { class: "{EMPTY} flex flex-col items-center gap-2.5",
+                    div { "No space configured yet." }
+                    Button {
+                        label: "Manage spaces",
+                        text: "Manage spaces",
+                        icon: Icon::Sliders,
+                        variant: Variant::Primary,
+                        onclick: move |_| ui.open_spaces(),
+                    }
+                }
+            };
+        }
         return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
     }
     match ((ui.pane)(), (ui.place)()) {
@@ -919,7 +1028,6 @@ fn Center() -> Element {
         (Pane::Thread(key, title), Place::Today | Place::Inbox) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
         (_, Place::Today) => rsx! { Today {} },
         (_, Place::Inbox) => rsx! { Inbox {} },
-        (_, Place::Spaces) => rsx! { SpacesPage {} },
         (_, Place::Topic(id)) => match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
             Some(t) => rsx! { TopicPage { topic: t } },
             None => rsx! { div { class: EMPTY, "This topic is no longer in the space." } },
@@ -991,11 +1099,11 @@ mod tests {
     #[test]
     fn start_options_choose_where_the_window_opens() {
         let s = Start::new(None, None, None);
-        assert_eq!((s.place, s.tab, s.doc), (Place::Today, Tab::Overview, None));
+        assert_eq!((s.place, s.tab, s.doc, s.spaces_open), (Place::Today, Tab::Overview, None, false));
         let s = Start::new(Some("inbox"), Some("questions"), Some("car/log.md"));
-        assert_eq!((s.place, s.tab, s.doc.as_deref()), (Place::Inbox, Tab::Questions, Some("car/log.md")));
+        assert_eq!((s.place, s.tab, s.doc.as_deref(), s.spaces_open), (Place::Inbox, Tab::Questions, Some("car/log.md"), false));
         let s = Start::new(Some("spaces"), None, None);
-        assert_eq!(s.place, Place::Spaces);
+        assert_eq!((s.place, s.spaces_open), (Place::Today, true));
     }
 
     #[test]
@@ -1043,6 +1151,169 @@ mod tests {
             ui.spaces.set(vec![]);
         });
         doc.poll(None);
+    }
+
+    #[test]
+    fn archived_spaces_separate_title_and_id() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::render;
+
+        let start = Start::new(Some("spaces"), None, None);
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig {
+            font_ctx: Some(margin_ui::typefaces::fonts()),
+            viewport: Some(Viewport { window_size: (1320, 860), ..Default::default() }),
+            ..Default::default()
+        });
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
+            ui.spaces.set(vec![
+                hub::SpaceInfo {
+                    id: "work".into(),
+                    title: "Work".into(),
+                    agent: "work".into(),
+                    enabled: true,
+                    ..Default::default()
+                },
+                hub::SpaceInfo {
+                    id: "family".into(),
+                    title: "Family".into(),
+                    agent: "family".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+                hub::SpaceInfo {
+                    id: "personal".into(),
+                    title: "Personal".into(),
+                    agent: "personal".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+            ]);
+        });
+        render(&mut doc);
+
+        let dom = doc.inner.borrow();
+        let backdrop = dom
+            .query_selector("#spaces-dialog-backdrop")
+            .unwrap()
+            .and_then(|id| dom.get_client_bounding_rect(id))
+            .expect("spaces dialog backdrop");
+        assert_eq!((backdrop.width, backdrop.height), (1320.0, 860.0), "dialog backdrop covers the full window");
+        let dialog = dom
+            .query_selector("#spaces-dialog")
+            .unwrap()
+            .and_then(|id| dom.get_client_bounding_rect(id))
+            .expect("spaces dialog panel");
+        assert!(dialog.x > 0.0 && dialog.width <= 740.0, "dialog sits centered inside the window: {dialog:?}");
+
+        let spans = dom.query_selector_all("#spaces-dialog span").unwrap();
+        let find_rect = |needle: &str| {
+            spans
+                .iter()
+                .copied()
+                .find(|&id| dom.get_node(id).map(|n| n.text_content()).as_deref() == Some(needle))
+                .and_then(|id| dom.get_client_bounding_rect(id))
+                .unwrap_or_else(|| {
+                    let seen: Vec<_> = spans
+                        .iter()
+                        .filter_map(|&id| dom.get_node(id).map(|n| (n.text_content(), dom.get_client_bounding_rect(id))))
+                        .collect();
+                    panic!("missing span for {needle:?}; seen={seen:?}")
+                })
+        };
+        let title = find_rect("Family");
+        let slug = find_rect("family");
+        let gap = slug.x - (title.x + title.width);
+        assert!(
+            gap >= 6.0,
+            "archived space title and slug should have visible horizontal separation, got gap={gap:.2} (title={title:?}, slug={slug:?})"
+        );
+    }
+
+    #[test]
+    fn resolve_active_space_clears_or_switches_away_from_missing_or_archived_spaces() {
+        let archived = |id: &str| hub::SpaceInfo {
+            id: id.into(),
+            title: id.into(),
+            agent: id.into(),
+            enabled: false,
+            ..Default::default()
+        };
+        let active = |id: &str| hub::SpaceInfo {
+            id: id.into(),
+            title: id.into(),
+            agent: id.into(),
+            enabled: true,
+            ..Default::default()
+        };
+
+        // No active spaces on server -> drop stale "personal" instead of syncing a 404.
+        assert_eq!(
+            resolve_active_space("personal", true, &[archived("family"), archived("personal")]),
+            SpaceResolution::Clear
+        );
+        assert_eq!(resolve_active_space("personal", true, &[]), SpaceResolution::Clear);
+        // Already cleared and no active spaces -> steady state (no loop).
+        assert_eq!(resolve_active_space("", false, &[archived("personal")]), SpaceResolution::Keep);
+        // Active space exists while saved space is archived/missing -> switch to first active.
+        let work = active("work");
+        assert_eq!(
+            resolve_active_space("personal", true, &[archived("personal"), work.clone()]),
+            SpaceResolution::Switch(work.clone())
+        );
+        assert_eq!(resolve_active_space("", false, &[work.clone()]), SpaceResolution::Switch(work.clone()));
+        // Saved space is active -> keep it.
+        assert_eq!(resolve_active_space("work", true, &[archived("personal"), work]), SpaceResolution::Keep);
+    }
+
+    #[test]
+    fn no_configured_space_hides_stale_space_and_sync_banner() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::render;
+
+        let start = Start::new(Some("today"), None, None);
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig {
+            font_ctx: Some(margin_ui::typefaces::fonts()),
+            viewport: Some(Viewport { window_size: (1320, 860), ..Default::default() }),
+            ..Default::default()
+        });
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            let live = Live::new(Endpoints::new("", "https://example.ts.net", "")).unwrap();
+            assert!(live.space.is_none());
+            ui.live.set(Some(live));
+            ui.ws.set(None);
+            ui.sync.set(hub::Status {
+                offline: Some(r#"HTTP 404: {"error":"no space 'personal'"}"#.into()),
+                ..Default::default()
+            });
+            ui.spaces.set(vec![hub::SpaceInfo {
+                id: "personal".into(),
+                title: "Personal".into(),
+                agent: "personal".into(),
+                enabled: false,
+                ..Default::default()
+            }]);
+        });
+        render(&mut doc);
+
+        let dom = doc.inner.borrow();
+        let body_text = dom
+            .query_selector("#osom-shell")
+            .unwrap()
+            .and_then(|id| dom.get_node(id))
+            .map(|n| n.text_content())
+            .unwrap_or_default();
+        assert!(body_text.contains("No space"), "switcher should show 'No space': {body_text}");
+        assert!(body_text.contains("No space configured yet."), "center should prompt to configure a space: {body_text}");
+        assert!(!body_text.contains("no space 'personal'"), "must not show stale 404 sync warning: {body_text}");
     }
 
     #[test]

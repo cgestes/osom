@@ -156,7 +156,10 @@ fn space_cmd(action: &SpaceCommand) -> Result<(), String> {
 
 fn print() -> Result<(), String> {
     let live = Live::new(Endpoints::load()?)?;
-    hub::block_on(live.space.sync())?;
+    let space = live.space.as_ref().ok_or_else(|| {
+        "No space is selected. Run `osom space list` or `osom space create <id>`.".to_string()
+    })?;
+    hub::block_on(space.sync())?;
     let loaded = hub::block_on(load(&live))?;
     for t in loaded.ws.all() {
         println!(
@@ -172,7 +175,7 @@ fn print() -> Result<(), String> {
         );
     }
     println!("Unfiled chats: {}", loaded.ws.inbox.len());
-    for w in [loaded.warning, sync_warning(&live.space.status(), live.space.rejected_dir().as_deref())].into_iter().flatten() {
+    for w in [loaded.warning, sync_warning(&space.status(), space.rejected_dir().as_deref())].into_iter().flatten() {
         println!("{w}");
     }
     if !live.zc.paired() {

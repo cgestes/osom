@@ -116,7 +116,7 @@ pub fn web_defaults(config: &ServerConfig) -> serde_json::Value {
                 s.review_agent.as_str()
             },
         ),
-        None => ("home", "home", "scribe"),
+        None => ("", "", "scribe"),
     };
     json!({
         "space": space,
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn the_app_starts_on_the_first_enabled_space() {
         let mut config = ServerConfig::default();
-        assert_eq!(web_defaults(&config)["space"], "home");
+        assert_eq!(web_defaults(&config)["space"], "");
         config.spaces.insert(
             "family".into(),
             crate::config::SpaceConfig {

@@ -1,4 +1,4 @@
-//! Space Switcher (sidebar header) and Space Management page (`Place::Spaces`):
+//! Space Switcher (sidebar header) and Space Management dialog overlay:
 //! create isolated spaces, switch active space cleanly with zero cross-space
 //! bleed, rename, archive (non-destructive), and restore archived spaces.
 use super::*;
@@ -70,7 +70,7 @@ pub(super) fn SpaceSwitcher() -> Element {
                             class: "w-full justify-start",
                             onclick: move |_| {
                                 open.set(false);
-                                ui.go(Place::Spaces);
+                                ui.open_spaces();
                             },
                         }
                     }
@@ -80,10 +80,10 @@ pub(super) fn SpaceSwitcher() -> Element {
     }
 }
 
-/// Full space-management view (`Place::Spaces`): create, switch, rename,
-/// archive, and restore isolated spaces.
+/// Modal dialog overlay for managing spaces on top of the entire window:
+/// create, switch, rename, archive, and restore isolated spaces.
 #[component]
-pub(super) fn SpacesPage() -> Element {
+pub(super) fn SpacesDialog() -> Element {
     let ui = use_context::<Ui>();
     let mut title_input = use_signal(String::new);
     let mut custom_id = use_signal(String::new);
@@ -195,14 +195,39 @@ pub(super) fn SpacesPage() -> Element {
     let active_count = active_spaces.len();
 
     rsx! {
-        div { class: "max-w-[780px] flex flex-col gap-4",
-            div {
-                div { class: CRUMB, "Osom · Isolation" }
-                h1 { class: PAGE_H1, "Spaces" }
-                div { class: PAGE_META,
-                    "Each space has its own isolated git repository, agent, and read-only review agent."
+        div {
+            id: "spaces-dialog-backdrop",
+            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center p-5 bg-[#0f0e0c6b]",
+            onclick: move |_| ui.close_spaces(),
+            onkeydown: move |e| {
+                if e.key() == Key::Named(NamedKey::Escape) {
+                    e.stop_propagation();
+                    ui.close_spaces();
                 }
-            }
+            },
+            div {
+                id: "spaces-dialog",
+                role: "dialog",
+                aria_modal: "true",
+                aria_label: "Manage spaces",
+                class: "w-full max-w-[740px] max-h-[85vh] flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden",
+                onclick: move |e| e.stop_propagation(),
+                div { class: "flex-none flex items-start justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
+                    div { class: "min-w-0",
+                        div { class: CRUMB, "Osom · Isolation" }
+                        h1 { class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal", "Spaces" }
+                        div { class: PAGE_META,
+                            "Each space has its own isolated git repository, agent, and read-only review agent."
+                        }
+                    }
+                    Button {
+                        label: "Close",
+                        text: "Close",
+                        variant: Variant::Ghost,
+                        onclick: move |_| ui.close_spaces(),
+                    }
+                }
+                div { class: "flex-auto min-h-0 overflow-y-auto p-5 flex flex-col gap-4",
 
             if let Some((text, tone)) = notice.read().clone() {
                 Banner { text, tone }
@@ -278,7 +303,7 @@ pub(super) fn SpacesPage() -> Element {
                 if active_spaces.is_empty() {
                     div { class: EMPTY_SMALL, "No active spaces found." }
                 } else {
-                    div { class: "flex flex-col divide-y divide-line mt-1",
+                    Rows {
                         for s in active_spaces {
                             {
                                 let is_current = s.id == active_id;
@@ -302,7 +327,7 @@ pub(super) fn SpacesPage() -> Element {
                                     .find(|other| other.enabled && other.id != id)
                                     .cloned();
                                 rsx! {
-                                    div { key: "{id}", class: "py-2.5 flex items-center justify-between gap-3",
+                                    div { key: "{id}", class: "ui-row py-2.5 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
                                         div { class: "min-w-0 flex-auto",
                                             if is_editing {
                                                 div { class: "flex items-center gap-2",
@@ -402,17 +427,17 @@ pub(super) fn SpacesPage() -> Element {
             if !archived_spaces.is_empty() {
                 Card {
                     CardTitle { text: format!("Archived spaces ({})", archived_spaces.len()) }
-                    div { class: "flex flex-col divide-y divide-line mt-1",
+                    Rows {
                         for s in archived_spaces {
                             {
                                 let id = s.id.clone();
                                 let title = s.display_title().to_string();
                                 let id_restore = id.clone();
                                 rsx! {
-                                    div { key: "{id}", class: "py-2 flex items-center justify-between gap-3",
-                                        div {
+                                    div { key: "{id}", class: "ui-row py-2 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
+                                        div { class: "min-w-0 flex items-baseline gap-2",
                                             span { class: "font-medium text-muted", "{title}" }
-                                            span { class: "ml-2 text-[11.5px] text-faint font-mono", "{id}" }
+                                            span { class: "text-[11.5px] text-faint font-mono", "{id}" }
                                         }
                                         if paired {
                                             Button {
@@ -449,17 +474,20 @@ pub(super) fn SpacesPage() -> Element {
                     }
                 }
             }
+                }
+            }
         }
     }
 }
 
 /// Fetch spaces (including archived when online) for `live`, falling back to
-/// the local offline cache if unreachable.
-pub(super) async fn load_spaces_list(live: &Live) -> Vec<SpaceInfo> {
+/// the local offline cache if unreachable. The boolean is `true` only when the
+/// server responded authoritatively.
+pub(super) async fn load_spaces_list(live: &Live) -> (Vec<SpaceInfo>, bool) {
     let reg = SpaceRegistry::for_endpoints(&live.endpoints);
     if !live.zc.paired() {
-        return reg.cached();
+        return (reg.cached(), false);
     }
-    let (list, _) = reg.discover_all(true).await;
-    list
+    let (list, err) = reg.discover_all(true).await;
+    (list, err.is_none())
 }

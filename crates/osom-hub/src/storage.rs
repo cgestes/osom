@@ -283,9 +283,9 @@ mod imp {
 
     impl Endpoints {
         /// The gateway on the page's own origin (`/_zeroclaw`, served by
-        /// `tailscale serve` on the ZeroClaw host), and its `home` space.
+        /// `tailscale serve` on the ZeroClaw host), with no space selected yet.
         pub fn web_defaults() -> Self {
-            Self::new("home", "/_zeroclaw", "home")
+            Self::new("", "/_zeroclaw", "")
         }
 
         /// Saved browser settings from `localStorage`, if present.
@@ -315,9 +315,6 @@ mod imp {
             {
                 if e.zeroclaw.is_empty() {
                     e.zeroclaw = "/_zeroclaw".into();
-                }
-                if e.agent.is_empty() {
-                    e.agent = "home".into();
                 }
                 return Ok(tidy(e));
             }

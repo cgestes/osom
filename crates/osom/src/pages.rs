@@ -7,7 +7,6 @@ pub(super) fn back_label(ui: &Ui) -> &'static str {
     match ((ui.place)(), (ui.tab)()) {
         (Place::Today, _) => "Today",
         (Place::Inbox, _) => "Inbox",
-        (Place::Spaces, _) => "Spaces",
         (Place::Topic(_), Tab::Overview) => "Overview",
         (Place::Topic(_), Tab::Discussions) => "Discussions",
         (Place::Topic(_), Tab::Lists) => "Lists",
@@ -46,9 +45,9 @@ fn use_page(path: String) -> Signal<Option<Result<Page, String>>> {
     let ui = use_context::<Ui>();
     let mut opened = use_signal(|| None);
     use_hook(move || {
-        let Some(live) = ui.live() else { return };
+        let Some(space) = ui.live().and_then(|l| l.space) else { return };
         spawn(async move {
-            opened.set(Some(live.space.read(&path).await));
+            opened.set(Some(space.read(&path).await));
         });
     });
     opened
@@ -73,7 +72,7 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, r
         Some(live) => Comments::Agent(CommentAgent::unavailable(&live.endpoints.comment_agent, pair_hint)),
         None => Comments::Empty,
     };
-    let source = ui.live().map(|live| PageSource { path: page.path.clone(), files: Arc::new(live.space.clone()), etag: page.etag.clone() });
+    let source = ui.live().and_then(|live| live.space).map(|space| PageSource { path: page.path.clone(), files: Arc::new(space), etag: page.etag.clone() });
     let key = format!("{}@{}", page.path, page.etag.clone().unwrap_or_default());
     let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, read_only, ..Default::default() };
     rsx! { PageEditor { key: "{key}", text: page.text, source, options } }

@@ -12,17 +12,22 @@ use std::sync::Arc;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-/// The space and the agent, once configured.
+/// The space and the agent, once configured. `space` is `None` when the
+/// gateway has no active space selected yet.
 #[derive(Clone)]
 pub(super) struct Live {
     pub endpoints: Endpoints,
-    pub space: Space,
+    pub space: Option<Space>,
     pub zc: ZeroClaw,
 }
 
 impl Live {
     pub fn new(endpoints: Endpoints) -> Result<Self, String> {
-        let space = Space::open(&endpoints)?;
+        let space = if endpoints.space.trim().is_empty() {
+            None
+        } else {
+            Some(Space::open(&endpoints)?)
+        };
         Ok(Self {
             zc: endpoints.zeroclaw(),
             space,
@@ -170,6 +175,7 @@ pub(super) struct Loaded {
 /// Read the space and the agent's conversations concurrently, and build the
 /// workspace (one shared async loader for both native and wasm32).
 pub(super) async fn load(live: &Live) -> Result<Loaded, String> {
+    let space = live.space.as_ref().ok_or_else(|| "No active space selected.".to_string())?;
     let chats_fut = async {
         if live.zc.paired() {
             Some(load_chats(&live.zc).await)
@@ -177,7 +183,7 @@ pub(super) async fn load(live: &Live) -> Result<Loaded, String> {
             None
         }
     };
-    let (space, chats) = futures_util::future::join(load_space(&live.space), chats_fut).await;
+    let (space, chats) = futures_util::future::join(load_space(space), chats_fut).await;
     let data = space.map_err(|e| format!("Space: {e}"))?;
     let (chats, warning) = match chats {
         Some(Ok(c)) => (c, None),
