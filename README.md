@@ -57,7 +57,7 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | --- | --- |
 | `cargo run --locked -p osom` | Launch the Osom workspace window. |
 | `osom setup <space> <zeroclaw-url> <agent>` | Writes `~/.config/osom/config.json`. |
-| `osom pair <code>` | Exchanges a code from `zeroclaw gateway get-paircode --new` (run on the agent's host) for a device token. Release builds keep it in the macOS Keychain; dev builds keep it in `~/.config/margin/token-<host>` (readable only by you), so rebuilding never triggers a Keychain prompt. `ZEROCLAW_TOKEN` overrides both. |
+| `osom pair <code>` | Exchanges a code from `zeroclaw gateway get-paircode --new` on the agent's host for a device token. A release Mac uses Keychain. A development Mac uses a private file under `~/.config/osom/tokens-v2/`. `ZEROCLAW_TOKEN` applies to the gateway configured at startup. |
 | `osom` (or `osom topics`) | The live window. `--open <topic\|today\|inbox>`, `--tab <name>` and `--doc <path>` choose where it starts. |
 | `osom comment-test <page> "<quote>" "<request>"` | Asks the comment agent about a passage of a page, as a new comment thread would, and prints its reply and proposed edit. Uses a throwaway session. |
 | `osom topics --print` | Lists topics with their reminder, discussion, question and doc counts. |
@@ -76,6 +76,10 @@ To put Osom on your phone, you need an Apple Development profile for `dev.margin
 On Mac and iPhone, open the title bar’s status menu → **Connection settings**. Enter a gateway URL or choose **Find on Tailscale**. Osom checks HTTPS ports 443 and 8444, the port in an entered MagicDNS URL, and individual TCP ports advertised by services named `osom` or `osom-…`. Choose a result and press **Save**. A new gateway opens pairing if needed. Use the sidebar to choose a space. Each space supplies its chat and review agents.
 
 The Mac reads devices and named services from Tailscale. It can still check an entered MagicDNS gateway if the device list is unavailable. The iPhone looks up the MagicDNS name `osom` and checks the hostnames supplied by the Mac installer. In the web app, **Check this site** checks the server hosting the page. **Site default** follows the site's configured gateway and remembers your space there. In **Chat**, use **Pair** with a fresh ZeroClaw code to give each device its own token.
+
+**Upgrading an existing device.** Open Osom with its previously saved settings. It can migrate while the gateway is offline. The full gateway URL identifies a pairing and its local spaces, including the scheme, port, and base path. Your saved URL keeps its existing pairing, space list, and queued edits. On Mac and iPhone the new folder points to the original replica, so an older client can still open those same files. Fresh pairings use the new store.
+
+Older versions recorded some pairings under the hostname and path alone. If the device has no saved URL to identify their owner, pair the intended gateway again. To recover native edits from such a profile, restore its original settings file from a backup alongside the original replica and reopen Osom. An upgrade that finds two independent copies of the same replica reports both paths and preserves both copies. In a browser, importing an old absolute gateway pairing requires Web Locks. A pairing for a relative address on the same site carries forward directly.
 
 ## Run the server beside ZeroClaw
 

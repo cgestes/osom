@@ -37,7 +37,7 @@ fn pair(code: &str) -> Result<(), String> {
     println!(
         "Paired with {}. The token is in {}; {} sessions are visible.",
         e.zeroclaw,
-        hub::token::location(e.account()),
+        hub::token::location(&e.account()?),
         sessions.len()
     );
     Ok(())

@@ -23,6 +23,7 @@ pub(super) struct Live {
 
 impl Live {
     pub fn new(endpoints: Endpoints) -> Result<Self, String> {
+        endpoints.account()?;
         let space = if endpoints.space.trim().is_empty() {
             None
         } else {
@@ -453,7 +454,7 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
         inbox,
         inbox_title: "Unfiled".into(),
         inbox_note: "Chats no README route files under a topic. Add their chat id to the channel map to file them.".into(),
-        host: live.endpoints.account().into(),
+        host: live.endpoints.zeroclaw.split_once("://").map_or(live.endpoints.zeroclaw.as_str(), |(_, host)| host).into(),
         agent: live.endpoints.agent.clone(),
         today: dates::iso_date(now),
         general_chat: Vec::new(),

@@ -603,7 +603,7 @@ pub(super) fn SpacesDialog() -> Element {
 /// the local offline cache if unreachable. The boolean is `true` only when the
 /// server responded authoritatively.
 pub(super) async fn load_spaces_list(live: &Live) -> (Vec<SpaceInfo>, bool) {
-    let reg = SpaceRegistry::for_endpoints(&live.endpoints);
+    let Ok(reg) = SpaceRegistry::for_endpoints(&live.endpoints) else { return (Vec::new(), false) };
     if !live.zc.paired() {
         return (reg.cached(), false);
     }

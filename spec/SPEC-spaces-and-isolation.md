@@ -12,7 +12,7 @@ Today's prototype mounts a single `procedures/` folder inside one monolithic `~/
 
 ### User Stories (V1)
 1. **Strict zero cross-space isolation:** As the owner, I can declare multiple spaces (e.g., `personal`, `family`, `climbing`) on my ZeroClaw gateway, each with its own isolated git repository, its own user-files subfolder, and its own isolated agent(s), with **zero** cross-space file or memory access in V1.
-2. **Offline-first multi-space desktop sync:** As a macOS desktop user, I can read, edit, create, and delete Markdown and config files in any space while offline; changes are immediately durable on disk under `~/.config/osom/spaces/` and automatically sync when the gateway is reachable over Tailscale.
+2. **Offline-first multi-space desktop sync:** A Mac user can read, edit, create, and delete Markdown and config files offline. Writes are durable under `~/.config/osom/spaces-v2/` and sync when the gateway is reachable over Tailscale.
 3. **Zero data loss with agent-assisted conflict resolution:** When I edit a file while an agent (or another device) edits the same file, every client edit is stored as its own git commit on its `base` first so nothing is lost. Non-overlapping text edits 3-way merge cleanly; when overlapping conflicts occur, both sides are preserved and the client/agent reconciles (rebases) the conflict cleanly rather than dropping content. Non-text JSON sidecars keep HEAD + a conflict copy merged on load. An edit always beats a concurrent delete.
 4. **Markdown & config in git; user files in per-space folders:** Git stores only Markdown and config/metadata files. User binary files (PDFs, photos, chat exports, audio, etc.) live in a dedicated local folder with one subfolder per space (`<files-root>/<space-id>/`) where users drop files and agents/osom read them when needed — with no Git LFS complexity in V1.
 5. **Live change notifications:** When an agent or another device commits to a space, my open desktop client learns promptly via SSE (`/api/spaces/{id}/events`) and updates its local replica without overwriting any file that still has unsent outbox edits.
@@ -126,9 +126,10 @@ All routes require `Authorization: Bearer <device-token>`. Paths are relative to
    - **Structured JSON sidecars (e.g., `_margin/comments/*.json`):** Server keeps `HEAD` and writes `<name>.conflict-<author>-<date>.json`; the client merges conflict copies deterministically with `Sidecar::merge` when it reads the file, and its next save writes the merge (the copies stay until comment files move to Markdown in Task 6).
 
 ### 5. Client Multi-Space Registry & Replica Contract (`crates/osom-hub`)
-- **Config & local storage path:** `~/.config/osom/` (`~/.config/osom/config.json` or `topics.json`, `~/.config/osom/token-<host>` in dev builds, and replicas under `~/.config/osom/spaces/<encoded-gateway>/<encoded-space-id>/`).
+
+- **Device storage.** Mac uses `~/.config/osom/` and iPhone uses `Library/Application Support/osom/` in its app container. Each holds `config.json` and `spaces-v2/<gateway digest>/<encoded space id>/`. The digest is SHA-256 of the canonical gateway URL, including transport, port, and base path. File-based pairings use `tokens-v2/<gateway digest>`. Mac release builds use Keychain.
 - **Replica layout:** Each space directory holds `files/`, `outbox/`, `rejected/`, `state.json`, and `lock`.
-- **Offline discovery (with the Space Switcher, Task 20):** The client caches the last known space list from `GET /api/spaces` under `~/.config/osom/spaces/<encoded-gateway>/index.json` so the app boots and opens every synced space offline with zero network calls.
+- **Offline discovery.** The client caches the space list from `GET /api/spaces` under `spaces-v2/<gateway digest>/index.json` so users can reopen a synced space while offline.
 - **Outbox durability:**
   - `Replica::write` and `Replica::delete` write a durable outbox entry (`fsync` + atomic rename), then update `files/`, before returning; if `files/` can't take the edit, the entry is undone.
   - A file's version is a hash of the device's copy: a write over an older version fails with `WriteError::Conflict`, so a pull never gets silently overwritten.

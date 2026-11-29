@@ -217,17 +217,8 @@ EOF
   chmod 600 "$SERVER_DIR/zeroclaw-token"
 
   # The Osom client talks to osom-server only; it forwards ZeroClaw's API.
-  cat > "$OSOM_DIR/config.json" <<EOF
-{
-  "space": "personal",
-  "zeroclaw": "http://127.0.0.1:$SERVER_PORT",
-  "agent": "personal",
-  "comment_agent": "scribe_personal"
-}
-EOF
-  local token_file="$OSOM_DIR/token-127.0.0.1%3A$SERVER_PORT"
-  printf '%s' "$TOKEN" > "$token_file"
-  chmod 600 "$token_file"
+  printf '%s' "$TOKEN" | OSOM_CONFIG="$OSOM_DIR/config.json" cargo run --quiet --locked \
+    --manifest-path "$ROOT/Cargo.toml" -p osom-hub --example dev_gateway -- --seed "http://127.0.0.1:$SERVER_PORT"
 }
 
 seed_dev_env

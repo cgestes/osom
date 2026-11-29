@@ -97,21 +97,18 @@ impl Endpoints {
     }
 
     pub fn uses_gateway(&self, gateway: &str) -> bool {
-        if self.zeroclaw.is_empty() {
-            return false;
-        }
-        let parse = |url: &str| reqwest::Url::parse(&resolve_url(url.trim_end_matches('/')));
-        matches!((parse(&self.zeroclaw), parse(gateway)), (Ok(current), Ok(other)) if current == other)
+        matches!((gateway_identity(&self.zeroclaw), gateway_identity(gateway)), (Ok(current), Ok(other)) if current == other)
     }
 
-    /// The Keychain / storage account for this gateway's token.
-    pub fn account(&self) -> &str {
-        self.zeroclaw.split("://").nth(1).unwrap_or(&self.zeroclaw)
+    /// Canonical scheme, authority, and base path of this gateway.
+    pub fn account(&self) -> Result<String> {
+        gateway_identity(&self.zeroclaw)
     }
 
     /// The gateway, signed in with this device's stored token when it has one.
     pub fn zeroclaw(&self) -> ZeroClaw {
-        ZeroClaw::new(&self.zeroclaw, token::load(self.account()))
+        let token = self.account().ok().and_then(|account| token::load(&account));
+        ZeroClaw::new(&self.zeroclaw, token)
     }
 
     /// Return a copy of `self` bound to `space`'s isolated id, primary agent,
@@ -137,10 +134,20 @@ impl Endpoints {
 
     /// Directory holding local space replicas and offline index for this gateway.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn spaces_root(&self) -> std::path::PathBuf {
-        let seg = space::safe_dir_segment(self.account()).unwrap_or_else(|_| "_".into());
-        config_dir().join("spaces").join(seg)
+    pub fn spaces_root(&self) -> Result<std::path::PathBuf> {
+        Ok(storage::migration::spaces(&config_dir(), &self.account()?))
     }
+}
+
+fn gateway_identity(raw: &str) -> Result<String> {
+    let base = gateway_url(raw, cfg!(target_arch = "wasm32"))?;
+    let parsed = reqwest::Url::parse(&resolve_url(base)).map_err(|_| "Invalid gateway URL.")?;
+    Ok(parsed.as_str().trim_end_matches('/').to_owned())
+}
+
+fn http_authority_and_path(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)
 }
 
 fn gateway_url(raw: &str, allow_relative: bool) -> Result<&str> {
@@ -150,7 +157,7 @@ fn gateway_url(raw: &str, allow_relative: bool) -> Result<&str> {
     }
     let url = value.trim_end_matches('/');
     let relative = allow_relative && url.starts_with('/') && !url.starts_with("//");
-    let absolute = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))
+    let absolute = http_authority_and_path(url)
         .is_some_and(|authority| !authority.is_empty() && !authority.starts_with('/'));
     if !(absolute || relative) {
         return Err(if allow_relative {
@@ -164,7 +171,10 @@ fn gateway_url(raw: &str, allow_relative: bool) -> Result<&str> {
     }
     if absolute {
         let parsed = reqwest::Url::parse(url).map_err(|_| "Enter a valid gateway URL.")?;
-        if !parsed.has_host() || !parsed.username().is_empty() || parsed.password().is_some() {
+        if parsed.host_str().is_none_or(|host| host.trim_matches('.').is_empty()) {
+            return Err("Enter a valid gateway hostname.".into());
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
             return Err("Enter a gateway URL without credentials.".into());
         }
     }
@@ -319,12 +329,12 @@ pub struct SpaceRegistry {
 }
 
 impl SpaceRegistry {
-    pub fn for_endpoints(endpoints: &Endpoints) -> Self {
-        Self {
+    pub fn for_endpoints(endpoints: &Endpoints) -> Result<Self> {
+        Ok(Self {
             #[cfg(not(target_arch = "wasm32"))]
-            root: endpoints.spaces_root(),
+            root: endpoints.spaces_root()?,
             zc: endpoints.zeroclaw(),
-        }
+        })
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -385,8 +395,9 @@ impl SpaceRegistry {
 /// Exchange a one-time pairing code for a device token and store it locally.
 /// Returns the gateway, signed in.
 pub async fn pair(endpoints: &Endpoints, code: &str) -> Result<ZeroClaw> {
+    let account = endpoints.account()?;
     let token = ZeroClaw::new(&endpoints.zeroclaw, None).pair_code(code).await?;
-    token::store(endpoints.account(), &token)?;
+    token::store(&account, &token)?;
     Ok(ZeroClaw::new(&endpoints.zeroclaw, Some(token)))
 }
 
@@ -470,7 +481,7 @@ pub(crate) fn http_client() -> reqwest::Client {
 pub(crate) fn resolve_url(url: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if http_authority_and_path(url).is_none() {
             let origin = web_sys::window()
                 .and_then(|w| w.location().origin().ok())
                 .unwrap_or_default();
@@ -725,9 +736,7 @@ impl ZeroClaw {
         decide: &mut (dyn FnMut() -> ChatFuture<bool> + Send),
     ) -> Result<Option<String>> {
         let token = self.token()?.to_string();
-        let ws_base = resolve_url(&self.base)
-            .replacen("https://", "wss://", 1)
-            .replacen("http://", "ws://", 1);
+        let ws_base = gateway_identity(&self.base)?.replacen("http", "ws", 1);
         let url = format!(
             "{ws_base}/ws/chat?agent={}&session_id={}&name={}",
             encode(&ask.agent),

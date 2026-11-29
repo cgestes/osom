@@ -33,8 +33,9 @@ fn change_id() -> String {
 
 impl Space {
     pub fn open(endpoints: &Endpoints) -> Result<Self> {
+        let token = token::load(&endpoints.account()?);
         Ok(Self {
-            api: Arc::new(SpaceApi::new(&endpoints.zeroclaw, &endpoints.space, token::load(endpoints.account()))),
+            api: Arc::new(SpaceApi::new(&endpoints.zeroclaw, &endpoints.space, token)),
             absent: Arc::default(),
         })
     }

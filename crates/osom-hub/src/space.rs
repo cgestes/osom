@@ -64,16 +64,14 @@ pub struct Space {
 
 impl Space {
     /// The copy of `endpoints.space`, under
-    /// `~/.config/osom/spaces/<gateway>/<space>/`.
+    /// `spaces-v2/<gateway digest>/<encoded space id>/` in the app's config folder.
     pub fn open(endpoints: &Endpoints) -> Result<Self> {
-        let dir = config_dir()
-            .join("spaces")
-            .join(safe_dir_segment(endpoints.account())?)
-            .join(safe_dir_segment(&endpoints.space)?);
+        let account = endpoints.account()?;
+        let dir = crate::storage::migration::spaces(&config_dir(), &account).join(safe_dir_segment(&endpoints.space)?);
         let author = format!("Osom ({})", device_name());
         Ok(Self::with(
             spaces::Replica::open(&dir, &author)?,
-            SpaceApi::new(&endpoints.zeroclaw, &endpoints.space, token::load(endpoints.account())),
+            SpaceApi::new(&endpoints.zeroclaw, &endpoints.space, token::load(&account)),
         ))
     }
 

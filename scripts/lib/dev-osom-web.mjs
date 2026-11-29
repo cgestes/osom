@@ -6,7 +6,7 @@
 //
 // dx's own `[[web.proxy]]` can't do this: it speaks plain HTTP only, keeps the
 // `/_zeroclaw` prefix, and drops the `zeroclaw.v1` WebSocket subprotocol.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -27,18 +27,16 @@ const configPath = process.env.OSOM_CONFIG;
 if (!configPath) fail("OSOM_CONFIG is not set; run this through scripts/dev-osom --web");
 const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
 const zeroclaw = String(config.zeroclaw || "").replace(/\/+$/, "");
-if (!/^https?:\/\//.test(zeroclaw)) fail(`${configPath}: "zeroclaw" must be an http(s) URL, not "${zeroclaw}"`);
+if (!/^https?:\/\//i.test(zeroclaw)) fail(`${configPath}: "zeroclaw" must be an http(s) URL, not "${zeroclaw}"`);
 const gateway = new URL(zeroclaw);
 
-/** `osom_hub::encode`: percent-encode everything but letters, digits and `-._~`. */
-const encode = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-
-// The device token sits beside the config, named after the gateway, as the
-// native app keeps it. The page keeps it under its own gateway, `/_zeroclaw`.
-const tokenFile = path.join(path.dirname(configPath), `token-${encode(zeroclaw.split("://")[1])}`);
+// Loading the dev profile also adopts any previously paired v1 gateway.
+const tokenFile = execFileSync("cargo", [
+  "run", "--quiet", "--locked", "-p", "osom-hub", "--example", "dev_gateway", "--", zeroclaw,
+], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "";
 const signIn = token
-  ? `<script>try{localStorage.setItem(${JSON.stringify(`osom.token.${encode("/_zeroclaw")}`)},${JSON.stringify(token)})}catch(e){}</script>`
+  ? `<script>try{localStorage.setItem("osom.v2.token."+encodeURIComponent(location.origin+"/_zeroclaw"),${JSON.stringify(token).replace(/</g, "\\u003c")})}catch(e){}</script>`
   : "";
 const pageConfig = JSON.stringify({ ...config, zeroclaw: "/_zeroclaw" });
 

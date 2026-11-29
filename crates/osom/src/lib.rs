@@ -615,7 +615,7 @@ pub fn Shell(start: Start) -> Element {
         #[cfg(not(target_arch = "wasm32"))]
         let loaded = Endpoints::load().and_then(Live::new).map(Some);
         #[cfg(target_arch = "wasm32")]
-        let loaded = Endpoints::load_saved().map(Live::new).transpose();
+        let loaded: Result<Option<Live>, String> = Ok(None);
         match loaded {
             Ok(live) => (live, None),
             Err(error) => (None, Some(error)),

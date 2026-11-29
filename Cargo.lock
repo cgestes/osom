@@ -5570,12 +5570,15 @@ dependencies = [
  "rand 0.8.8",
  "reqwest",
  "security-framework 3.7.0",
+ "security-framework-sys",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

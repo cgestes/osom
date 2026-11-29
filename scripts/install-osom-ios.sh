@@ -111,7 +111,7 @@ if config.is_file():
     settings = json.loads(config.read_text())
     # The fields of `Endpoints`. The pairing token stays on each device.
     keys = ("space", "zeroclaw", "agent", "comment_agent")
-    endpoints = {key: settings[key] for key in keys if key in settings}
+    endpoints = {"gateway_storage_version": 2, **{key: settings[key] for key in keys if key in settings}}
     if endpoints.get("zeroclaw"):
         url = urlsplit(endpoints["zeroclaw"])
         if not url.hostname or url.scheme not in ("http", "https") or url.username is not None or url.query or url.fragment:

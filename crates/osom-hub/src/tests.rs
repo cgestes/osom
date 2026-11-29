@@ -21,9 +21,13 @@ fn an_old_silverbullet_url_means_the_home_space() {
 }
 
 #[test]
-fn the_token_account_is_the_gateway_host() {
-    let e = Endpoints::new("personal", "https://h.ts.net/", "luc");
-    assert_eq!(e.account(), "h.ts.net");
+fn storage_accounts_include_transport_port_and_base_path() {
+    let account = |url| Endpoints::new("personal", url, "luc").account().unwrap();
+    assert_eq!(account("HTTPS://H.ts.net:443/"), "https://h.ts.net");
+    assert_ne!(account("http://h.ts.net"), account("https://h.ts.net"));
+    assert_ne!(account("https://h.ts.net:8444"), account("https://h.ts.net"));
+    assert_ne!(account("https://h.ts.net/site"), account("https://h.ts.net/Site"));
+    assert_eq!(account("https://h.ts.net/a://b"), "https://h.ts.net/a://b");
 }
 
 #[test]

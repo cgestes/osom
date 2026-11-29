@@ -4,6 +4,30 @@
 //! optional `config.json` beside the page in a browser.
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod migration;
+
+#[derive(Serialize, Deserialize)]
+struct SavedGateway {
+    #[serde(default)]
+    gateway_storage_version: u32,
+    #[serde(flatten)]
+    endpoints: crate::Endpoints,
+}
+
+impl SavedGateway {
+    fn current(endpoints: &crate::Endpoints) -> Self {
+        Self { gateway_storage_version: 2, endpoints: endpoints.clone() }
+    }
+
+    // This must reproduce exactly how v1 looked up a token and named its directory.
+    fn legacy_account(&self) -> Option<&str> {
+        let url = self.endpoints.zeroclaw.trim_end_matches('/');
+        (self.gateway_storage_version < 2 && !url.is_empty())
+            .then(|| url.split("://").nth(1).unwrap_or(url))
+    }
+}
+
 #[cfg(any(target_arch = "wasm32", test))]
 fn site_connection(published: Option<crate::Endpoints>, previous: Option<crate::Endpoints>) -> Option<crate::Endpoints> {
     match (published, previous) {
@@ -58,7 +82,7 @@ impl UiLayout {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
-    use crate::{Endpoints, Result, space_id};
+    use crate::{Endpoints, Result, gateway_identity, space_id};
     use std::path::{Path, PathBuf};
 
     fn config_override() -> Option<PathBuf> {
@@ -96,6 +120,17 @@ mod imp {
         home_config_dir("margin")
     }
 
+    fn adopt_saved_gateway(saved: &super::SavedGateway) -> Result<()> {
+        let Some(old) = saved.legacy_account() else { return Ok(()) };
+        let Ok(account) = gateway_identity(&saved.endpoints.zeroclaw) else { return Ok(()) };
+        super::migration::migrate_files(&config_dir(), &legacy_margin_dir(), old, &account, !token::KEYCHAIN)?;
+        #[cfg(target_os = "macos")]
+        if token::KEYCHAIN {
+            token::migrate_keychain(old, &account)?;
+        }
+        Ok(())
+    }
+
     /// Stored at `~/.config/osom/config.json` (or `OSOM_CONFIG`, or the older
     /// `MARGIN_TOPICS_CONFIG`; read from `~/.config/margin/topics.json` while
     /// there is nothing newer). Fields can be overridden with `OSOM_SPACE`,
@@ -105,50 +140,82 @@ mod imp {
             config_override().unwrap_or_else(|| config_dir().join("config.json"))
         }
 
-        /// Where the settings may be, first found wins: this device's own
-        /// (`path`), the older Margin file, then on iPhone and iPad the
-        /// settings `install-osom-ios.sh` puts beside the app. The pairing
-        /// token is never among them; it stays on the device.
-        fn sources() -> Vec<PathBuf> {
+        /// The device's own settings, followed by the older Margin file.
+        fn device_sources() -> Vec<PathBuf> {
             let mut sources = vec![Self::path()];
             if config_override().is_none() {
                 sources.push(legacy_margin_dir().join("topics.json"));
             }
-            #[cfg(target_os = "ios")]
-            sources.extend(std::env::current_exe().ok().map(|exe| exe.with_file_name("config.json")));
             sources
         }
 
+        fn saved_device() -> Result<Option<(PathBuf, Vec<u8>)>> {
+            for path in Self::device_sources() {
+                match std::fs::read(&path) {
+                    Ok(bytes) => return Ok(Some((path, bytes))),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(format!("{}: {e}", path.display())),
+                }
+            }
+            Ok(None)
+        }
+
+        // A freshly installed iPhone bundle can specify a different gateway.
+        // Only the settings already saved on this device identify a legacy owner.
+        fn stored_endpoints() -> Result<Endpoints> {
+            if let Some((path, bytes)) = Self::saved_device()? {
+                let saved: super::SavedGateway = serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                adopt_saved_gateway(&saved)?;
+                return Ok(saved.endpoints);
+            }
+            #[cfg(target_os = "ios")]
+            if let Ok(exe) = std::env::current_exe() {
+                let path = exe.with_file_name("config.json");
+                match std::fs::read(&path) {
+                    Ok(bytes) => return serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("{}: {e}", path.display())),
+                }
+            }
+            Ok(Endpoints::default())
+        }
+
         pub fn load() -> Result<Self> {
-            let found = Self::sources().into_iter().find(|path| path.exists());
-            let mut e: Endpoints = match found.map(|path| (std::fs::read(&path), path)) {
-                Some((Ok(bytes), path)) => serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", path.display()))?,
-                _ => Endpoints::default(),
+            let mut e = Self::stored_endpoints()?;
+            let setting = |names: [&str; 2]| {
+                names.into_iter().find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
             };
+            if let Some(gateway) = setting(["OSOM_ZEROCLAW_URL", "MARGIN_ZEROCLAW_URL"]) {
+                e = e.with_gateway(&gateway)?;
+            }
             for (vars, field) in [
                 (["OSOM_SPACE", "MARGIN_SPACE"], &mut e.space),
-                (["OSOM_ZEROCLAW_URL", "MARGIN_ZEROCLAW_URL"], &mut e.zeroclaw),
                 (["OSOM_ZEROCLAW_AGENT", "MARGIN_ZEROCLAW_AGENT"], &mut e.agent),
             ] {
-                for var in vars {
-                    if let Ok(v) = std::env::var(var)
-                        && !v.is_empty()
-                    {
-                        *field = v;
-                        break;
-                    }
+                if let Some(value) = setting(vars) {
+                    *field = value;
                 }
             }
             if e.zeroclaw.is_empty() {
                 return Err(format!("Set the \"zeroclaw\" URL in {}", Self::path().display()));
             }
             e.space = space_id(&e.space);
-            e.zeroclaw = e.zeroclaw.trim_end_matches('/').into();
+            e.zeroclaw = e.zeroclaw.trim().trim_end_matches('/').into();
+            let account = e.account()?;
+            token::bind_environment(&account);
             Ok(e)
         }
 
         pub fn save(&self) -> Result<()> {
-            let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+            self.account()?;
+            // CLI setup may replace the old configuration before the UI has opened it.
+            if let Some((_, bytes)) = Self::saved_device()?
+                && let Ok(saved) = serde_json::from_slice(&bytes)
+            {
+                adopt_saved_gateway(&saved)?;
+            }
+            let text = serde_json::to_string_pretty(&super::SavedGateway::current(self)).map_err(|e| e.to_string())?;
             crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
 
@@ -183,68 +250,78 @@ mod imp {
     /// trust from one install to the next only when it is signed with a stable
     /// identity (`scripts/install-osom-mac.sh` uses this Mac's Apple
     /// Development one); an ad-hoc signature, as in CI, is new with each
-    /// build. Margin's older token is read when there is no newer one.
-    /// `ZEROCLAW_TOKEN` overrides both.
+    /// build. Older tokens can be adopted by their previously saved gateway.
+    /// `ZEROCLAW_TOKEN` applies only to the gateway configured at startup.
     pub mod token {
-        use crate::{Result, encode};
+        use crate::Result;
+        use std::sync::OnceLock;
 
-        const KEYCHAIN: bool = cfg!(all(target_os = "macos", not(debug_assertions)));
+        pub(super) const KEYCHAIN: bool = cfg!(all(target_os = "macos", not(debug_assertions)));
+        static ENV_GATEWAY: OnceLock<String> = OnceLock::new();
 
-        #[cfg(target_os = "macos")]
-        const SERVICE: &str = "Osom · ZeroClaw device token";
-        #[cfg(target_os = "macos")]
-        const LEGACY_SERVICE: &str = "Margin · ZeroClaw device token";
-
-        pub fn load(account: &str) -> Option<String> {
-            if let Ok(t) = std::env::var("ZEROCLAW_TOKEN")
-                && !t.trim().is_empty()
-            {
-                return Some(t.trim().into());
-            }
-            if KEYCHAIN {
-                #[cfg(target_os = "macos")]
-                {
-                    if let Ok(b) = security_framework::passwords::get_generic_password(SERVICE, account)
-                        && let Ok(s) = String::from_utf8(b)
-                    {
-                        return Some(s);
-                    }
-                    return security_framework::passwords::get_generic_password(LEGACY_SERVICE, account)
-                        .ok()
-                        .and_then(|b| String::from_utf8(b).ok());
-                }
-            }
-            let legacy = super::legacy_margin_dir().join(format!("token-{}", encode(account)));
-            read_trimmed(&file(account)).or_else(|| read_trimmed(&legacy))
+        pub(super) fn bind_environment(account: &str) {
+            ENV_GATEWAY.get_or_init(|| account.to_owned());
         }
 
-        fn read_trimmed(path: &std::path::Path) -> Option<String> {
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
+        #[cfg(target_os = "macos")]
+        const SERVICE: &str = "Osom · Gateway device token v2";
+
+        pub fn load(account: &str) -> Option<String> {
+            if account.is_empty() { return None; }
+            if ENV_GATEWAY.get().is_some_and(|initial| initial == account)
+                && let Ok(token) = std::env::var("ZEROCLAW_TOKEN")
+                && !token.trim().is_empty()
+            {
+                return Some(token.trim().into());
+            }
+            #[cfg(target_os = "macos")]
+            if KEYCHAIN {
+                let key = super::super::migration::filename(account);
+                return security_framework::passwords::get_generic_password(SERVICE, &key)
+                    .ok().and_then(|bytes| String::from_utf8(bytes).ok());
+            }
+            std::fs::read_to_string(file(account)).ok()
+                .map(|token| token.trim().to_owned()).filter(|token| !token.is_empty())
         }
 
         pub fn store(account: &str, token: &str) -> Result<()> {
+            if account.is_empty() { return Err("Missing gateway account.".into()); }
+            #[cfg(target_os = "macos")]
             if KEYCHAIN {
-                #[cfg(target_os = "macos")]
-                return security_framework::passwords::set_generic_password(SERVICE, account, token.as_bytes())
+                let key = super::super::migration::filename(account);
+                return security_framework::passwords::set_generic_password(SERVICE, &key, token.trim().as_bytes())
                     .map_err(|e| e.to_string());
             }
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let path = file(account);
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            super::super::migration::store_token(&file(account), token.trim().as_bytes(), true)
+        }
+
+        #[cfg(target_os = "macos")]
+        pub(super) fn migrate_keychain(old: &str, account: &str) -> Result<()> {
+            use security_framework::{os::macos::keychain::SecKeychain, passwords::get_generic_password};
+            use security_framework_sys::base::{errSecDuplicateItem, errSecItemNotFound};
+            for service in ["Osom · ZeroClaw device token", "Margin · ZeroClaw device token"] {
+                let bytes = match get_generic_password(service, old) {
+                    Ok(bytes) => bytes,
+                    Err(error) if error.code() == errSecItemNotFound => continue,
+                    Err(error) => return Err(format!("Read the previous Keychain pairing: {error}")),
+                };
+                // These services are per user, including when OSOM_CONFIG points to another profile.
+                let root = super::home_config_dir("osom").join("keychain");
+                return super::super::migration::with_owner(&root, old, account, || {
+                    let key = super::super::migration::filename(account);
+                    match get_generic_password(SERVICE, &key) {
+                        Ok(_) => return Ok(()),
+                        Err(e) if e.code() == errSecItemNotFound => {}
+                        Err(e) => return Err(format!("Read the gateway's Keychain pairing: {e}")),
+                    }
+                    match SecKeychain::default().and_then(|k| k.add_generic_password(SERVICE, &key, &bytes)) {
+                        Ok(()) => Ok(()),
+                        Err(e) if e.code() == errSecDuplicateItem => Ok(()),
+                        Err(e) => Err(format!("Migrate the Keychain pairing: {e}")),
+                    }
+                });
             }
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&path)
-                .map_err(|e| e.to_string())?;
-            f.write_all(token.as_bytes()).map_err(|e| e.to_string())
+            Ok(())
         }
 
         /// Where it is kept, for messages.
@@ -257,7 +334,7 @@ mod imp {
         }
 
         fn file(account: &str) -> std::path::PathBuf {
-            super::config_dir().join(format!("token-{}", encode(account)))
+            super::super::migration::token_file(&super::config_dir(), account)
         }
     }
 
@@ -330,6 +407,15 @@ mod imp {
         /// Load endpoints for the browser: the `localStorage` override, else
         /// `config.json` served beside the bundle, else the same-origin defaults.
         pub async fn load_web() -> Result<Self> {
+            for key in [ENDPOINTS_KEY, SITE_SPACE_KEY] {
+                if let Some(raw) = storage().and_then(|s| s.get_item(key).ok().flatten())
+                    && let Ok(saved) = serde_json::from_str::<super::SavedGateway>(&raw)
+                    && let Some(old) = saved.legacy_account()
+                    && let Ok(account) = saved.endpoints.account()
+                {
+                    token::adopt(key, &raw, old, &account).await?;
+                }
+            }
             if let Some(saved) = Self::load_saved() {
                 return Ok(saved);
             }
@@ -373,7 +459,7 @@ mod imp {
 
         fn save_at(&self, key: &str) -> Result<()> {
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
-            let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string(&super::SavedGateway::current(self)).map_err(|e| e.to_string())?;
             s.set_item(key, &text).map_err(js_err)
         }
 
@@ -405,21 +491,43 @@ mod imp {
     /// Device token kept in `localStorage`, scoped by gateway account.
     pub mod token {
         use super::{Result, js_err, storage};
+        use wasm_bindgen::prelude::*;
+
+        #[wasm_bindgen(module = "/src/storage/browser_migration.js")]
+        extern "C" {
+            #[wasm_bindgen(catch, js_name = adoptBrowserPairing)]
+            async fn adopt_pairing(config_key: &str, snapshot: &str, legacy_key: &str, owner_key: &str,
+                account: &str, adopted_key: &str) -> std::result::Result<JsValue, JsValue>;
+        }
+
+        pub(super) async fn adopt(config: &str, snapshot: &str, old: &str, account: &str) -> Result<()> {
+            let old = crate::encode(old);
+            adopt_pairing(config, snapshot, &format!("osom.token.{old}"), &format!("osom.v2.owner.{old}"), account,
+                &format!("osom.v2.adopted.{}", crate::encode(account))).await.map_err(js_err)?;
+            Ok(())
+        }
 
         fn key(account: &str) -> String {
-            format!("osom.token.{}", crate::encode(account))
+            format!("osom.v2.token.{}", crate::encode(account))
         }
 
         pub fn load(account: &str) -> Option<String> {
-            storage()?
-                .get_item(&key(account))
-                .ok()
-                .flatten()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
+            let store = storage()?;
+            let get = |key: &str| store.get_item(key).ok().flatten()
+                .map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+            let url = reqwest::Url::parse(account).ok()?;
+            get(&key(account))
+                .or_else(|| get(&format!("osom.v2.adopted.{}", crate::encode(account))))
+                .or_else(|| {
+                    // A relative v1 token was already isolated by the page origin, including its scheme.
+                    let origin = web_sys::window()?.location().origin().ok()?;
+                    if url.origin().ascii_serialization() != origin { return None; }
+                    get(&format!("osom.token.{}", crate::encode(url.path().trim_end_matches('/'))))
+                })
         }
 
         pub fn store(account: &str, token: &str) -> Result<()> {
+            if account.is_empty() { return Err("Missing gateway account.".into()); }
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
             s.set_item(&key(account), token.trim()).map_err(js_err)
         }
