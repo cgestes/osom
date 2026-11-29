@@ -111,7 +111,8 @@ pub fn tasks(md: &str) -> Vec<(String, bool)> {
 }
 
 /// A registry README's relations: page path → relationship, from its
-/// `Relationship…` and `File` columns.
+/// `Relationship…` and `File` columns. A link starting with `/` is read from
+/// the space root, any other from the registry's folder.
 pub fn relations(readme: &str, folder: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for t in md_tables(readme) {
@@ -123,7 +124,11 @@ pub fn relations(readme: &str, folder: &str) -> HashMap<String, String> {
                 continue;
             };
             if let Some(target) = inline(cell).links.into_iter().next() {
-                out.insert(format!("{folder}/{target}"), plain(r));
+                let path = match target.strip_prefix('/') {
+                    Some(from_root) => from_root.to_string(),
+                    None => format!("{folder}/{target}"),
+                };
+                out.insert(path, plain(r));
             }
         }
     }

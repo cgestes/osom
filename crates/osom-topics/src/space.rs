@@ -76,7 +76,7 @@ impl Topic {
                     let name = basename(f);
                     f.ends_with(".md")
                         && !name.starts_with('_')
-                        && !matches!(name, "log.md" | "questions.md")
+                        && !matches!(name, "log.md" | "questions.md" | "reminders.md")
                 };
                 let mut files = self.files.iter();
                 files

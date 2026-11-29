@@ -4,7 +4,8 @@ use crate::space::{Kind, Topic, all};
 use margin_core::dates;
 use pulldown_cmark::{Event, Parser, Tag};
 
-/// One row of `reminders.md` "Active items".
+/// One row of a reminders page's "Active items": a topic's `reminders.md`, or
+/// the space-wide `reminders.md` of older spaces.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reminder {
     pub id: String,
@@ -71,6 +72,29 @@ impl Reminder {
         }
     }
 }
+
+/// The reminders written on `path`. A row without a `Source file` comes from
+/// the page it is written on, so `car/mazda-3/reminders.md` files its rows
+/// under `car/mazda-3`.
+pub fn reminders_in(path: &str, md: &str) -> Vec<Reminder> {
+    let mut out = reminders(md);
+    for r in &mut out {
+        if blank(&r.source) {
+            r.source = path.to_string();
+        }
+    }
+    out
+}
+
+/// Whether `path` is a reminders page: a topic's `reminders.md`, or the
+/// space-wide one of older spaces.
+pub fn is_reminders_page(path: &str) -> bool {
+    path == REMINDERS_PAGE || path.ends_with("/reminders.md")
+}
+
+/// The space-wide reminders page of older spaces, whose rows name their
+/// `Source file`. New spaces keep a `reminders.md` in each topic.
+pub const REMINDERS_PAGE: &str = "reminders.md";
 
 pub fn reminders(md: &str) -> Vec<Reminder> {
     let Some(t) = md_tables(md)

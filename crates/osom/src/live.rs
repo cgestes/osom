@@ -53,7 +53,6 @@ impl Live {
 
 /// Concurrent requests the loader keeps in flight at once (matches `osom-hub`'s pool).
 const WORKERS: usize = 8;
-const REMINDERS_PAGE: &str = "reminders.md";
 
 /// Everything read from the space.
 #[derive(Default)]
@@ -62,8 +61,8 @@ struct SpaceData {
     routes: Vec<model::Route>,
     reminders: Vec<Reminder>,
     /// Listed agenda pages still unreadable after a retry.
-    agenda_errors: Vec<(&'static str, String)>,
-    /// The reminders page is unreadable, or not here because the copy was
+    agenda_errors: Vec<(String, String)>,
+    /// A reminders page is unreadable, or none is here because the copy was
     /// never fully pulled.
     reminders_unavailable: bool,
     /// Registry pages → relationship (`people/alex-sample.md` → `Partner`).
@@ -88,7 +87,7 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
     // The listing, the routes and the reminders at once, then every page.
     let (files, mut pages) = futures_util::future::join(
         space.list(),
-        read_all(space, vec!["README.md".into(), REMINDERS_PAGE.into()]),
+        read_all(space, vec!["README.md".into(), model::REMINDERS_PAGE.into()]),
     )
     .await;
     let files = files?;
@@ -104,8 +103,14 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
     pages.extend(read_all(space, wanted).await);
     // A listed agenda page that failed to read gets one more try.
     let mut agenda_errors = Vec::new();
-    for path in [REMINDERS_PAGE, model::PLANNING_PAGE] {
-        if pages.contains_key(path) || !files.iter().any(|f| f.name == path) {
+    let mut agenda: Vec<&str> = files
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|name| model::is_reminders_page(name) || *name == model::PLANNING_PAGE)
+        .collect();
+    agenda.sort_unstable();
+    for path in agenda {
+        if pages.contains_key(path) {
             continue;
         }
         match space.read_optional(path).await {
@@ -113,16 +118,19 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
                 pages.insert(page.path.clone(), page);
             }
             Ok(None) => {} // Deleted between the listing and the read.
-            Err(error) => agenda_errors.push((path, error)),
+            Err(error) => agenda_errors.push((path.to_string(), error)),
         }
     }
     // Unreadable, or not on this Mac yet because the copy was never fully pulled.
-    let reminders_unavailable = agenda_errors.iter().any(|(path, _)| *path == REMINDERS_PAGE)
-        || (!pages.contains_key(REMINDERS_PAGE) && space.status().never_synced);
-    let reminders = pages
-        .remove(REMINDERS_PAGE)
-        .map(|p| model::reminders(&p.text))
-        .unwrap_or_default();
+    let reminders_unavailable = agenda_errors.iter().any(|(path, _)| model::is_reminders_page(path))
+        || (!pages.keys().any(|p| model::is_reminders_page(p)) && space.status().never_synced);
+    // Every topic's reminders, and the space-wide page of older spaces.
+    let mut reminder_pages: Vec<&Page> = pages.values().filter(|p| model::is_reminders_page(&p.path)).collect();
+    reminder_pages.sort_by(|a, b| a.path.cmp(&b.path));
+    let reminders = reminder_pages
+        .into_iter()
+        .flat_map(|p| model::reminders_in(&p.path, &p.text))
+        .collect();
     model::retitle_all(&mut topics, &|p| pages.get(p).map(|page| page.text.as_str()));
     let relations = model::REGISTRIES
         .iter()

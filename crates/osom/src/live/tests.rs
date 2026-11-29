@@ -41,7 +41,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
             let (resp_status, body) = if target.starts_with("/api/spaces/home/changes") {
                 (
                     "200 OK",
-                    r#"{"head":"c1","full":true,"changes":[{"path":"house/README.md","blob":"b1"},{"path":"_planning/README.md","blob":"b2"},{"path":"reminders.md","blob":"b3"}]}"#,
+                    r#"{"head":"c1","full":true,"changes":[{"path":"house/README.md","blob":"b1"},{"path":"_planning/README.md","blob":"b2"},{"path":"reminders.md","blob":"b3"},{"path":"house/reminders.md","blob":"b4"}]}"#,
                 )
             } else if let Some(rest) = target.strip_prefix("/api/spaces/home/file?path=") {
                 let encoded_path = rest.split('&').next().unwrap_or("");
@@ -55,6 +55,10 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
                         "reminders.md" => (
                             "200 OK",
                             "| ID | What | Deadline |\n|---|---|---|\n| house-1 | Visit | 2031-04-08 |",
+                        ),
+                        "house/reminders.md" => (
+                            "200 OK",
+                            "| ID | What | Deadline |\n|---|---|---|\n| roof-check | Check the roof | 2031-05-01 |",
                         ),
                         _ => ("404 Not Found", ""),
                     }
@@ -82,7 +86,11 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
 fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
     let (tmp, loaded, warning) = serve_space_with_failure(None, "200 OK");
     assert!(loaded.warning.is_none() && warning.is_none());
-    assert_eq!(loaded.ws.find("house").unwrap().agenda.len(), 1);
+    assert_eq!(
+        loaded.ws.find("house").unwrap().agenda.len(),
+        2,
+        "the space-wide reminders page and the topic's own"
+    );
     assert_eq!(loaded.ws.key_dates.len(), 1);
 
     // Now completely offline: reloading from the same replica directory succeeds with zero network.
@@ -93,14 +101,14 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
         zc: ZeroClaw::new("http://127.0.0.1:1", None),
     };
     let offline = osom_hub::block_on(load(&offline_live)).expect("offline boot from replica");
-    assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 1);
+    assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 2);
     assert_eq!(offline.ws.key_dates.len(), 1);
     assert!(!offline.ws.reminders_unavailable);
 }
 
 #[test]
 fn partial_pull_failure_keeps_already_fetched_topics_usable_and_says_so() {
-    let (_tmp, loaded, warning) = serve_space_with_failure(Some(REMINDERS_PAGE), "503 Service Unavailable");
+    let (_tmp, loaded, warning) = serve_space_with_failure(Some(model::REMINDERS_PAGE), "503 Service Unavailable");
     assert!(loaded.ws.find("house").is_some());
     assert_eq!(loaded.ws.key_dates.len(), 1);
     assert!(loaded.ws.reminders_unavailable, "reminders that never arrived are unavailable, not empty");

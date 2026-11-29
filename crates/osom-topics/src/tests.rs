@@ -84,6 +84,17 @@ fn readme_routes_chats_to_folders_and_pages() {
 }
 
 #[test]
+fn a_topics_reminders_page_files_its_rows_under_that_topic() {
+    let md = "## Active items\n| ID | What | Recurrence | Deadline | Start | Status | Next ping | Last ping | Deliver to | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n| boiler-service | Service the boiler | yearly | 2027-01-10 | 2026-10-10 | pending | 2026-12-01 | — | | |\n\n## Done / cancelled\n| ID | What | Closed on | Outcome |\n|---|---|---|---|\n| boiler-2025 | Service | 2026-01-08 | done |\n";
+    let r = reminders_in("house/hot-water/reminders.md", md);
+    assert_eq!(r.len(), 1, "only active items");
+    assert_eq!(r[0].source, "house/hot-water/reminders.md", "no Source file: the page it is on");
+    assert_eq!(r[0].owner(&space()), Some("house/hot-water"), "not the parent `house`");
+    assert!(is_reminders_page("house/hot-water/reminders.md") && is_reminders_page(REMINDERS_PAGE));
+    assert!(!is_reminders_page("house/notes.md"));
+}
+
+#[test]
 fn reminders_belong_to_the_most_specific_topic() {
     let all = reminders(REMINDERS);
     assert_eq!(all.len(), 3, "the done table has no Deadline column");
@@ -317,7 +328,7 @@ fn transcripts_extract_tool_call_paths_and_summaries() {
 
 #[test]
 fn registries_relate_pages_to_people() {
-    let readme = "## Index\n| Person | Relationship to me | Circle | File |\n|---|---|---|---|\n| Nikki Sample | Wife | Family | [nikki-sample.md](nikki-sample.md) |\n| Dr A | Doctor (pregnancy) | Professional | [a.md](a.md) |\n";
+    let readme = "## Index\n| Person | Relationship to me | Circle | File |\n|---|---|---|---|\n| Nikki Sample | Wife | Family | [nikki-sample.md](nikki-sample.md) |\n| Dr A | Doctor (pregnancy) | Professional | [a.md](/people/a.md) |\n";
     let r = relations(readme, "people");
     assert_eq!(r.get("people/nikki-sample.md").map(String::as_str), Some("Wife"));
     assert_eq!(r.get("people/a.md").map(String::as_str), Some("Doctor (pregnancy)"));
