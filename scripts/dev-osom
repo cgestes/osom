@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Launch Osom against the local minimal ZeroClaw dev instance created by
-# `dev-osom-zeroclaw.sh`, without touching ~/.config/osom or live tailnet data.
+# Launch Osom against the local dev stack that `scripts/dev-osom-zeroclaw.sh`
+# runs (osom-server and ZeroClaw), without touching ~/.config/osom or live
+# tailnet data.
 #
 # Usage:
 #   ./scripts/dev-osom                     # open Osom desktop window
@@ -24,8 +25,8 @@ if [[ -z "${OSOM_CONFIG:-}" ]]; then
 fi
 
 if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
-  echo "No local dev config found. Start ZeroClaw first with:" >&2
-  echo "  ./dev-osom-zeroclaw.sh   (in your zeroclaw checkout)" >&2
+  echo "No local dev config found. Start the dev stack first with:" >&2
+  echo "  scripts/dev-osom-zeroclaw.sh" >&2
   echo "or set OSOM_CONFIG=/path/to/osom/config.json" >&2
   exit 1
 fi

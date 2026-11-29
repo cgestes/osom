@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
-# Expose `osom-web` on the ZeroClaw host over Tailscale Serve (tailnet only,
-# never Funnel), proxying ZeroClaw on the same HTTPS origin so the browser
-# hits zero CORS issues. The space comes from the gateway's `/api/spaces`.
+# Put osom-server on the tailnet over Tailscale Serve (tailnet only, never
+# Funnel). osom-server serves osom-web, the spaces and ZeroClaw's client API
+# on one origin, so the browser and the Mac app need one address and no CORS.
 #
-# Run this on the machine where ZeroClaw runs:
-#   scripts/serve-osom-web.sh /path/to/osom-web
+# Run this on the machine where osom-server runs:
+#   scripts/serve-osom-web.sh
 #
 # Options:
-#   OSOM_HTTPS_PORT=8444          Tailscale Serve HTTPS port (default: 8444)
-#   ZEROCLAW_LOCAL=http://127.0.0.1:42617
+#   OSOM_HTTPS_PORT=8444              Tailscale Serve HTTPS port (default: 8444)
+#   OSOM_SERVER=http://127.0.0.1:8445 osom-server's `listen` address
 set -euo pipefail
 
-site="${1:-}"
-if [ -z "$site" ] || [ ! -f "$site/index.html" ]; then
-  echo "Usage: $0 /path/to/osom-web-dir" >&2
-  echo "Build the directory first with scripts/build-osom-web.sh (or unpack osom-web-*.tar.gz)." >&2
-  exit 2
-fi
-site="$(cd "$site" && pwd)"
-
 port="${OSOM_HTTPS_PORT:-8444}"
-zc="${ZEROCLAW_LOCAL:-http://127.0.0.1:42617}"
+server="${OSOM_SERVER:-http://127.0.0.1:8445}"
 
-tailscale serve --bg --https="$port" --set-path=/_zeroclaw "$zc"
-tailscale serve --bg --https="$port" --set-path=/ "$site"
+if ! curl -fsS -o /dev/null "$server/_osom/health"; then
+  echo "osom-server is not answering at $server (start it, or set OSOM_SERVER)." >&2
+  exit 1
+fi
 
-echo "Osom web is now served over your tailnet on HTTPS port $port."
+# One mapping. An older setup mapped `/_zeroclaw` to ZeroClaw and `/` to a
+# folder; `--set-path=/` replaces the folder, and osom-server answers
+# `/_zeroclaw` itself, so drop that mapping too.
+tailscale serve --https="$port" --set-path=/_zeroclaw off 2>/dev/null || true
+tailscale serve --bg --https="$port" --set-path=/ "$server"
+
+echo "Osom is now served over your tailnet on HTTPS port $port."
 tailscale serve status
