@@ -1025,32 +1025,18 @@ impl Projection {
         if src <= self.field_start {
             return 0;
         }
-        for p in &self.pieces {
-            if src < p.source.start {
-                return p.display.start;
-            }
-            if src <= p.source.end {
-                return match p.kind {
-                    PieceKind::Text => p.display.start + (src - p.source.start),
-                    PieceKind::Hidden | PieceKind::HiddenPrefix => p.display.start,
-                    PieceKind::Checkbox(_) => {
-                        if src <= p.source.start {
-                            p.display.start
-                        } else {
-                            p.display.end
-                        }
-                    }
-                    PieceKind::EscapedPipe => {
-                        if src <= p.source.start {
-                            p.display.start
-                        } else {
-                            p.display.end
-                        }
-                    }
-                };
-            }
+        let index = self.pieces.partition_point(|p| p.source.end < src);
+        let Some(p) = self.pieces.get(index) else {
+            return self.display.len();
+        };
+        if src <= p.source.start {
+            return p.display.start;
         }
-        self.display.len()
+        match p.kind {
+            PieceKind::Text => p.display.start + (src - p.source.start),
+            PieceKind::Hidden | PieceKind::HiddenPrefix => p.display.start,
+            PieceKind::Checkbox(_) | PieceKind::EscapedPipe => p.display.end,
+        }
     }
 
     /// Map a display byte offset inside this field to an absolute Markdown byte offset.
@@ -1201,6 +1187,21 @@ impl Projection {
 mod tests {
     use super::*;
     use margin_core::checkbox::markdown_markers;
+
+    #[test]
+    fn source_offsets_at_hidden_and_escaped_piece_boundaries() {
+        let md = "Title\n\n**é**\\|z";
+        let start = md.find("**").unwrap();
+        let field = Projection::build(
+            md, &parse_markdown(md), start..md.len(), &[], EditMode::Rich,
+            None, None, None, false, true,
+        );
+        assert_eq!(field.display, "é|z");
+        let offsets: Vec<_> = (start..=md.len()).map(|src| field.source_to_display(src)).collect();
+        assert_eq!(offsets, [0, 0, 0, 1, 2, 2, 2, 3, 3, 4]);
+        assert_eq!(field.source_to_display(0), 0);
+        assert_eq!(field.source_to_display(usize::MAX), field.display.len());
+    }
 
     #[test]
     fn a_fence_language_covers_its_source_bytes() {
