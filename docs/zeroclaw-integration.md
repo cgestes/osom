@@ -54,16 +54,21 @@ It uses the gateway's documented HTTP API on loopback. It doesn't use the RPC cr
 - **Workspaces:** read from ZeroClaw's `config.toml`: `agents.<alias>.workspace.path` exactly as ZeroClaw uses it, else `<dir>/agents/<alias>/workspace`. A relative path is relative to the daemon's working folder, so keep these absolute.
 - **Forwarded:** `/api/*` (except the spaces), `/ws/*`, `POST /pair` and `/health`. Not forwarded: the dashboard, `/admin/*` and `/pair/code`. Forwarded requests reach ZeroClaw from loopback, and ZeroClaw relaxes some limits for loopback, the pairing lockout among them. So set `[gateway] trust_forwarded_headers = true`: ZeroClaw then reads the client from the `X-Forwarded-For` that `osom-server` adds. This is safe while ZeroClaw listens on loopback only. The old `tailscale serve` setup had the same gap.
 
-## Moving ctankerbook to it
+## Deploying on ctankerbook
 
-Not done yet: changing the live server is a separate step.
+`procedures/` was split into two spaces on 2026-11-29. Already in place on the server:
+- `~/.zeroclaw` (p-zc-conf) without `procedures/`. luc's two spaces are clones in his workspace, `agents/luc/workspace/tka` (cgestes/p-osom-tka, family) and `…/ced` (cgestes/p-osom-ced, Cedric), which that repository ignores.
+- `~/.zeroclaw/osom/server.toml`: the spaces `tka` and `ced`, kept by luc and reviewed by scribe, pushed to `origin`. Its `web_dir` is `~/osom-web`, built on a Mac with `scripts/build-osom-web.sh` because the server has no `dx`; the bundle's `config.json` opens the family space.
+- SilverBullet and its commit timer are stopped and disabled.
 
-1. Check out the fork's `main` (`~/src/zeroclaw` on the server; set `ZEROCLAW_SRC` to it). `scripts/osom-server-zeroclaw.sh` builds that ZeroClaw and `osom-server` and runs them in a terminal. The systemd unit below starts the same ZeroClaw through `ZEROCLAW_BIN`.
-2. `cargo install --locked --path crates/osom-server`. To build `osom-web` into the binary, run `scripts/build-osom-web.sh` and add `--features embed-web`.
-3. `osom-server import-zeroclaw` copies `[spaces.*]` and `[spaces_sync]` into `~/.zeroclaw/osom/server.toml`, the server's files in ZeroClaw's folder. `server.toml` holds no secret and may be committed with the rest of `~/.zeroclaw`. The device token beside it is kept out by a `.gitignore` there. Then delete those sections from `~/.zeroclaw/config.toml`, and set `[gateway] trust_forwarded_headers = true` there.
-4. `osom-server pair`.
-5. Replace the `zeroclaw` systemd user unit with one for `osom-server` (below). Or keep it: `osom-server` uses the running ZeroClaw.
-6. `scripts/serve-osom-web.sh`. Then point the Mac app at the server with `osom setup home https://ctankerbook.<tailnet>.ts.net:8444 luc`. Run `osom pair <code>` again, because the app keeps one token per address.
+To finish:
+1. Build: `scripts/osom-server-zeroclaw.sh --build-only`. It builds ZeroClaw from `~/src/osom/zeroclaw` with our features and our plugins, and osom-server.
+2. In `~/.zeroclaw/config.toml`, set `[gateway] trust_forwarded_headers = true`, and add `skill_bundles = ["osom"]` under `[agents.luc]` and `[agents.scribe]`. Then, from this repository: `zeroclaw skills bundle add osom` and `zeroclaw skills install skills/osom-space --bundle osom`.
+3. Repoint luc's jobs at the spaces: `~/.zeroclaw/scripts/switch-crons-to-spaces.sh`.
+4. Start the unit below, or `scripts/osom-server-zeroclaw.sh` in a terminal. Then `osom-server pair`.
+5. `scripts/serve-osom-web.sh` puts it on HTTPS port 8444. Point the apps at it: `osom setup tka https://ctankerbook.<tailnet>.ts.net:8444 luc`, then `osom pair <code>`.
+
+Any device paired with ZeroClaw can read both spaces. Until osom-server checks who may read which space, pair only Cedric's devices.
 
 ```ini
 # ~/.config/systemd/user/osom.service
@@ -72,9 +77,10 @@ Description=Osom server and ZeroClaw
 After=network-online.target
 
 [Service]
-ExecStart=%h/.cargo/bin/osom-server
-# The ZeroClaw that scripts/osom-server-zeroclaw.sh built.
-Environment=ZEROCLAW_BIN=%h/src/zeroclaw/target/release/zeroclaw
+ExecStart=%h/src/osom/osom/target/release/osom-server serve
+# The ZeroClaw that scripts/osom-server-zeroclaw.sh --build-only built.
+Environment=ZEROCLAW_BIN=%h/src/osom/zeroclaw/target/release/zeroclaw
+Environment=PATH=%h/.cargo/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=3
 # osom-server stops ZeroClaw, which first finishes the turns in flight.
