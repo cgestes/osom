@@ -351,15 +351,36 @@ impl SpaceRegistry {
     pub fn cached(&self) -> Vec<SpaceInfo> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            std::fs::read(self.index_path())
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default()
+            match std::fs::read(self.index_path()) {
+                Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.local_spaces(),
+                Err(_) => Vec::new(),
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {
             Vec::new()
         }
+    }
+
+    // Some devices opened the space in their bundled config before they ever
+    // downloaded an index. Their actual replicas are still available offline.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn local_spaces(&self) -> Vec<SpaceInfo> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
+        let mut spaces = Vec::new();
+        for entry in entries.flatten() {
+            let folder = entry.path();
+            if !folder.join("files").is_dir() || !folder.join("outbox").is_dir() { continue; }
+            let name = entry.file_name();
+            let Some(encoded) = name.to_str() else { continue };
+            let Ok(id) = percent_encoding::percent_decode_str(encoded).decode_utf8() else { continue };
+            if space::safe_dir_segment(&id).as_deref() == Ok(encoded) {
+                spaces.push(SpaceInfo { id: id.into_owned(), enabled: true, ..Default::default() });
+            }
+        }
+        spaces.sort_by(|a, b| a.id.cmp(&b.id));
+        spaces
     }
 
     /// Persist `spaces` atomically for offline startup on native.

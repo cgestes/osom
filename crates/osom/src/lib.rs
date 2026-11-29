@@ -613,20 +613,18 @@ impl From<&TopicView> for TopicTag {
 
 #[component]
 pub fn Shell(start: Start) -> Element {
+    #[cfg(not(target_arch = "wasm32"))]
     let (initial, boot_error) = use_hook(|| {
-        #[cfg(not(target_arch = "wasm32"))]
-        let loaded = Endpoints::load().and_then(Live::new).map(Some);
-        #[cfg(target_arch = "wasm32")]
-        let loaded: Result<Option<Live>, String> = Ok(None);
-        match loaded {
-            #[cfg(not(target_arch = "wasm32"))]
-            Ok(Some(live)) if live.endpoints.can_recover_gateway().unwrap_or(false) => (
+        match Endpoints::load().and_then(Live::new) {
+            Ok(live) if live.endpoints.can_recover_gateway().unwrap_or(false) => (
                 Some(live), Some("Previous device data is available. Open Connection settings to confirm its original gateway URL.".into())
             ),
-            Ok(live) => (live, None),
+            Ok(live) => (Some(live), None),
             Err(error) => (None, Some(error)),
         }
     });
+    #[cfg(target_arch = "wasm32")]
+    let boot_error = None;
     let initial_layout = use_hook(|| {
         #[cfg(not(test))]
         {
@@ -687,9 +685,9 @@ pub fn Shell(start: Start) -> Element {
     };
     use_context_provider(|| ui);
     use_hook(move || {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = initial {
             ui.bind_live(live);
-            return;
         }
         // Read the site's gateway before any space discovery can persist a selection.
         #[cfg(target_arch = "wasm32")]
@@ -1391,7 +1389,7 @@ mod tests {
             resolve_active_space(&selected("personal"), true, &[archived("personal"), work.clone()]),
             SpaceResolution::Switch(work.clone())
         );
-        assert_eq!(resolve_active_space(&selected(""), false, &[work.clone()]), SpaceResolution::Switch(work.clone()));
+        assert_eq!(resolve_active_space(&selected(""), false, std::slice::from_ref(&work)), SpaceResolution::Switch(work.clone()));
         // Saved space is active -> keep it.
         assert_eq!(resolve_active_space(&selected("work"), true, &[archived("personal"), work]), SpaceResolution::Keep);
     }

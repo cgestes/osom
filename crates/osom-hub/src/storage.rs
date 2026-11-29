@@ -182,7 +182,7 @@ mod imp {
                 match std::fs::read(&path) {
                     Ok(bytes) => {
                         let bundled: Self = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-                        return bundled.from_installer(&config_dir());
+                        return bundled.prepare_installed_gateway(&config_dir());
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -192,7 +192,7 @@ mod imp {
         }
 
         #[cfg(any(target_os = "ios", test))]
-        pub(super) fn from_installer(self, root: &Path) -> Result<Self> {
+        pub(super) fn prepare_installed_gateway(self, root: &Path) -> Result<Self> {
             // Opening a preselected space would create an independent replica
             // before the user can identify which URL owns the existing one.
             let account = self.account()?;
@@ -218,7 +218,12 @@ mod imp {
             #[cfg(target_os = "macos")]
             token::finish_keychain(&account)?;
             // A phone's original space selection may have come from its bundle.
-            let restored = Self::load().ok().filter(|e| e.uses_gateway(&self.zeroclaw)).unwrap_or_else(|| self.clone());
+            let mut restored = Self::load().ok().filter(|e| e.uses_gateway(&self.zeroclaw)).unwrap_or_else(|| self.clone());
+            if restored.space.is_empty()
+                && let [only] = crate::SpaceRegistry::for_endpoints(&restored)?.cached().as_slice()
+            {
+                restored = restored.with_space(only);
+            }
             restored.save()?;
             Ok(restored)
         }
@@ -675,13 +680,15 @@ mod tests {
         std::fs::write(root.join("token-phone.test"), b"phone-pairing").unwrap();
 
         for bundle in [&saved, &other] {
-            assert!(bundle.clone().from_installer(root).unwrap().space.is_empty());
+            assert!(bundle.clone().prepare_installed_gateway(root).unwrap().space.is_empty());
             assert!(!super::migration::spaces(root, &bundle.account().unwrap()).exists());
         }
         let account = saved.account().unwrap();
         super::migration::confirm_owner(root, old, &account).unwrap();
         super::migration::migrate_files(root, &root.join("margin"), old, &account).unwrap();
-        assert_eq!(saved.clone().from_installer(root).unwrap(), saved);
+        assert_eq!(saved.clone().prepare_installed_gateway(root).unwrap(), saved);
+        let registry = crate::SpaceRegistry::with(super::migration::spaces(root, &account), crate::ZeroClaw::new(&saved.zeroclaw, None));
+        assert_eq!(registry.cached().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["family"]);
         let recovered = crate::spaces::Replica::open(&super::migration::spaces(root, &account).join("family"), "phone").unwrap();
         assert_eq!(recovered.pending(), 1);
         assert_eq!(recovered.read("draft.md").unwrap().unwrap(), b"offline");
