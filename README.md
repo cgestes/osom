@@ -96,6 +96,14 @@ ZeroClaw still decides who may connect: each request carries the device's ZeroCl
 | `scripts/osom-server-zeroclaw.sh` | Runs the real server: release builds of ZeroClaw (with the features listed in the script) and `osom-server`, with `~/.zeroclaw` and `~/.zeroclaw/osom/server.toml`. `osom-server` starts that ZeroClaw and stops it on Ctrl-C; the script refuses to start while another ZeroClaw answers. It builds ZeroClaw from `~/src/osom/zeroclaw`; `--zeroclaw-src DIR` or `$ZEROCLAW_SRC` picks another checkout, `--zeroclaw-bin` a binary. `--web` builds `osom-web` into the server. |
 | `scripts/dev-osom-server-zeroclaw.sh` | Runs an isolated dev stack (`osom-server` and a minimal ZeroClaw) in `~/.local/state/osom-zeroclaw-dev`. It builds ZeroClaw from `~/src/osom/zeroclaw`; `--zeroclaw-src DIR` or `$ZEROCLAW_SRC` picks another checkout, `--zeroclaw-bin` a binary. Then use `scripts/dev-osom`. |
 
+Agents that edit a space follow [`skills/osom-space/SKILL.md`](skills/osom-space/SKILL.md): where topics, reminders, questions, people and key dates go, and how to name files, write dates and sources, link pages and record facts that disagree. The app reads the same rules, so a change to one goes with a change to the other. Install the skill into a ZeroClaw skill bundle, then add `skill_bundles = ["osom"]` to every agent that writes to a space (`[agents.<alias>]` in ZeroClaw's `config.toml`):
+
+```sh
+zeroclaw skills bundle add osom
+zeroclaw skills install skills/osom-space --bundle osom
+# After editing it: zeroclaw skills remove osom-space --bundle osom, then install again.
+```
+
 Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 
 ## Test native Live editing
