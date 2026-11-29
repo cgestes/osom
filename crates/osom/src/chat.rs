@@ -9,6 +9,11 @@ fn now_local_stamp() -> (String, i64) {
     (dates::local_datetime(now, hub::local_tz_offset_secs()), now)
 }
 
+/// Today's local ISO date (`YYYY-MM-DD`).
+fn local_today() -> String {
+    dates::local_datetime(dates::now(), hub::local_tz_offset_secs())[..10].to_string()
+}
+
 /// Format a turn's timestamp in the device's local timezone when Unix seconds
 /// are known, falling back to the raw `YYYY-MM-DD HH:MM` string.
 pub(super) fn display_at(turn: &ChatLine) -> String {
@@ -51,8 +56,8 @@ fn day_divider_label(day: &str, today: &str) -> String {
     calendar::day_month(day)
 }
 
-/// Normalize a tool's `ToolUse` list, falling back to bare tool names when
-/// detailed metadata was not recorded (e.g. live streaming).
+/// Normalize a turn's tool list, falling back to bare names when detailed
+/// metadata was not recorded (e.g. live streaming).
 fn tool_uses(turn: &ChatLine) -> Vec<model::ToolUse> {
     if !turn.tool_calls.is_empty() {
         return turn.tool_calls.clone();
@@ -88,6 +93,21 @@ fn copy_text(scroll: Option<&ui::ScrollHandle>, text: String) -> bool {
     }
 }
 
+fn push_reply(mut chat: Signal<ChatState>, session: &str, text: String, tools: Vec<String>) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || chat.peek().session != session {
+        return;
+    }
+    let (at, ts) = now_local_stamp();
+    chat.write().lines.push(ChatLine {
+        text: trimmed.to_string(),
+        at,
+        timestamp: Some(ts),
+        tools,
+        ..Default::default()
+    });
+}
+
 /// Send a message in the current place's chat; the reply streams into
 /// `Ui::pending` and joins the lines when it is done.
 pub(super) fn send(ui: Ui, text: String) {
@@ -96,16 +116,14 @@ pub(super) fn send(ui: Ui, text: String) {
 
 /// Retry the last failed prompt in the current chat without duplicating the user bubble.
 pub(super) fn retry(ui: Ui) {
-    let prompt = ui.chat.peek().failed_prompt.clone();
-    if let Some(prompt) = prompt {
+    if let Some(prompt) = ui.chat.peek().failed_prompt.clone() {
         send_inner(ui, prompt, false);
     }
 }
 
 /// Stop the currently streaming agent reply, keeping any partial text received so far.
 pub(super) fn stop(ui: Ui) {
-    let mut chat = ui.chat;
-    let c = chat.write();
+    let c = ui.chat.peek();
     if let Some(reply) = c.reply.as_ref() {
         reply.send(false);
     }
@@ -170,6 +188,9 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
                 }
             };
             let Some(events) = next else { break };
+            if chat.peek().session != session {
+                break;
+            }
             for e in events {
                 match e {
                     ChatEvent::Chunk(s) => {
@@ -186,16 +207,7 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
                     ChatEvent::Done(full) => {
                         let streamed = pending.take().unwrap_or_default();
                         let text = if full.trim().is_empty() { streamed.text } else { full };
-                        if !text.trim().is_empty() && chat.peek().session == session {
-                            let (at, ts) = now_local_stamp();
-                            chat.write().lines.push(ChatLine {
-                                text,
-                                at,
-                                timestamp: Some(ts),
-                                tools: streamed.tools,
-                                ..Default::default()
-                            });
-                        }
+                        push_reply(chat, &session, text, streamed.tools);
                     }
                     ChatEvent::Error(e) => {
                         pending.set(None);
@@ -208,30 +220,23 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
             }
         }
         drop(events);
+        // Only finalize UI state if this turn still owns the active session.
+        if chat.peek().session != session {
+            return;
+        }
         if stopped && let Some(partial) = pending.take() {
-            let text = partial.text.trim().to_string();
-            if !text.is_empty() && chat.peek().session == session {
-                let (at, ts) = now_local_stamp();
-                chat.write().lines.push(ChatLine {
-                    text,
-                    at,
-                    timestamp: Some(ts),
-                    tools: partial.tools,
-                    ..Default::default()
-                });
-            }
+            push_reply(chat, &session, partial.text, partial.tools);
         }
         pending.set(None);
-        let mut c = chat.write();
-        c.approval = None;
-        c.reply = None;
-        c.cancel = None;
-        if c.session == session {
-            let lines = c.lines.clone();
-            drop(c);
-            let mut turns = ui.turns;
-            turns.write().insert(model::session_key(&session), lines);
-        }
+        let lines = {
+            let mut c = chat.write();
+            c.approval = None;
+            c.reply = None;
+            c.cancel = None;
+            c.lines.clone()
+        };
+        let mut turns = ui.turns;
+        turns.write().insert(model::session_key(&session), lines);
     });
 }
 
@@ -269,6 +274,11 @@ fn ToolStrip(index: usize, tools: Vec<model::ToolUse>, expanded: Signal<Option<u
     } else {
         format!("used {} tools", tools.len())
     };
+    let chevron_cls = if is_open {
+        "flex items-center text-faint [&>svg]:w-3 [&>svg]:h-3 rotate-180"
+    } else {
+        "flex items-center text-faint [&>svg]:w-3 [&>svg]:h-3"
+    };
     rsx! {
         div { class: "flex flex-col gap-1.5 mt-1",
             div { class: "flex flex-wrap items-center gap-1.5",
@@ -278,14 +288,7 @@ fn ToolStrip(index: usize, tools: Vec<model::ToolUse>, expanded: Signal<Option<u
                     aria_expanded: if is_open { "true" } else { "false" },
                     onclick: move |_| expanded.set((!is_open).then_some(index)),
                     "{summary_label}"
-                    span {
-                        class: if is_open {
-                            "flex items-center text-faint [&>svg]:w-3 [&>svg]:h-3 rotate-180"
-                        } else {
-                            "flex items-center text-faint [&>svg]:w-3 [&>svg]:h-3"
-                        },
-                        {Icon::ChevronDown.svg("")}
-                    }
+                    span { class: chevron_cls, {Icon::ChevronDown.svg("")} }
                 }
                 for path in doc_paths {
                     {
@@ -336,8 +339,53 @@ fn ToolStrip(index: usize, tools: Vec<model::ToolUse>, expanded: Signal<Option<u
 }
 
 #[component]
-pub(super) fn ChatPanel() -> Element {
+fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topic: bool) -> Element {
     let mut ui = use_context::<Ui>();
+    let live_dot = if busy { "bg-ok" } else { "bg-line-strong" };
+    let on_general = (ui.chat_scope)() == ChatScope::General;
+    rsx! {
+        div { class: "flex-none pt-3.5 px-4 pb-2.5 border-0 border-b border-solid border-line",
+            div { class: "flex items-center gap-[7px] font-semibold",
+                {ui::icon(Icon::Chat)} "Chat · {name}"
+                span { class: "flex items-center gap-[5px] ml-auto text-faint font-mono text-[10.5px] leading-[normal] font-normal",
+                    b { class: "w-1.5 h-1.5 rounded-[3px] {live_dot}" }
+                    if busy { "streaming" } else { "idle" }
+                }
+            }
+            div { class: "mt-1.5 flex items-center justify-between gap-2",
+                div { class: "min-w-0 text-faint font-mono text-[10.5px] leading-[normal] font-normal truncate",
+                    if agent.is_empty() { "{session}" } else { "@{agent} · {session}" }
+                }
+                if has_topic {
+                    Segmented {
+                        label: "Chat scope",
+                        items: vec![
+                            Segment {
+                                id: "osom-chat-scope-topic",
+                                label: "Topic",
+                                tip: Some("Chat in this topic’s session"),
+                                selected: !on_general,
+                            },
+                            Segment {
+                                id: "osom-chat-scope-general",
+                                label: "General",
+                                tip: Some("Switch to General space chat without leaving this page"),
+                                selected: on_general,
+                            },
+                        ],
+                        onselect: move |idx| {
+                            ui.chat_scope.set(if idx == 1 { ChatScope::General } else { ChatScope::Context });
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) fn ChatPanel() -> Element {
+    let ui = use_context::<Ui>();
     let mut scroll = use_signal(|| None::<ui::ScrollHandle>);
     let mut stick_to_bottom = use_signal(|| true);
     let mut last_session = use_signal(String::new);
@@ -346,7 +394,10 @@ pub(super) fn ChatPanel() -> Element {
 
     let brief = use_memo(move || ui.topic_brief());
     let session = use_memo(move || ui.session());
-    let topic_title = use_memo(move || ui.current_topic_title());
+    let has_topic = use_memo(move || ui.current_topic_title().is_some());
+    // Memoized so streaming chunks only re-render `PendingReply` and the scroll effect.
+    let busy = use_memo(move || ui.pending.read().is_some());
+
     let (name, context) = brief().unwrap_or_else(|| ("General".into(), "General · all topics".into()));
     let agent = ui
         .ws
@@ -357,21 +408,8 @@ pub(super) fn ChatPanel() -> Element {
         .or_else(|| ui.live().map(|l| l.endpoints.agent))
         .unwrap_or_default();
     let agent_author = if agent.is_empty() { "agent".to_string() } else { agent.clone() };
-    let today = {
-        let local_day = dates::local_datetime(dates::now(), hub::local_tz_offset_secs());
-        local_day.get(..10).map(String::from).unwrap_or_else(|| {
-            ui.ws
-                .read()
-                .as_ref()
-                .map(|w| w.today.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| dates::iso_date(dates::now()))
-        })
-    };
+    let today = local_today();
     let paired = ui.live.read().as_ref().is_some_and(Live::paired);
-    let busy = ui.pending.read().is_some();
-    let pending_len = ui.pending.read().as_ref().map_or(0, |p| p.text.len() + p.tools.len());
-    let lines_len = ui.chat.read().lines.len();
 
     // Keep the chat scrolled to the bottom when switching sessions, adding
     // turns, or streaming chunks while the user hasn't scrolled up.
@@ -386,10 +424,10 @@ pub(super) fn ChatPanel() -> Element {
             copied_idx.set(None);
             expanded_tools.set(None);
         }
-        if switched || *stick_to_bottom.peek() {
-            if let Some(handle) = scroll.peek().as_ref() {
-                ui::scroll_to_bottom(handle);
-            }
+        if (switched || *stick_to_bottom.peek())
+            && let Some(handle) = scroll.peek().as_ref()
+        {
+            ui::scroll_to_bottom(handle);
         }
     });
 
@@ -408,9 +446,7 @@ pub(super) fn ChatPanel() -> Element {
         }
     };
     let chat = ui.chat.read();
-    let live_dot = if busy { "bg-ok" } else { "bg-line-strong" };
     let width_px = (ui.chat_width)().round() as i32;
-    let is_resizing = matches!((ui.dragging)(), Some(DragEdge::Chat { .. }));
     let mut last_day: Option<String> = None;
     let mut items: Vec<(Option<String>, String, usize, &ChatLine)> = Vec::with_capacity(chat.lines.len());
     for (i, line) in chat.lines.iter().enumerate() {
@@ -425,24 +461,6 @@ pub(super) fn ChatPanel() -> Element {
         });
         items.push((divider, local_at, i, line));
     }
-    let scope_items = topic_title().map(|_| {
-        let on_general = (ui.chat_scope)() == ChatScope::General;
-        vec![
-            Segment {
-                id: "osom-chat-scope-topic",
-                label: "Topic",
-                tip: Some("Chat in this topic’s session"),
-                selected: !on_general,
-            },
-            Segment {
-                id: "osom-chat-scope-general",
-                label: "General",
-                tip: Some("Switch to General space chat without leaving this page"),
-                selected: on_general,
-            },
-        ]
-    });
-    let _ = (lines_len, pending_len);
     let update_stick = move || {
         if let Some(handle) = scroll.peek().as_ref() {
             ui::check_near_bottom(handle, 40.0, move |near| {
@@ -457,52 +475,8 @@ pub(super) fn ChatPanel() -> Element {
             id: "osom-chat",
             class: "relative flex flex-col h-full min-w-0 bg-surface border-0 border-l border-solid border-line",
             style: "flex: 0 0 {width_px}px; width: {width_px}px;",
-            div {
-                id: "osom-resize-chat",
-                class: "osom-resize-handle absolute top-0 left-[-3px] bottom-0 z-10 w-[7px] cursor-col-resize select-none group",
-                title: "Drag to resize chat · double-click to reset",
-                onpointerdown: move |e| {
-                    e.prevent_default();
-                    e.stop_propagation();
-                    ui.dragging.set(Some(DragEdge::Chat {
-                        start_x: e.client_coordinates().x,
-                        start_width: *ui.chat_width.peek(),
-                    }));
-                },
-                ondoubleclick: move |_| {
-                    ui.chat_width.set(DEFAULT_CHAT_WIDTH);
-                    ui.save_layout();
-                },
-                div {
-                    class: if is_resizing {
-                        "mx-auto w-[2px] h-full bg-accent"
-                    } else {
-                        "mx-auto w-[2px] h-full bg-transparent group-hover:bg-accent/60"
-                    },
-                }
-            }
-            div { class: "flex-none pt-3.5 px-4 pb-2.5 border-0 border-b border-solid border-line",
-                div { class: "flex items-center gap-[7px] font-semibold", {ui::icon(Icon::Chat)} "Chat · {name}"
-                    span { class: "flex items-center gap-[5px] ml-auto text-faint font-mono text-[10.5px] leading-[normal] font-normal",
-                        b { class: "w-1.5 h-1.5 rounded-[3px] {live_dot}" }
-                        if busy { "streaming" } else { "idle" }
-                    }
-                }
-                div { class: "mt-1.5 flex items-center justify-between gap-2",
-                    div { class: "min-w-0 text-faint font-mono text-[10.5px] leading-[normal] font-normal truncate",
-                        if agent.is_empty() { "{session}" } else { "@{agent} · {session}" }
-                    }
-                    if let Some(segments) = scope_items {
-                        Segmented {
-                            label: "Chat scope",
-                            items: segments,
-                            onselect: move |idx| {
-                                ui.chat_scope.set(if idx == 1 { ChatScope::General } else { ChatScope::Context });
-                            },
-                        }
-                    }
-                }
-            }
+            ResizeHandle { side: ResizeSide::Chat }
+            ChatHeader { name: name.clone(), agent, session: session(), busy: busy(), has_topic: has_topic() }
             div { class: "relative flex flex-col flex-auto min-h-0",
                 div {
                     id: "osom-chat-scroll",
@@ -520,7 +494,7 @@ pub(super) fn ChatPanel() -> Element {
                     }
                     if chat.loading {
                         div { class: "py-6 text-faint", "Loading the conversation…" }
-                    } else if items.is_empty() && !busy {
+                    } else if items.is_empty() && !busy() {
                         div { class: "py-4 text-faint text-[12px] text-center", "No messages yet. Ask {agent_author} below or pick a quick prompt." }
                     }
                     for (divider, local_at, i, l) in items {
@@ -576,7 +550,7 @@ pub(super) fn ChatPanel() -> Element {
                     if let Some(e) = chat.error.clone() {
                         div { class: "flex flex-col gap-2",
                             Banner { text: e, tone: Tone::Alert }
-                            if chat.failed_prompt.is_some() && !busy {
+                            if chat.failed_prompt.is_some() && !busy() {
                                 div { class: "flex items-center",
                                     Button {
                                         id: "osom-chat-retry",
@@ -617,7 +591,7 @@ pub(super) fn ChatPanel() -> Element {
                         placeholder: format!("Ask about {name}…"),
                         multiline: true,
                         send_id: "osom-chat-send".to_string(),
-                        busy,
+                        busy: busy(),
                         onstop: move |()| stop(ui),
                         onsend: move |text: String| {
                             stick_to_bottom.set(true);
@@ -649,11 +623,8 @@ pub(super) fn Pairing() -> Element {
             // Opened again, the space and the agent read the new token.
             match hub::pair(&endpoints, &c).await.and_then(|_| Live::new(endpoints)) {
                 Ok(live) => {
-                    let mut live_sig = ui.live;
-                    live_sig.set(Some(live));
-                    chat.set(ChatState::default());
                     code.set(String::new());
-                    ui.refresh.call(());
+                    ui.apply_live(live, false);
                 }
                 Err(e) => chat.write().error = Some(e),
             }

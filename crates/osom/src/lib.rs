@@ -285,6 +285,41 @@ impl Ui {
         self.live.read().clone()
     }
 
+    /// Display title of the currently active space (or empty when unconfigured).
+    fn active_space_title(&self) -> String {
+        let active_id = self.live().map(|l| l.endpoints.space).unwrap_or_default();
+        self.spaces
+            .read()
+            .iter()
+            .find(|s| s.id == active_id)
+            .map(|s| s.display_title().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(active_id)
+    }
+
+    /// Reset all space-scoped state and bind the window to `next_live`.
+    fn apply_live(mut self, next_live: Live, go_today: bool) {
+        chat::stop(self);
+        self.ws.set(None);
+        self.turns.set(HashMap::new());
+        self.filed.set(HashMap::new());
+        self.chat.set(ChatState::default());
+        self.pending.set(None);
+        self.chat_scope.set(ChatScope::Context);
+        self.error.set(None);
+        self.sync.set(next_live.space.status());
+        self.live.set(Some(next_live));
+        if go_today && *self.place.peek() != Place::Today {
+            self.go(Place::Today);
+        } else {
+            if go_today {
+                self.pane.set(Pane::Tab);
+            }
+            self.refresh.call(());
+        }
+        self.refresh_spaces();
+    }
+
     /// The current topic's title and chat context (or `None` when pinned to General).
     fn topic_brief(&self) -> Option<(String, String)> {
         if (self.chat_scope)() == ChatScope::General {
@@ -391,27 +426,12 @@ impl Ui {
     fn switch_space(mut self, target: hub::SpaceInfo) {
         let Some(current) = self.live() else { return };
         let next_endpoints = current.endpoints.with_space(&target);
-        let next_live = match Live::new(next_endpoints.clone()) {
-            Ok(l) => l,
-            Err(e) => {
-                self.error.set(Some(e));
-                return;
+        match Live::new(next_endpoints.clone()) {
+            Ok(next_live) => {
+                let _ = next_endpoints.save();
+                self.apply_live(next_live, true);
             }
-        };
-        let _ = next_endpoints.save();
-        self.ws.set(None);
-        self.turns.set(HashMap::new());
-        self.filed.set(HashMap::new());
-        self.chat.set(ChatState::default());
-        self.pending.set(None);
-        self.error.set(None);
-        self.sync.set(next_live.space.status());
-        self.live.set(Some(next_live));
-        if *self.place.peek() == Place::Today {
-            self.pane.set(Pane::Tab);
-            self.refresh.call(());
-        } else {
-            self.go(Place::Today);
+            Err(e) => self.error.set(Some(e)),
         }
     }
 }
@@ -525,13 +545,18 @@ pub fn Shell(start: Start) -> Element {
     });
     use_future(move || ui.load_workspaces(refreshes.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
-    // The chat panel follows the current place.
+    // The chat panel follows the current place and scope.
     use_effect(move || {
         let session = ui.session();
         let mut chat = ui.chat;
         if chat.peek().session == session {
             return;
         }
+        // Stop any in-flight turn from the previous session so streamed chunks
+        // never bleed into the newly selected conversation.
+        chat::stop(ui);
+        let mut pending = ui.pending;
+        pending.set(None);
         let key = model::session_key(&session);
         let known = ui.turns.read().get(&key).cloned();
         let fetch = known.is_none();
@@ -648,16 +673,7 @@ fn Titlebar() -> Element {
     let mut column = ui.column;
     let left_open = (ui.left_open)();
     let chat_open = (ui.chat_open)();
-    let space_title = {
-        let active_id = ui.live().map(|l| l.endpoints.space).unwrap_or_default();
-        ui.spaces
-            .read()
-            .iter()
-            .find(|s| s.id == active_id)
-            .map(|s| s.display_title().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(active_id)
-    };
+    let space_title = ui.active_space_title();
     let place_title = match (ui.place)() {
         Place::Today => "Today".to_string(),
         Place::Inbox => ui
@@ -762,11 +778,64 @@ fn date_box(iso: &str, today: &str) -> Element {
     rsx! { DateBox { top, day } }
 }
 
+/// Which panel border a `ResizeHandle` drags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResizeSide {
+    Left,
+    Chat,
+}
+
+/// Edge drag handle for resizing the sidebar or chat panel; double-clicking resets to default width.
+#[component]
+pub(crate) fn ResizeHandle(side: ResizeSide) -> Element {
+    let mut ui = use_context::<Ui>();
+    let (id, pos_cls, title, active) = match side {
+        ResizeSide::Left => (
+            "osom-resize-left",
+            "right-[-3px]",
+            "Drag to resize sidebar · double-click to reset",
+            matches!((ui.dragging)(), Some(DragEdge::Left { .. })),
+        ),
+        ResizeSide::Chat => (
+            "osom-resize-chat",
+            "left-[-3px]",
+            "Drag to resize chat · double-click to reset",
+            matches!((ui.dragging)(), Some(DragEdge::Chat { .. })),
+        ),
+    };
+    let line_cls = if active { "bg-accent" } else { "bg-transparent group-hover:bg-accent/60" };
+    rsx! {
+        div {
+            id,
+            class: "osom-resize-handle absolute top-0 {pos_cls} bottom-0 z-10 w-[7px] cursor-col-resize select-none group",
+            title,
+            onpointerdown: move |e| {
+                e.prevent_default();
+                e.stop_propagation();
+                let start_x = e.client_coordinates().x;
+                let edge = match side {
+                    ResizeSide::Left => DragEdge::Left { start_x, start_width: *ui.left_width.peek() },
+                    ResizeSide::Chat => DragEdge::Chat { start_x, start_width: *ui.chat_width.peek() },
+                };
+                ui.dragging.set(Some(edge));
+            },
+            ondoubleclick: move |_| {
+                match side {
+                    ResizeSide::Left => ui.left_width.set(DEFAULT_LEFT_WIDTH),
+                    ResizeSide::Chat => ui.chat_width.set(DEFAULT_CHAT_WIDTH),
+                }
+                ui.save_layout();
+            },
+            div { class: "mx-auto w-[2px] h-full {line_cls}" }
+        }
+    }
+}
+
 // ── Sidebar ─────────────────────────────────────────────────────────────────
 
 #[component]
 fn Sidebar() -> Element {
-    let mut ui = use_context::<Ui>();
+    let ui = use_context::<Ui>();
     let query = use_signal(String::new);
     let today_count = use_memo(move || {
         ui.ws.read().as_ref().map_or(0, |w| {
@@ -777,7 +846,6 @@ fn Sidebar() -> Element {
     let ws = ui.ws.read();
     let place = (ui.place)();
     let width_px = (ui.left_width)().round() as i32;
-    let is_resizing = matches!((ui.dragging)(), Some(DragEdge::Left { .. }));
     let hint_chars = (((width_px - 80).max(80)) / 6) as usize;
     let inbox_left = ws.as_ref().map_or(0, |w| {
         let filed = ui.filed.read();
@@ -829,30 +897,7 @@ fn Sidebar() -> Element {
                     div { class: "py-6 text-faint", "Loading the space…" }
                 }
             }
-            div {
-                id: "osom-resize-left",
-                class: "osom-resize-handle absolute top-0 right-[-3px] bottom-0 z-10 w-[7px] cursor-col-resize select-none group",
-                title: "Drag to resize sidebar · double-click to reset",
-                onpointerdown: move |e| {
-                    e.prevent_default();
-                    e.stop_propagation();
-                    ui.dragging.set(Some(DragEdge::Left {
-                        start_x: e.client_coordinates().x,
-                        start_width: *ui.left_width.peek(),
-                    }));
-                },
-                ondoubleclick: move |_| {
-                    ui.left_width.set(DEFAULT_LEFT_WIDTH);
-                    ui.save_layout();
-                },
-                div {
-                    class: if is_resizing {
-                        "mx-auto w-[2px] h-full bg-accent"
-                    } else {
-                        "mx-auto w-[2px] h-full bg-transparent group-hover:bg-accent/60"
-                    },
-                }
-            }
+            ResizeHandle { side: ResizeSide::Left }
         }
     }
 }
@@ -1169,12 +1214,22 @@ mod tests {
         tap(&mut doc, "osom-chat-copy-0");
         assert_eq!(clipboard.0.lock().unwrap().as_str(), "Updated the maintenance log.");
 
-        // Scope switcher flips between Topic and General without leaving `Place::Topic("car")`.
+        // Scope switcher flips between Topic and General without leaving `Place::Topic("car")`,
+        // and cancels any in-flight stream from the previous session.
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.chat.write().cancel = Some(cancel_tx);
+            ui.pending.set(Some(ChatLine { text: "partial".into(), ..Default::default() }));
+        });
+        render(&mut doc);
         tap(&mut doc, "osom-chat-scope-general");
+        assert!(*cancel_rx.borrow(), "switching sessions cancels the active stream");
         doc.vdom.in_scope(ScopeId::APP, || {
             let ui = consume_context::<Ui>();
             assert_eq!((ui.place)(), Place::Topic("car".into()));
             assert_eq!(ui.session(), model::GENERAL_CHAT);
+            assert!(ui.pending.read().is_none(), "pending reply from previous session is cleared");
         });
         tap(&mut doc, "osom-chat-scope-topic");
         doc.vdom.in_scope(ScopeId::APP, || {

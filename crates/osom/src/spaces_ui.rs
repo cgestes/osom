@@ -12,11 +12,10 @@ pub(super) fn SpaceSwitcher() -> Element {
     let live = ui.live();
     let spaces = ui.spaces.read();
     let active_id = live.as_ref().map(|l| l.endpoints.space.clone()).unwrap_or_default();
-    let active_title = spaces
-        .iter()
-        .find(|s| s.id == active_id)
-        .map(|s| s.display_title().to_string())
-        .unwrap_or_else(|| if active_id.is_empty() { "No space".into() } else { active_id.clone() });
+    let active_title = {
+        let title = ui.active_space_title();
+        if title.is_empty() { "No space".into() } else { title }
+    };
     let active_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| s.enabled).cloned().collect();
 
     rsx! {
