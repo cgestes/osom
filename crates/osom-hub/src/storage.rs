@@ -59,12 +59,24 @@ mod imp {
             .map(PathBuf::from)
     }
 
-    fn home_config_dir(app: &str) -> PathBuf {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        home.join(".config").join(app)
+    pub(super) fn platform_config_dir(home: &Path, app: &str, ios: bool) -> PathBuf {
+        // On iOS, `$HOME` is the app's sandbox container root, which is
+        // read-only (`EPERM` on creating `$HOME/.config`). Keep config,
+        // pairing tokens, and space replicas under `Library/Application Support`.
+        if ios {
+            home.join("Library").join("Application Support").join(app)
+        } else {
+            home.join(".config").join(app)
+        }
     }
 
-    /// Osom's configuration folder (`~/.config/osom/`).
+    fn home_config_dir(app: &str) -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        platform_config_dir(&home, app, cfg!(target_os = "ios"))
+    }
+
+    /// Osom's configuration folder (`~/.config/osom/` on desktop,
+    /// `~/Library/Application Support/osom/` on iOS).
     pub fn config_dir() -> PathBuf {
         match config_override() {
             Some(pb) => pb.parent().map(Path::to_path_buf).unwrap_or(pb),
@@ -412,3 +424,22 @@ pub use imp::config_dir;
 #[cfg(target_arch = "wasm32")]
 pub use imp::copy_to_clipboard;
 pub use imp::{local_tz_offset_secs, token};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::imp::platform_config_dir;
+    use std::path::Path;
+
+    #[test]
+    fn ios_uses_application_support_instead_of_readonly_container_root() {
+        let home = Path::new("/private/var/mobile/Containers/Data/Application/TEST-UUID");
+        assert_eq!(
+            platform_config_dir(home, "osom", true),
+            home.join("Library/Application Support/osom")
+        );
+        assert_eq!(
+            platform_config_dir(home, "osom", false),
+            home.join(".config/osom")
+        );
+    }
+}
