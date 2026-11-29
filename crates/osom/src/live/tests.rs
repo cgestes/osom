@@ -16,7 +16,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
     let live = Live {
         endpoints: Endpoints::new("home", &url, "test"),
         space: Some(Space::with(replica, api)),
-        zc: ZeroClaw::new(&url, None),
+        zc: Arc::new(ZeroClaw::new(&url, None)),
     };
     let synced = std::thread::scope(|scope| {
         let loading = scope.spawn(|| osom_hub::block_on(live.space.as_ref().unwrap().sync()));
@@ -98,7 +98,7 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
     let offline_live = Live {
         endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
         space: Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))),
-        zc: ZeroClaw::new("http://127.0.0.1:1", None),
+        zc: Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)),
     };
     let offline = osom_hub::block_on(load(&offline_live)).expect("offline boot from replica");
     assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 2);

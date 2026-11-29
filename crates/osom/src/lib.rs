@@ -292,6 +292,11 @@ impl Ui {
         self.live.read().clone()
     }
 
+    /// Space changes and re-pairing create a new client. Agent metadata updates keep it.
+    fn is_current(&self, live: &Live) -> bool {
+        self.live.peek().as_ref().is_some_and(|now| std::sync::Arc::ptr_eq(&now.zc, &live.zc))
+    }
+
     /// Display title of the currently active space (or empty when unconfigured).
     fn active_space_title(&self) -> String {
         let active_id = self.live().map(|l| l.endpoints.space).unwrap_or_default();
@@ -322,9 +327,7 @@ impl Ui {
         let agent = live.endpoints.agent.clone();
         spawn(async move {
             let model = live.zc.agent_model(&agent).await.ok().flatten();
-            if self.live.peek().as_ref().is_some_and(|l| {
-                l.endpoints.zeroclaw == live.endpoints.zeroclaw && l.endpoints.space == live.endpoints.space && l.endpoints.agent == agent
-            }) {
+            if self.is_current(&live) && self.live.peek().as_ref().is_some_and(|l| l.endpoints.agent == agent) {
                 self.agent_model.set(model.map(|m| (agent, m)));
             }
         });
@@ -451,7 +454,7 @@ impl Ui {
             }
             let result = load(&live).await;
             // Requests received during the read become one follow-up load.
-            if requests.has_changed().unwrap_or(true) {
+            if requests.has_changed().unwrap_or(true) || !self.is_current(&live) {
                 continue;
             }
             match result {
@@ -480,8 +483,7 @@ impl Ui {
         let expected_space = live.endpoints.space.clone();
         spawn(async move {
             let (list, online) = load_spaces_list(&live).await;
-            let Some(current) = self.live() else { return };
-            if current.endpoints.zeroclaw != expected_gateway {
+            if !self.is_current(&live) {
                 return;
             }
             self.spaces.set(list.clone());
@@ -707,6 +709,7 @@ pub fn Shell(start: Start) -> Element {
     use_future(move || ui.follow_sync(statuses.clone()));
     // The chat panel follows the current place and scope.
     use_effect(move || {
+        let Some(live) = ui.live() else { return };
         let session = ui.session();
         let mut chat = ui.chat;
         if chat.peek().session == session {
@@ -725,13 +728,13 @@ pub fn Shell(start: Start) -> Element {
             lines: known.unwrap_or_default(),
             ..Default::default()
         });
-        let Some(live) = ui.live().filter(|l| fetch && l.zc.paired() && l.space.is_some()) else {
+        if !fetch || !live.paired() || live.space.is_none() {
             return;
         };
         chat.write().loading = true;
         spawn(async move {
             let result = live.zc.messages(&key).await;
-            if chat.peek().session != session {
+            if chat.peek().session != session || !ui.is_current(&live) {
                 return;
             }
             let mut c = chat.write();

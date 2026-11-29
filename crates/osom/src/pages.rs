@@ -68,7 +68,7 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, r
         "Osom is not paired with ZeroClaw: run `osom pair <code>`."
     };
     let comments = match ui.live() {
-        Some(live) if live.zc.paired() => Comments::Agent(CommentAgent { alias: live.endpoints.comment_agent.clone(), chat: Arc::new(live.zc.clone()) }),
+        Some(live) if live.zc.paired() => Comments::Agent(CommentAgent { alias: live.endpoints.comment_agent.clone(), chat: live.agent() }),
         Some(live) => Comments::Agent(CommentAgent::unavailable(&live.endpoints.comment_agent, pair_hint)),
         None => Comments::Empty,
     };

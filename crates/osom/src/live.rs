@@ -18,7 +18,7 @@ mod tests;
 pub(super) struct Live {
     pub endpoints: Endpoints,
     pub space: Option<Space>,
-    pub zc: ZeroClaw,
+    pub zc: Arc<ZeroClaw>,
 }
 
 impl Live {
@@ -30,7 +30,7 @@ impl Live {
             Some(Space::open(&endpoints)?)
         };
         Ok(Self {
-            zc: endpoints.zeroclaw(),
+            zc: Arc::new(endpoints.zeroclaw()),
             space,
             endpoints,
         })
@@ -38,7 +38,7 @@ impl Live {
 
     /// Who answers the topic chat.
     pub fn agent(&self) -> Arc<dyn AgentChat> {
-        Arc::new(self.zc.clone())
+        self.zc.clone()
     }
 
     /// The topic chat's agent alias.

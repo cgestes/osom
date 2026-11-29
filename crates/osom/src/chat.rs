@@ -188,7 +188,7 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
                 }
             };
             let Some(events) = next else { break };
-            if chat.peek().session != session {
+            if chat.peek().session != session || !ui.is_current(&live) {
                 break;
             }
             for e in events {
@@ -221,7 +221,7 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
         }
         drop(events);
         // Only finalize UI state if this turn still owns the active session.
-        if chat.peek().session != session {
+        if chat.peek().session != session || !ui.is_current(&live) {
             return;
         }
         if stopped && let Some(partial) = pending.take() {
