@@ -32,7 +32,9 @@ pub use space::{Space, SyncHandle};
 pub use space_web::{Space, SyncHandle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::config_dir;
-pub use storage::{UiLayout, token};
+pub use storage::{UiLayout, local_tz_offset_secs, token};
+#[cfg(target_arch = "wasm32")]
+pub use storage::copy_to_clipboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws::block_on;
 

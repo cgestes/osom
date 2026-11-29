@@ -206,6 +206,16 @@ pub fn preamble(context: &str) -> String {
     format!("{PREAMBLE}{context}]")
 }
 
+/// Details of one tool invocation attached to an assistant turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolUse {
+    pub name: String,
+    /// Space-relative file path when the tool targeted a file (e.g. `car/maintenance.md`).
+    pub path: Option<String>,
+    /// Compact argument summary for inspection when expanded.
+    pub summary: Option<String>,
+}
+
 /// A turn a person would read: text from the user or the agent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Turn {
@@ -213,8 +223,12 @@ pub struct Turn {
     pub text: String,
     /// `2026-11-24 14:56` when known.
     pub at: String,
+    /// Exact Unix timestamp in seconds when known (used for local-timezone display).
+    pub timestamp: Option<i64>,
     /// Tools the agent ran since the previous visible turn.
     pub tools: Vec<String>,
+    /// Structured tool invocations (with optional file path & argument summary).
+    pub tool_calls: Vec<ToolUse>,
 }
 
 /// User and agent text from a stored session. Tool results, tool-calling
@@ -223,7 +237,9 @@ pub struct Turn {
 pub fn transcript(messages: &[Message]) -> Vec<Turn> {
     let mut out = Vec::new();
     let mut tools = Vec::new();
+    let mut tool_calls = Vec::new();
     for m in messages {
+        let created_ts = m.created_at.as_deref().and_then(margin_core::dates::parse_time);
         let at = m
             .created_at
             .as_deref()
@@ -231,12 +247,14 @@ pub fn transcript(messages: &[Message]) -> Vec<Turn> {
             .unwrap_or_default();
         match m.role.as_str() {
             "user" => {
-                let (stamp, text) = strip_user_prefixes(&m.content);
+                let (stamp, stamp_ts, text) = strip_user_prefixes(&m.content);
                 out.push(Turn {
                     from_user: true,
                     text: text.trim().into(),
                     at: stamp.unwrap_or(at),
+                    timestamp: stamp_ts.or(created_ts),
                     tools: Vec::new(),
+                    tool_calls: Vec::new(),
                 });
             }
             "assistant" => {
@@ -248,8 +266,10 @@ pub fn transcript(messages: &[Message]) -> Vec<Turn> {
                 {
                     Some(v) if v.is_object() => {
                         for call in v["tool_calls"].as_array().into_iter().flatten() {
-                            let name = call["name"].as_str().or_else(|| call["function"]["name"].as_str());
-                            tools.extend(name.map(str::to_string));
+                            if let Some(name) = call["name"].as_str().or_else(|| call["function"]["name"].as_str()) {
+                                tools.push(name.to_string());
+                                tool_calls.push(parse_tool_use(name, call));
+                            }
                         }
                         v["content"].as_str().unwrap_or_default().trim().to_string()
                     }
@@ -262,7 +282,9 @@ pub fn transcript(messages: &[Message]) -> Vec<Turn> {
                     from_user: false,
                     text,
                     at,
+                    timestamp: created_ts,
                     tools: std::mem::take(&mut tools),
+                    tool_calls: std::mem::take(&mut tool_calls),
                 });
             }
             _ => {}
@@ -271,14 +293,62 @@ pub fn transcript(messages: &[Message]) -> Vec<Turn> {
     out
 }
 
+/// Extract optional file path and compact argument summary from a stored tool call object.
+fn parse_tool_use(name: &str, call: &serde_json::Value) -> ToolUse {
+    let raw_args = call
+        .get("arguments")
+        .or_else(|| call.get("function").and_then(|f| f.get("arguments")));
+    let parsed_args = match raw_args {
+        Some(serde_json::Value::String(s)) => serde_json::from_str::<serde_json::Value>(s).ok(),
+        Some(v @ serde_json::Value::Object(_)) => Some(v.clone()),
+        _ => None,
+    };
+    let path = parsed_args.as_ref().and_then(|obj| {
+        ["path", "file_path", "file", "filename", "page", "target"]
+            .iter()
+            .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+            .map(|p| p.trim().trim_start_matches("./").trim_start_matches('/').to_string())
+            .filter(|p| !p.is_empty())
+    });
+    let summary = parsed_args.as_ref().and_then(|obj| {
+        if let Some(p) = &path {
+            return Some(p.clone());
+        }
+        let map = obj.as_object()?;
+        let parts: Vec<String> = map
+            .iter()
+            .take(2)
+            .filter_map(|(k, v)| match v {
+                serde_json::Value::String(s) if !s.trim().is_empty() => {
+                    let s = s.trim();
+                    let short: String = s.chars().take(48).collect();
+                    let suffix = if s.chars().count() > 48 { "…" } else { "" };
+                    Some(format!("{k}: {short}{suffix}"))
+                }
+                serde_json::Value::Number(n) => Some(format!("{k}: {n}")),
+                serde_json::Value::Bool(b) => Some(format!("{k}: {b}")),
+                _ => None,
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    });
+    ToolUse {
+        name: name.to_string(),
+        path,
+        summary,
+    }
+}
+
 /// Strip leading timestamp tags and Margin context preambles in either order.
-fn strip_user_prefixes(mut text: &str) -> (Option<String>, &str) {
+fn strip_user_prefixes(mut text: &str) -> (Option<String>, Option<i64>, &str) {
     let mut stamp = None;
+    let mut stamp_ts = None;
     loop {
         let trimmed = text.trim_start();
-        if let (Some(found), rest) = split_stamp(trimmed) {
+        if let (Some((found, ts)), rest) = split_stamp(trimmed) {
             if stamp.is_none() {
                 stamp = Some(found);
+                stamp_ts = ts;
             }
             text = rest;
             continue;
@@ -288,7 +358,7 @@ fn strip_user_prefixes(mut text: &str) -> (Option<String>, &str) {
             text = after;
             continue;
         }
-        return (stamp, trimmed);
+        return (stamp, stamp_ts, trimmed);
     }
 }
 
@@ -304,8 +374,8 @@ fn strip_preamble(text: &str) -> &str {
 
 /// `[2026-11-24 14:56:19 +01:00] Done` or
 /// `[CURRENT DATE & TIME: 2026-11-29 03:11:14 +01:00] Done`
-/// → (`2026-11-29 03:11`, `Done`).
-fn split_stamp(s: &str) -> (Option<String>, &str) {
+/// → (`("2026-11-29 03:11", Some(unix))`, `Done`).
+fn split_stamp(s: &str) -> (Option<(String, Option<i64>)>, &str) {
     let Some(rest) = s.strip_prefix('[') else {
         return (None, s);
     };
@@ -339,5 +409,6 @@ fn split_stamp(s: &str) -> (Option<String>, &str) {
         return (None, s);
     }
     let stamp = candidate.get(..16).unwrap_or(candidate).replace('T', " ");
-    (Some(stamp), after.trim_start())
+    let ts = margin_core::dates::parse_time(candidate);
+    (Some((stamp, ts)), after.trim_start())
 }

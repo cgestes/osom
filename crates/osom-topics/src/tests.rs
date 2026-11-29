@@ -285,6 +285,30 @@ fn transcripts_strip_current_date_and_time_stamps() {
     assert_eq!(t[1].at, "2026-11-29 03:11");
     assert_eq!(t[2].text, "[1] keep normal bracketed lists");
     assert_eq!(t[2].at, "");
+    assert!(t[0].timestamp.is_some());
+    assert_eq!(t[0].timestamp, margin_core::dates::parse_time("2026-11-29T02:11:14+00:00"));
+}
+
+#[test]
+fn transcripts_extract_tool_call_paths_and_summaries() {
+    let t = transcript(&[
+        Message {
+            role: "assistant".into(),
+            content: r#"{"content":null,"tool_calls":[{"id":"1","name":"file_edit","arguments":"{\"path\":\"./car/maintenance.md\"}"},{"id":"2","name":"memory_recall","arguments":"{\"query\":\"wof due date\"}"}]}"#.into(),
+            created_at: None,
+        },
+        Message {
+            role: "assistant".into(),
+            content: "Updated the maintenance log.".into(),
+            created_at: Some("2026-11-29T02:15:00+00:00".into()),
+        },
+    ]);
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].tools, ["file_edit", "memory_recall"]);
+    assert_eq!(t[0].tool_calls.len(), 2);
+    assert_eq!(t[0].tool_calls[0].path.as_deref(), Some("car/maintenance.md"));
+    assert_eq!(t[0].tool_calls[1].path, None);
+    assert_eq!(t[0].tool_calls[1].summary.as_deref(), Some("query: wof due date"));
 }
 
 #[test]

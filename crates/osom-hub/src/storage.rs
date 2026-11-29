@@ -232,6 +232,29 @@ mod imp {
             super::config_dir().join(format!("token-{}", encode(account)))
         }
     }
+
+    /// This device's local UTC offset in seconds (cached once per process).
+    pub fn local_tz_offset_secs() -> i64 {
+        use std::sync::OnceLock;
+        static OFFSET: OnceLock<i64> = OnceLock::new();
+        *OFFSET.get_or_init(|| {
+            #[cfg(all(unix, not(target_os = "ios")))]
+            {
+                std::process::Command::new("date")
+                    .arg("+%z")
+                    .output()
+                    .ok()
+                    .and_then(|o| o.status.success().then_some(o.stdout))
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .and_then(|s| margin_core::dates::parse_tz_offset(&s))
+                    .unwrap_or(0)
+            }
+            #[cfg(not(all(unix, not(target_os = "ios"))))]
+            {
+                0
+            }
+        })
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -358,8 +381,33 @@ mod imp {
             "browser storage".into()
         }
     }
+
+    /// This browser's local UTC offset in seconds east of UTC.
+    pub fn local_tz_offset_secs() -> i64 {
+        let mins_west = js_sys::Date::new_0().get_timezone_offset();
+        -(mins_west.round() as i64) * 60
+    }
+
+    /// Best-effort write to the browser clipboard (`navigator.clipboard.writeText`).
+    pub fn copy_to_clipboard(text: &str) -> bool {
+        use wasm_bindgen::JsCast;
+        let Some(win) = web_sys::window() else {
+            return false;
+        };
+        let Ok(clipboard) = js_sys::Reflect::get(&win.navigator(), &"clipboard".into()) else {
+            return false;
+        };
+        let Ok(write) = js_sys::Reflect::get(&clipboard, &"writeText".into())
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        else {
+            return false;
+        };
+        write.call1(&clipboard, &JsValue::from_str(text)).is_ok()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use imp::config_dir;
-pub use imp::token;
+#[cfg(target_arch = "wasm32")]
+pub use imp::copy_to_clipboard;
+pub use imp::{local_tz_offset_secs, token};
