@@ -5592,6 +5592,7 @@ dependencies = [
  "hyper-util",
  "include_dir",
  "osom-spaces",
+ "percent-encoding",
  "rustix",
  "serde",
  "serde_json",

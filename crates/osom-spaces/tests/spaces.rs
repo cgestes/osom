@@ -776,3 +776,26 @@ fn a_commit_waits_for_another_git_commands_index_lock() {
         "the index caught up with the commit"
     );
 }
+
+#[test]
+fn a_lock_left_by_a_killed_git_does_not_hold_up_a_commit() {
+    let f = Fixture::new();
+    let space = f.space().owned_by(Author::agent("luc"));
+    f.agent_writes("shopping.md", "- [ ] milk\n- [ ] tea\n");
+    let lock = f.top.join(".git/index.lock");
+    std::fs::File::create(&lock)
+        .and_then(|file| file.set_modified(SystemTime::now() - Duration::from_secs(60)))
+        .expect("stale lock");
+    let started = std::time::Instant::now();
+    let events = space.snapshot(None).expect("the commit stands");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "no wait on a stale lock"
+    );
+    assert_eq!(
+        events.len(),
+        1,
+        "HEAD moved although the index could not follow"
+    );
+    std::fs::remove_file(&lock).expect("unlock");
+}

@@ -66,15 +66,21 @@ struct Round {
 }
 
 impl Round {
-    /// `None` when the committer is off or no space is declared.
-    fn read(config: &ConfigStore, workspaces: &Workspaces) -> Option<Self> {
+    /// The spaces to work on (only those of agent `only`, when given);
+    /// `None` when the committer is off or there are none.
+    fn read(config: &ConfigStore, workspaces: &Workspaces, only: Option<&str>) -> Option<Self> {
         let config = config.get();
         if !config.sync.enabled {
             return None;
         }
-        let spaces = ResolvedSpace::all(&config, workspaces);
-        (!spaces.is_empty()).then_some(Self {
-            sync: config.sync,
+        let spaces: Vec<ResolvedSpace> = config
+            .spaces
+            .iter()
+            .filter(|(_, s)| only.is_none_or(|agent| s.agent == agent))
+            .filter_map(|(id, _)| ResolvedSpace::resolve(&config, workspaces, id))
+            .collect();
+        (!spaces.is_empty()).then(|| Self {
+            sync: config.sync.clone(),
             spaces,
         })
     }
@@ -97,9 +103,11 @@ pub async fn run(
             break;
         }
         tokio::select! {
-            _ = stop.changed() => continue,
+            changed = stop.changed() => if changed.is_err() {
+                break;
+            },
             _ = tick.tick() => {
-                let Some(work) = Round::read(&config, &workspaces) else {
+                let Some(work) = Round::read(&config, &workspaces, None) else {
                     state = State::default();
                     continue;
                 };
@@ -110,17 +118,12 @@ pub async fn run(
                 state = next;
             }
             Some(alias) = turns.recv() => {
-                let Some(work) = Round::read(&config, &workspaces) else {
+                let Some(work) = Round::read(&config, &workspaces, Some(&alias)) else {
                     continue;
                 };
-                let owned: Vec<ResolvedSpace> =
-                    work.spaces.into_iter().filter(|s| s.agent == alias).collect();
-                if owned.is_empty() {
-                    continue;
-                }
                 let bus = bus.clone();
                 let Some(next) =
-                    run_blocking(state, move |s| commit_spaces(s, &owned, &bus)).await
+                    run_blocking(state, move |s| commit_spaces(s, &work.spaces, &bus)).await
                 else {
                     return;
                 };
@@ -129,7 +132,7 @@ pub async fn run(
         }
     }
     // Leave nothing uncommitted on an orderly stop.
-    if let Some(work) = Round::read(&config, &workspaces) {
+    if let Some(work) = Round::read(&config, &workspaces, None) {
         let _ = tokio::task::spawn_blocking(move || final_commit(&work, &bus)).await;
     }
 }

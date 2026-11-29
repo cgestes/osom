@@ -115,7 +115,7 @@ async fn serve(
     let token_file = config.zeroclaw.token_file();
     match zeroclaw::read_token(&token_file) {
         Some(token) => {
-            tokio::spawn(zc.clone().follow_turns(token, turn_tx.clone()));
+            tokio::spawn(zc.clone().follow_turns(token, turn_tx));
         }
         None => eprintln!(
             "osom-server: no device token at {} (run `osom-server pair`): agents' edits \
@@ -136,7 +136,6 @@ async fn serve(
         config: store.clone(),
         workspaces,
         bus,
-        auth: Some(zc.clone()),
         zeroclaw: Some(zc.clone()),
         web: Arc::new(web.clone()),
     };
@@ -149,38 +148,30 @@ async fn serve(
         config.spaces.values().filter(|s| s.enabled).count(),
         web.describe(),
         zc.base(),
-        store
-            .path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
+        store.describe(),
     );
 
-    let (signal_tx, signal_rx) = watch::channel(false);
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        let _ = signal_tx.send(true);
-    });
-    let mut until_signal = signal_rx.clone();
+    let (graceful_tx, graceful_rx) = tokio::sync::oneshot::channel::<()>();
     let app = osom_server::router(state).into_make_service_with_connect_info::<SocketAddr>();
-    let server = tokio::spawn(
+    let mut server = tokio::spawn(
         axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = until_signal.wait_for(|stop| *stop).await;
+            .with_graceful_shutdown(async {
+                let _ = graceful_rx.await;
             })
             .into_future(),
     );
-    let mut signal = signal_rx;
-    let _ = signal.wait_for(|stop| *stop).await;
+    shutdown_signal().await;
     eprintln!("osom-server: stopping");
+    let _ = graceful_tx.send(());
     // Event streams never end on their own: give requests a moment, then go.
-    let server_abort = server.abort_handle();
-    if tokio::time::timeout(Duration::from_secs(5), server)
+    if tokio::time::timeout(Duration::from_secs(5), &mut server)
         .await
         .is_err()
     {
-        server_abort.abort();
+        server.abort();
     }
-    drop(turn_tx);
+    // The committer and ZeroClaw stop after the server, so no request is cut
+    // off from them.
     let _ = stop_tx.send(true);
     let _ = committer.await;
     let _ = supervisor.await;
@@ -209,7 +200,7 @@ async fn shutdown_signal() {
 }
 
 async fn pair(store: ConfigStore, code: Option<String>) -> Result<(), String> {
-    let cfg = store.get().zeroclaw;
+    let cfg = store.get().zeroclaw.clone();
     let zc = ZeroClaw::new(&cfg.url);
     let code = match code {
         Some(code) => code,
@@ -287,11 +278,7 @@ async fn import_zeroclaw(
             Ok((added, skipped))
         })
         .await?;
-    let saved = store
-        .path()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    println!("Imported into {saved}: spaces {added:?}");
+    println!("Imported into {}: spaces {added:?}", store.describe());
     if !skipped.is_empty() {
         println!("Kept the existing {skipped:?} (pass --force to replace them).");
     }
@@ -311,13 +298,7 @@ async fn spaces(store: ConfigStore) -> Result<(), String> {
     let workspaces = Workspaces::new(config.zeroclaw.dir());
     let bus = committer::bus();
     if config.spaces.is_empty() {
-        println!(
-            "No spaces in {}.",
-            store
-                .path()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default()
-        );
+        println!("No spaces in {}.", store.describe());
     }
     for (id, space) in &config.spaces {
         if !space.enabled {

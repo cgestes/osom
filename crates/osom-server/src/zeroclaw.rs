@@ -134,10 +134,10 @@ impl ZeroClaw {
             .await;
         let why = match answer {
             Ok((s, _)) if s.is_success() => {
-                self.accepted
-                    .lock()
-                    .expect("token cache")
-                    .insert(token.to_string(), Instant::now());
+                let mut accepted = self.accepted.lock().expect("token cache");
+                // Tokens unused for a day would not be let in offline anyway.
+                accepted.retain(|_, at| at.elapsed() < TOKEN_OFFLINE);
+                accepted.insert(token.to_string(), Instant::now());
                 return TokenCheck::Accepted;
             }
             Ok((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _)) => {
@@ -206,24 +206,19 @@ impl ZeroClaw {
         let mut wait = Duration::from_secs(2);
         let mut said = None::<String>;
         loop {
-            let mut connected = false;
-            let outcome = self
-                .read_turns(&token, &turns, || {
-                    connected = true;
+            let outcome = match self.open_events(&token).await {
+                Ok(body) => {
                     eprintln!("osom-server: following agent turns at {}", self.base);
-                })
-                .await;
+                    wait = Duration::from_secs(2);
+                    said = None;
+                    read_turns(body, &turns).await
+                }
+                Err(e) => Err(e),
+            };
             if turns.is_closed() {
                 return;
             }
-            if connected {
-                wait = Duration::from_secs(2);
-                said = None;
-            }
-            let msg = match outcome {
-                Ok(()) => "the stream ended".to_string(),
-                Err(e) => e,
-            };
+            let msg = outcome.err().unwrap_or_else(|| "the stream ended".into());
             // Say it once, not on every retry.
             if said.as_deref() != Some(msg.as_str()) {
                 eprintln!("osom-server: following agent turns: {msg}; retrying");
@@ -234,12 +229,8 @@ impl ZeroClaw {
         }
     }
 
-    async fn read_turns(
-        &self,
-        token: &str,
-        turns: &mpsc::Sender<String>,
-        on_connect: impl FnOnce(),
-    ) -> Result<(), String> {
+    /// Connect to ZeroClaw's event stream.
+    async fn open_events(&self, token: &str) -> Result<hyper::body::Incoming, String> {
         let mut req = Request::get(format!("{}/api/events", self.base))
             .header(header::ACCEPT, "text/event-stream");
         for (name, value) in bearer_header(token) {
@@ -253,28 +244,34 @@ impl ZeroClaw {
         if !res.status().is_success() {
             return Err(format!("/api/events answered {}", res.status()));
         }
-        on_connect();
-        let mut body = res.into_body();
-        let mut buf = BytesMut::new();
-        loop {
-            // The gateway sends keep-alives; silence this long is a dead link.
-            let frame = tokio::time::timeout(Duration::from_secs(120), body.frame())
-                .await
-                .map_err(|_| "no event or keep-alive for 2 minutes".to_string())?;
-            let Some(frame) = frame else {
+        Ok(res.into_body())
+    }
+}
+
+/// Send the agent alias of every `agent_end` on the stream to `turns`, until
+/// the stream ends or `turns` closes.
+async fn read_turns(
+    mut body: hyper::body::Incoming,
+    turns: &mpsc::Sender<String>,
+) -> Result<(), String> {
+    let mut buf = BytesMut::new();
+    loop {
+        // The gateway sends keep-alives; silence this long is a dead link.
+        let frame = tokio::time::timeout(Duration::from_secs(120), body.frame())
+            .await
+            .map_err(|_| "no event or keep-alive for 2 minutes".to_string())?;
+        let Some(frame) = frame else {
+            return Ok(());
+        };
+        let Ok(data) = frame.map_err(|e| e.to_string())?.into_data() else {
+            continue;
+        };
+        buf.extend_from_slice(&data);
+        while let Some(block) = next_sse_block(&mut buf) {
+            if let Some(alias) = agent_end_alias(&block)
+                && turns.send(alias).await.is_err()
+            {
                 return Ok(());
-            };
-            let frame = frame.map_err(|e| e.to_string())?;
-            let Ok(data) = frame.into_data() else {
-                continue;
-            };
-            buf.extend_from_slice(&data);
-            while let Some(block) = next_sse_block(&mut buf) {
-                if let Some(alias) = agent_end_alias(&block)
-                    && turns.send(alias).await.is_err()
-                {
-                    return Ok(());
-                }
             }
         }
     }

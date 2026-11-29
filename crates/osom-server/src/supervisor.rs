@@ -99,102 +99,70 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
     }
 }
 
-/// Run until `stop` turns true, keeping ZeroClaw up as `cfg.daemon` says.
-pub async fn run(cfg: ZeroClawConfig, zc: ZeroClaw, mut stop: watch::Receiver<bool>) {
-    if cfg.daemon == DaemonMode::Off {
-        return;
+/// Say `msg` once per stretch of `said` being false.
+fn say_once(said: &mut bool, msg: impl FnOnce() -> String) {
+    if !*said {
+        eprintln!("osom-server: {}", msg());
+        *said = true;
     }
-    let dir = cfg.dir();
-    let mut exits: Vec<Instant> = Vec::new();
-    let mut backoff = Duration::from_secs(1);
-    let mut attached = false;
-    let mut said_missing = false;
-    loop {
-        if zc.healthy().await {
-            if !attached {
-                eprintln!(
-                    "osom-server: using the ZeroClaw already running at {}",
-                    zc.base()
-                );
-                attached = true;
-            }
-            if pause(&mut stop, Duration::from_secs(10)).await {
-                return;
-            }
-            continue;
+}
+
+/// How a daemon this server started ended.
+enum ChildEnd {
+    /// `stop` turned true; the daemon was stopped.
+    Stopped,
+    /// It couldn't start.
+    NotStarted,
+    /// It exited by itself after running this long.
+    Exited(Duration),
+}
+
+/// Start ZeroClaw and wait until it exits or `stop` turns true.
+async fn run_child(binary: &Path, dir: &Path, stop: &mut watch::Receiver<bool>) -> ChildEnd {
+    let mut child = match spawn(binary, dir) {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("osom-server: cannot start {}: {e}", binary.display());
+            return ChildEnd::NotStarted;
         }
-        if attached {
-            eprintln!("osom-server: ZeroClaw stopped answering at {}", zc.base());
-            attached = false;
-            // A service manager may be restarting it: give it a moment.
-            if pause(&mut stop, Duration::from_secs(15)).await {
-                return;
-            }
-            continue;
+    };
+    eprintln!(
+        "osom-server: started ZeroClaw ({} --config-dir {} daemon, pid {})",
+        binary.display(),
+        dir.display(),
+        child.id().unwrap_or_default()
+    );
+    let started = Instant::now();
+    tokio::select! {
+        status = child.wait() => {
+            let status = status.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+            eprintln!("osom-server: ZeroClaw exited ({status})");
+            ChildEnd::Exited(started.elapsed())
         }
-        if cfg.daemon == DaemonMode::Attach {
-            if !said_missing {
-                eprintln!(
-                    "osom-server: no ZeroClaw at {} (daemon = \"attach\": not starting one)",
-                    zc.base()
-                );
-                said_missing = true;
-            }
-            if pause(&mut stop, Duration::from_secs(10)).await {
-                return;
-            }
-            continue;
+        _ = stop.changed() => {
+            stop_child(&mut child).await;
+            ChildEnd::Stopped
         }
-        let Some(binary) = find_binary(&cfg) else {
-            if !said_missing {
-                eprintln!(
-                    "osom-server: no ZeroClaw at {} and no `zeroclaw` to start: \
-                     set [zeroclaw] binary",
-                    zc.base()
-                );
-                said_missing = true;
-            }
-            if pause(&mut stop, Duration::from_secs(60)).await {
-                return;
-            }
-            continue;
-        };
-        let mut child = match spawn(&binary, &dir) {
-            Ok(child) => child,
-            Err(e) => {
-                eprintln!("osom-server: cannot start {}: {e}", binary.display());
-                if pause(&mut stop, Duration::from_secs(60)).await {
-                    return;
-                }
-                continue;
-            }
-        };
-        eprintln!(
-            "osom-server: started ZeroClaw ({} --config-dir {} daemon, pid {})",
-            binary.display(),
-            dir.display(),
-            child.id().unwrap_or_default()
-        );
-        let started = Instant::now();
-        tokio::select! {
-            status = child.wait() => {
-                let status = status.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
-                eprintln!("osom-server: ZeroClaw exited ({status})");
-            }
-            _ = stop.changed() => {
-                stop_child(&mut child).await;
-                return;
-            }
-        }
-        // A daemon that ran a while was healthy: start counting afresh.
-        if started.elapsed() > CRASH_WINDOW {
-            exits.clear();
-            backoff = Duration::from_secs(1);
+    }
+}
+
+/// Restart backoff: doubling up to a minute, ten minutes after a crash loop.
+struct Restarts {
+    exits: Vec<Instant>,
+    backoff: Duration,
+}
+
+impl Restarts {
+    /// The wait before starting again after a daemon ran for `ran`.
+    fn after_exit(&mut self, ran: Duration, dir: &Path) -> Duration {
+        // A daemon that ran a while was healthy: back off from the start.
+        if ran > CRASH_WINDOW {
+            self.backoff = Duration::from_secs(1);
         }
         let now = Instant::now();
-        exits.retain(|t| now.duration_since(*t) < CRASH_WINDOW);
-        exits.push(now);
-        let wait = if exits.len() >= CRASH_LIMIT {
+        self.exits.retain(|t| now.duration_since(*t) < CRASH_WINDOW);
+        self.exits.push(now);
+        let wait = if self.exits.len() >= CRASH_LIMIT {
             eprintln!(
                 "osom-server: ZeroClaw exited {CRASH_LIMIT} times in {}s; check its config \
                  (`zeroclaw --config-dir {} daemon` shows why). Trying again in 10 minutes; \
@@ -202,12 +170,66 @@ pub async fn run(cfg: ZeroClawConfig, zc: ZeroClaw, mut stop: watch::Receiver<bo
                 CRASH_WINDOW.as_secs(),
                 dir.display()
             );
-            exits.clear();
+            self.exits.clear();
             Duration::from_secs(600)
         } else {
-            backoff
+            self.backoff
         };
-        backoff = (backoff * 2).min(Duration::from_secs(60));
+        self.backoff = (self.backoff * 2).min(Duration::from_secs(60));
+        wait
+    }
+}
+
+/// Run until `stop` turns true, keeping ZeroClaw up as `cfg.daemon` says.
+pub async fn run(cfg: ZeroClawConfig, zc: ZeroClaw, mut stop: watch::Receiver<bool>) {
+    if cfg.daemon == DaemonMode::Off {
+        return;
+    }
+    let dir = cfg.dir();
+    let mut restarts = Restarts {
+        exits: Vec::new(),
+        backoff: Duration::from_secs(1),
+    };
+    let mut attached = false;
+    let mut said_missing = false;
+    loop {
+        let wait = if zc.healthy().await {
+            if !attached {
+                eprintln!(
+                    "osom-server: using the ZeroClaw already running at {}",
+                    zc.base()
+                );
+                attached = true;
+            }
+            Duration::from_secs(10)
+        } else if attached {
+            eprintln!("osom-server: ZeroClaw stopped answering at {}", zc.base());
+            attached = false;
+            // A service manager may be restarting it: give it a moment.
+            Duration::from_secs(15)
+        } else if cfg.daemon == DaemonMode::Attach {
+            say_once(&mut said_missing, || {
+                format!(
+                    "no ZeroClaw at {} (daemon = \"attach\": not starting one)",
+                    zc.base()
+                )
+            });
+            Duration::from_secs(10)
+        } else if let Some(binary) = find_binary(&cfg) {
+            match run_child(&binary, &dir, &mut stop).await {
+                ChildEnd::Stopped => return,
+                ChildEnd::NotStarted => Duration::from_secs(60),
+                ChildEnd::Exited(ran) => restarts.after_exit(ran, &dir),
+            }
+        } else {
+            say_once(&mut said_missing, || {
+                format!(
+                    "no ZeroClaw at {} and no `zeroclaw` to start: set [zeroclaw] binary",
+                    zc.base()
+                )
+            });
+            Duration::from_secs(60)
+        };
         if pause(&mut stop, wait).await {
             return;
         }

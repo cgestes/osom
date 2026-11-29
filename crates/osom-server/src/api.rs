@@ -2,18 +2,19 @@
 //! git (see `osom-spaces` and `docs/spaces-protocol.md`).
 //!
 //! Every route takes the client's ZeroClaw device token, which ZeroClaw
-//! checks. A client keeps its own copy and an outbox: it sends each edit
-//! with the commit it started from and a unique `change_id`, and catches up
-//! with `changes`.
+//! checks before the request is read ([`require_token`]). A client keeps its
+//! own copy and an outbox: it sends each edit with the commit it started
+//! from and a unique `change_id`, and catches up with `changes`.
 
 use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::{
-    Json,
+    Extension, Json,
     body::Body,
-    extract::{Path as AxumPath, Query, State},
+    extract::{Path as AxumPath, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::Next,
     response::{
         IntoResponse, Response,
         sse::{Event as SseEvent, KeepAlive, Sse},
@@ -28,7 +29,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 use crate::committer;
-use crate::config::{ResolvedSpace, SpaceConfig, is_safe_relative};
+use crate::config::{ResolvedSpace, ServerConfig, SpaceConfig, is_safe_relative};
 use crate::zeroclaw::TokenCheck;
 
 /// Largest commit body: a handful of documents and attachments.
@@ -63,10 +64,12 @@ pub struct CreateSpaceBody {
     pub id: String,
     #[serde(default)]
     pub title: Option<String>,
-    /// Agent alias that owns the space (defaults to `id`; created if missing).
+    /// Agent alias that owns the space (defaults to the id with `_` for
+    /// `-`; created if missing).
     #[serde(default)]
     pub agent: Option<String>,
-    /// Review agent alias (defaults to `scribe-<id>`; `""` for none).
+    /// Review agent alias (defaults to `scribe_<id>`, `_` for `-`; `""` for
+    /// none).
     #[serde(default)]
     pub review_agent: Option<String>,
     /// Folder relative to the owning agent's workspace (defaults to `"."`).
@@ -130,8 +133,30 @@ pub struct ChangeBody {
     pub delete: bool,
 }
 
+/// An error answer, so handlers can use `?`: engine errors become their
+/// HTTP status.
+pub struct ApiError(Box<Response>);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        *self.0
+    }
+}
+
+impl From<SpaceError> for ApiError {
+    fn from(e: SpaceError) -> Self {
+        Self(Box::new(error_response(&e)))
+    }
+}
+
+type ApiResult<T = Response> = Result<T, ApiError>;
+
 fn error_json(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+fn fail(status: StatusCode, msg: impl Into<String>) -> ApiError {
+    ApiError(Box::new(error_json(status, msg)))
 }
 
 fn error_response(e: &SpaceError) -> Response {
@@ -153,16 +178,14 @@ fn error_response(e: &SpaceError) -> Response {
         eprintln!("osom-server: spaces request failed: {e}");
     }
     let mut response = error_json(status, e.to_string());
-    if let SpaceError::Absent { commit, .. } = e
-        && let Err(e) = insert_commit(&mut response, commit)
-    {
-        return error_response(&e);
+    if let SpaceError::Absent { commit, .. } = e {
+        insert_commit(&mut response, commit);
     }
     response
 }
 
-fn not_declared(id: &str) -> Response {
-    error_json(StatusCode::NOT_FOUND, format!("no space '{id}'"))
+fn not_declared(id: &str) -> ApiError {
+    fail(StatusCode::NOT_FOUND, format!("no space '{id}'"))
 }
 
 /// Run blocking engine work off the async runtime.
@@ -187,39 +210,46 @@ fn bearer(headers: &HeaderMap) -> String {
         .unwrap_or_default()
 }
 
-/// Let the request in if ZeroClaw accepts its token; returns the token.
-pub async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<String, Box<Response>> {
-    let token = bearer(headers);
-    let Some(zc) = state.auth.as_ref() else {
-        return Ok(token);
-    };
-    match zc.check_token(&token).await {
-        TokenCheck::Accepted => Ok(token),
-        TokenCheck::Refused => Err(Box::new(error_json(
-            StatusCode::UNAUTHORIZED,
-            "ZeroClaw does not accept this token: pair this device again",
-        ))),
-        TokenCheck::Unavailable(why) => Err(Box::new(error_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("cannot check the token with ZeroClaw: {why}"),
-        ))),
+/// The client's ZeroClaw token, once ZeroClaw accepted it.
+#[derive(Clone)]
+pub struct Token(pub String);
+
+/// Middleware on every spaces route: the request goes on only if ZeroClaw
+/// accepts its token, before any handler or body extractor runs. Without a
+/// ZeroClaw (`AppState::zeroclaw` is `None`) every request goes on.
+pub async fn require_token(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let token = bearer(req.headers());
+    if let Some(zc) = &state.zeroclaw {
+        match zc.check_token(&token).await {
+            TokenCheck::Accepted => {}
+            TokenCheck::Refused => {
+                return error_json(
+                    StatusCode::UNAUTHORIZED,
+                    "ZeroClaw does not accept this token: pair this device again",
+                );
+            }
+            TokenCheck::Unavailable(why) => {
+                return error_json(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("cannot check the token with ZeroClaw: {why}"),
+                );
+            }
+        }
     }
+    req.extensions_mut().insert(Token(token));
+    next.run(req).await
 }
 
-/// Open space `id` as configured now; any failure is the response.
-async fn open_space(state: &AppState, id: &str) -> Result<Space, Box<Response>> {
+/// Open space `id` as configured now.
+async fn open_space(state: &AppState, id: &str) -> ApiResult<Space> {
     let resolved = ResolvedSpace::resolve(&state.config.get(), &state.workspaces, id)
-        .ok_or_else(|| Box::new(not_declared(id)))?;
+        .ok_or_else(|| not_declared(id))?;
     let bus = state.bus.clone();
-    blocking(move || committer::open(&resolved, &bus))
-        .await
-        .map_err(|e| Box::new(error_response(&e)))
-}
-
-/// Authenticate, then [`open_space`].
-async fn open(state: &AppState, headers: &HeaderMap, id: &str) -> Result<Space, Box<Response>> {
-    authorize(state, headers).await?;
-    open_space(state, id).await
+    Ok(blocking(move || committer::open(&resolved, &bus)).await?)
 }
 
 /// Space ids and agent aliases are lowercase slugs (1..=64 chars of
@@ -247,7 +277,9 @@ fn is_zeroclaw_alias(alias: &str) -> bool {
             .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
 
-/// The agent alias a space id gives by default: `family-home` → `family_home`.
+/// The agent alias a space id gives by default: `family-home` →
+/// `family_home`. `osom_hub::default_agent_alias` is the same rule for the
+/// UI's preview; keep the two in step.
 pub fn alias_for(id: &str) -> String {
     let mut out = String::new();
     for c in id.chars() {
@@ -261,36 +293,31 @@ pub fn alias_for(id: &str) -> String {
 }
 
 /// A new agent must suit ZeroClaw's alias rule.
-fn check_new_alias(alias: &str, field: &str) -> Result<(), Box<Response>> {
+fn check_new_alias(alias: &str, field: &str) -> ApiResult<()> {
     if is_zeroclaw_alias(alias) {
         return Ok(());
     }
-    Err(Box::new(error_json(
+    Err(fail(
         StatusCode::BAD_REQUEST,
         format!(
             "{field} '{alias}' would be a new ZeroClaw agent, and ZeroClaw aliases use \
              lowercase letters, digits and single underscores: try '{}'",
             alias_for(alias)
         ),
-    )))
+    ))
 }
 
-fn validate_agent_alias(alias: &str, field: &str) -> Result<(), Box<Response>> {
+fn validate_agent_alias(alias: &str, field: &str) -> ApiResult<()> {
     if !is_valid_id(alias) || alias == "default" {
-        return Err(Box::new(error_json(
+        return Err(fail(
             StatusCode::BAD_REQUEST,
             format!("invalid {field} alias '{alias}'"),
-        )));
+        ));
     }
     Ok(())
 }
 
-fn space_info(
-    id: &str,
-    space: &SpaceConfig,
-    head: Option<String>,
-    error: Option<String>,
-) -> SpaceInfo {
+fn space_info(id: &str, space: &SpaceConfig, head: Option<String>) -> SpaceInfo {
     SpaceInfo {
         id: id.to_string(),
         agent: space.agent.clone(),
@@ -302,51 +329,46 @@ fn space_info(
         },
         enabled: space.enabled,
         head,
-        error,
+        error: None,
     }
 }
 
-/// The head of `resolved`, or why it can't be read.
-async fn head_of(
+/// What a client sees of space `id`: an enabled space with its head, or why
+/// that can't be read.
+async fn space_info_now(
     state: &AppState,
-    resolved: Option<ResolvedSpace>,
-) -> (Option<String>, Option<String>) {
-    let Some(resolved) = resolved else {
-        return (
-            None,
-            Some("space needs `agent` and a `path` inside its workspace".into()),
-        );
+    config: &ServerConfig,
+    id: &str,
+    space: &SpaceConfig,
+) -> SpaceInfo {
+    let mut info = space_info(id, space, None);
+    if !space.enabled {
+        return info;
+    }
+    let Some(resolved) = ResolvedSpace::resolve(config, &state.workspaces, id) else {
+        info.error = Some("space needs `agent` and a `path` inside its workspace".into());
+        return info;
     };
     let bus = state.bus.clone();
     match blocking(move || committer::open(&resolved, &bus)?.head()).await {
-        Ok(h) => (Some(h), None),
-        Err(e) => (None, Some(e.to_string())),
+        Ok(h) => info.head = Some(h),
+        Err(e) => info.error = Some(e.to_string()),
     }
+    info
 }
 
 /// `GET /api/spaces?include_archived=false`
 pub async fn handle_list(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Query(q): Query<ListSpacesQuery>,
-) -> Response {
-    if let Err(r) = authorize(&state, &headers).await {
-        return *r;
-    }
+) -> Json<Vec<SpaceInfo>> {
     let config = state.config.get();
-    let mut out = Vec::new();
-    for (id, space) in &config.spaces {
-        if !(q.include_archived || space.enabled) {
-            continue;
-        }
-        let mut info = space_info(id, space, None, None);
-        if space.enabled {
-            let resolved = ResolvedSpace::resolve(&config, &state.workspaces, id);
-            (info.head, info.error) = head_of(&state, resolved).await;
-        }
-        out.push(info);
-    }
-    Json(out).into_response()
+    let infos = config
+        .spaces
+        .iter()
+        .filter(|(_, space)| q.include_archived || space.enabled)
+        .map(|(id, space)| space_info_now(&state, &config, id, space));
+    Json(futures_util::future::join_all(infos).await)
 }
 
 /// JSON Patch operations that create agent `alias` in ZeroClaw, inheriting
@@ -383,19 +405,15 @@ fn new_agent_ops(
 /// then its entry here.
 pub async fn handle_create(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(Token(token)): Extension<Token>,
     Json(body): Json<CreateSpaceBody>,
-) -> Response {
-    let token = match authorize(&state, &headers).await {
-        Ok(t) => t,
-        Err(r) => return *r,
-    };
+) -> ApiResult {
     let id = body.id.trim().to_string();
     if !is_valid_id(&id) || id == "default" {
-        return error_json(
+        return Err(fail(
             StatusCode::BAD_REQUEST,
             "invalid space id: use 1-64 lowercase letters, digits, '-' or '_'",
-        );
+        ));
     }
     let trimmed = |v: Option<&str>| {
         v.map(str::trim)
@@ -404,27 +422,26 @@ pub async fn handle_create(
     };
     let title = trimmed(body.title.as_deref()).unwrap_or_else(|| id.clone());
     let agent = trimmed(body.agent.as_deref()).unwrap_or_else(|| alias_for(&id));
-    if let Err(r) = validate_agent_alias(&agent, "agent") {
-        return *r;
-    }
+    validate_agent_alias(&agent, "agent")?;
     let review_agent = match body.review_agent.as_deref() {
         Some(raw) => raw.trim().to_string(),
         None => format!("scribe_{}", alias_for(&id)),
     };
-    if !review_agent.is_empty()
-        && let Err(r) = validate_agent_alias(&review_agent, "review_agent")
-    {
-        return *r;
+    if !review_agent.is_empty() {
+        validate_agent_alias(&review_agent, "review_agent")?;
     }
     let path = trimmed(body.path.as_deref()).unwrap_or_else(|| ".".into());
     if !is_safe_relative(&path) {
-        return error_json(
+        return Err(fail(
             StatusCode::BAD_REQUEST,
             "invalid space path: it must stay inside the agent's workspace",
-        );
+        ));
     }
     if state.config.get().spaces.contains_key(&id) {
-        return error_json(StatusCode::CONFLICT, format!("space '{id}' already exists"));
+        return Err(fail(
+            StatusCode::CONFLICT,
+            format!("space '{id}' already exists"),
+        ));
     }
 
     // Agents ZeroClaw doesn't know yet. The review agent works in the owner's
@@ -434,15 +451,11 @@ pub async fn handle_create(
     let agent_workspace = workspaces.agent_workspace(&agent);
     let mut ops = Vec::new();
     if workspaces.agent(&agent).is_none() {
-        if let Err(r) = check_new_alias(&agent, "agent") {
-            return *r;
-        }
+        check_new_alias(&agent, "agent")?;
         ops.extend(new_agent_ops(&agent, donor.as_ref(), None));
     }
     if !review_agent.is_empty() && workspaces.agent(&review_agent).is_none() {
-        if let Err(r) = check_new_alias(&review_agent, "review_agent") {
-            return *r;
-        }
+        check_new_alias(&review_agent, "review_agent")?;
         ops.extend(new_agent_ops(
             &review_agent,
             donor.as_ref(),
@@ -450,29 +463,23 @@ pub async fn handle_create(
         ));
     }
     if !ops.is_empty() {
-        let Some(zc) = state.zeroclaw.as_ref() else {
-            return error_json(
+        let zc = state.zeroclaw.as_ref().ok_or_else(|| {
+            fail(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "creating the space's agents needs ZeroClaw",
-            );
-        };
-        if let Err((status, msg)) = zc.patch_config(&token, &Value::Array(ops)).await {
-            let status = if status.is_client_error() || status.is_server_error() {
-                status
-            } else {
-                StatusCode::BAD_GATEWAY
-            };
-            return error_json(status, format!("ZeroClaw refused the new agents: {msg}"));
-        }
+            )
+        })?;
+        zc.patch_config(&token, &Value::Array(ops))
+            .await
+            .map_err(|(status, msg)| {
+                fail(status, format!("ZeroClaw refused the new agents: {msg}"))
+            })?;
     }
 
     let dir = agent_workspace.join(&path);
     let init_title = title.clone();
     let author = Author::agent(&agent);
-    let head = match blocking(move || osom_spaces::init_space(&dir, &init_title, &author)).await {
-        Ok(h) => h,
-        Err(e) => return error_response(&e),
-    };
+    let head = blocking(move || osom_spaces::init_space(&dir, &init_title, &author)).await?;
 
     let space = SpaceConfig {
         enabled: true,
@@ -481,7 +488,7 @@ pub async fn handle_create(
         path,
         title,
     };
-    let saved = state
+    state
         .config
         .update(|c| {
             if c.spaces.contains_key(&id) {
@@ -490,42 +497,34 @@ pub async fn handle_create(
             c.spaces.insert(id.clone(), space.clone());
             Ok(())
         })
-        .await;
-    if let Err(e) = saved {
-        return error_json(StatusCode::CONFLICT, e);
-    }
-    (
+        .await
+        .map_err(|e| fail(StatusCode::CONFLICT, e))?;
+    Ok((
         StatusCode::CREATED,
-        Json(space_info(&id, &space, Some(head), None)),
+        Json(space_info(&id, &space, Some(head))),
     )
-        .into_response()
+        .into_response())
 }
 
 /// `PATCH /api/spaces/{id}`: change the title or review agent, or archive or
 /// restore (`enabled`).
 pub async fn handle_update(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<UpdateSpaceBody>,
-) -> Response {
-    if let Err(r) = authorize(&state, &headers).await {
-        return *r;
-    }
+) -> ApiResult<Json<SpaceInfo>> {
     if let Some(title) = &body.title
         && title.trim().is_empty()
     {
-        return error_json(StatusCode::BAD_REQUEST, "title cannot be empty");
+        return Err(fail(StatusCode::BAD_REQUEST, "title cannot be empty"));
     }
     if let Some(review_agent) = &body.review_agent {
         let trimmed = review_agent.trim();
-        if !trimmed.is_empty()
-            && let Err(r) = validate_agent_alias(trimmed, "review_agent")
-        {
-            return *r;
+        if !trimmed.is_empty() {
+            validate_agent_alias(trimmed, "review_agent")?;
         }
     }
-    let updated = state
+    let space = state
         .config
         .update(|c| {
             let Some(space) = c.spaces.get_mut(&id) else {
@@ -542,61 +541,42 @@ pub async fn handle_update(
             }
             Ok(Some(space.clone()))
         })
-        .await;
-    let space = match updated {
-        Ok(Some(space)) => space,
-        Ok(None) => return not_declared(&id),
-        Err(e) => return error_json(StatusCode::INTERNAL_SERVER_ERROR, e),
-    };
-    let (head, error) = if space.enabled {
-        let resolved = ResolvedSpace::resolve(&state.config.get(), &state.workspaces, &id);
-        head_of(&state, resolved).await
-    } else {
-        (None, None)
-    };
-    Json(space_info(&id, &space, head, error)).into_response()
+        .await
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| not_declared(&id))?;
+    Ok(Json(
+        space_info_now(&state, &state.config.get(), &id, &space).await,
+    ))
 }
 
 /// `DELETE /api/spaces/{id}`: archive a space; its repository stays.
 pub async fn handle_delete(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
-) -> Response {
-    if let Err(r) = authorize(&state, &headers).await {
-        return *r;
-    }
+) -> ApiResult {
     let archived = state
         .config
-        .update(|c| match c.spaces.get_mut(&id) {
-            Some(space) => {
-                space.enabled = false;
-                Ok(true)
-            }
-            None => Ok(false),
+        .update(|c| {
+            Ok(c.spaces
+                .get_mut(&id)
+                .map(|space| space.enabled = false)
+                .is_some())
         })
-        .await;
-    match archived {
-        Ok(true) => Json(json!({ "id": id, "archived": true })).into_response(),
-        Ok(false) => not_declared(&id),
-        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, e),
+        .await
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if !archived {
+        return Err(not_declared(&id));
     }
+    Ok(Json(json!({ "id": id, "archived": true })).into_response())
 }
 
 /// `GET /api/spaces/{id}/tree`
 pub async fn handle_tree(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
-) -> Response {
-    let space = match open(&state, &headers, &id).await {
-        Ok(s) => s,
-        Err(r) => return *r,
-    };
-    match blocking(move || space.tree()).await {
-        Ok(tree) => Json(tree).into_response(),
-        Err(e) => error_response(&e),
-    }
+) -> ApiResult {
+    let space = open_space(&state, &id).await?;
+    Ok(Json(blocking(move || space.tree()).await?).into_response())
 }
 
 /// `GET /api/spaces/{id}/file?path=<rel>&at=<commit>`: raw bytes, with the
@@ -605,18 +585,11 @@ pub async fn handle_tree(
 /// absent at, so a client can send a new file on it.
 pub async fn handle_file(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<FileQuery>,
-) -> Response {
-    let space = match open(&state, &headers, &id).await {
-        Ok(s) => s,
-        Err(r) => return *r,
-    };
-    let file = match blocking(move || space.read(&q.path, q.at.as_deref())).await {
-        Ok(f) => f,
-        Err(e) => return error_response(&e),
-    };
+) -> ApiResult {
+    let space = open_space(&state, &id).await?;
+    let file = blocking(move || space.read(&q.path, q.at.as_deref())).await?;
     let mut response = Response::new(Body::from(file.bytes));
     let h = response.headers_mut();
     h.insert(
@@ -626,23 +599,21 @@ pub async fn handle_file(
     if let Ok(v) = HeaderValue::from_str(&format!("\"{}\"", file.blob)) {
         h.insert(header::ETAG, v);
     }
-    if let Err(e) = insert_commit(&mut response, &file.commit) {
-        return error_response(&e);
+    insert_commit(&mut response, &file.commit);
+    Ok(response)
+}
+
+/// `X-Commit`: the commit a file was read at, or found absent at. A commit
+/// id is hex, always a valid header value.
+fn insert_commit(response: &mut Response, commit: &str) {
+    if let Ok(value) = HeaderValue::from_str(commit) {
+        response.headers_mut().insert("x-commit", value);
     }
-    response
 }
 
-/// `X-Commit`: the commit a file was read at, or found absent at.
-fn insert_commit(response: &mut Response, commit: &str) -> Result<(), SpaceError> {
-    let value = HeaderValue::from_str(commit).map_err(|e| {
-        SpaceError::Io(std::io::Error::other(format!(
-            "commit '{commit}' is not a header value: {e}"
-        )))
-    })?;
-    response.headers_mut().insert("x-commit", value);
-    Ok(())
-}
-
+/// The type a space file is served as. Unlike osom-web's own files
+/// (`web::mime`), nothing here is HTML, JavaScript or SVG: a file someone
+/// put in a space must never run as a page on this origin.
 fn content_type(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
     match ext.as_deref() {
@@ -659,71 +630,54 @@ fn content_type(path: &str) -> &'static str {
 /// `GET /api/spaces/{id}/changes?since=<commit>`
 pub async fn handle_changes(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<ChangesQuery>,
-) -> Response {
-    let space = match open(&state, &headers, &id).await {
-        Ok(s) => s,
-        Err(r) => return *r,
-    };
-    match blocking(move || space.changes(q.since.as_deref())).await {
-        Ok(c) => Json(c).into_response(),
-        Err(e) => error_response(&e),
-    }
+) -> ApiResult {
+    let space = open_space(&state, &id).await?;
+    Ok(Json(blocking(move || space.changes(q.since.as_deref())).await?).into_response())
 }
 
 /// `GET /api/spaces/{id}/history?path=<rel>&limit=<n>`
 pub async fn handle_history(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<HistoryQuery>,
-) -> Response {
-    let space = match open(&state, &headers, &id).await {
-        Ok(s) => s,
-        Err(r) => return *r,
-    };
+) -> ApiResult {
+    let space = open_space(&state, &id).await?;
     let limit = q.limit.unwrap_or(50);
-    match blocking(move || space.history(&q.path, limit)).await {
-        Ok(h) => Json(h).into_response(),
-        Err(e) => error_response(&e),
+    Ok(Json(blocking(move || space.history(&q.path, limit)).await?).into_response())
+}
+
+/// The bytes of one change: text, base64, or `None` for a delete.
+fn change_content(c: &mut ChangeBody) -> Result<Option<Vec<u8>>, SpaceError> {
+    if c.delete {
+        return Ok(None);
     }
+    if let Some(text) = c.content.take() {
+        return Ok(Some(text.into_bytes()));
+    }
+    let Some(b64) = &c.content_b64 else {
+        return Err(SpaceError::Invalid(format!(
+            "{}: give `content`, `content_b64` or `delete: true`",
+            c.path
+        )));
+    };
+    base64::engine::general_purpose::STANDARD
+        .decode(b64.as_bytes())
+        .map(Some)
+        .map_err(|e| SpaceError::Invalid(format!("{}: content_b64 is not base64: {e}", c.path)))
 }
 
 /// `POST /api/spaces/{id}/commits`
 pub async fn handle_commit(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<CommitBody>,
-) -> Response {
-    let space = match open(&state, &headers, &id).await {
-        Ok(s) => s,
-        Err(r) => return *r,
-    };
+) -> ApiResult {
+    let space = open_space(&state, &id).await?;
     let mut edits = Vec::with_capacity(body.changes.len());
-    for c in body.changes {
-        let content = if c.delete {
-            None
-        } else if let Some(text) = c.content {
-            Some(text.into_bytes())
-        } else if let Some(b64) = c.content_b64 {
-            match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
-                Ok(bytes) => Some(bytes),
-                Err(e) => {
-                    return error_response(&SpaceError::Invalid(format!(
-                        "{}: content_b64 is not base64: {e}",
-                        c.path
-                    )));
-                }
-            }
-        } else {
-            return error_response(&SpaceError::Invalid(format!(
-                "{}: give `content`, `content_b64` or `delete: true`",
-                c.path
-            )));
-        };
+    for mut c in body.changes {
+        let content = change_content(&mut c)?;
         edits.push(Edit {
             path: c.path,
             content,
@@ -733,29 +687,24 @@ pub async fn handle_commit(
         .author
         .filter(|a| !a.trim().is_empty())
         .unwrap_or_else(|| "device".to_string());
-    let email = format!("{}@devices.zeroclaw.invalid", slug(&name));
     let req = CommitRequest {
         change_id: body.change_id,
         base: body.base,
-        author: Author::new(name, email),
+        author: Author::device(&name),
         message: body
             .message
             .filter(|m| !m.trim().is_empty())
             .unwrap_or_else(|| "Edit".to_string()),
         edits,
     };
-    match blocking(move || space.commit(&req)).await {
-        Ok(result) => {
-            if !result.conflicts.is_empty() {
-                eprintln!(
-                    "osom-server: space {id}: merged a commit with {} overlapping edit(s)",
-                    result.conflicts.len()
-                );
-            }
-            Json(result).into_response()
-        }
-        Err(e) => error_response(&e),
+    let result = blocking(move || space.commit(&req)).await?;
+    if !result.conflicts.is_empty() {
+        eprintln!(
+            "osom-server: space {id}: merged a commit with {} overlapping edit(s)",
+            result.conflicts.len()
+        );
     }
+    Ok(Json(result).into_response())
 }
 
 /// `GET /api/spaces/{id}/events`: SSE, one `commit` event per commit that
@@ -765,22 +714,16 @@ pub async fn handle_commit(
 /// client reconnects and catches up with `changes`.
 pub async fn handle_events(
     State(state): State<AppState>,
-    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
-) -> Response {
-    let space = match open(&state, &headers, &id).await {
-        Ok(s) => s,
-        Err(r) => return *r,
-    };
+) -> ApiResult {
+    let space = open_space(&state, &id).await?;
     // Subscribe before reading the head, so nothing falls in between.
     let rx = state.bus.subscribe();
-    let first = {
+    let head = {
         let space = space.clone();
-        match blocking(move || space.head()).await {
-            Ok(head) => json!({ "head": head, "paths": [], "author": "" }),
-            Err(e) => return error_response(&e),
-        }
+        blocking(move || space.head()).await?
     };
+    let first = json!({ "head": head, "paths": [], "author": "" });
     let top = space.repo().top().to_path_buf();
     let hello = stream::once(async move {
         Ok::<_, Infallible>(SseEvent::default().event("head").data(first.to_string()))
@@ -795,41 +738,27 @@ pub async fn handle_events(
         }
     });
     let commits = events.filter_map(move |event| {
-        let out = (event.repo == top)
-            .then(|| {
-                let paths: Vec<&str> = event
-                    .paths
-                    .iter()
-                    .filter_map(|p| space.relative(p))
-                    .collect();
-                (!paths.is_empty()).then(|| {
-                    let data =
-                        json!({ "head": event.head, "paths": paths, "author": event.author });
-                    Ok::<_, Infallible>(SseEvent::default().event("commit").data(data.to_string()))
-                })
-            })
-            .flatten();
+        let paths: Vec<&str> = if event.repo == top {
+            event
+                .paths
+                .iter()
+                .filter_map(|p| space.relative(p))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let out = (!paths.is_empty()).then(|| {
+            let data = json!({ "head": event.head, "paths": paths, "author": event.author });
+            Ok::<_, Infallible>(SseEvent::default().event("commit").data(data.to_string()))
+        });
         std::future::ready(out)
     });
     let stream = hello
         .chain(commits)
         .take_until(tokio::time::sleep(EVENTS_LIFETIME));
-    Sse::new(stream)
+    Ok(Sse::new(stream)
         .keep_alive(KeepAlive::default())
-        .into_response()
-}
-
-fn slug(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out = out.trim_end_matches('-').to_string();
-    if out.is_empty() { "device".into() } else { out }
+        .into_response())
 }
 
 #[cfg(test)]
@@ -844,12 +773,6 @@ mod tests {
         );
         assert_eq!(content_type("x.JSON"), "application/json");
         assert_eq!(content_type("Makefile"), "application/octet-stream");
-    }
-
-    #[test]
-    fn device_emails_are_slugs() {
-        assert_eq!(slug("Margin (MacBook)"), "margin-macbook");
-        assert_eq!(slug("!!"), "device");
     }
 
     #[test]

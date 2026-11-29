@@ -5,7 +5,7 @@
 //! has none.
 
 use std::borrow::Cow;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
 use crate::AppState;
-use crate::config::ServerConfig;
+use crate::config::{ServerConfig, is_safe_relative};
 
 #[cfg(feature = "embed-web")]
 static EMBEDDED: include_dir::Dir<'_> = include_dir::include_dir!("$OSOM_WEB_DIST");
@@ -70,10 +70,10 @@ impl WebSource {
 pub async fn serve(State(state): State<AppState>, uri: Uri) -> Response {
     let raw = uri.path().trim_start_matches('/');
     let rel = if raw.is_empty() { "index.html" } else { raw };
-    let Ok(rel) = percent_decode(rel) else {
+    let Ok(rel) = percent_encoding::percent_decode_str(rel).decode_utf8() else {
         return (StatusCode::BAD_REQUEST, "bad path").into_response();
     };
-    if !is_plain_relative(&rel) {
+    if !is_safe_relative(&rel) {
         return (StatusCode::BAD_REQUEST, "bad path").into_response();
     }
     if let Some(bytes) = state.web.read(&rel).await {
@@ -130,9 +130,17 @@ fn file(rel: &str, bytes: Cow<'static, [u8]>) -> Response {
     let mut r = Response::new(axum::body::Body::from(bytes));
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime(rel)));
-    // The bundle's assets carry hashes in their names; these two don't.
-    if rel == "index.html" || rel == "config.json" {
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    // dx names the bundle's assets after their content (`-dxh<hash>`), so a
+    // browser keeps them; the pages that name them are always checked.
+    let cache = if rel.contains("-dxh") {
+        Some("public, max-age=31536000, immutable")
+    } else if rel == "index.html" || rel == "config.json" {
+        Some("no-cache")
+    } else {
+        None
+    };
+    if let Some(cache) = cache {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     r
 }
@@ -158,49 +166,24 @@ fn mime(path: &str) -> &'static str {
     }
 }
 
-/// Only plain names: no `..`, root, or prefix.
-fn is_plain_relative(rel: &str) -> bool {
-    !rel.contains('\0')
-        && Path::new(rel)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-}
-
-fn percent_decode(s: &str) -> Result<Cow<'_, str>, ()> {
-    if !s.contains('%') {
-        return Ok(Cow::Borrowed(s));
-    }
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = s.get(i + 1..i + 3).ok_or(())?;
-            out.push(u8::from_str_radix(hex, 16).map_err(|_| ())?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).map(Cow::Owned).map_err(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn paths_stay_inside_the_bundle() {
-        assert!(is_plain_relative("assets/app-1234.js"));
-        assert!(!is_plain_relative("../server.toml"));
-        assert!(!is_plain_relative("assets/../../x"));
-        assert!(!is_plain_relative("/etc/passwd"));
-        assert_eq!(percent_decode("a%2E%2E/b").as_deref(), Ok("a../b"));
-        assert!(!is_plain_relative(
-            &percent_decode("%2E%2E/x").expect("decodes")
-        ));
-        assert!(percent_decode("%zz").is_err());
+    fn hashed_assets_are_kept_and_pages_rechecked() {
+        let cache = |rel: &str| {
+            file(rel, Cow::Borrowed(b""))
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .map(|v| v.to_str().expect("ascii").to_string())
+        };
+        assert_eq!(
+            cache("assets/osom-web_bg-dxh4e95e6e28af50a8.wasm").as_deref(),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(cache("index.html").as_deref(), Some("no-cache"));
+        assert_eq!(cache("icon.svg"), None);
     }
 
     #[test]

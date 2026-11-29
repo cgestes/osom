@@ -11,7 +11,7 @@
 use std::net::SocketAddr;
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use hyper_util::rt::TokioIo;
@@ -31,39 +31,21 @@ fn is_spaces(path: &str) -> bool {
     path == "/api/spaces" || path.starts_with("/api/spaces/")
 }
 
-/// `/_zeroclaw/*`: the browser default for the gateway (`osom-web`'s
-/// `config.json`), forwarded without its prefix.
-pub async fn prefixed(
-    State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    req: Request,
-) -> Response {
-    let rest = req
-        .uri()
-        .path()
-        .strip_prefix("/_zeroclaw")
-        .unwrap_or("/")
-        .to_string();
-    forward_checked(state, peer, req, &rest).await
-}
-
-/// `/api/*`, `/ws/*`, `/pair`, `/health` at the root, for clients that use
-/// this server's address as the gateway.
-pub async fn root(
-    State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    req: Request,
-) -> Response {
-    let path = req.uri().path().to_string();
-    forward_checked(state, peer, req, &path).await
-}
-
-async fn forward_checked(state: AppState, peer: SocketAddr, req: Request, path: &str) -> Response {
-    let path = if path.is_empty() { "/" } else { path };
-    if !is_forwarded(req.method(), path) {
-        return (StatusCode::NOT_FOUND, "not forwarded to ZeroClaw").into_response();
+/// The ZeroClaw path a request asks for: its path without a leading
+/// `/_zeroclaw` (the browser's default address for the gateway), and whether
+/// it had one.
+pub fn zeroclaw_path(path: &str) -> (&str, bool) {
+    match path.strip_prefix("/_zeroclaw") {
+        Some("") => ("/", true),
+        Some(rest) if rest.starts_with('/') => (rest, true),
+        _ => (path, false),
     }
-    let Some(zc) = state.zeroclaw.clone() else {
+}
+
+/// Forward `req` to ZeroClaw's `path` (already checked with
+/// [`is_forwarded`]), keeping its query.
+pub async fn to_zeroclaw(state: &AppState, peer: SocketAddr, req: Request, path: &str) -> Response {
+    let Some(zc) = state.zeroclaw.as_ref() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "no ZeroClaw configured").into_response();
     };
     let query = req

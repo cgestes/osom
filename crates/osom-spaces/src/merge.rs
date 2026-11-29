@@ -310,7 +310,7 @@ fn copy_path(path: &str, author: &str, when: &str, taken: &BTreeSet<String>) -> 
     }
 }
 
-fn slug(s: &str) -> String {
+pub(crate) fn slug(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         if c.is_ascii_alphanumeric() {

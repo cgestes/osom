@@ -19,11 +19,15 @@ pub mod supervisor;
 pub mod web;
 pub mod zeroclaw;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
-use axum::routing::{any, get, patch, post};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::http::StatusCode;
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
 
 use crate::committer::Bus;
 use crate::config::{ConfigStore, Workspaces};
@@ -35,15 +39,15 @@ pub struct AppState {
     pub config: ConfigStore,
     pub workspaces: Arc<Workspaces>,
     pub bus: Bus,
-    /// Checks each client's token. `None` lets every request in (tests, or
-    /// a ZeroClaw-less setup on a trusted network).
-    pub auth: Option<ZeroClaw>,
-    /// The gateway that requests are forwarded to and agents created on.
+    /// The gateway: it checks each client's token, requests are forwarded to
+    /// it and agents created on it. `None` lets every request in and
+    /// forwards nothing (tests, or no ZeroClaw at all).
     pub zeroclaw: Option<ZeroClaw>,
     pub web: Arc<WebSource>,
 }
 
-fn spaces_routes() -> Router<AppState> {
+/// The spaces API, each route behind [`api::require_token`].
+fn spaces_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route(
             "/api/spaces",
@@ -62,21 +66,36 @@ fn spaces_routes() -> Router<AppState> {
             "/api/spaces/{id}/commits",
             post(api::handle_commit).layer(DefaultBodyLimit::max(api::COMMIT_BODY_CEILING_BYTES)),
         )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            api::require_token,
+        ))
 }
 
 /// Every route: the spaces at the root and under `/_zeroclaw` (where the
-/// browser expects the gateway), the forwarded ZeroClaw API, and osom-web.
+/// browser expects the gateway); anything else is forwarded to ZeroClaw when
+/// [`proxy::is_forwarded`] says so, or else is osom-web.
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .merge(spaces_routes())
-        .nest("/_zeroclaw", spaces_routes())
-        .route("/_zeroclaw", any(proxy::prefixed))
-        .route("/_zeroclaw/{*rest}", any(proxy::prefixed))
-        .route("/api/{*rest}", any(proxy::root))
-        .route("/ws/{*rest}", any(proxy::root))
-        .route("/pair", any(proxy::root))
-        .route("/health", any(proxy::root))
+        .merge(spaces_routes(&state))
+        .nest("/_zeroclaw", spaces_routes(&state))
         .route("/_osom/health", get(|| async { "ok" }))
-        .fallback(web::serve)
+        .fallback(dispatch)
         .with_state(state)
+}
+
+async fn dispatch(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let full = req.uri().path().to_string();
+    let (path, prefixed) = proxy::zeroclaw_path(&full);
+    if proxy::is_forwarded(req.method(), path) {
+        return proxy::to_zeroclaw(&state, peer, req, path).await;
+    }
+    if prefixed {
+        return (StatusCode::NOT_FOUND, "not forwarded to ZeroClaw").into_response();
+    }
+    web::serve(State(state), req.uri().clone()).await
 }

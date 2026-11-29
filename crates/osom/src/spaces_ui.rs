@@ -277,7 +277,7 @@ pub(super) fn SpacesPage() -> Element {
                                 TextField { value: custom_agent, placeholder: "Agent alias (default: id, _ for -)" }
                             }
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_review, placeholder: "Review agent (default: scribe_<agent>)" }
+                                TextField { value: custom_review, placeholder: "Review agent (default: scribe_<id>)" }
                             }
                         }
                     }

@@ -141,7 +141,8 @@ pub fn slugify_space_id(raw: &str) -> String {
 
 /// The agent alias `osom-server` gives a new space by default: its id with
 /// hyphens as underscores (`family-home` → `family_home`), since ZeroClaw
-/// aliases allow no hyphens. Its review agent is `scribe_<alias>`.
+/// aliases allow no hyphens. Its review agent is `scribe_<that>`. Same rule
+/// as `osom_server::api::alias_for`; keep the two in step.
 pub fn default_agent_alias(space_id: &str) -> String {
     let mut out = String::new();
     for c in space_id.chars() {

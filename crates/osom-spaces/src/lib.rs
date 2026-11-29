@@ -92,6 +92,14 @@ impl Author {
     pub fn agent(alias: &str) -> Self {
         Self::new(alias, format!("{alias}@agents.zeroclaw.invalid"))
     }
+
+    /// A client device, by the name it sends (`Margin (MacBook)`).
+    pub fn device(name: &str) -> Self {
+        Self::new(
+            name,
+            format!("{}@devices.zeroclaw.invalid", merge::slug(name)),
+        )
+    }
 }
 
 /// One file of a space at a commit.
@@ -403,7 +411,7 @@ impl Repo {
             git::index_info(&ig, &zero, &updates)?;
             let tree = ig.line(&["write-tree"])?;
             if tree == self.git.tree_of(&head)? {
-                self.sync_index(&paths)?;
+                self.sync_index(&paths);
                 continue;
             }
             let message = note
@@ -412,7 +420,7 @@ impl Repo {
             let commit = self.git.commit_tree(&tree, &[&head], &message, &author)?;
             self.git
                 .update_ref("HEAD", &commit, &head, "spaces: snapshot")?;
-            self.sync_index(&paths)?;
+            self.sync_index(&paths);
             events.push(Event {
                 repo: self.top.clone(),
                 head: commit,
@@ -424,22 +432,22 @@ impl Repo {
     }
 
     /// Make the shared index match HEAD for `paths`, so `git status` stays
-    /// truthful for people and scripts.
-    fn sync_index(&self, paths: &[String]) -> Result<()> {
+    /// truthful for people and scripts. It runs after HEAD moved, so a
+    /// failure is only reported: the commit stands, and the next snapshot
+    /// syncs the paths again (they still look changed).
+    fn sync_index(&self, paths: &[String]) {
         if paths.is_empty() {
-            return Ok(());
+            return;
         }
         let mut input = Vec::new();
         for p in paths {
             input.extend_from_slice(git::literal(p).as_bytes());
             input.push(0);
         }
-        // Another git command (an agent's `git status`, a shell prompt) can
-        // hold `index.lock` for a moment: wait for it rather than leave the
-        // index behind HEAD.
+        let lock = self.git_dir.join("index.lock");
         let mut waited = 0;
         loop {
-            match self.git.run_with(
+            let result = self.git.run_with(
                 &[
                     "reset",
                     "-q",
@@ -448,13 +456,27 @@ impl Repo {
                 ],
                 Some(&input),
                 &[],
-            ) {
-                Err(Error::Git { stderr, .. }) if stderr.contains("index.lock") && waited < 40 => {
-                    waited += 1;
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                other => return other.map(|_| ()),
+            );
+            let Err(e) = result else {
+                return;
+            };
+            // Another git command (an agent's `git status`, a shell prompt)
+            // holds `index.lock` for a moment: wait for it, up to 2 s. A lock
+            // older than a few seconds was left by a killed git: don't wait.
+            let busy = matches!(&e, Error::Git { stderr, .. } if stderr.contains("index.lock"));
+            let lock_is_fresh = match std::fs::metadata(&lock).and_then(|m| m.modified()) {
+                Ok(at) => at.elapsed().is_ok_and(|age| age < Duration::from_secs(5)),
+                Err(_) => true,
+            };
+            if !(busy && lock_is_fresh && waited < 40) {
+                eprintln!(
+                    "osom-spaces: {}: the git index stays behind HEAD for now: {e}",
+                    self.top.display()
+                );
+                return;
             }
+            waited += 1;
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
@@ -562,7 +584,7 @@ impl Repo {
             }
             self.git
                 .update_ref("HEAD", &target, &head, "spaces: integrate")?;
-            self.sync_index(&changed)?;
+            self.sync_index(&changed);
             events.push(Event {
                 repo: self.top.clone(),
                 head: target.clone(),
@@ -1271,6 +1293,14 @@ mod tests {
         assert!(validate_change_id("01JD-abc_9").is_ok());
         assert!(validate_change_id("short").is_err());
         assert!(validate_change_id("has space!").is_err());
+    }
+
+    #[test]
+    fn device_emails_are_slugs() {
+        assert_eq!(
+            Author::device("Margin (MacBook)").email,
+            "margin-macbook@devices.zeroclaw.invalid"
+        );
     }
 
     #[test]

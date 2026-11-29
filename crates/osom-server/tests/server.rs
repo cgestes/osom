@@ -220,7 +220,6 @@ fn fixture(zeroclaw: Option<&str>, web: bool) -> Fixture {
         config: ConfigStore::in_memory(config),
         workspaces: Arc::new(Workspaces::new(zc_dir.clone())),
         bus: committer::bus(),
-        auth: zc.clone(),
         zeroclaw: zc,
         web: Arc::new(web_source),
     };
@@ -294,10 +293,7 @@ async fn a_client_reads_commits_and_catches_up_at_both_addresses() {
             {"path": "car/photo.bin", "content_b64": "AAEC"}
         ]
     });
-    let req = Request::post("/_zeroclaw/api/spaces/home/commits")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(commit.to_string()))
-        .expect("request");
+    let req = with_token("/_zeroclaw/api/spaces/home/commits", "POST", Some(commit));
     let (s, _, b) = call(&f.app, req).await;
     assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
     let new_head = json_of(&b)["head"].as_str().expect("head").to_string();
@@ -518,13 +514,12 @@ async fn next_sse(body: &mut Body) -> Option<String> {
 #[tokio::test]
 async fn the_event_stream_announces_commits() {
     let f = fixture(None, false);
-    let mut req = get_req("/_zeroclaw/api/spaces/home/events");
-    req.extensions_mut()
-        .insert(axum::extract::ConnectInfo(SocketAddr::from((
-            [127, 0, 0, 1],
-            1,
-        ))));
-    let res = f.app.clone().oneshot(req).await.expect("response");
+    let res = f
+        .app
+        .clone()
+        .oneshot(get_req("/_zeroclaw/api/spaces/home/events"))
+        .await
+        .expect("response");
     assert_eq!(res.status(), StatusCode::OK);
     let mut body = res.into_body();
     let hello = next_sse(&mut body).await.expect("hello");

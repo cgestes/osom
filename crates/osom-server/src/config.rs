@@ -220,11 +220,11 @@ pub fn is_safe_relative(raw: &str) -> bool {
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// The settings, shared and live: readers take a copy, changes are written
-/// to disk first and then published.
+/// The settings, shared and live: readers take a snapshot, changes are
+/// written to disk first and then published.
 #[derive(Clone)]
 pub struct ConfigStore {
-    current: Arc<RwLock<ServerConfig>>,
+    current: Arc<RwLock<Arc<ServerConfig>>>,
     path: Option<PathBuf>,
     write: Arc<tokio::sync::Mutex<()>>,
 }
@@ -239,7 +239,7 @@ impl ConfigStore {
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         Ok(Self {
-            current: Arc::new(RwLock::new(config)),
+            current: Arc::new(RwLock::new(Arc::new(config))),
             path: Some(path.to_path_buf()),
             write: Arc::default(),
         })
@@ -248,7 +248,7 @@ impl ConfigStore {
     /// Settings that are never saved (tests).
     pub fn in_memory(config: ServerConfig) -> Self {
         Self {
-            current: Arc::new(RwLock::new(config)),
+            current: Arc::new(RwLock::new(Arc::new(config))),
             path: None,
             write: Arc::default(),
         }
@@ -258,8 +258,16 @@ impl ConfigStore {
         self.path.as_deref()
     }
 
-    pub fn get(&self) -> ServerConfig {
-        self.current.read().expect("config lock").clone()
+    /// Where the settings are saved, for messages.
+    pub fn describe(&self) -> String {
+        self.path
+            .as_deref()
+            .map_or_else(|| "(not saved)".into(), |p| p.display().to_string())
+    }
+
+    /// The settings now. Later changes publish a new snapshot.
+    pub fn get(&self) -> Arc<ServerConfig> {
+        Arc::clone(&self.current.read().expect("config lock"))
     }
 
     /// Change the settings: `f` edits a copy, which is saved and then
@@ -269,12 +277,12 @@ impl ConfigStore {
         f: impl FnOnce(&mut ServerConfig) -> Result<T, String>,
     ) -> Result<T, String> {
         let _guard = self.write.lock().await;
-        let mut next = self.get();
+        let mut next = ServerConfig::clone(&self.get());
         let out = f(&mut next)?;
         if let Some(path) = &self.path {
             save(path, &next)?;
         }
-        *self.current.write().expect("config lock") = next;
+        *self.current.write().expect("config lock") = Arc::new(next);
         Ok(out)
     }
 }
@@ -304,7 +312,7 @@ pub fn save(path: &Path, config: &ServerConfig) -> Result<(), String> {
 /// `<zeroclaw dir>/agents/<alias>/workspace`.
 pub struct Workspaces {
     dir: PathBuf,
-    cache: Mutex<Option<(SystemTime, toml::Table)>>,
+    cache: Mutex<Option<(SystemTime, Arc<toml::Table>)>>,
 }
 
 impl Workspaces {
@@ -316,22 +324,24 @@ impl Workspaces {
     }
 
     /// ZeroClaw's config, or an empty table when it is missing or unreadable.
-    fn table(&self) -> toml::Table {
+    fn table(&self) -> Arc<toml::Table> {
         let path = self.dir.join("config.toml");
         let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
-            return toml::Table::new();
+            return Arc::default();
         };
         let mut cache = self.cache.lock().expect("workspaces lock");
         if let Some((at, table)) = cache.as_ref()
             && *at == modified
         {
-            return table.clone();
+            return Arc::clone(table);
         }
-        let table = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| text.parse::<toml::Table>().ok())
-            .unwrap_or_default();
-        *cache = Some((modified, table.clone()));
+        let table: Arc<toml::Table> = Arc::new(
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| text.parse().ok())
+                .unwrap_or_default(),
+        );
+        *cache = Some((modified, Arc::clone(&table)));
         table
     }
 
@@ -399,6 +409,7 @@ impl ResolvedSpace {
     }
 
     /// Every declared, enabled and valid space.
+    #[cfg(test)]
     pub fn all(config: &ServerConfig, workspaces: &Workspaces) -> Vec<Self> {
         config
             .spaces
@@ -470,7 +481,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("osom/server.toml");
         let store = ConfigStore::load(&path).expect("defaults");
-        assert_eq!(store.get(), ServerConfig::default());
+        assert_eq!(*store.get(), ServerConfig::default());
         store
             .update(|c| {
                 c.spaces.insert(

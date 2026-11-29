@@ -76,7 +76,7 @@ pub enum SpaceCommand {
         /// Owning agent alias (defaults to `id`, with `_` for `-`).
         #[arg(long)]
         agent: Option<String>,
-        /// Read-only review agent alias (defaults to `scribe_<agent>`).
+        /// Read-only review agent alias (defaults to `scribe_<id>`, with `_` for `-`).
         #[arg(long)]
         review_agent: Option<String>,
     },
