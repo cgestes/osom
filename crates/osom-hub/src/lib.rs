@@ -558,6 +558,19 @@ impl ZeroClaw {
         self.get::<Vec<SpaceInfo>>(path).await
     }
 
+    /// The model agent `alias` answers with, as ZeroClaw resolves it
+    /// (`GET /api/status?agent=<alias>`); `None` when none is configured.
+    pub async fn agent_model(&self, alias: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Status {
+            #[serde(default)]
+            model: String,
+        }
+        let path = format!("/api/status?agent={}", encode(alias));
+        let model = self.get::<Status>(&path).await?.model;
+        Ok(Some(model.trim().to_string()).filter(|m| !m.is_empty()))
+    }
+
     /// Create a new isolated space on the gateway (`POST /api/spaces`).
     pub async fn create_space(&self, req: &CreateSpaceRequest) -> Result<SpaceInfo> {
         self.send_json(Method::POST, "/api/spaces", req, "create_space").await

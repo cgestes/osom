@@ -343,6 +343,12 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
     let mut ui = use_context::<Ui>();
     let live_dot = if busy { "bg-ok" } else { "bg-line-strong" };
     let on_general = (ui.chat_scope)() == ChatScope::General;
+    let model = ui.model_of(&agent);
+    let subtitle = [(!agent.is_empty()).then(|| format!("@{agent}")), model, Some(session)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
     rsx! {
         div { class: "flex-none pt-3.5 px-4 pb-2.5 border-0 border-b border-solid border-line",
             div { class: "flex items-center gap-[7px] font-semibold",
@@ -354,7 +360,7 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
             }
             div { class: "mt-1.5 flex items-center justify-between gap-2",
                 div { class: "min-w-0 text-faint font-mono text-[10.5px] leading-[normal] font-normal truncate",
-                    if agent.is_empty() { "{session}" } else { "@{agent} · {session}" }
+                    "{subtitle}"
                 }
                 if has_topic {
                     Segmented {

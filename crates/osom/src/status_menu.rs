@@ -198,6 +198,7 @@ pub(super) fn StatusMenu() -> Element {
                                     }
                                     div { class: "pl-[15px] font-mono text-[10.5px] text-faint truncate",
                                         "{host(&l.endpoints.zeroclaw)}"
+                                        if let Some(model) = ui.model_of(&l.endpoints.agent) { " · {model}" }
                                     }
                                 }
                             } else {
@@ -213,6 +214,7 @@ pub(super) fn StatusMenu() -> Element {
                             onclick: move |_| {
                                 ui.refresh.call(());
                                 ui.refresh_spaces();
+                                ui.refresh_agent_model();
                                 close.call(());
                             },
                         }

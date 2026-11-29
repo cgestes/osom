@@ -256,6 +256,8 @@ struct Ui {
     chat_scope: Signal<ChatScope>,
     /// Whether the "Manage & create spaces" dialog is open on top of the window.
     spaces_modal: Signal<bool>,
+    /// The model the window's agent answers with, as `(alias, model)`.
+    agent_model: Signal<Option<(String, String)>>,
 }
 
 impl Ui {
@@ -298,6 +300,30 @@ impl Ui {
             .map(|s| s.display_title().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or(active_id)
+    }
+
+    /// The model `agent` answers with, once ZeroClaw has said.
+    fn model_of(&self, agent: &str) -> Option<String> {
+        self.agent_model
+            .read()
+            .as_ref()
+            .filter(|(alias, _)| alias == agent)
+            .map(|(_, model)| model.clone())
+    }
+
+    /// Ask ZeroClaw which model the window's agent answers with.
+    fn refresh_agent_model(mut self) {
+        let Some(live) = self.live().filter(|l| l.zc.paired() && !l.endpoints.agent.is_empty()) else {
+            self.agent_model.set(None);
+            return;
+        };
+        let agent = live.endpoints.agent.clone();
+        spawn(async move {
+            let model = live.zc.agent_model(&agent).await.ok().flatten();
+            if self.live.peek().as_ref().is_some_and(|l| l.endpoints.agent == agent) {
+                self.agent_model.set(model.map(|m| (agent, m)));
+            }
+        });
     }
 
     /// Reset all space-scoped state and bind the window to `next_live`.
@@ -587,6 +613,7 @@ pub fn Shell(start: Start) -> Element {
         status_menu_open: use_signal(|| false),
         chat_scope: use_signal(|| ChatScope::Context),
         spaces_modal: use_signal(|| start.spaces_open),
+        agent_model: use_signal(|| None),
     };
     use_context_provider(|| ui);
     #[cfg(target_arch = "wasm32")]
@@ -627,10 +654,12 @@ pub fn Shell(start: Start) -> Element {
         });
         syncing.set(handle);
     });
-    // Refresh the discovered spaces list on boot, pairing, or gateway change.
+    // Refresh the discovered spaces list and the agent's model on boot,
+    // pairing, or gateway change.
     use_effect(move || {
         let _ = ui.live.read();
         ui.refresh_spaces();
+        ui.refresh_agent_model();
     });
     use_future(move || ui.load_workspaces(refreshes.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
@@ -1519,6 +1548,16 @@ mod tests {
             });
         });
         render(&mut doc);
+        // As if ZeroClaw answered `GET /api/status?agent=luc`.
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().agent_model.set(Some(("luc".into(), "claude-opus-5-5".into()))));
+        render(&mut doc);
+
+        // The header names the model the agent answers with, not its provider.
+        let chat_text = {
+            let dom = doc.inner.borrow();
+            dom.query_selector("#osom-chat").unwrap().and_then(|id| dom.get_node(id)).map(|n| n.text_content()).unwrap_or_default()
+        };
+        assert!(chat_text.contains("@luc · claude-opus-5-5 · "), "{chat_text}");
 
         // Retry button is present on a failed turn.
         assert!(doc.inner.borrow().query_selector("#osom-chat-retry").unwrap().is_some());

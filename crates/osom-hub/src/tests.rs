@@ -316,3 +316,35 @@ fn only_a_404_naming_its_commit_means_no_such_file() {
     assert!(block_on(api.get_file("new.md", None)).is_err(), "a bare 404 is not an empty file");
     server.join().unwrap();
 }
+
+#[test]
+fn agent_model_asks_zeroclaw_for_that_agents_resolved_model() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for body in [
+            r#"{"model_provider":"anthropic.default","model":"claude-opus-5-5","agent_alias":"family"}"#,
+            r#"{"model_provider":null,"model":"","agent_alias":"bare"}"#,
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            seen.push(String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string());
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+        seen
+    });
+    let zc = ZeroClaw::new(&format!("http://{addr}"), Some("tok".into()));
+    assert_eq!(block_on(zc.agent_model("family")).unwrap().as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(block_on(zc.agent_model("bare")).unwrap(), None);
+    let seen = server.join().unwrap();
+    assert!(seen[0].starts_with("GET /api/status?agent=family "), "{seen:?}");
+}
