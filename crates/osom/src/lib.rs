@@ -794,7 +794,7 @@ fn Titlebar() -> Element {
         Pane::Thread(_, title) => Some(title),
         Pane::Tab => None,
     };
-    let bar_pad = if integrated { "h-[38px] pl-[78px] pr-2.5" } else { "h-10 px-2.5" };
+    let bar_pad = if integrated { "h-[34px] pb-[1px] pl-[82px] pr-2.5" } else { "h-10 px-2.5" };
     rsx! {
         header {
             id: "osom-titlebar",
