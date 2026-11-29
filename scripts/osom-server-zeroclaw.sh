@@ -14,6 +14,10 @@
 #   scripts/osom-server-zeroclaw.sh --config FILE      # osom-server's settings
 #   scripts/osom-server-zeroclaw.sh --zeroclaw-src DIR # ZeroClaw checkout to build
 #   scripts/osom-server-zeroclaw.sh --zeroclaw-bin BIN # a zeroclaw binary instead
+#   scripts/osom-server-zeroclaw.sh --build-only       # build and install, don't run
+#
+# --build-only is for a service manager: it prints the two binaries for the
+# unit to run (osom-server, with ZEROCLAW_BIN set to the ZeroClaw).
 #
 # ZeroClaw is a release build of a checkout of the fork's main:
 # --zeroclaw-src, else $ZEROCLAW_SRC, else ~/src/osom/zeroclaw. Set
@@ -33,6 +37,7 @@ CONFIG="${OSOM_SERVER_CONFIG:-$HOME/.zeroclaw/osom/server.toml}"
 ZEROCLAW_SRC="${ZEROCLAW_SRC:-$HOME/src/osom/zeroclaw}"
 BIN="${ZEROCLAW_BIN:-}"
 WEB=0
+BUILD_ONLY=0
 
 # Built on top of ZeroClaw's crate defaults: agent-runtime, default-channels
 # (acp-server, webhook, email, telegram, discord, filesystem), acp-bridge,
@@ -118,6 +123,7 @@ FEATURES=(
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --web) WEB=1; shift ;;
+    --build-only) BUILD_ONLY=1; shift ;;
     --config) CONFIG="$2"; shift 2 ;;
     --zeroclaw-src) ZEROCLAW_SRC="$2"; shift 2 ;;
     --zeroclaw-bin) BIN="$2"; shift 2 ;;
@@ -150,21 +156,23 @@ fi
 
 URL="$(zeroclaw_setting url)"
 URL="${URL:-http://127.0.0.1:42617}"
-DAEMON="$(zeroclaw_setting daemon)"
-if [[ -n "$DAEMON" && "$DAEMON" != auto ]]; then
-  echo "$CONFIG sets [zeroclaw] daemon = \"$DAEMON\": osom-server would not start ZeroClaw." >&2
-  echo "Remove it (or set it to \"auto\") to run both from here." >&2
-  exit 1
-fi
-if [[ -n "$(zeroclaw_setting binary)" ]]; then
-  echo "$CONFIG sets [zeroclaw] binary, which osom-server would start instead of" >&2
-  echo "the ZeroClaw built here. Remove it to run this build." >&2
-  exit 1
-fi
-if curl -fsS -m 3 -o /dev/null "$URL/health" 2>/dev/null; then
-  echo "A ZeroClaw already answers at $URL. osom-server would use it, not this build." >&2
-  echo "Stop it first (e.g. systemctl --user stop zeroclaw), or run osom-server alone to keep it." >&2
-  exit 1
+if [[ "$BUILD_ONLY" -eq 0 ]]; then
+  DAEMON="$(zeroclaw_setting daemon)"
+  if [[ -n "$DAEMON" && "$DAEMON" != auto ]]; then
+    echo "$CONFIG sets [zeroclaw] daemon = \"$DAEMON\": osom-server would not start ZeroClaw." >&2
+    echo "Remove it (or set it to \"auto\") to run both from here." >&2
+    exit 1
+  fi
+  if [[ -n "$(zeroclaw_setting binary)" ]]; then
+    echo "$CONFIG sets [zeroclaw] binary, which osom-server would start instead of" >&2
+    echo "the ZeroClaw built here. Remove it to run this build." >&2
+    exit 1
+  fi
+  if curl -fsS -m 3 -o /dev/null "$URL/health" 2>/dev/null; then
+    echo "A ZeroClaw already answers at $URL. osom-server would use it, not this build." >&2
+    echo "Stop it first (e.g. systemctl --user stop zeroclaw), or run osom-server alone to keep it." >&2
+    exit 1
+  fi
 fi
 
 if [[ -z "$BIN" ]]; then
@@ -214,6 +222,12 @@ fi
 echo "Building osom-server (release) ..."
 cargo build --locked --release -p osom-server ${SERVER_FEATURES[@]+"${SERVER_FEATURES[@]}"}
 SERVER_BIN="$(target_dir)/release/osom-server"
+
+if [[ "$BUILD_ONLY" -eq 1 ]]; then
+  echo "osom-server: $SERVER_BIN"
+  echo "ZeroClaw:    $BIN"
+  exit 0
+fi
 
 echo ""
 echo "Osom server:"
