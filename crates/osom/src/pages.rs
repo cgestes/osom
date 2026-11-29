@@ -167,9 +167,14 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
                 div { class: "flex flex-col gap-3.5 max-w-[760px] pt-3.5",
                     if turns.is_empty() { div { class: EMPTY, "No messages." } }
                     for (i, t) in turns.into_iter().enumerate() {
-                        Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
-                            tools: t.tools, at: (!t.at.is_empty()).then_some(t.at), style: MessageStyle::Card,
-                            rich: rsx! { MarkdownView { text: t.text } } }
+                        {
+                            let at = display_at(&t);
+                            rsx! {
+                                Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
+                                    tools: t.tools, at: (!at.is_empty()).then_some(at), style: MessageStyle::Card,
+                                    rich: rsx! { MarkdownView { text: t.text } } }
+                            }
+                        }
                     }
                 }
             },

@@ -86,6 +86,7 @@ pub fn Gallery(children: Element) -> Element {
                     TextField { value: text, placeholder: "Search topics" }
                     TextField { value: filled, placeholder: "Quote" }
                     Composer { placeholder: "Ask about Car…", onsend: move |_| {} }
+                    Composer { placeholder: "Streaming reply…", busy: true, onstop: move |_| {}, onsend: move |_| {} }
                     Composer { placeholder: "Comment or ask the agent to edit…", send_label: "Post".to_string(), onsend: move |_| {} }
                 }
                 div { class: ROW,

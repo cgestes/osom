@@ -27,6 +27,7 @@ pub mod gallery;
 mod icon;
 mod menu;
 mod message;
+mod scroll;
 pub mod typefaces;
 
 pub use button::{Button, Chip, Segment, Segmented, TabItem, Tabs, Variant};
@@ -36,6 +37,7 @@ pub use field::{CheckItem, Checkbox, Composer, TextField};
 pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle};
+pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, scroll_to_bottom};
 
 /// Tokens, component styles, and compiled Tailwind v4 utilities, for every window.
 /// Rebuild with `./scripts/build-css` after changing CSS or Tailwind classes.

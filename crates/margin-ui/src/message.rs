@@ -32,6 +32,7 @@ pub fn Message(
     #[props(default)] at: Option<String>,
     #[props(default)] style: MessageStyle,
     #[props(default)] rich: Option<Element>,
+    #[props(default)] actions: Option<Element>,
     #[props(default)] children: Element,
 ) -> Element {
     let tools = match (tools.is_empty(), pending) {
@@ -79,25 +80,39 @@ pub fn Message(
     let initial = author.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     if style == MessageStyle::Bubble && !ai {
         return rsx! {
-            div { class: "self-end flex flex-col items-end gap-1 max-w-[88%] min-w-0 text-[13px]",
+            div { class: "group self-end flex flex-col items-end gap-1 max-w-[88%] min-w-0 text-[13px]",
                 div { class: "max-w-full py-2 px-[11px] rounded-[12px_12px_3px_12px] bg-pale",
                     {text}
                 }
-                if let Some(at) = at {
-                    span { class: "px-0.5 text-faint font-mono text-[10px] leading-none font-normal", "{at}" }
+                if at.is_some() || actions.is_some() {
+                    div { class: "flex items-center gap-1 px-0.5",
+                        if let Some(actions) = actions {
+                            div { class: "flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+                                {actions}
+                            }
+                        }
+                        if let Some(at) = at {
+                            span { class: "text-faint font-mono text-[10px] leading-none font-normal", "{at}" }
+                        }
+                    }
                 }
                 {children}
             }
         };
     }
     rsx! {
-        div { class: "flex flex-col gap-[3px] min-w-0 text-[13px] {wrap_cls}",
-            div { class: "flex items-center gap-1.5 [&>.i]:w-3 [&>.i]:h-3 [&>.i]:text-accent",
+        div { class: "group flex flex-col gap-[3px] min-w-0 text-[13px] {wrap_cls}",
+            div { class: "flex items-center gap-1.5 min-h-[20px] [&>.i]:w-3 [&>.i]:h-3 [&>.i]:text-accent",
                 if style == MessageStyle::Thread { Avatar { ai, initial } }
                 else if ai { {Icon::Sparkle.svg("i")} }
                 span { class: "{author_cls}", "{author}" }
                 if let Some(at) = at { span { class: "text-faint font-mono text-[10.5px] font-normal", "{at}" } }
                 if let Some(t) = tools { span { class: "text-faint font-mono text-[10.5px] font-normal", "{t}" } }
+                if let Some(actions) = actions {
+                    div { class: "ml-auto flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+                        {actions}
+                    }
+                }
             }
             {text}
             {children}

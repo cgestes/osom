@@ -30,7 +30,7 @@ use topic::*;
 use margin_ui as ui;
 use margin_ui::{
     self, Badge, Banner, Button, Card, CardTitle, CheckItem, Chip, Composer, DateBox, Message,
-    MessageStyle, NavItem, Row, Rows, ChannelGlyph, SubItem, TabItem, Tabs, TextField, Tile, TileSize, Tone, Variant,
+    MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, TextField, Tile, TileSize, Tone, Variant,
 };
 use margin_runtime::worker::{ApprovalReply, batch, turn_with_approval};
 use margin_editor::{Comments, Host, HostAction, HostBar, MarkdownView, NotebookOptions, View};
@@ -67,6 +67,16 @@ pub(crate) const MAX_CHAT_WIDTH: f64 = 640.0;
 pub(crate) enum DragEdge {
     Left { start_x: f64, start_width: f64 },
     Chat { start_x: f64, start_width: f64 },
+}
+
+/// Which conversation the right-hand chat panel is targeting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ChatScope {
+    /// Follow the current topic (or General when outside a topic).
+    #[default]
+    Context,
+    /// Pin to the active space's General chat without leaving the open topic/doc.
+    General,
 }
 
 // ── Start ───────────────────────────────────────────────────────────────────
@@ -200,6 +210,10 @@ struct ChatState {
     approval: Option<(String, String)>,
     /// Answers the agent's approval request for the turn in flight.
     reply: Option<ApprovalReply>,
+    /// Signals the in-flight streaming turn to stop early.
+    cancel: Option<watch::Sender<bool>>,
+    /// Prompt of the most recent failed turn, enabling one-click retry.
+    failed_prompt: Option<String>,
     error: Option<String>,
 }
 
@@ -237,6 +251,8 @@ struct Ui {
     dragging: Signal<Option<DragEdge>>,
     /// Whether the titlebar status & settings menu popover is open.
     status_menu_open: Signal<bool>,
+    /// Whether chat follows the active topic or is pinned to General.
+    chat_scope: Signal<ChatScope>,
 }
 
 impl Ui {
@@ -269,8 +285,11 @@ impl Ui {
         self.live.read().clone()
     }
 
-    /// The current topic's title and chat context.
+    /// The current topic's title and chat context (or `None` when pinned to General).
     fn topic_brief(&self) -> Option<(String, String)> {
+        if (self.chat_scope)() == ChatScope::General {
+            return None;
+        }
         let Place::Topic(id) = (self.place)() else {
             return None;
         };
@@ -279,9 +298,22 @@ impl Ui {
         Some((t.title.clone(), t.chat_context.clone()))
     }
 
+    /// Title of the currently open topic (ignoring `chat_scope`), for the scope switcher.
+    fn current_topic_title(&self) -> Option<String> {
+        let Place::Topic(id) = (self.place)() else {
+            return None;
+        };
+        let ws = self.ws.read();
+        let title = ws.as_ref().and_then(|w| w.find(&id)).map(|t| t.title.clone()).unwrap_or(id);
+        Some(title)
+    }
+
     fn go(mut self, place: Place) {
         if *self.column.peek() != Column::Workspace {
             self.column.set(Column::Workspace);
+        }
+        if matches!(place, Place::Topic(_)) {
+            self.chat_scope.set(ChatScope::Context);
         }
         if place == Place::Today
             && *self.place.peek() == Place::Today
@@ -296,6 +328,9 @@ impl Ui {
     }
 
     fn open(mut self, pane: Pane) {
+        if *self.column.peek() != Column::Workspace {
+            self.column.set(Column::Workspace);
+        }
         if pane == Pane::Tab && *self.place.peek() == Place::Today {
             self.refresh.call(());
         }
@@ -309,8 +344,8 @@ impl Ui {
     }
 
     fn session(&self) -> String {
-        match (self.place)() {
-            Place::Topic(id) => model::chat_session(&id),
+        match ((self.place)(), (self.chat_scope)()) {
+            (Place::Topic(id), ChatScope::Context) => model::chat_session(&id),
             _ => model::GENERAL_CHAT.into(),
         }
     }
@@ -442,6 +477,7 @@ pub fn Shell(start: Start) -> Element {
         chat_width: use_signal(|| initial_layout.chat_width),
         dragging: use_signal(|| None),
         status_menu_open: use_signal(|| false),
+        chat_scope: use_signal(|| ChatScope::Context),
     };
     use_context_provider(|| ui);
     #[cfg(target_arch = "wasm32")]
@@ -1060,6 +1096,93 @@ mod tests {
         assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
     }
 
+    #[test]
+    fn chat_scope_switcher_tool_pills_and_copy_work_on_topics() {
+        use blitz_traits::shell::{ClipboardError, ShellProvider, Viewport};
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{render, tap};
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct TestClipboard(Mutex<String>);
+        impl ShellProvider for TestClipboard {
+            fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
+                *self.0.lock().unwrap() = text;
+                Ok(())
+            }
+        }
+
+        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig {
+            viewport: Some(viewport),
+            ..Default::default()
+        });
+        let clipboard = Arc::new(TestClipboard::default());
+        doc.inner.borrow_mut().shell_provider = clipboard.clone();
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
+            ui.error.set(None);
+            ui.ws.set(Some(Workspace {
+                today: "2026-11-29".into(),
+                agent: "luc".into(),
+                topics: vec![TopicView {
+                    id: "car".into(),
+                    title: "Mazda".into(),
+                    chat_context: "Mazda · space path car/".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }));
+            ui.chat.set(ChatState {
+                session: model::chat_session("car"),
+                lines: vec![ChatLine {
+                    from_user: false,
+                    text: "Updated the maintenance log.".into(),
+                    at: "2026-11-29 03:11".into(),
+                    tools: vec!["file_edit".into()],
+                    tool_calls: vec![model::ToolUse {
+                        name: "file_edit".into(),
+                        path: Some("car/maintenance.md".into()),
+                        summary: Some("car/maintenance.md".into()),
+                    }],
+                    ..Default::default()
+                }],
+                error: Some("The agent closed the connection".into()),
+                failed_prompt: Some("Check WOF date".into()),
+                ..Default::default()
+            });
+        });
+        render(&mut doc);
+
+        // Retry button is present on a failed turn.
+        assert!(doc.inner.borrow().query_selector("#osom-chat-retry").unwrap().is_some());
+
+        // Tool strip toggles open and reveals the detailed call list.
+        assert!(doc.inner.borrow().query_selector("#osom-chat-tools-detail-0").unwrap().is_none());
+        tap(&mut doc, "osom-chat-tools-0");
+        assert!(doc.inner.borrow().query_selector("#osom-chat-tools-detail-0").unwrap().is_some());
+
+        // Copy button writes the reply text to the native clipboard.
+        tap(&mut doc, "osom-chat-copy-0");
+        assert_eq!(clipboard.0.lock().unwrap().as_str(), "Updated the maintenance log.");
+
+        // Scope switcher flips between Topic and General without leaving `Place::Topic("car")`.
+        tap(&mut doc, "osom-chat-scope-general");
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            assert_eq!((ui.place)(), Place::Topic("car".into()));
+            assert_eq!(ui.session(), model::GENERAL_CHAT);
+        });
+        tap(&mut doc, "osom-chat-scope-topic");
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            assert_eq!(ui.session(), model::chat_session("car"));
+        });
+    }
+
     /// Render deterministic fixture screenshots of the reworked shell & status menu into `target/ux-preview/`.
     /// `cargo test -p osom ux_rework_preview_shots -- --ignored --nocapture`
     #[test]
@@ -1089,6 +1212,7 @@ mod tests {
         doc.initial_build();
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
             ui.error.set(None);
             ui.spaces.set(vec![
                 hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
@@ -1129,8 +1253,13 @@ mod tests {
                 },
                 model::Message {
                     role: "assistant".into(),
-                    content: "Added a reminder for **14 Dec** under `car/`.".into(),
-                    created_at: Some("2026-11-28T19:40:25+01:00".into()),
+                    content: r#"{"content":null,"tool_calls":[{"id":"1","name":"file_edit","arguments":"{\"path\":\"car/maintenance.md\"}"},{"id":"2","name":"memory_recall","arguments":"{\"query\":\"wof schedule\"}"}]}"#.into(),
+                    created_at: None,
+                },
+                model::Message {
+                    role: "assistant".into(),
+                    content: "Added a reminder for **14 Dec** under `car/maintenance.md`.".into(),
+                    created_at: Some("2026-11-28T18:40:25+00:00".into()),
                 },
                 model::Message {
                     role: "user".into(),
@@ -1140,11 +1269,12 @@ mod tests {
                 model::Message {
                     role: "assistant".into(),
                     content: "You have **2 spaces** (`Personal`, `Family`) and **2 active topics** here: **Mazda** and **House**.".into(),
-                    created_at: Some("2026-11-29T03:11:22+01:00".into()),
+                    created_at: Some("2026-11-29T02:11:22+00:00".into()),
                 },
             ]);
+            ui.place.set(Place::Topic("car".into()));
             ui.chat.set(ChatState {
-                session: model::GENERAL_CHAT.into(),
+                session: model::chat_session("car"),
                 lines: transcript,
                 ..Default::default()
             });
@@ -1166,10 +1296,8 @@ mod tests {
         };
 
         snap(&mut doc, "01-default-shell");
-        tap(&mut doc, "osom-status-trigger");
-        snap(&mut doc, "02-status-menu");
-        tap(&mut doc, "osom-menu-settings");
-        snap(&mut doc, "03-settings-menu");
+        tap(&mut doc, "osom-chat-tools-1");
+        snap(&mut doc, "04-topic-chat-tools");
     }
 
     #[test]

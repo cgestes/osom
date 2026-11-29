@@ -18,29 +18,19 @@ pub(super) fn SpaceSwitcher() -> Element {
         .map(|s| s.display_title().to_string())
         .unwrap_or_else(|| if active_id.is_empty() { "No space".into() } else { active_id.clone() });
     let active_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| s.enabled).cloned().collect();
-    let on_manage = (ui.place)() == Place::Spaces;
 
     rsx! {
         div { class: "mb-2",
-            div { class: "flex items-center gap-1.5",
+            div { class: "flex items-center",
                 Button {
                     label: active_title.clone(),
                     text: active_title,
                     icon: Icon::ChevronDown,
                     variant: Variant::Ghost,
-                    class: "flex-auto min-w-0 justify-between font-medium",
+                    class: "w-full min-w-0 !justify-start px-2 font-medium",
                     onclick: move |_| {
                         let next = !open();
                         open.set(next);
-                    },
-                }
-                Button {
-                    label: "Manage spaces",
-                    icon: Icon::Plus,
-                    variant: if on_manage { Variant::Primary } else { Variant::Ghost },
-                    onclick: move |_| {
-                        open.set(false);
-                        ui.go(Place::Spaces);
                     },
                 }
             }

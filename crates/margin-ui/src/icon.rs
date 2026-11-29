@@ -72,11 +72,13 @@ pub enum Icon {
     PanelLeft,
     PanelRight,
     Refresh,
+    Square,
+    ArrowDown,
 }
 
 impl Icon {
     /// Every icon, for the gallery.
-    pub const ALL: [Icon; 63] = [
+    pub const ALL: [Icon; 65] = [
         Icon::Bold,
         Icon::Italic,
         Icon::Strike,
@@ -140,6 +142,8 @@ impl Icon {
         Icon::PanelLeft,
         Icon::PanelRight,
         Icon::Refresh,
+        Icon::Square,
+        Icon::ArrowDown,
     ];
 
     /// The glyph of a conversation's channel.
@@ -237,6 +241,8 @@ impl Icon {
             Self::PanelLeft => "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9 3v18",
             Self::PanelRight => "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM15 3v18",
             Self::Refresh => "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5",
+            Self::Square => "M7 7.5A1.5 1.5 0 0 1 8.5 6h7A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 14.5Z",
+            Self::ArrowDown => "M12 5v14M18 13l-6 6-6-6",
         }
     }
 
@@ -257,7 +263,7 @@ impl Icon {
                     circle { cx: "12", cy: "18", r: "1.8" }
                 }
             },
-            Self::Grip | Self::Sparkle => rsx! {
+            Self::Grip | Self::Sparkle | Self::Square => rsx! {
                 svg { class, width: "16", height: "16", view_box: "0 0 24 24", fill: "currentColor", path { d: self.path() } }
             },
             _ => rsx! {
