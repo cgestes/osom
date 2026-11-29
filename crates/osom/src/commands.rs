@@ -100,7 +100,7 @@ fn space_cmd(action: &SpaceCommand) -> Result<(), String> {
                 }
                 Ok(())
             }
-            SpaceCommand::Create { id, title, agent, review_agent } => {
+            SpaceCommand::Create { id, title, agent, review_agent, from, branch } => {
                 let created = zc
                     .create_space(&CreateSpaceRequest {
                         id: id.clone(),
@@ -108,10 +108,13 @@ fn space_cmd(action: &SpaceCommand) -> Result<(), String> {
                         agent: agent.clone(),
                         review_agent: review_agent.clone(),
                         path: None,
+                        git_url: from.clone(),
+                        branch: branch.clone(),
                     })
                     .await?;
+                let verb = if from.is_some() { "Imported" } else { "Created" };
                 println!(
-                    "Created space {} ({}) · agent @{} · review @{}",
+                    "{verb} space {} ({}) · agent @{} · review @{}",
                     created.id,
                     created.display_title(),
                     created.agent,

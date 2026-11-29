@@ -1266,6 +1266,19 @@ mod tests {
             gap >= 6.0,
             "archived space title and slug should have visible horizontal separation, got gap={gap:.2} (title={title:?}, slug={slug:?})"
         );
+        drop(dom);
+
+        // Switching the Create card to "From Git" reveals the Git import controls.
+        margin_editor::testing::tap(&mut doc, "space-mode-git");
+        let dom = doc.inner.borrow();
+        let dialog_text = dom
+            .query_selector("#spaces-dialog")
+            .unwrap()
+            .and_then(|id| dom.get_node(id))
+            .map(|n| n.text_content())
+            .unwrap_or_default();
+        assert!(dialog_text.contains("Import a space from Git"), "{dialog_text}");
+        assert!(dialog_text.contains("Import space"), "{dialog_text}");
     }
 
     #[test]

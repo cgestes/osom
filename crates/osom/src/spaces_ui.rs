@@ -2,7 +2,10 @@
 //! create isolated spaces, switch active space cleanly with zero cross-space
 //! bleed, rename, archive (non-destructive), and restore archived spaces.
 use super::*;
-use osom_hub::{CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, default_agent_alias, slugify_space_id};
+use osom_hub::{
+    CreateSpaceRequest, SpaceInfo, SpaceRegistry, UpdateSpaceRequest, default_agent_alias,
+    repo_name_from_git_url, slugify_space_id,
+};
 
 /// Compact space switcher pinned at the top of the sidebar.
 #[component]
@@ -85,6 +88,9 @@ pub(super) fn SpaceSwitcher() -> Element {
 #[component]
 pub(super) fn SpacesDialog() -> Element {
     let ui = use_context::<Ui>();
+    let mut import_mode = use_signal(|| false);
+    let mut git_url_input = use_signal(String::new);
+    let mut git_branch = use_signal(String::new);
     let mut title_input = use_signal(String::new);
     let mut custom_id = use_signal(String::new);
     let mut custom_agent = use_signal(String::new);
@@ -130,25 +136,66 @@ pub(super) fn SpacesDialog() -> Element {
     let active_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| s.enabled).cloned().collect();
     let archived_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| !s.enabled).cloned().collect();
 
+    let is_import = import_mode();
+    let suggested_repo = if is_import {
+        repo_name_from_git_url(&git_url_input.read())
+    } else {
+        String::new()
+    };
     let effective_id = {
         let manual = custom_id.read().trim().to_string();
-        if manual.is_empty() {
-            slugify_space_id(&title_input.read())
-        } else {
+        if !manual.is_empty() {
             manual
+        } else {
+            let from_title = slugify_space_id(&title_input.read());
+            if !from_title.is_empty() {
+                from_title
+            } else if is_import {
+                slugify_space_id(&suggested_repo)
+            } else {
+                String::new()
+            }
         }
     };
-    let can_create = paired && !busy() && !effective_id.is_empty();
+    let has_git_url = !git_url_input.read().trim().is_empty();
+    let can_create = paired && !busy() && !effective_id.is_empty() && (!is_import || has_git_url);
 
     let on_create = use_callback(move |()| {
         let Some(live) = ui.live() else {
             notice.set(Some(("Osom is not configured yet.".into(), Tone::Alert)));
             return;
         };
+        let importing = *import_mode.peek();
+        let git_url = if importing {
+            let v = git_url_input.peek().trim().to_string();
+            if v.is_empty() {
+                notice.set(Some(("Enter a git repository URL first.".into(), Tone::Warn)));
+                return;
+            }
+            Some(v)
+        } else {
+            None
+        };
+        let branch = if importing {
+            let v = git_branch.peek().trim().to_string();
+            (!v.is_empty()).then_some(v)
+        } else {
+            None
+        };
         let title_raw = title_input.peek().trim().to_string();
+        let fallback_repo = git_url.as_deref().map(repo_name_from_git_url).unwrap_or_default();
         let id = {
             let manual = custom_id.peek().trim().to_string();
-            if manual.is_empty() { slugify_space_id(&title_raw) } else { manual }
+            if !manual.is_empty() {
+                manual
+            } else {
+                let from_title = slugify_space_id(&title_raw);
+                if !from_title.is_empty() {
+                    from_title
+                } else {
+                    slugify_space_id(&fallback_repo)
+                }
+            }
         };
         if id.is_empty() {
             notice.set(Some(("Enter a space name or lowercase id first.".into(), Tone::Warn)));
@@ -162,12 +209,21 @@ pub(super) fn SpacesDialog() -> Element {
             let v = custom_review.peek().trim().to_string();
             (!v.is_empty()).then_some(v)
         };
+        let title = if !title_raw.is_empty() {
+            Some(title_raw)
+        } else if !fallback_repo.is_empty() {
+            Some(fallback_repo)
+        } else {
+            None
+        };
         let req = CreateSpaceRequest {
             id: id.clone(),
-            title: (!title_raw.is_empty()).then_some(title_raw),
+            title,
             agent,
             review_agent,
             path: None,
+            git_url,
+            branch,
         };
         busy.set(true);
         notice.set(None);
@@ -177,13 +233,17 @@ pub(super) fn SpacesDialog() -> Element {
             match result {
                 Ok(created) => {
                     title_input.set(String::new());
+                    git_url_input.set(String::new());
+                    git_branch.set(String::new());
                     custom_id.set(String::new());
                     custom_agent.set(String::new());
                     custom_review.set(String::new());
-                    notice.set(Some((
-                        format!("Created isolated space \"{}\" (@{}).", created.display_title(), created.agent),
-                        Tone::Ok,
-                    )));
+                    let msg = if importing {
+                        format!("Imported space \"{}\" (@{}).", created.display_title(), created.agent)
+                    } else {
+                        format!("Created isolated space \"{}\" (@{}).", created.display_title(), created.agent)
+                    };
+                    notice.set(Some((msg, Tone::Ok)));
                     ui.refresh_spaces();
                     ui.switch_space(created);
                 }
@@ -245,29 +305,79 @@ pub(super) fn SpacesDialog() -> Element {
             }
 
             Card {
-                CardTitle { text: "Create a new space" }
-                div { class: "flex flex-col gap-2.5 mt-2",
-                    div { class: "flex items-center gap-2",
-                        div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
+                div { class: "flex items-center justify-between gap-2 mb-2.5",
+                    h3 { class: "m-0 text-faint type-label uppercase",
+                        if is_import { "Import a space from Git" } else { "Create a new space" }
+                    }
+                    ui::Segmented {
+                        label: "Space creation mode",
+                        items: vec![
+                            ui::Segment { id: "space-mode-new", label: "New", tip: None, selected: !is_import },
+                            ui::Segment { id: "space-mode-git", label: "From Git", tip: None, selected: is_import },
+                        ],
+                        onselect: move |idx| {
+                            import_mode.set(idx == 1);
+                            notice.set(None);
+                        },
+                    }
+                }
+                div { class: "flex flex-col gap-2.5",
+                    if is_import {
+                        div { class: "flex items-center gap-2",
+                            div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
+                                TextField {
+                                    value: git_url_input,
+                                    placeholder: "Git repository URL (git@github.com:org/repo.git or https://…)",
+                                    onenter: on_create,
+                                }
+                            }
+                            Button {
+                                label: if busy() { "Importing…" } else { "Import space" },
+                                text: if busy() { "Importing…" } else { "Import space" },
+                                icon: Icon::Plus,
+                                variant: Variant::Primary,
+                                disabled: !can_create,
+                                onclick: move |_| on_create.call(()),
+                            }
+                        }
+                        div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
                             TextField {
                                 value: title_input,
-                                placeholder: "Space name (e.g. Family, Climbing, Project A)",
+                                placeholder: if suggested_repo.is_empty() {
+                                    "Space name (optional)".to_string()
+                                } else {
+                                    format!("Space name (optional, defaults to {suggested_repo})")
+                                },
                                 onenter: on_create,
                             }
                         }
-                        Button {
-                            label: if busy() { "Creating…" } else { "Create space" },
-                            text: if busy() { "Creating…" } else { "Create space" },
-                            icon: Icon::Plus,
-                            variant: Variant::Primary,
-                            disabled: !can_create,
-                            onclick: move |_| on_create.call(()),
+                    } else {
+                        div { class: "flex items-center gap-2",
+                            div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
+                                TextField {
+                                    value: title_input,
+                                    placeholder: "Space name (e.g. Family, Climbing, Project A)",
+                                    onenter: on_create,
+                                }
+                            }
+                            Button {
+                                label: if busy() { "Creating…" } else { "Create space" },
+                                text: if busy() { "Creating…" } else { "Create space" },
+                                icon: Icon::Plus,
+                                variant: Variant::Primary,
+                                disabled: !can_create,
+                                onclick: move |_| on_create.call(()),
+                            }
                         }
                     }
                     div { class: "flex items-center justify-between text-[11.5px] text-faint font-mono",
                         span {
                             if effective_id.is_empty() {
-                                "Will scaffold an isolated git repo and dedicated agent."
+                                if is_import {
+                                    "Clones the remote repo on the server using its SSH keys or git credentials."
+                                } else {
+                                    "Will scaffold an isolated git repo and dedicated agent."
+                                }
                             } else {
                                 {format!("id: {effective_id} · agent: {} · review: {}",
                                     if custom_agent.read().trim().is_empty() { default_agent_alias(&effective_id) } else { custom_agent.read().trim().to_string() },
@@ -283,7 +393,7 @@ pub(super) fn SpacesDialog() -> Element {
                         }
                     }
                     if show_advanced() {
-                        div { class: "grid grid-cols-3 gap-2 pt-1",
+                        div { class: if is_import { "grid grid-cols-2 gap-2 pt-1" } else { "grid grid-cols-3 gap-2 pt-1" },
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
                                 TextField { value: custom_id, placeholder: "Custom slug id (optional)" }
                             }
@@ -292,6 +402,11 @@ pub(super) fn SpacesDialog() -> Element {
                             }
                             div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
                                 TextField { value: custom_review, placeholder: "Review agent (default: scribe_<id>)" }
+                            }
+                            if is_import {
+                                div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
+                                    TextField { value: git_branch, placeholder: "Branch (default: repo default)" }
+                                }
                             }
                         }
                     }

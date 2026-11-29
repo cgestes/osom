@@ -75,6 +75,13 @@ pub struct CreateSpaceBody {
     /// Folder relative to the owning agent's workspace (defaults to `"."`).
     #[serde(default)]
     pub path: Option<String>,
+    /// Optional remote git repository URL to clone instead of scaffolding an
+    /// empty space (`https://`, `http://`, `ssh://`, or `user@host:path`).
+    #[serde(default)]
+    pub git_url: Option<String>,
+    /// Optional git branch to check out when cloning `git_url`.
+    #[serde(default)]
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -450,6 +457,18 @@ pub async fn handle_create(
             "invalid space path: it must stay inside the agent's workspace",
         ));
     }
+    let git_url = trimmed(body.git_url.as_deref());
+    let branch = trimmed(body.branch.as_deref());
+    if let Some(ref url) = git_url {
+        osom_spaces::validate_remote_url(url)
+            .map_err(|e| fail(StatusCode::BAD_REQUEST, e.to_string()))?;
+    } else if branch.is_some() {
+        return Err(fail(StatusCode::BAD_REQUEST, "branch requires git_url"));
+    }
+    if let Some(ref b) = branch {
+        osom_spaces::validate_git_branch(b)
+            .map_err(|e| fail(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
     let config = state.config.get();
     if config.spaces.contains_key(&id) {
         return Err(fail(
@@ -487,23 +506,57 @@ pub async fn handle_create(
             Some(&agent_workspace),
         ));
     }
-    if !ops.is_empty() {
-        let zc = state.zeroclaw.as_ref().ok_or_else(|| {
-            fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "creating the space's agents needs ZeroClaw",
-            )
-        })?;
-        zc.patch_config(&token, &Value::Array(ops))
-            .await
-            .map_err(|(status, msg)| {
-                fail(status, format!("ZeroClaw refused the new agents: {msg}"))
-            })?;
+    if !ops.is_empty() && state.zeroclaw.is_none() {
+        return Err(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "creating the space's agents needs ZeroClaw",
+        ));
     }
 
-    let init_title = title.clone();
+    let timeout = std::time::Duration::from_secs(config.sync.timeout_secs.max(60));
     let author = Author::agent(&agent);
-    let head = blocking(move || osom_spaces::init_space(&dir, &init_title, &author)).await?;
+    let cloned = git_url.is_some();
+    let head = if let Some(url) = git_url {
+        // Clone before creating ZeroClaw agents so an unreachable URL or auth
+        // failure leaves no orphaned agent config behind.
+        let clone_dir = dir.clone();
+        let init_title = title.clone();
+        let clone_author = author.clone();
+        let head = blocking(move || {
+            osom_spaces::clone_space(
+                &clone_dir,
+                &url,
+                branch.as_deref(),
+                &init_title,
+                &clone_author,
+                timeout,
+            )
+        })
+        .await?;
+        if !ops.is_empty() {
+            let zc = state.zeroclaw.as_ref().expect("checked above");
+            if let Err((status, msg)) = zc.patch_config(&token, &Value::Array(ops)).await {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(fail(
+                    status,
+                    format!("ZeroClaw refused the new agents: {msg}"),
+                ));
+            }
+        }
+        head
+    } else {
+        if !ops.is_empty() {
+            let zc = state.zeroclaw.as_ref().expect("checked above");
+            zc.patch_config(&token, &Value::Array(ops))
+                .await
+                .map_err(|(status, msg)| {
+                    fail(status, format!("ZeroClaw refused the new agents: {msg}"))
+                })?;
+        }
+        let init_dir = dir.clone();
+        let init_title = title.clone();
+        blocking(move || osom_spaces::init_space(&init_dir, &init_title, &author)).await?
+    };
 
     let space = SpaceConfig {
         enabled: true,
@@ -522,8 +575,16 @@ pub async fn handle_create(
             Ok(true)
         })
         .await
-        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(|e| {
+            if cloned {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            fail(StatusCode::INTERNAL_SERVER_ERROR, e)
+        })?;
     if !added {
+        if cloned {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
         return Err(fail(
             StatusCode::CONFLICT,
             format!("space '{id}' already exists"),

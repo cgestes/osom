@@ -79,6 +79,12 @@ pub enum SpaceCommand {
         /// Read-only review agent alias (defaults to `scribe_<id>`, with `_` for `-`).
         #[arg(long)]
         review_agent: Option<String>,
+        /// Clone an existing git repository instead of scaffolding an empty space.
+        #[arg(long, alias = "git-url", value_name = "GIT_URL")]
+        from: Option<String>,
+        /// Git branch to check out when cloning `--from`.
+        #[arg(long, requires = "from")]
+        branch: Option<String>,
     },
     /// Rename an existing space's display title.
     Rename {
@@ -165,7 +171,19 @@ mod tests {
         ));
         assert!(matches!(
             parse(&["osom", "space", "create", "climbing", "--title", "Climbing"]).unwrap().command,
-            Some(Command::Space { action: SpaceCommand::Create { .. } })
+            Some(Command::Space { action: SpaceCommand::Create { from: None, branch: None, .. } })
+        ));
+        assert!(matches!(
+            parse(&["osom", "space", "create", "climbing", "--from", "git@github.com:u/c.git", "--branch", "main"])
+                .unwrap()
+                .command,
+            Some(Command::Space {
+                action: SpaceCommand::Create {
+                    from: Some(_),
+                    branch: Some(_),
+                    ..
+                }
+            })
         ));
         assert!(matches!(
             parse(&["osom", "space", "archive", "climbing"]).unwrap().command,

@@ -151,6 +151,32 @@ pub fn slugify_space_id(raw: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// Extract the repository name from a git URL (e.g.
+/// `git@github.com:org/climbing-notes.git` or
+/// `https://github.com/org/climbing-notes/` → `climbing-notes`).
+pub fn repo_name_from_git_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .or_else(|| trimmed.strip_prefix("ssh://"));
+    let tail = if let Some(rest) = without_scheme {
+        // Must have a path after the host (e.g. `github.com/org/repo`).
+        match rest.split_once('/') {
+            Some((_, path)) => path.rsplit('/').next().unwrap_or(""),
+            None => "",
+        }
+    } else if let Some((_, path)) = trimmed.split_once(':') {
+        path.rsplit('/').next().unwrap_or("")
+    } else {
+        ""
+    };
+    tail.strip_suffix(".git").unwrap_or(tail).to_string()
+}
+
 /// The agent alias `osom-server` gives a new space by default: its id with
 /// hyphens as underscores (`family-home` → `family_home`), since ZeroClaw
 /// aliases allow no hyphens. Its review agent is `scribe_<that>`. Same rule
@@ -198,6 +224,10 @@ pub struct CreateSpaceRequest {
     pub review_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// Payload for `PATCH /api/spaces/{id}`.

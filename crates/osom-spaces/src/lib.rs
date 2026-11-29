@@ -693,31 +693,20 @@ impl Repo {
     }
 }
 
-/// Ensure `dir` exists as a git-backed space with at least one commit,
-/// seeding starter `README.md` and `reminders.md` files if absent (never
-/// overwriting existing files). Returns the space's `HEAD` commit SHA.
-pub fn init_space(dir: &Path, title: &str, author: &Author) -> Result<String> {
-    // Strip trailing `.` components so `create_dir_all` never fails with ENOENT
-    // when a caller passes `<workspace>/.`.
+fn normalize_space_dir(dir: &Path) -> PathBuf {
     let clean_dir: PathBuf = dir
         .components()
         .filter(|c| !matches!(c, Component::CurDir))
         .collect();
-    let dir = if clean_dir.as_os_str().is_empty() {
-        dir
+    if clean_dir.as_os_str().is_empty() {
+        dir.to_path_buf()
     } else {
-        clean_dir.as_path()
-    };
-    std::fs::create_dir_all(dir)?;
-    // Only reuse an existing repo rooted at `dir` itself; never silently attach
-    // a newly created space to an unrelated enclosing git repository.
-    if dir.join(".git").exists()
-        && let Ok(existing) = Space::open(dir)
-    {
-        return existing.head();
+        clean_dir
     }
+}
+
+fn seed_initial_commit(dir: &Path, title: &str, author: &Author) -> Result<String> {
     let git = Git::new(dir);
-    git.run(&["init", "-q", "-b", "main"])?;
     let display = if title.trim().is_empty() {
         dir.file_name().and_then(|n| n.to_str()).unwrap_or("Space")
     } else {
@@ -752,6 +741,205 @@ pub fn init_space(dir: &Path, title: &str, author: &Author) -> Result<String> {
         });
     }
     Space::open(dir)?.head()
+}
+
+/// Ensure `dir` exists as a git-backed space with at least one commit,
+/// seeding starter `README.md` and `reminders.md` files if absent (never
+/// overwriting existing files). Returns the space's `HEAD` commit SHA.
+pub fn init_space(dir: &Path, title: &str, author: &Author) -> Result<String> {
+    // Strip trailing `.` components so `create_dir_all` never fails with ENOENT
+    // when a caller passes `<workspace>/.`.
+    let dir = normalize_space_dir(dir);
+    std::fs::create_dir_all(&dir)?;
+    // Only reuse an existing repo rooted at `dir` itself; never silently attach
+    // a newly created space to an unrelated enclosing git repository.
+    if dir.join(".git").exists()
+        && let Ok(existing) = Space::open(&dir)
+    {
+        return existing.head();
+    }
+    let git = Git::new(&dir);
+    git.run(&["init", "-q", "-b", "main"])?;
+    seed_initial_commit(&dir, title, author)
+}
+
+/// Validate a remote git URL accepted for importing a space.
+///
+/// Allows `https://`, `http://`, `ssh://`, and SCP-style `[user@]host:path`
+/// URLs. Rejects `file://`, local filesystem paths, whitespace/control chars,
+/// and values starting with `-` (git option injection).
+pub fn validate_remote_url(raw: &str) -> Result<&str> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err(Error::Invalid("git URL cannot be empty".into()));
+    }
+    if url.starts_with('-') || url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err(Error::Invalid("invalid git URL".into()));
+    }
+    if let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .or_else(|| url.strip_prefix("ssh://"))
+    {
+        let host = rest.split('/').next().unwrap_or("");
+        if host.is_empty() || host.starts_with('.') {
+            return Err(Error::Invalid("git URL must include a host".into()));
+        }
+        return Ok(url);
+    }
+    if url.contains("://") {
+        return Err(Error::Invalid(
+            "git URL must use https://, http://, ssh://, or user@host:path".into(),
+        ));
+    }
+    if let Some((host_part, path_part)) = url.split_once(':')
+        && !host_part.is_empty()
+        && !host_part.contains('/')
+        && !host_part.starts_with('.')
+        && !path_part.is_empty()
+        && !path_part.starts_with('/')
+    {
+        return Ok(url);
+    }
+    Err(Error::Invalid(
+        "git URL must use https://, http://, ssh://, or user@host:path".into(),
+    ))
+}
+
+/// Validate an optional git branch name for cloning.
+pub fn validate_git_branch(raw: &str) -> Result<&str> {
+    let branch = raw.trim();
+    if branch.is_empty()
+        || branch.starts_with('-')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with('.')
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains("@{")
+        || branch.bytes().any(|b| {
+            b <= 0x20
+                || b == 0x7f
+                || matches!(b, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+        })
+    {
+        return Err(Error::Invalid(format!("invalid git branch '{branch}'")));
+    }
+    Ok(branch)
+}
+
+/// Clone a remote git repository into `dir` as a new space and return its
+/// `HEAD` commit SHA.
+///
+/// Refuses to overwrite a non-empty `dir`, clones into a sibling staging folder
+/// first so failures leave no partial state behind, and seeds an initial commit
+/// only when the cloned remote repository is completely empty (0 commits).
+pub fn clone_space(
+    dir: &Path,
+    url: &str,
+    branch: Option<&str>,
+    title: &str,
+    author: &Author,
+    timeout: Duration,
+) -> Result<String> {
+    let url = validate_remote_url(url)?;
+    let branch = match branch.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => Some(validate_git_branch(b)?),
+        None => None,
+    };
+    clone_space_inner(dir, url, branch, title, author, timeout, true)
+}
+
+fn clone_space_inner(
+    dir: &Path,
+    url: &str,
+    branch: Option<&str>,
+    title: &str,
+    author: &Author,
+    timeout: Duration,
+    forbid_file_protocol: bool,
+) -> Result<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let dir = normalize_space_dir(dir);
+    if dir.exists() {
+        let non_empty = std::fs::read_dir(&dir)?.next().is_some();
+        if non_empty {
+            return Err(Error::Invalid(format!(
+                "target folder {} is not empty",
+                dir.display()
+            )));
+        }
+    }
+    let parent = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+
+    let staging_name = format!(
+        ".osom-clone-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let staging = parent.join(&staging_name);
+    let _ = std::fs::remove_dir_all(&staging);
+
+    let mut args: Vec<&str> = Vec::new();
+    if forbid_file_protocol {
+        args.extend(["-c", "protocol.file.allow=never"]);
+    }
+    args.extend(["clone", "--no-hardlinks"]);
+    if let Some(b) = branch {
+        args.extend(["--branch", b]);
+    }
+    args.extend(["--", url, &staging_name]);
+
+    let out = Git::new(parent).output(&args, None, &[], Some(timeout));
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
+    if out.code != 0 {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(Error::Git {
+            args: "clone".into(),
+            code: out.code,
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+
+    // If the remote repository was empty (unborn HEAD), seed starter files so
+    // the space is immediately usable. Otherwise keep its exact history.
+    let head = match Git::new(&staging).resolve("HEAD") {
+        Ok(Some(sha)) => sha,
+        Ok(None) => match seed_initial_commit(&staging, title, author) {
+            Ok(sha) => sha,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        },
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
+
+    if dir.exists() {
+        std::fs::remove_dir(&dir)?;
+    }
+    if let Err(e) = std::fs::rename(&staging, &dir) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e.into());
+    }
+    // Verify the cloned directory opens cleanly as a Space.
+    let _ = Space::open(&dir)?;
+    Ok(head)
 }
 
 /// A folder of a [`Repo`] that clients sync.
@@ -1339,5 +1527,136 @@ mod tests {
     fn engine_temp_files_are_not_content() {
         assert!(is_engine_temp("car/.README.md.zc-12-0.tmp"));
         assert!(!is_engine_temp("car/README.md"));
+    }
+
+    #[test]
+    fn remote_url_validation_allows_http_ssh_and_scp_and_rejects_local_or_flags() {
+        for ok in [
+            "https://github.com/cgestes/notes.git",
+            "http://127.0.0.1:8080/repo.git",
+            "ssh://git@github.com/cgestes/notes.git",
+            "git@github.com:cgestes/notes.git",
+            "host:org/repo.git",
+        ] {
+            assert_eq!(validate_remote_url(ok).ok(), Some(ok), "{ok:?} should pass");
+        }
+        for bad in [
+            "",
+            "   ",
+            "-u/bin/sh",
+            "--upload-pack=evil",
+            "file:///etc/passwd",
+            "/tmp/local-repo",
+            "./relative-repo",
+            "../parent-repo",
+            "git@github.com:/abs/path",
+            "https://github.com/org/repo\n--evil",
+            "https://",
+            "ftp://example.com/repo.git",
+        ] {
+            assert!(validate_remote_url(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn branch_validation_rejects_flags_and_invalid_ref_syntax() {
+        for ok in ["main", "develop", "release/v1.0", "feature_x-1"] {
+            assert_eq!(validate_git_branch(ok).ok(), Some(ok));
+        }
+        for bad in ["", "-b", "--evil", "a..b", "a b", "foo~1", "foo:bar", "/leading"] {
+            assert!(validate_git_branch(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn clone_space_preserves_history_supports_branches_and_seeds_empty_remotes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let origin = tmp.path().join("origin.git");
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&origin).unwrap();
+        Git::new(&origin).run(&["init", "-q", "--bare", "-b", "main"]).unwrap();
+
+        // Clone an empty remote -> seeds README.md + reminders.md with an initial commit.
+        let seeded = tmp.path().join("seeded");
+        let seeded_head = clone_space_inner(
+            &seeded,
+            origin.to_str().unwrap(),
+            None,
+            "Seeded",
+            &Author::agent("seeded"),
+            Duration::from_secs(30),
+            false,
+        )
+        .unwrap();
+        assert!(!seeded_head.is_empty());
+        assert!(seeded.join("README.md").exists());
+        assert!(seeded.join("reminders.md").exists());
+
+        // Populate origin on `main` and a second branch `notes`.
+        std::fs::create_dir_all(&work).unwrap();
+        let g = Git::new(&work);
+        g.run(&["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(work.join("README.md"), "# Imported\n").unwrap();
+        g.run(&["add", "-A"]).unwrap();
+        let env = [("GIT_AUTHOR_NAME", "Tester"), ("GIT_AUTHOR_EMAIL", "t@example.invalid")];
+        assert_eq!(g.output(&["commit", "-q", "-m", "init"], None, &env, None).unwrap().code, 0);
+        let main_head = g.resolve("HEAD").unwrap().unwrap();
+        g.run(&["remote", "add", "origin", origin.to_str().unwrap()]).unwrap();
+        g.run(&["push", "-q", "origin", "main"]).unwrap();
+
+        g.run(&["checkout", "-q", "-b", "notes"]).unwrap();
+        std::fs::write(work.join("topic.md"), "# Branch topic\n").unwrap();
+        g.run(&["add", "-A"]).unwrap();
+        assert_eq!(g.output(&["commit", "-q", "-m", "branch"], None, &env, None).unwrap().code, 0);
+        let notes_head = g.resolve("HEAD").unwrap().unwrap();
+        g.run(&["push", "-q", "origin", "notes"]).unwrap();
+
+        // Clone default branch -> preserves exact commit history without overwriting files.
+        let imported = tmp.path().join("imported");
+        let head = clone_space_inner(
+            &imported,
+            origin.to_str().unwrap(),
+            None,
+            "Imported",
+            &Author::agent("imported"),
+            Duration::from_secs(30),
+            false,
+        )
+        .unwrap();
+        assert_eq!(head, main_head);
+        assert_eq!(std::fs::read_to_string(imported.join("README.md")).unwrap(), "# Imported\n");
+
+        // Clone specific branch `notes`.
+        let on_branch = tmp.path().join("on-branch");
+        let bhead = clone_space_inner(
+            &on_branch,
+            origin.to_str().unwrap(),
+            Some("notes"),
+            "Notes",
+            &Author::agent("notes"),
+            Duration::from_secs(30),
+            false,
+        )
+        .unwrap();
+        assert_eq!(bhead, notes_head);
+        assert!(on_branch.join("topic.md").exists());
+
+        // Non-empty target folder must be refused without clobbering existing files.
+        let occupied = tmp.path().join("occupied");
+        std::fs::create_dir_all(&occupied).unwrap();
+        std::fs::write(occupied.join("keep.txt"), "precious").unwrap();
+        assert!(
+            clone_space_inner(
+                &occupied,
+                origin.to_str().unwrap(),
+                None,
+                "Occupied",
+                &Author::agent("occupied"),
+                Duration::from_secs(30),
+                false,
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(occupied.join("keep.txt")).unwrap(), "precious");
     }
 }

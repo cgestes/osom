@@ -513,6 +513,127 @@ async fn spaces_are_renamed_archived_and_restored() {
     assert_eq!(json_of(&b)["head"], f.head.as_str(), "history is intact");
 }
 
+#[tokio::test]
+async fn a_new_space_can_be_imported_from_a_git_repository() {
+    use axum::extract::Path as AxumPath;
+    use axum::routing::get;
+
+    let (zc_url, seen) = fake_zeroclaw().await;
+    let f = fixture(Some(&zc_url), false);
+
+    // Unsafe URLs and branch-without-url must be refused before any clone or
+    // ZeroClaw agent creation.
+    for payload in [
+        json!({ "id": "bad1", "git_url": "file:///etc/passwd" }),
+        json!({ "id": "bad2", "git_url": "/tmp/local-repo" }),
+        json!({ "id": "bad3", "git_url": "--upload-pack=evil" }),
+        json!({ "id": "bad4", "branch": "main" }),
+        json!({ "id": "bad5", "git_url": "https://example.com/r.git", "branch": "--evil" }),
+    ] {
+        let (s, _, _) = call(
+            &f.app,
+            with_token("/api/spaces", "POST", Some(payload.clone())),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{payload}");
+    }
+    assert!(seen.lock().expect("seen").patches.is_empty());
+
+    // Build a bare git repo with a commit and serve it over dumb HTTP.
+    let remote_tmp = tempfile::tempdir().expect("remote tmp");
+    let bare = remote_tmp.path().join("notes.git");
+    let work = remote_tmp.path().join("work");
+    std::fs::create_dir_all(&bare).expect("bare");
+    std::fs::create_dir_all(&work).expect("work");
+    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+    git(&work, &["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(work.join("guide")).expect("guide");
+    std::fs::write(work.join("guide/README.md"), "# Imported Guide\n").expect("write");
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "initial"]);
+    let expected_head = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["-C", work.to_str().unwrap(), "rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    git(&bare, &["update-server-info"]);
+
+    let root = bare.clone();
+    let git_http = axum::Router::new().route(
+        "/notes.git/{*rel}",
+        get(move |AxumPath(rel): AxumPath<String>| {
+            let file = root.join(rel);
+            async move {
+                match std::fs::read(&file) {
+                    Ok(bytes) => (StatusCode::OK, bytes),
+                    Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let _http_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, git_http).await;
+    });
+
+    // Unreachable repo fails before creating any ZeroClaw agents.
+    let (s, _, _) = call(
+        &f.app,
+        with_token(
+            "/api/spaces",
+            "POST",
+            Some(json!({
+                "id": "broken",
+                "git_url": format!("http://{addr}/missing.git"),
+            })),
+        ),
+    )
+    .await;
+    assert_ne!(s, StatusCode::CREATED);
+    assert!(
+        seen.lock().expect("seen").patches.is_empty(),
+        "failed clone must not create orphan agents"
+    );
+
+    // Real import clones the repo, preserves its HEAD, creates agents, and
+    // serves the imported files immediately.
+    let (s, _, b) = call(
+        &f.app,
+        with_token(
+            "/api/spaces",
+            "POST",
+            Some(json!({
+                "id": "imported",
+                "title": "Imported Notes",
+                "git_url": format!("http://{addr}/notes.git"),
+                "branch": "main",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+    let created = json_of(&b);
+    assert_eq!(created["id"], "imported");
+    assert_eq!(created["head"], expected_head);
+    assert_eq!(seen.lock().expect("seen").patches.len(), 1);
+
+    let (s, _, b) = call(&f.app, with_token("/api/spaces/imported/tree", "GET", None)).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let files = json_of(&b)["files"].as_array().cloned().unwrap_or_default();
+    assert!(
+        files.iter().any(|f| f["path"] == "guide/README.md"),
+        "expected guide/README.md in {files:?}"
+    );
+}
+
 /// The next SSE frame of `body`, or `None` once the stream has ended.
 async fn next_sse(body: &mut Body) -> Option<String> {
     use http_body_util::BodyExt;
