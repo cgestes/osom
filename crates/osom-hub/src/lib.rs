@@ -89,15 +89,19 @@ impl Endpoints {
     /// its own space and agents after pairing and space discovery.
     pub fn with_gateway(&self, raw: &str) -> Result<Self> {
         let gateway = gateway_url(raw, cfg!(target_arch = "wasm32"))?;
-        let same_address = !self.zeroclaw.is_empty()
-            && reqwest::Url::parse(&resolve_url(self.zeroclaw.trim_end_matches('/'))).is_ok_and(|current| {
-                reqwest::Url::parse(&resolve_url(gateway)).is_ok_and(|new| new == current)
-            });
-        if same_address {
+        if self.uses_gateway(gateway) {
             Ok(self.clone())
         } else {
             Ok(Self::new("", gateway, ""))
         }
+    }
+
+    pub fn uses_gateway(&self, gateway: &str) -> bool {
+        if self.zeroclaw.is_empty() {
+            return false;
+        }
+        let parse = |url: &str| reqwest::Url::parse(&resolve_url(url.trim_end_matches('/')));
+        matches!((parse(&self.zeroclaw), parse(gateway)), (Ok(current), Ok(other)) if current == other)
     }
 
     /// The Keychain / storage account for this gateway's token.

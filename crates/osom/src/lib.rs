@@ -223,6 +223,7 @@ struct ChatState {
 struct Ui {
     /// What the window talks to; `None` when Osom is not set up.
     live: Signal<Option<Live>>,
+    start_sync: Callback<Option<hub::Space>>,
     ws: Signal<Option<Workspace>>,
     place: Signal<Place>,
     tab: Signal<Tab>,
@@ -321,10 +322,22 @@ impl Ui {
         let agent = live.endpoints.agent.clone();
         spawn(async move {
             let model = live.zc.agent_model(&agent).await.ok().flatten();
-            if self.live.peek().as_ref().is_some_and(|l| l.endpoints.agent == agent) {
+            if self.live.peek().as_ref().is_some_and(|l| {
+                l.endpoints.zeroclaw == live.endpoints.zeroclaw && l.endpoints.space == live.endpoints.space && l.endpoints.agent == agent
+            }) {
                 self.agent_model.set(model.map(|m| (agent, m)));
             }
         });
+    }
+
+    fn bind_live(mut self, live: Live) {
+        let space = live.space.clone();
+        self.sync.set(space.as_ref().map(hub::Space::status).unwrap_or_default());
+        self.live.set(Some(live));
+        self.start_sync.call(space);
+        self.refresh_spaces();
+        self.agent_model.set(None);
+        self.refresh_agent_model();
     }
 
     /// Reset all space-scoped state and bind the window to `next_live`.
@@ -342,8 +355,7 @@ impl Ui {
         self.pending.set(None);
         self.chat_scope.set(ChatScope::Context);
         self.error.set(None);
-        self.sync.set(next_live.space.as_ref().map(hub::Space::status).unwrap_or_default());
-        self.live.set(Some(next_live));
+        self.bind_live(next_live);
         if go_today && *self.place.peek() != Place::Today {
             self.go(Place::Today);
         } else {
@@ -352,7 +364,6 @@ impl Ui {
             }
             self.refresh.call(());
         }
-        self.refresh_spaces();
         if needs_pairing {
             self.open_pairing();
         }
@@ -489,7 +500,7 @@ impl Ui {
     /// Keep the active space aligned with an authoritative server list:
     /// if the saved space is missing or archived on the server, switch to the
     /// first active space or clear the active space when none exist.
-    fn reconcile_spaces(self, expected_gateway: &str, expected_space: &str, list: &[hub::SpaceInfo], online: bool) {
+    fn reconcile_spaces(mut self, expected_gateway: &str, expected_space: &str, list: &[hub::SpaceInfo], online: bool) {
         if !online {
             return;
         }
@@ -497,13 +508,18 @@ impl Ui {
         if current.endpoints.zeroclaw != expected_gateway || current.endpoints.space != expected_space {
             return;
         }
-        match resolve_active_space(expected_space, current.space.is_some(), list) {
-            SpaceResolution::Keep => {
-                if let Some(active) = list.iter().find(|s| s.enabled && s.id == expected_space)
-                    && current.endpoints.with_space(active) != current.endpoints
-                {
-                    self.switch_space_inner(active.clone(), false);
+        match resolve_active_space(&current.endpoints, current.space.is_some(), list) {
+            SpaceResolution::Keep => {}
+            SpaceResolution::UpdateAgents(next) => {
+                if let Err(error) = next.save_space() {
+                    self.error.set(Some(error));
                 }
+                let agent_changed = current.endpoints.agent != next.agent;
+                self.live.set(Some(Live { endpoints: next, ..current }));
+                if agent_changed {
+                    self.refresh_agent_model();
+                }
+                self.refresh.call(());
             }
             SpaceResolution::Switch(first) => {
                 let close_and_go = !*self.spaces_modal.peek();
@@ -521,7 +537,7 @@ impl Ui {
         let Ok(next_live) = Live::new(next_endpoints.clone()) else {
             return;
         };
-        let _ = next_endpoints.save();
+        let _ = next_endpoints.save_space();
         self.apply_live(next_live, false);
         self.open_spaces();
     }
@@ -537,7 +553,7 @@ impl Ui {
         let next_endpoints = current.endpoints.with_space(&target);
         match Live::new(next_endpoints.clone()) {
             Ok(next_live) => {
-                let _ = next_endpoints.save();
+                let _ = next_endpoints.save_space();
                 if close_and_go {
                     self.close_spaces();
                 }
@@ -550,21 +566,23 @@ impl Ui {
 
 /// What to do with the currently selected space after the server answers
 /// `GET /api/spaces?include_archived=true`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 enum SpaceResolution {
     Keep,
+    UpdateAgents(Endpoints),
     Switch(hub::SpaceInfo),
     Clear,
 }
 
-fn resolve_active_space(current_space: &str, has_space: bool, list: &[hub::SpaceInfo]) -> SpaceResolution {
-    let active: Vec<&hub::SpaceInfo> = list.iter().filter(|s| s.enabled).collect();
-    if !current_space.is_empty() && active.iter().any(|s| s.id == current_space) {
-        return SpaceResolution::Keep;
+fn resolve_active_space(current: &Endpoints, has_space: bool, list: &[hub::SpaceInfo]) -> SpaceResolution {
+    let mut active = list.iter().filter(|s| s.enabled);
+    if let Some(space) = active.clone().find(|s| !current.space.is_empty() && s.id == current.space) {
+        let next = current.with_space(space);
+        return if next == *current { SpaceResolution::Keep } else { SpaceResolution::UpdateAgents(next) };
     }
-    if let Some(&first) = active.first() {
+    if let Some(first) = active.next() {
         SpaceResolution::Switch(first.clone())
-    } else if !current_space.is_empty() || has_space {
+    } else if !current.space.is_empty() || has_space {
         SpaceResolution::Clear
     } else {
         SpaceResolution::Keep
@@ -593,10 +611,16 @@ impl From<&TopicView> for TopicTag {
 
 #[component]
 pub fn Shell(start: Start) -> Element {
-    #[cfg(not(target_arch = "wasm32"))]
-    let boot = use_hook(|| Endpoints::load().and_then(Live::new));
-    #[cfg(target_arch = "wasm32")]
-    let boot = use_hook(|| Live::new(Endpoints::load_saved().unwrap_or_else(Endpoints::web_defaults)));
+    let (initial, boot_error) = use_hook(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        let loaded = Endpoints::load().and_then(Live::new).map(Some);
+        #[cfg(target_arch = "wasm32")]
+        let loaded = Endpoints::load_saved().map(Live::new).transpose();
+        match loaded {
+            Ok(live) => (live, None),
+            Err(error) => (None, Some(error)),
+        }
+    });
     let initial_layout = use_hook(|| {
         #[cfg(not(test))]
         {
@@ -610,55 +634,9 @@ pub fn Shell(start: Start) -> Element {
     let (request, refreshes) = use_hook(|| watch::channel(()));
     let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
     let pulled = request.clone();
-    let mut ui = Ui {
-        ws: use_signal(|| None),
-        error: use_signal(|| boot.clone().err()),
-        live: use_signal(|| boot.clone().ok()),
-        place: use_signal(|| start.place.clone()),
-        tab: use_signal(|| start.tab),
-        pane: use_signal(|| start.doc.clone().map_or(Pane::Tab, Pane::Doc)),
-        column: use_signal(|| Column::Workspace),
-        filter: use_signal(|| None),
-        filed: use_signal(HashMap::new),
-        refresh: use_callback(move |()| request.send_replace(())),
-        chat: use_signal(ChatState::default),
-        pending: use_signal(|| None),
-        turns: use_signal(HashMap::new),
-        sync: use_signal(|| boot.as_ref().ok().and_then(|l| l.space.as_ref()).map(hub::Space::status).unwrap_or_default()),
-        spaces: use_signal(Vec::new),
-        left_open: use_signal(|| initial_layout.left_open),
-        chat_open: use_signal(|| initial_layout.chat_open),
-        left_width: use_signal(|| initial_layout.left_width),
-        chat_width: use_signal(|| initial_layout.chat_width),
-        dragging: use_signal(|| None),
-        status_menu_open: use_signal(|| false),
-        chat_scope: use_signal(|| ChatScope::Context),
-        spaces_modal: use_signal(|| start.spaces_open),
-        agent_model: use_signal(|| None),
-    };
-    use_context_provider(|| ui);
-    #[cfg(target_arch = "wasm32")]
-    use_hook(move || {
-        // If the browser has no saved override, check `config.json` next to the page.
-        if Endpoints::load_saved().is_none() {
-            spawn(async move {
-                if let Ok(endpoints) = Endpoints::load_web().await {
-                    let current = ui.live().map(|l| l.endpoints);
-                    if current.as_ref() != Some(&endpoints) && Endpoints::load_saved().is_none() {
-                        let mut live_sig = ui.live;
-                        live_sig.set(Live::new(endpoints).ok());
-                        ui.refresh.call(());
-                    }
-                }
-            });
-        }
-    });
-    // The space syncs in the background while the window shows it, and
-    // again from scratch after pairing: each new status reaches the window,
-    // and pulled files reload the workspace.
     let mut syncing = use_signal(|| None::<hub::SyncHandle>);
-    use_effect(move || {
-        let handle = ui.live.read().as_ref().and_then(|live| live.space.as_ref()).map(|space| {
+    let start_sync = use_callback(move |space: Option<hub::Space>| {
+        syncing.set(space.map(|space| {
             let (status_tx, pulled) = (status_tx.clone(), pulled.clone());
             space.start_sync(move |status, files_changed| {
                 status_tx.send_if_modified(|seen| {
@@ -672,15 +650,58 @@ pub fn Shell(start: Start) -> Element {
                     pulled.send_replace(());
                 }
             })
-        });
-        syncing.set(handle);
+        }));
     });
-    // Refresh the discovered spaces list and the agent's model on boot,
-    // pairing, or gateway change.
-    use_effect(move || {
-        let _ = ui.live.read();
-        ui.refresh_spaces();
-        ui.refresh_agent_model();
+    let mut ui = Ui {
+        ws: use_signal(|| None),
+        error: use_signal(|| boot_error),
+        live: use_signal(|| None),
+        start_sync,
+        place: use_signal(|| start.place.clone()),
+        tab: use_signal(|| start.tab),
+        pane: use_signal(|| start.doc.clone().map_or(Pane::Tab, Pane::Doc)),
+        column: use_signal(|| Column::Workspace),
+        filter: use_signal(|| None),
+        filed: use_signal(HashMap::new),
+        refresh: use_callback(move |()| request.send_replace(())),
+        chat: use_signal(ChatState::default),
+        pending: use_signal(|| None),
+        turns: use_signal(HashMap::new),
+        sync: use_signal(hub::Status::default),
+        spaces: use_signal(Vec::new),
+        left_open: use_signal(|| initial_layout.left_open),
+        chat_open: use_signal(|| initial_layout.chat_open),
+        left_width: use_signal(|| initial_layout.left_width),
+        chat_width: use_signal(|| initial_layout.chat_width),
+        dragging: use_signal(|| None),
+        status_menu_open: use_signal(|| false),
+        chat_scope: use_signal(|| ChatScope::Context),
+        spaces_modal: use_signal(|| start.spaces_open),
+        agent_model: use_signal(|| None),
+    };
+    use_context_provider(|| ui);
+    use_hook(move || {
+        if let Some(live) = initial {
+            ui.bind_live(live);
+            return;
+        }
+        // Read the site's gateway before any space discovery can persist a selection.
+        #[cfg(target_arch = "wasm32")]
+        {
+            spawn(async move {
+                let loaded = Endpoints::load_web().await.and_then(Live::new);
+                if ui.live.peek().is_some() {
+                    return; // A gateway was saved while config.json was loading.
+                }
+                match loaded {
+                    Ok(live) => {
+                        ui.bind_live(live);
+                        ui.refresh.call(());
+                    }
+                    Err(error) => ui.error.set(Some(error)),
+                }
+            });
+        }
     });
     use_future(move || ui.load_workspaces(refreshes.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
@@ -1347,24 +1368,38 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
+        let selected = |id: &str| Endpoints::new(id, "https://gateway.example", id);
 
         // No active spaces on server -> drop stale "personal" instead of syncing a 404.
         assert_eq!(
-            resolve_active_space("personal", true, &[archived("family"), archived("personal")]),
+            resolve_active_space(&selected("personal"), true, &[archived("family"), archived("personal")]),
             SpaceResolution::Clear
         );
-        assert_eq!(resolve_active_space("personal", true, &[]), SpaceResolution::Clear);
+        assert_eq!(resolve_active_space(&selected("personal"), true, &[]), SpaceResolution::Clear);
         // Already cleared and no active spaces -> steady state (no loop).
-        assert_eq!(resolve_active_space("", false, &[archived("personal")]), SpaceResolution::Keep);
+        assert_eq!(resolve_active_space(&selected(""), false, &[archived("personal")]), SpaceResolution::Keep);
         // Active space exists while saved space is archived/missing -> switch to first active.
         let work = active("work");
         assert_eq!(
-            resolve_active_space("personal", true, &[archived("personal"), work.clone()]),
+            resolve_active_space(&selected("personal"), true, &[archived("personal"), work.clone()]),
             SpaceResolution::Switch(work.clone())
         );
-        assert_eq!(resolve_active_space("", false, &[work.clone()]), SpaceResolution::Switch(work.clone()));
+        assert_eq!(resolve_active_space(&selected(""), false, &[work.clone()]), SpaceResolution::Switch(work.clone()));
         // Saved space is active -> keep it.
-        assert_eq!(resolve_active_space("work", true, &[archived("personal"), work]), SpaceResolution::Keep);
+        assert_eq!(resolve_active_space(&selected("work"), true, &[archived("personal"), work]), SpaceResolution::Keep);
+    }
+
+    #[test]
+    fn changing_a_review_agent_keeps_the_current_space_connection() {
+        let current = Endpoints::new("work", "https://gateway.example", "assistant");
+        let updated = hub::SpaceInfo {
+            id: "work".into(), enabled: true, agent: "assistant".into(),
+            review_agent: Some("new-reviewer".into()), ..Default::default()
+        };
+        assert_eq!(
+            resolve_active_space(&current, true, std::slice::from_ref(&updated)),
+            SpaceResolution::UpdateAgents(current.with_space(&updated)),
+        );
     }
 
     #[test]

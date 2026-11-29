@@ -4,6 +4,14 @@
 //! optional `config.json` beside the page in a browser.
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn site_connection(published: Option<crate::Endpoints>, previous: Option<crate::Endpoints>) -> Option<crate::Endpoints> {
+    match (published, previous) {
+        (Some(site), Some(last)) if last.uses_gateway(&site.zeroclaw) => Some(last),
+        (site, last) => site.or(last),
+    }
+}
+
 /// Persisted shell panel layout (open state and pixel widths).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiLayout {
@@ -143,6 +151,10 @@ mod imp {
             let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
             crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
+
+        pub fn save_space(&self) -> Result<()> {
+            self.save()
+        }
     }
 
     impl super::UiLayout {
@@ -275,11 +287,11 @@ mod imp {
 
 #[cfg(target_arch = "wasm32")]
 mod imp {
-    use crate::{Endpoints, Result, http_client, request, space_id};
-    use reqwest::Method;
+    use crate::{Endpoints, Result, gateway_url, http_client, resolve_url, space_id};
     use wasm_bindgen::JsValue;
 
     const ENDPOINTS_KEY: &str = "osom.endpoints";
+    const SITE_SPACE_KEY: &str = "osom.site-space";
 
     fn js_err(v: JsValue) -> String {
         v.as_string()
@@ -306,7 +318,11 @@ mod imp {
 
         /// Saved browser settings from `localStorage`, if present.
         pub fn load_saved() -> Option<Self> {
-            let raw = storage()?.get_item(ENDPOINTS_KEY).ok().flatten()?;
+            Self::saved_at(ENDPOINTS_KEY)
+        }
+
+        fn saved_at(key: &str) -> Option<Self> {
+            let raw = storage()?.get_item(key).ok().flatten()?;
             let e: Self = serde_json::from_str(&raw).ok()?;
             (!e.zeroclaw.is_empty()).then(|| tidy(e))
         }
@@ -317,40 +333,54 @@ mod imp {
             if let Some(saved) = Self::load_saved() {
                 return Ok(saved);
             }
-            Ok(Self::site_defaults().await)
+            let site = Self::site_defaults().await;
+            Ok(Self::load_saved().unwrap_or(site))
         }
 
         pub async fn site_defaults() -> Self {
-            let client = http_client();
-            if let Ok(r) = request(
-                &client,
-                Method::GET,
-                "config.json".into(),
-                vec![("Accept".into(), "application/json".into())],
-                None,
-            )
-            .await
-                && (200..300).contains(&r.status)
-                && let Ok(mut e) = serde_json::from_str::<Self>(&r.body)
-            {
-                if e.zeroclaw.is_empty() {
-                    e.zeroclaw = "/_zeroclaw".into();
-                }
-                return tidy(e);
+            let published = Self::published_site().await;
+            let site = super::site_connection(published, Self::saved_at(SITE_SPACE_KEY)).unwrap_or_else(Self::web_defaults);
+            let _ = site.save_at(SITE_SPACE_KEY);
+            site
+        }
+
+        async fn published_site() -> Option<Self> {
+            let response = http_client().get(resolve_url("/config.json"))
+                .header(reqwest::header::ACCEPT, "application/json")
+                .fetch_cache_no_store()
+                .timeout(std::time::Duration::from_secs(5))
+                .send().await.ok()?;
+            if !response.status().is_success() {
+                return None;
             }
-            Self::web_defaults()
+            let mut site: Self = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
+            if site.zeroclaw.is_empty() {
+                site.zeroclaw = Self::web_defaults().zeroclaw;
+            }
+            site.zeroclaw = gateway_url(&site.zeroclaw, true).ok()?.into();
+            Some(tidy(site))
         }
 
         pub fn save(&self) -> Result<()> {
-            let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
-            let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
-            s.set_item(ENDPOINTS_KEY, &text).map_err(js_err)
+            self.save_at(ENDPOINTS_KEY)
         }
 
-        pub fn clear_saved() {
-            if let Some(s) = storage() {
-                let _ = s.remove_item(ENDPOINTS_KEY);
-            }
+        /// Selecting a space on the site's gateway should still follow config.json on the next launch.
+        pub fn save_space(&self) -> Result<()> {
+            let key = if Self::load_saved().is_some() { ENDPOINTS_KEY } else { SITE_SPACE_KEY };
+            self.save_at(key)
+        }
+
+        fn save_at(&self, key: &str) -> Result<()> {
+            let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
+            let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
+            s.set_item(key, &text).map_err(js_err)
+        }
+
+        pub fn use_site_gateway(&self) -> Result<()> {
+            self.save_at(SITE_SPACE_KEY)?;
+            storage().ok_or_else(|| "browser storage is unavailable".to_string())?
+                .remove_item(ENDPOINTS_KEY).map_err(js_err)
         }
     }
 
@@ -433,6 +463,19 @@ pub use imp::{local_tz_offset_secs, token};
 mod tests {
     use super::imp::platform_config_dir;
     use std::path::Path;
+
+    use crate::Endpoints;
+
+    #[test]
+    fn the_site_keeps_its_space_offline_and_follows_a_published_gateway_change() {
+        let selected = Endpoints::new("family", "https://home.example", "family_agent");
+        let same_site = Endpoints::new("", "https://HOME.example:443", "");
+        let migrated = Endpoints::new("", "https://new.example", "");
+        assert_eq!(super::site_connection(None, None), None);
+        assert_eq!(super::site_connection(None, Some(selected.clone())), Some(selected.clone()));
+        assert_eq!(super::site_connection(Some(same_site), Some(selected.clone())), Some(selected.clone()));
+        assert_eq!(super::site_connection(Some(migrated.clone()), Some(selected)), Some(migrated));
+    }
 
     #[test]
     fn ios_uses_application_support_instead_of_readonly_container_root() {

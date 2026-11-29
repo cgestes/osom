@@ -148,21 +148,19 @@ fn site_reset(onclose: EventHandler<()>, mut error: Signal<Option<String>>) -> E
             label: "Site default", tip: "Restore this site's gateway".to_string(), variant: Variant::Ghost,
             onclick: move |_| {
                 spawn(async move {
-                    let next = Endpoints::site_defaults().await;
-                    let current = ui.live().map(|l| l.endpoints);
-                    let change = current.as_ref().is_none_or(|e| e.with_gateway(&next.zeroclaw).as_ref() != Ok(e));
-                    let matches_defaults = current.as_ref() == Some(&next);
-                    match Live::new(next) {
-                        Ok(live) => {
-                            // The legacy override also holds the selected space.
-                            if change || matches_defaults {
-                                Endpoints::clear_saved();
-                            }
-                            if change {
-                                ui.apply_live(live, true);
-                            }
-                            onclose.call(());
-                        }
+                    let site = Endpoints::site_defaults().await;
+                    let current = ui.live().map(|live| live.endpoints);
+                    let result = if let Some(active) = current.filter(|e| e.uses_gateway(&site.zeroclaw)) {
+                        active.use_site_gateway()
+                    } else {
+                        Live::new(site.clone()).and_then(|live| {
+                            site.use_site_gateway()?;
+                            ui.apply_live(live, true);
+                            Ok(())
+                        })
+                    };
+                    match result {
+                        Ok(()) => onclose.call(()),
                         Err(why) => error.set(Some(why)),
                     }
                 });
