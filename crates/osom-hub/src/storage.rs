@@ -155,8 +155,12 @@ mod imp {
     /// The device token. Release builds on macOS keep it in the Keychain. Dev
     /// builds (and other platforms) keep it in a `0600` file under
     /// `~/.config/osom/`: every rebuild is a new binary the Keychain no longer
-    /// trusts, so it would ask again each time. Margin's older token is read
-    /// when there is no newer one. `ZEROCLAW_TOKEN` overrides both.
+    /// trusts, so it would ask again each time. A release build keeps that
+    /// trust from one install to the next only when it is signed with a stable
+    /// identity (`scripts/install-osom-mac.sh` uses this Mac's Apple
+    /// Development one); an ad-hoc signature, as in CI, is new with each
+    /// build. Margin's older token is read when there is no newer one.
+    /// `ZEROCLAW_TOKEN` overrides both.
     pub mod token {
         use crate::{Result, encode};
 

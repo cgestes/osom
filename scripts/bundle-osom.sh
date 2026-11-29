@@ -51,6 +51,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc signature: one stable identity for the app's Keychain entries.
-codesign --force --sign - "$app" >/dev/null
+# Signed with $OSOM_SIGN_IDENTITY, else ad hoc (CI). Why it matters: the
+# device token in crates/osom-hub/src/storage.rs.
+codesign --force --sign "${OSOM_SIGN_IDENTITY:--}" "$app" >/dev/null
 echo "$app"

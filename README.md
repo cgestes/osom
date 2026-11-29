@@ -62,7 +62,8 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | `osom comment-test <page> "<quote>" "<request>"` | Asks the comment agent about a passage of a page, as a new comment thread would, and prints its reply and proposed edit. Uses a throwaway session. |
 | `osom topics --print` | Lists topics with their reminder, discussion, question and doc counts. |
 | `scripts/bundle-osom.sh` | Builds `target/Osom.app`, the Topics window as a double-clickable macOS app. Its icon is drawn at build time by `scripts/lib/osom-icon.swift`. |
-| `scripts/install-osom-ios.sh DEVICE` | Installs and opens the signed native Osom build on a paired iPhone. The phone opens Today and has controls for Topics, Workspace, and Chat. |
+| `scripts/install-osom-mac.sh` | Builds `Osom.app` and installs it in `/Applications`, replacing (and first quitting) the one there, then opens it. Allow the Keychain once, on the first launch: it is signed with this Mac's Apple Development identity, so later installs don't ask again. |
+| `scripts/install-osom-ios.sh [DEVICE]` | Builds the native Osom for iPhone and iPad, then installs and opens it on a paired device: the only one, when `DEVICE` is left out. The phone opens Today and has controls for Topics, Workspace, and Chat. |
 | `scripts/build-osom-web.sh` | Builds `target/osom-web/`, the Dioxus Web build of Osom (same UI, live only — no Margin or demos) ready for Tailscale hosting. |
 | `scripts/serve-osom-web.sh` | Configures `tailscale serve` on the ZeroClaw host to put `osom-server` on one HTTPS origin (tailnet only). It serves `osom-web`, the spaces, and ZeroClaw's client API under `/_zeroclaw`, with zero CORS setup. |
 | `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that stack first with `scripts/dev-osom-server-zeroclaw.sh`, or set `OSOM_CONFIG` to use another config. |
@@ -70,12 +71,7 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | `margin ui` | The design system's gallery: every component in every state, and Markdown as the editor crate draws it. `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`. [Design system](docs/design-system.md) |
 | `cargo test -p osom topics_shots -- --ignored` | Paints each view to `target/topics-shots`. Add `MARGIN_TOPICS_LIVE=1` for the live space. |
 
-To build Osom for your phone, use the device identifier from `xcrun devicectl list devices` and an Apple Development profile for `dev.margin.osom` that includes the phone.
-
-```sh
-RUSTC_WRAPPER= dx build --locked --release --ios --renderer native --package osom --target aarch64-apple-ios --device "$DEVICE" --codesign true
-scripts/install-osom-ios.sh "$DEVICE"
-```
+To put Osom on your phone, you need an Apple Development profile for `dev.margin.osom` that includes the phone. `xcrun devicectl list devices` shows the identifiers `scripts/install-osom-ios.sh` takes.
 
 The installer uses the space, gateway URL and agent names from the Mac's Osom setup. Keep Tailscale connected to reach the space. In **Chat**, use **Pair** with a fresh ZeroClaw code to give the phone its own device token.
 

@@ -1,19 +1,64 @@
 #!/usr/bin/env bash
-# Install the device build produced by dx, using this Mac's Osom connection settings.
+# Build Osom for iPhone and iPad and install it on a paired device with this
+# Mac's Osom connection settings, then open it there.
+#
+#   scripts/install-osom-ios.sh                    # the one paired iPhone or iPad
+#   scripts/install-osom-ios.sh DEVICE             # this one (xcrun devicectl list devices)
+#   scripts/install-osom-ios.sh DEVICE --app APP   # install a signed build of dx's instead
+#
+# The build needs an Apple Development profile for dev.margin.osom that
+# includes the device.
 set -euo pipefail
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "Usage: $0 DEVICE [SIGNED_OSOM_APP]" >&2
-  exit 2
-fi
-device="$1"
+device=""
+build=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --app) build="$2"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "Unknown option: $1" >&2; exit 2 ;;
+    *) [[ -z "$device" ]] || { echo "Usage: $0 [DEVICE] [--app SIGNED_OSOM_APP]" >&2; exit 2; }
+       device="$1"; shift ;;
+  esac
+done
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target="${CARGO_TARGET_DIR:-$root/target}"
-build="${2:-$target/dx/osom/release/ios/Osom.app}"
 out="$target/osom-iphone"
 mkdir -p "$out"
 stage="$(mktemp -d "$out/build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Osom.app"
+
+if [[ -z "$device" ]]; then
+  xcrun devicectl list devices --json-output "$stage/devices.json" >/dev/null
+  device="$(python3 - "$stage/devices.json" <<'PY'
+import json
+import sys
+
+devices = [
+    d for d in json.load(open(sys.argv[1]))["result"]["devices"]
+    if d.get("hardwareProperties", {}).get("platform") == "iOS"
+    and d.get("connectionProperties", {}).get("pairingState") == "paired"
+]
+if len(devices) != 1:
+    for d in devices:
+        print(f"  {d['identifier']}  {d.get('deviceProperties', {}).get('name', '')}", file=sys.stderr)
+    sys.exit(f"{len(devices)} paired iPhones and iPads: name one as DEVICE." if devices
+             else "No paired iPhone or iPad: pair one in Xcode (Window > Devices and Simulators).")
+print(devices[0]["identifier"])
+PY
+)"
+fi
+# Reach it before a build of several minutes.
+xcrun devicectl device info details --device "$device" --timeout 30 >/dev/null || {
+  echo "Cannot reach $device: unlock it, and keep it on this Mac's network or cable." >&2
+  exit 1
+}
+
+if [[ -z "$build" ]]; then
+  build="$target/dx/osom/release/ios/Osom.app"
+  (cd "$root" && RUSTC_WRAPPER= dx build --locked --release --ios --renderer native --package osom \
+    --target aarch64-apple-ios --device "$device" --codesign true)
+fi
 ditto "$build" "$app"
 if [[ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" != dev.margin.osom || ! -f "$app/embedded.mobileprovision" ]]; then
   echo "Expected the signed iPhone build of Osom." >&2
