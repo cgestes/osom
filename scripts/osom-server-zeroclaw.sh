@@ -191,8 +191,12 @@ fi
 [[ -x "$BIN" ]] || { echo "No zeroclaw binary at '$BIN'" >&2; exit 1; }
 
 # Our plugins: build each for wasm32-wasip2, then install it, or update it
-# (which keeps its token and settings).
+# (which keeps its token and settings). An installed plugin is a `●` row of
+# `plugin list`. Read the list whole: `plugin list | grep -q` closes the pipe
+# on the first match, zeroclaw aborts on the broken pipe, and under pipefail
+# that failure reads as "not installed".
 SRC="${ZEROCLAW_SRC/#\~/$HOME}"
+PLUGINS="$("$BIN" plugin list 2>/dev/null || true)"
 for dir in "$SRC"/plugins/*/; do
   [[ -f "$dir/manifest.toml" ]] || continue
   name="$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/manifest.toml" | head -1)"
@@ -205,7 +209,7 @@ for dir in "$SRC"/plugins/*/; do
   echo "Building plugin $name ..."
   (cd "$dir" && cargo build --locked --release --target wasm32-wasip2)
   cp "$dir/target/wasm32-wasip2/release/$wasm" "$dir/$wasm"
-  if "$BIN" plugin list 2>/dev/null | grep -q "● $name v.* — installed"; then
+  if grep -qF "● $name v" <<<"$PLUGINS"; then
     "$BIN" plugin update "$name" --from "$dir"
   else
     "$BIN" plugin install "$dir"
