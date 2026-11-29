@@ -106,6 +106,10 @@ zeroclaw skills install skills/osom-space --bundle osom
 
 Build with `--features embed-web` to put `osom-web` inside the binary. Run `scripts/build-osom-web.sh` first. Without it, set `web_dir` in `server.toml`.
 
+## Export Apple Notes
+
+[`tools/apple-notes-export`](tools/apple-notes-export/README.md) mirrors Apple Notes into a folder of Markdown files, attachments included, so they can go to Google Drive or into a space. It runs on the Mac that has the notes, with plain `python3`.
+
 ## Test native Live editing
 
 Run `./scripts/test-editor --inspect` to open a fresh native note. In an existing Live note, click in the text and press **F8** to toggle the inspector. On keyboards with media keys, use **Fn+F8** and **Fn+F9**. [Inspector preview](mockup/native-inspector.png)
