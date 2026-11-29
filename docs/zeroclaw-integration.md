@@ -26,7 +26,7 @@ The fork's `main` is upstream `master` plus these commits, rebased when upstream
 | Telegram: label topic messages | Inbound forum-topic messages start with `[Topic: <name> #<id>]`. | It runs in the Telegram channel's update parsing. |
 | Atomic `file_edit` | `file_edit` writes a synced temp file and renames it, as `file_write` does. Before, a crash or a full disk could leave the file truncated. | `file_edit` is a built-in tool. |
 
-`scripts/osom-server-zeroclaw.sh` builds a checkout of `main` with our features (its `FEATURES` list) and runs it under `osom-server`. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
+`main` also holds our ZeroClaw plugins in `plugins/` (`slack-home`, the Slack App Home tab). `scripts/osom-server-zeroclaw.sh` builds a checkout of `main` with our features (its `FEATURES` list), builds and installs those plugins, and runs it under `osom-server`. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
 
 ## Why not WASM plugins
 

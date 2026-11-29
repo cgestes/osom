@@ -20,6 +20,9 @@
 # ZEROCLAW_SRC in your shell profile on a machine whose checkout is
 # elsewhere. --zeroclaw-bin (or $ZEROCLAW_BIN) skips the build.
 #
+# Our ZeroClaw plugins, in the checkout's plugins/ (slack-home), are built
+# for wasm32-wasip2 and installed, or updated with their settings kept.
+#
 # osom-server starts this ZeroClaw only when none answers at its
 # `[zeroclaw] url`, so stop a ZeroClaw that already runs (a systemd unit, a
 # terminal) first. Ctrl-C stops both.
@@ -178,6 +181,28 @@ if [[ -z "$BIN" ]]; then
   BIN="${TARGET_DIR:-$SRC/target}/release/zeroclaw"
 fi
 [[ -x "$BIN" ]] || { echo "No zeroclaw binary at '$BIN'" >&2; exit 1; }
+
+# Our plugins: build each for wasm32-wasip2, then install it, or update it
+# (which keeps its token and settings).
+SRC="${ZEROCLAW_SRC/#\~/$HOME}"
+for dir in "$SRC"/plugins/*/; do
+  [[ -f "$dir/manifest.toml" ]] || continue
+  name="$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/manifest.toml" | head -1)"
+  wasm="$(sed -n 's/^wasm_path = "\(.*\)"/\1/p' "$dir/manifest.toml" | head -1)"
+  if [[ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-wasip2" ]]; then
+    echo "Not building plugin $name: Rust has no wasm32-wasip2 target (rustup target add wasm32-wasip2)." >&2
+    echo "The installed version stays." >&2
+    continue
+  fi
+  echo "Building plugin $name ..."
+  (cd "$dir" && cargo build --locked --release --target wasm32-wasip2)
+  cp "$dir/target/wasm32-wasip2/release/$wasm" "$dir/$wasm"
+  if "$BIN" plugin list 2>/dev/null | grep -q "● $name v.* — installed"; then
+    "$BIN" plugin update "$name" --from "$dir"
+  else
+    "$BIN" plugin install "$dir"
+  fi
+done
 
 cd "$ROOT"
 SERVER_FEATURES=()
