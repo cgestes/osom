@@ -287,7 +287,7 @@ impl ConnectionChoices {
 /// `telegram_<alias>`, its settings under `/channels/telegram/<alias>`.
 /// A bot added through Osom has the alias `osom_bot_<its Telegram id>`.
 /// JSON carries it as the plain string.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct TelegramChannelId(String);
 

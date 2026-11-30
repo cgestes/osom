@@ -19,10 +19,18 @@ use crate::config::ServerConfig;
 
 const CACHE_TTL: Duration = Duration::from_secs(15);
 
+/// The last tailnet scan, and this server's id.
 #[derive(Clone, Default)]
 pub struct TailnetCache {
     inner: Arc<Mutex<Option<(Instant, TailnetDiscovery)>>>,
-    id: Arc<OnceLock<String>>,
+    id: Arc<str>,
+}
+
+impl TailnetCache {
+    /// Read (or make) this server's id once, now, from ZeroClaw's folder.
+    pub fn new(zeroclaw_dir: &Path) -> Self {
+        Self { inner: Default::default(), id: kept_id(&zeroclaw_dir.join("osom"), &machine()).into() }
+    }
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -47,15 +55,20 @@ pub fn server_name(config: &ServerConfig) -> String {
     host_short_name().to_owned()
 }
 
+/// What `program args` prints, when it runs and succeeds.
+fn output_of(program: &str, args: &[&str]) -> Option<String> {
+    std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+}
+
 fn host_short_name() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
-        std::process::Command::new("hostname")
-            .arg("-s")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
+        output_of("hostname", &["-s"])
             .map(|s| s.trim().trim_end_matches(".local").to_owned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "osom".into())
@@ -63,17 +76,8 @@ fn host_short_name() -> &'static str {
 }
 
 /// This server's id, the same whichever address a client reaches it at:
-/// it says nothing about the server but that two addresses are one. Read
-/// once (`main` asks before serving) from `<ZeroClaw dir>/osom/server-id`.
-pub fn server_id(state: &AppState) -> String {
-    state
-        .tailnet
-        .id
-        .get_or_init(|| kept_id(&state.config.get().zeroclaw.dir().join("osom"), &machine()))
-        .clone()
-}
-
-/// The id kept in `dir/server-id`, or a new random one. The file names the
+/// it says nothing about the server but that two addresses are one.
+/// Kept in `dir/server-id`, or a new random one. The file names the
 /// machine it was made on: a copy of the folder on another one (rsync, a
 /// restored backup, a cloned VM) makes its own id there. Git ignores it, so
 /// a server cloned from a pushed folder does too.
@@ -84,10 +88,6 @@ fn kept_id(dir: &Path, machine: &str) -> String {
         && on == machine
         && !id.is_empty()
     {
-        // Servers before this one wrote the file without ignoring it.
-        if let Err(why) = crate::zeroclaw::ignore_in_git(dir, "server-id") {
-            eprintln!("osom-server: could not keep the server id out of git: {why}");
-        }
         return id.to_owned();
     }
     let id: String = rand::random::<[u8; 12]>().iter().map(|b| format!("{b:02x}")).collect();
@@ -101,15 +101,10 @@ fn kept_id(dir: &Path, machine: &str) -> String {
 /// its machine id on Linux, else its host name.
 fn machine() -> String {
     let platform = if cfg!(target_os = "macos") {
-        std::process::Command::new("ioreg")
-            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|out| {
-                let line = out.lines().find(|l| l.contains("\"IOPlatformUUID\""))?;
-                Some(line.rsplit('"').nth(1)?.to_owned())
-            })
+        output_of("ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"]).and_then(|out| {
+            let line = out.lines().find(|l| l.contains("\"IOPlatformUUID\""))?;
+            Some(line.rsplit('"').nth(1)?.to_owned())
+        })
     } else {
         ["/etc/machine-id", "/var/lib/dbus/machine-id"]
             .iter()
@@ -117,8 +112,7 @@ fn machine() -> String {
             .map(|id| id.trim().to_owned())
     };
     let seen = platform.filter(|id| !id.is_empty()).unwrap_or_else(|| host_short_name().to_owned());
-    let digest = Sha256::digest(seen.as_bytes());
-    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+    format!("{:x}", Sha256::digest(seen.as_bytes()))[..16].to_owned()
 }
 
 /// Unauthenticated public discovery endpoint. Reveals no space names, agents,
@@ -129,7 +123,7 @@ pub async fn handle_discover(State(state): State<AppState>) -> Response {
         name: server_name(&state.config.get()),
         version: env!("CARGO_PKG_VERSION").into(),
         gateway: "/_zeroclaw".into(),
-        id: server_id(&state),
+        id: state.tailnet.id.to_string(),
     })
 }
 
@@ -164,14 +158,11 @@ mod tests {
         assert_eq!(kept_id(dir.path(), "m1"), first, "kept across restarts");
         assert_ne!(kept_id(dir.path(), "m2"), first, "a copy on another machine makes its own");
 
-        // A file from before: an id alone, and no .gitignore beside it.
+        // A file from before (an id alone, no .gitignore) is made again, ignored.
         let old = tempfile::tempdir().unwrap();
         std::fs::write(old.path().join("server-id"), "0123456789abcdef01234567").unwrap();
         assert_ne!(kept_id(old.path(), "m1"), "0123456789abcdef01234567");
-        let again = kept_id(old.path(), "m1");
-        std::fs::remove_file(old.path().join(".gitignore")).unwrap();
-        assert_eq!(kept_id(old.path(), "m1"), again);
         let ignored = std::fs::read_to_string(old.path().join(".gitignore")).unwrap();
-        assert!(ignored.lines().any(|l| l == "/server-id"), "an existing id is ignored too");
+        assert!(ignored.lines().any(|l| l == "/server-id"));
     }
 }

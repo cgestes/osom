@@ -65,17 +65,17 @@ fn implicit_owner(cfg: &Value) -> Option<&str> {
 
 /// The peer groups that let people chat with `channel`: its own
 /// `telegram_<alias>` group, and any other group naming the channel.
-fn peer_groups<'a>(cfg: &'a Value, channel: &'a str) -> impl Iterator<Item = (&'a String, &'a Value)> + 'a {
-    let own = TelegramChannelId::parse(channel).map(|c| c.peer_group());
+fn peer_groups<'a>(cfg: &'a Value, channel: &'a TelegramChannelId) -> impl Iterator<Item = (&'a String, &'a Value)> + 'a {
+    let own = channel.peer_group();
     cfg["peer_groups"]
         .as_object()
         .into_iter()
         .flatten()
-        .filter(move |(key, row)| row["channel"] == channel || own.as_ref() == Some(*key))
+        .filter(move |(key, row)| row["channel"] == channel.as_str() || **key == own)
 }
 
 /// Who may chat with `channel`, as written in its peer groups.
-fn people(cfg: &Value, channel: &str) -> Vec<String> {
+fn people(cfg: &Value, channel: &TelegramChannelId) -> Vec<String> {
     let mut people: Vec<String> = peer_groups(cfg, channel).flat_map(|(_, row)| strings(&row["external_peers"])).collect();
     people.sort();
     people.dedup();
@@ -133,7 +133,7 @@ pub(super) fn inventory(
             let key = bot_id.map(|id| String::from(TelegramChannelId::osom_bot(id)));
             Some(TelegramChannel {
                 username: usernames.get(key.as_ref().unwrap_or(&name)).cloned(),
-                people: people(cfg, &name),
+                people: people(cfg, &channel),
                 channel,
                 bot_id,
                 enabled,
@@ -161,19 +161,19 @@ fn configured_channel(
     })?;
     let mut ids = BTreeMap::new();
     if let Some(aliases) = cfg["channels"]["telegram"].as_object() {
-        for (alias, row) in aliases {
+        for (alias, row) in aliases.iter().filter(|(alias, _)| !alias.is_empty()) {
             if row["enabled"] == true || row["bot_token"].as_str().is_some_and(|s| !s.is_empty()) {
-                ids.insert(TelegramChannelId::from_alias(alias).into(), None);
+                ids.insert(TelegramChannelId::from_alias(alias), None);
             }
         }
     }
     for row in rows {
-        let Some(name) = row["name"].as_str().filter(|n| TelegramChannelId::parse(n).is_some()) else {
+        let Some(name) = row["name"].as_str().and_then(TelegramChannelId::parse) else {
             continue;
         };
         let reported = row["telegram_bot_id"].as_u64().filter(|id| *id != 0);
         if reported.is_some() || row["enabled"] == true {
-            ids.insert(name.to_owned(), reported);
+            ids.insert(name, reported);
         }
         if reported.is_some()
             && reported == id
@@ -193,7 +193,7 @@ fn configured_channel(
             "ZeroClaw could not identify a configured Telegram bot. Use Test chat for an assigned bot. To connect by token, rebuild ZeroClaw with the Osom build script and check the channel’s token.",
         ));
     }
-    if ids.get(bot.channel.as_str()).is_some_and(|stored| *stored != id) {
+    if ids.get(&bot.channel).is_some_and(|stored| *stored != id) {
         return Err(fail(
             StatusCode::CONFLICT,
             "The Telegram channel for this bot ID already contains a different bot. Review it in ZeroClaw.",
@@ -210,15 +210,14 @@ fn configured_channel(
             "This bot has multiple channels in ZeroClaw. Keep one channel for the bot before connecting it.",
         ));
     }
-    check_owner(cfg, agent, found.as_deref().unwrap_or(bot.channel.as_str()))?;
+    check_owner(cfg, agent, found.as_ref().unwrap_or(&bot.channel).as_str())?;
     if found.is_some() && implicit_owner(cfg).is_some_and(|owner| owner != agent) {
         return Err(fail(
             StatusCode::CONFLICT,
             "This bot belongs to another space agent.",
         ));
     }
-    // Every name in `ids` parsed as a Telegram channel above.
-    Ok(found.as_deref().and_then(TelegramChannelId::parse))
+    Ok(found)
 }
 
 /// The first explicit agent binding switches ZeroClaw out of its legacy
@@ -342,7 +341,7 @@ pub(super) async fn verify(
 
 #[derive(Deserialize)]
 pub(super) struct Check {
-    channel: String,
+    channel: TelegramChannelId,
 }
 
 pub(super) async fn health(
@@ -356,7 +355,7 @@ pub(super) async fn health(
     let channels = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
     if !inventory(&cfg, &agent, &channels, &BTreeMap::new())
         .iter()
-        .any(|bot| bot.channel.as_str() == channel)
+        .any(|bot| bot.channel == *channel)
     {
         return Err(fail(
             StatusCode::NOT_FOUND,
@@ -511,7 +510,7 @@ fn invalid_token() -> crate::api::ApiError {
 
 #[derive(Deserialize)]
 pub(super) struct Remove {
-    channel: String,
+    channel: TelegramChannelId,
 }
 
 pub(super) async fn disconnect(
@@ -523,22 +522,18 @@ pub(super) async fn disconnect(
     let _guard = state.integrations.changes.lock().await;
     let (agent, cfg) = config_for(&state, &id, &device).await?;
     let channels = strings(&cfg["agents"][&agent]["channels"]);
-    let bot = TelegramChannelId::parse(&body.channel)
-        .filter(TelegramChannelId::is_osom_bot)
-        .ok_or_else(|| {
-            fail(
-                StatusCode::BAD_REQUEST,
-                "Only bots added here can be disconnected here.",
-            )
-        })?;
-    if !channels.contains(&body.channel) {
+    let bot = &body.channel;
+    if !bot.is_osom_bot() {
+        return Err(fail(StatusCode::BAD_REQUEST, "Only bots added here can be disconnected here."));
+    }
+    if !channels.iter().any(|c| *bot == c.as_str()) {
         return Err(fail(
             StatusCode::NOT_FOUND,
             "This bot is not assigned to this space.",
         ));
     }
-    check_owner(&cfg, &agent, &body.channel)?;
-    let mut ops = change_list(&agent, "channels", channels, &body.channel, false);
+    check_owner(&cfg, &agent, bot.as_str())?;
+    let mut ops = change_list(&agent, "channels", channels, bot.as_str(), false);
     ops.extend([
         field(format!("{}/enabled", bot.settings_path()), false),
         json!({"op":"remove","path":format!("{}/bot_token", bot.settings_path())}),
@@ -546,7 +541,7 @@ pub(super) async fn disconnect(
     ]);
     apply(&state, &device, ops).await?;
     update_choices(&state, &id, &agent, |s| {
-        s.telegram_usernames.remove(&body.channel);
+        s.telegram_usernames.remove(body.channel.as_str());
         s.connections.telegram = !s.telegram_usernames.is_empty();
     })
     .await?;
@@ -555,7 +550,7 @@ pub(super) async fn disconnect(
 
 #[derive(Deserialize)]
 pub(super) struct RemovePerson {
-    channel: String,
+    channel: TelegramChannelId,
     person: String,
 }
 
@@ -570,7 +565,7 @@ pub(super) async fn remove_person(
     let _guard = state.integrations.changes.lock().await;
     let (agent, cfg) = config_for(&state, &id, &device).await?;
     let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
-    if !inventory(&cfg, &agent, &registry, &BTreeMap::new()).iter().any(|bot| bot.channel.as_str() == body.channel) {
+    if !inventory(&cfg, &agent, &registry, &BTreeMap::new()).iter().any(|bot| bot.channel == body.channel) {
         return Err(fail(StatusCode::NOT_FOUND, "This bot is not connected to this space."));
     }
     let mut ops = Vec::new();

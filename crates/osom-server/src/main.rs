@@ -175,7 +175,7 @@ async fn serve(
     ));
 
     let state = AppState {
-        tailnet: Default::default(),
+        tailnet: osom_server::tailnet::TailnetCache::new(&config.zeroclaw.dir()),
         integrations: Default::default(),
         config: store.clone(),
         workspaces,
@@ -183,8 +183,6 @@ async fn serve(
         zeroclaw: Some(zc.clone()),
         web: Arc::new(web.clone()),
     };
-    // Read before serving, not by the first /_osom/discover request.
-    osom_server::tailnet::server_id(&state);
     eprintln!(
         "osom-server: listening on http://{listen} ({} space(s), osom-web: {}, ZeroClaw: {}, settings: {})",
         config.spaces.values().filter(|s| s.enabled).count(),

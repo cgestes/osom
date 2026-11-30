@@ -218,7 +218,7 @@ fn fixture(zeroclaw: Option<&str>, web: bool) -> Fixture {
     };
     let zc = zeroclaw.map(ZeroClaw::new);
     let state = AppState {
-        tailnet: Default::default(),
+        tailnet: osom_server::tailnet::TailnetCache::new(&zc_dir),
         integrations: Default::default(),
         config: ConfigStore::in_memory(config),
         workspaces: Arc::new(Workspaces::new(zc_dir.clone())),

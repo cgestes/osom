@@ -345,23 +345,15 @@ impl GoogleApi<'_> {
             )
             .await?;
         let mime = meta["mimeType"].as_str().unwrap_or("");
-        let permitted = GoogleService::of_drive_mime(mime).is_none_or(|s| s.level(access) != Access::Off);
-        if !permitted {
+        let service = GoogleService::of_drive_mime(mime);
+        if service.is_some_and(|s| s.level(access) == Access::Off) {
             return Err("Reading this Google file type is off for this space.".into());
         }
-        let req = match mime {
-            "application/vnd.google-apps.document" => self
-                .http
-                .get(format!("{base}/export"))
-                .query(&[("mimeType", "text/plain")]),
-            "application/vnd.google-apps.spreadsheet" => self
-                .http
-                .get(format!("{base}/export"))
-                .query(&[("mimeType", "text/csv")]),
-            _ => self
-                .http
-                .get(base)
-                .query(&[("alt", "media"), ("supportsAllDrives", "true")]),
+        // Google's own documents are exported as text; other files are read as they are.
+        let req = match service {
+            Some(GoogleService::Docs) => self.http.get(format!("{base}/export")).query(&[("mimeType", "text/plain")]),
+            Some(GoogleService::Sheets) => self.http.get(format!("{base}/export")).query(&[("mimeType", "text/csv")]),
+            _ => self.http.get(base).query(&[("alt", "media"), ("supportsAllDrives", "true")]),
         };
         let data = self.bytes(req).await?;
         Ok(match String::from_utf8(data) {
