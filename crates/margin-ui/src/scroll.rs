@@ -84,6 +84,20 @@ pub fn check_near_bottom(handle: &ScrollHandle, threshold: f64, on_result: impl 
     }
 }
 
+/// The native OS clipboard's text, via Blitz's `shell_provider`. `None` on
+/// `wasm32`, where reading needs the browser's permission prompt.
+pub fn read_native_clipboard(handle: &ScrollHandle) -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        handle.inner.doc().shell_provider.get_clipboard_text().ok()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = handle;
+        None
+    }
+}
+
 /// Copy `text` to the native OS clipboard via Blitz's `shell_provider`.
 /// Returns `false` on `wasm32`, where callers use the browser Clipboard API.
 pub fn copy_native_clipboard(handle: &ScrollHandle, text: String) -> bool {

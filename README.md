@@ -138,7 +138,7 @@ Choose **Add bot** in the space editor. Selecting Telegram when you create a spa
 | Step | Where | What to do | What to look for |
 | --- | --- | --- | --- |
 | 1. Create | Telegram → **@BotFather** | Send `/newbot`. When prompted, send a display name, such as `Family assistant`, then a unique username ending in `bot`, such as `family_osom_bot`. | BotFather sends a message containing the bot token. For an existing bot, choose **Use an existing bot**, send `/mybots`, select it, and open **API Token**. |
-| 2. Verify | Osom | Select **I have a bot token**, paste the token, and choose **Verify bot**. | Osom displays the bot’s verified @username. |
+| 2. Verify | Osom | Select **I have a bot token** and paste the token, or choose **Paste** on Mac and iPhone. Osom checks it with Telegram as soon as it is pasted; **Verify bot** checks a typed one. | Osom displays the bot’s verified @username. |
 | 3. Allow your account | Osom | Enter your personal Telegram @username from **Settings → Edit Profile**, or your numeric Telegram user ID. Choose **Connect bot**. | Osom opens the chat test for that bot. |
 | 4. Test | Telegram → **your bot** | Tap **Start**, or send `/start` in an existing chat. | When the space’s agent replies, return to Osom and choose **I received a reply**. If it stays silent, **No reply? Check gateway** checks the listener. |
 

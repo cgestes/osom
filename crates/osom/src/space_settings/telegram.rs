@@ -64,6 +64,16 @@ fn StepActions(
     }
 }
 
+/// Whether `text` has the shape of a token from BotFather: the bot's
+/// number, a colon, then about 35 letters, digits, `_` and `-`.
+fn looks_like_bot_token(text: &str) -> bool {
+    let Some((number, secret)) = text.trim().split_once(':') else { return false };
+    (5..=12).contains(&number.len())
+        && number.bytes().all(|b| b.is_ascii_digit())
+        && (30..=50).contains(&secret.len())
+        && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 fn suggested_username(id: &str) -> String {
     let stem = id.replace('-', "_");
     let prefix = if stem.starts_with(|c: char| c.is_ascii_digit()) {
@@ -116,6 +126,9 @@ fn BotToken(
     onback: EventHandler<()>,
 ) -> Element {
     let mut instructions_open = use_signal(|| show_existing);
+    let mut clipboard = use_signal(|| None::<ui::ScrollHandle>);
+    let mut paste_note = use_signal(|| None::<&'static str>);
+    let mut token = token;
     let expanded = instructions_open();
     let help_label = if expanded {
         "Hide token instructions"
@@ -123,11 +136,31 @@ fn BotToken(
         "Show how to find a bot token"
     };
     rsx! {
-        p { class: GUIDE_TEXT, "Paste the token from BotFather’s message. Osom will show you which bot it belongs to." }
+        p { class: GUIDE_TEXT, "Paste the token from BotFather’s message. Osom checks it with Telegram as soon as it’s pasted." }
         div { class: "flex flex-col gap-1.5",
+            onmounted: move |e| clipboard.set(ui::capture_scroll(&e)),
             label { r#for: "space-bot-token", class: "type-control text-ink", "Bot token" }
-            Field { id: "space-bot-token", value: token, secret: true, disabled: busy, onenter: onverify, onescape: onback }
-            div { class: "type-hint text-muted", "Include the colon in the middle of the token." }
+            div { class: "flex items-center gap-2",
+                Field { id: "space-bot-token", value: token, secret: true, disabled: busy, class: "flex-auto", onenter: onverify, onescape: onback }
+                if !cfg!(target_arch = "wasm32") {
+                    Button { id: "telegram-paste-token", label: "Paste the bot token", text: "Paste", icon: Icon::Copy, disabled: busy,
+                        onclick: move |_| {
+                            match clipboard.peek().as_ref().and_then(ui::read_native_clipboard) {
+                                Some(text) if looks_like_bot_token(&text) => {
+                                    paste_note.set(None);
+                                    token.set(text.trim().to_owned());
+                                }
+                                Some(_) => paste_note.set(Some("The clipboard doesn’t hold a bot token. Copy the whole token from BotFather’s last message.")),
+                                None => paste_note.set(Some("Osom couldn’t read the clipboard. Paste into the field instead.")),
+                            }
+                        } }
+                }
+            }
+            if let Some(note) = paste_note() {
+                div { role: "status", class: "type-hint text-alert", "{note}" }
+            } else {
+                div { class: "type-hint text-muted", "Include the colon in the middle of the token." }
+            }
         }
         div { class: "flex flex-col",
             Disclosure { id: "telegram-find-token", label: help_label, expanded,
@@ -293,6 +326,19 @@ pub(super) fn TelegramOnboarding(
             busy.set(false);
         });
     });
+    // A pasted token is checked straight away, once per value.
+    let mut checked_token = use_signal(String::new);
+    use_effect(move || {
+        let value = token.read().trim().to_owned();
+        if matches!(*step.read(), Step::Token { .. })
+            && looks_like_bot_token(&value)
+            && *checked_token.peek() != value
+            && !*busy.peek()
+        {
+            checked_token.set(value);
+            advance.call(());
+        }
+    });
     let back = use_callback(move |()| {
         if *busy.peek() {
             return;
@@ -392,6 +438,31 @@ mod tests {
             assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
         }
         assert_eq!(suggested_username("family"), "family_osom_bot");
+    }
+
+    #[test]
+    fn only_a_token_shaped_text_counts_as_a_bot_token() {
+        assert!(looks_like_bot_token("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"));
+        assert!(looks_like_bot_token("  12345:Example-Wide_and_Narrow_1234567890123456\n"));
+        for text in ["", "123456789", "abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "123456789:short", "123456789:has space in the middle of it 12345", "@family_osom_bot"] {
+            assert!(!looks_like_bot_token(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_pasted_token_is_checked_without_pressing_verify() {
+        use margin_editor::testing::{commit_text, open, tap, text};
+        let mut doc = open(VirtualDom::new(|| {
+            let gateway = use_signal(|| None::<Live>);
+            let busy = use_signal(|| false);
+            let space = SpaceInfo { id: "family".into(), enabled: true, ..Default::default() };
+            rsx! { TelegramOnboarding { gateway, space, busy, entry: BotEntry::New, onconnected: |_| {}, onclose: |_| {} } }
+        }));
+        tap(&mut doc, "telegram-have-token");
+        tap(&mut doc, "space-bot-token");
+        commit_text(&mut doc, "1234567890:Example-Wide_and_Narrow_1234567890123456");
+        // No gateway here: the check that started on its own reports that.
+        assert!(text(&doc, "telegram-step-error").contains("Connect to the gateway"));
     }
 
     #[test]
