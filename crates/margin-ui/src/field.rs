@@ -10,6 +10,7 @@ pub fn TextField(
     placeholder: String,
     #[props(default)] multiline: bool,
     #[props(default)] id: Option<String>,
+    #[props(default)] disabled: bool,
     #[props(default)] onenter: Option<EventHandler<()>>,
     #[props(default)] onescape: Option<EventHandler<()>>,
 ) -> Element {
@@ -43,13 +44,13 @@ pub fn TextField(
         span { class: "ui-field relative flex flex-auto min-w-0",
             if multiline {
                 textarea {
-                    id, rows: "2", value: "{value}",
+                    id, rows: "2", value: "{value}", disabled,
                     class: "flex-auto min-w-0 m-0 p-0 border-0 outline-none bg-transparent text-ink [font:inherit] select-text resize-none",
                     oninput: input, onkeydown: keys
                 }
             } else {
                 input {
-                    id, value: "{value}",
+                    id, value: "{value}", disabled,
                     class: "flex-auto min-w-0 m-0 p-0 border-0 outline-none bg-transparent text-ink [font:inherit] select-text",
                     oninput: input, onkeydown: keys
                 }
@@ -62,26 +63,133 @@ pub fn TextField(
 }
 
 /// A text field in its frame: the one look for a field in a form. `mono`
-/// for URLs, codes and ids; `multiline` for a short paragraph. The frame
-/// takes the accent while its field has the focus, and grows to a 44 px
-/// touch target on narrow windows. `class` adds layout only (`flex-auto`,
-/// a width).
+/// for URLs, codes and ids; `multiline` for a short paragraph; `secret` for
+/// a token or a key, shown as dots. The frame takes the accent while its
+/// field has the focus, and grows to a 44 px touch target on narrow windows.
+/// `class` adds layout only (`flex-auto`, a width).
 #[component]
 pub fn Field(
     value: Signal<String>,
-    placeholder: String,
+    #[props(default)] placeholder: String,
     #[props(default)] id: Option<String>,
     #[props(default)] mono: bool,
     #[props(default)] multiline: bool,
+    #[props(default)] secret: bool,
+    #[props(default)] disabled: bool,
     #[props(default)] class: String,
     #[props(default)] onenter: Option<EventHandler<()>>,
     #[props(default)] onescape: Option<EventHandler<()>>,
 ) -> Element {
-    let font = if mono { "font-mono text-body" } else { "type-ui" };
-    let size = if multiline { "min-h-[52px] py-1.5" } else { "h-8 max-sm:h-11 items-center" };
+    let font = if mono || secret { "font-mono text-body" } else { "type-ui" };
+    let size = if multiline && !secret { "min-h-[52px] py-1.5" } else { "h-8 max-sm:h-11 items-center" };
     rsx! {
         div { class: "flex {size} px-2.5 min-w-0 overflow-hidden border border-solid border-line-strong rounded-md bg-surface focus-within:border-accent {font} {class}",
-            TextField { value, placeholder, multiline, id, onenter, onescape }
+            if secret {
+                SecretText { value, id, disabled, onenter, onescape }
+            } else {
+                TextField { value, placeholder, multiline, id, disabled, onenter, onescape }
+            }
+        }
+    }
+}
+
+/// The one-line field of a secret `Field`. A browser masks a password input
+/// itself. Blitz paints it as plain text, so natively the text is drawn
+/// transparent and a mask of dots, in the same monospace advance, follows
+/// the input's scroll on paste, selection and resize. With an `id`, the
+/// mask is `{id}-mask`.
+#[component]
+fn SecretText(
+    value: Signal<String>,
+    id: Option<String>,
+    disabled: bool,
+    onenter: Option<EventHandler<()>>,
+    onescape: Option<EventHandler<()>>,
+) -> Element {
+    let mut value = value;
+    #[cfg(target_arch = "wasm32")]
+    let ink = "text-ink";
+    #[cfg(not(target_arch = "wasm32"))]
+    let ink = "text-transparent caret-ink";
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut field = use_signal(|| None::<dioxus_native::NodeHandle>);
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut offset = use_signal(|| 0.0f32);
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut sync_scroll = move || {
+        let Some(handle) = field.peek().clone() else {
+            return;
+        };
+        let doc = handle.doc();
+        let next = doc
+            .get_node(handle.node_id())
+            .and_then(|n| n.element_data())
+            .and_then(|e| e.text_input_data())
+            .map_or(0.0, |input| input.scroll_offset);
+        if *offset.peek() != next {
+            offset.set(next);
+        }
+    };
+    // Only a window delivers redraws; a test document has none.
+    #[cfg(not(target_arch = "wasm32"))]
+    if use_hook(|| try_consume_context::<std::sync::Arc<dyn dioxus_native::winit::window::Window>>().is_some()) {
+        let mut sync = sync_scroll;
+        dioxus_native::use_window_event(move |event, _| {
+            if matches!(event, dioxus_native::winit::event::WindowEvent::RedrawRequested) {
+                sync();
+            }
+        });
+    }
+    let keys = move |e: KeyboardEvent| {
+        e.stop_propagation();
+        match e.key() {
+            Key::Named(NamedKey::Enter) => {
+                e.prevent_default();
+                if let Some(enter) = onenter {
+                    enter.call(());
+                }
+            }
+            Key::Named(NamedKey::Escape) => {
+                if let Some(escape) = onescape {
+                    e.prevent_default();
+                    escape.call(());
+                }
+            }
+            _ => {}
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let mask_id = id.as_ref().map(|id| format!("{id}-mask"));
+    rsx! {
+        span { class: "relative flex flex-auto items-center min-w-0 overflow-hidden",
+            input {
+                id, r#type: "password", autocomplete: "off", spellcheck: "false", disabled,
+                class: "min-w-0 w-full m-0 p-0 border-0 outline-none bg-transparent [font:inherit] leading-5 select-text {ink}",
+                value: "{value}",
+                onmounted: move |_e| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    field.set(_e.downcast::<dioxus_native::NodeHandle>().cloned());
+                },
+                oninput: move |e| {
+                    e.stop_propagation();
+                    value.set(e.value());
+                    #[cfg(not(target_arch = "wasm32"))]
+                    sync_scroll();
+                },
+                onkeydown: keys,
+            }
+            {
+                #[cfg(not(target_arch = "wasm32"))]
+                let mask = rsx! {
+                    span { id: mask_id, aria_hidden: "true",
+                        class: "absolute pointer-events-none whitespace-nowrap [font:inherit] leading-5 text-ink",
+                        left: "-{offset}px", {"•".repeat(value.read().chars().count())}
+                    }
+                };
+                #[cfg(target_arch = "wasm32")]
+                let mask = rsx! {};
+                mask
+            }
         }
     }
 }
@@ -192,5 +300,31 @@ pub fn CheckItem(
                 span { class: "ml-auto text-faint font-mono text-[10.5px] font-normal whitespace-nowrap", "{tag}" }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use blitz_dom::Document;
+    use dioxus_native::DioxusDocument;
+
+    #[test]
+    fn a_secret_field_draws_dots_over_its_text_natively() {
+        fn app() -> Element {
+            let token = use_signal(|| "123:abc".to_string());
+            rsx! { Field { value: token, secret: true, id: "token".to_string() } }
+        }
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), Default::default());
+        doc.initial_build();
+        doc.poll(None);
+        doc.inner.borrow_mut().resolve(0.0);
+        let dom = doc.inner.borrow();
+        let input = dom.get_node(dom.get_element_by_id("token").unwrap()).unwrap();
+        assert_eq!(input.attr("type".into()), Some("password"));
+        assert!(input.attr("class".into()).unwrap().contains("text-transparent"), "the typed text is not painted");
+        let mask = dom.get_node(dom.get_element_by_id("token-mask").unwrap()).unwrap();
+        assert_eq!(mask.text_content(), "•••••••");
+        assert_eq!(mask.attr("aria-hidden".into()), Some("true"));
     }
 }

@@ -31,6 +31,8 @@ pub fn Gallery(children: Element) -> Element {
     let url = use_signal(|| "https://osom.tailnet.ts.net".to_string());
     let about = use_signal(String::new);
     let mut dialog_open = use_signal(|| false);
+    let token = use_signal(|| "123456:ABC-secret".to_string());
+    let mut details_open = use_signal(|| false);
     let mut combo_open = use_signal(|| false);
     let mut combo_lang = use_signal(|| "rust".to_string());
     let combo_items = vec![
@@ -46,7 +48,7 @@ pub fn Gallery(children: Element) -> Element {
     let segments = ["Rich", "Live", "Source"]
         .iter()
         .enumerate()
-        .map(|(i, l)| Segment { id: ["g-rich", "g-live", "g-source"][i], label: l, tip: None, selected: i == segment() })
+        .map(|(i, l)| Segment { id: ["g-rich", "g-live", "g-source"][i].into(), label: l, tip: None, selected: i == segment() })
         .collect::<Vec<_>>();
     rsx! {
         style { "{CSS}" }
@@ -101,6 +103,15 @@ pub fn Gallery(children: Element) -> Element {
                     Field { value: text, placeholder: "Topic name" }
                     Field { value: url, placeholder: "https://osom.tailnet.ts.net", mono: true }
                     Field { value: about, placeholder: "What it is about (optional)", multiline: true }
+                    Field { value: token, secret: true }
+                    Field { value: url, mono: true, disabled: true }
+                }
+                div { class: "flex flex-col max-w-[360px]",
+                    Disclosure { label: "Space details", hint: "Name and archive".to_string(), expanded: details_open(),
+                        ontoggle: move |_| details_open.toggle() }
+                    if details_open() {
+                        div { class: "pl-6 py-2 text-muted", "What the disclosure shows." }
+                    }
                 }
                 div { class: ROW,
                     Checkbox { checked: false }

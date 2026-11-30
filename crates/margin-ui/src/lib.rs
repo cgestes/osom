@@ -31,7 +31,7 @@ mod message;
 mod scroll;
 pub mod typefaces;
 
-pub use button::{Button, Chip, Segment, Segmented, TabItem, Tabs, Variant};
+pub use button::{Button, Chip, Disclosure, Segment, Segmented, TabItem, Tabs, Variant};
 pub use combobox::{Combobox, ComboboxItem, focus_mounted};
 pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, Rows, SubItem, Tag, Tile, TileSize};
 pub use dialog::{Dialog, DialogFrame};

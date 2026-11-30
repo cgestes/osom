@@ -160,10 +160,30 @@ pub fn Chip(
     }
 }
 
+/// Shows or hides the part below it ("Space details", "Find an existing
+/// bot token"). Its chevron points down while open and right while closed.
+/// `hint` is a short note at its end; `controls` names the element it shows.
+#[component]
+pub fn Disclosure(
+    label: String,
+    expanded: bool,
+    ontoggle: EventHandler<()>,
+    #[props(default)] id: Option<String>,
+    #[props(default)] hint: Option<String>,
+    #[props(default)] controls: Option<String>,
+) -> Element {
+    rsx! {
+        Button { id, label: label.clone(), text: label, icon: Icon::ChevronDown, hint, controls,
+            variant: Variant::Ghost, expanded: Some(expanded),
+            class: "w-full justify-start max-sm:min-h-11 [&[aria-expanded=false]_.tool-icon]:-rotate-90 [&_.ui-btn-hint]:font-sans",
+            onclick: move |_| ontoggle.call(()) }
+    }
+}
+
 /// One option of a `Segmented` switch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Segment {
-    pub id: &'static str,
+    pub id: String,
     pub label: &'static str,
     pub tip: Option<&'static str>,
     pub selected: bool,
@@ -175,7 +195,7 @@ pub fn Segmented(label: &'static str, items: Vec<Segment>, onselect: EventHandle
     rsx! {
         div { class: "flex items-center gap-[1px] p-0.5 border border-solid border-line rounded-md bg-rail", role: "group", aria_label: label,
             for (i, s) in items.into_iter().enumerate() {
-                Button { key: "{s.id}", id: s.id.to_string(), label: s.label.to_string(), tip: s.tip.map(String::from),
+                Button { key: "{s.id}", id: s.id, label: s.label.to_string(), tip: s.tip.map(String::from), class: "whitespace-nowrap",
                     variant: Variant::Segment, selected: Some(s.selected), onclick: move |_| onselect.call(i) }
             }
         }

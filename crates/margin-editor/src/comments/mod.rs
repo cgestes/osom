@@ -872,9 +872,9 @@ pub fn CommentsPane(writing: Writing) -> Element {
     let cur_filter = filter();
     let error = writing.discussion.file.read().error.clone();
     let segments = vec![
-        Segment { id: "filter-comments-open", label: "Open", tip: None, selected: cur_filter == CommentFilter::Open },
-        Segment { id: "filter-comments-resolved", label: "Resolved", tip: None, selected: cur_filter == CommentFilter::Resolved },
-        Segment { id: "filter-comments-all", label: "All", tip: None, selected: cur_filter == CommentFilter::All },
+        Segment { id: "filter-comments-open".into(), label: "Open", tip: None, selected: cur_filter == CommentFilter::Open },
+        Segment { id: "filter-comments-resolved".into(), label: "Resolved", tip: None, selected: cur_filter == CommentFilter::Resolved },
+        Segment { id: "filter-comments-all".into(), label: "All", tip: None, selected: cur_filter == CommentFilter::All },
     ];
     let visible: Vec<&CommentThread> = threads
         .iter()

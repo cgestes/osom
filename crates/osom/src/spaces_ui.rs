@@ -349,8 +349,8 @@ pub(super) fn SpacesDialog() -> Element {
                     ui::Segmented {
                         label: "Space creation mode",
                         items: vec![
-                            ui::Segment { id: "space-mode-new", label: "New", tip: None, selected: !is_import },
-                            ui::Segment { id: "space-mode-git", label: "From Git", tip: None, selected: is_import },
+                            ui::Segment { id: "space-mode-new".into(), label: "New", tip: None, selected: !is_import },
+                            ui::Segment { id: "space-mode-git".into(), label: "From Git", tip: None, selected: is_import },
                         ],
                         onselect: move |idx| {
                             import_mode.set(idx == 1);

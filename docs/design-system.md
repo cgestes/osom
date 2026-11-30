@@ -45,7 +45,8 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Button` | Any action. `Default` for secondary actions, `Primary` for the one main action of a place (Save, Post, Pair), `Ghost` for quiet toolbar actions (Back, Resolve, Refresh), `Icon` for icon-only buttons (the editor's dock, table menus, toolbars), `Link` for "All →", "Open in editor →" and the status bar's "Edit as text". `Bare` has no look of its own (menu items, the comment quote). | `Button { label, text?, icon?, badge?, hint?, variant?, class?, id?, tip?, selected?, expanded?, controls?, disabled?, danger?, role?, stop?, keep_focus?, focusable?, onhover?, onclick }`. `label` is the accessible name and, without `text`, `icon` or `badge`, the caption. Enter (on press) and Space (on release) activate it. `stop` keeps the click from the parent; `keep_focus` keeps a press from taking focus from the text; `danger` turns its hover to `--alert`. |
 | `Chip` | A filter (Discussions by source) or a quick reply (chat suggestions, "Shorten" in a comment) | `Chip { label, icon?, selected?, id?, stop?, onclick }` |
 | `Tag` | A pill naming one thing, with one action at its end: a topic's linked chat and its Unlink | `Tag { label, tip?, action?: Element }` |
-| `Segmented` | Mutually exclusive modes side by side | `Segmented { label, items: Vec<Segment { id, label, tip, selected }>, onselect(index) }` |
+| `Segmented` | Mutually exclusive modes side by side, or levels of one setting (Off · Read · Read + edit) | `Segmented { label, items: Vec<Segment { id: String, label, tip, selected }>, onselect(index) }` |
+| `Disclosure` | A toggle that shows or hides the part below it (Space details, Enter a gateway URL manually). Its chevron points down while open. | `Disclosure { label, expanded, ontoggle, id?, hint?, controls? }` |
 | `Tabs` | Views of one place, with counts | `Tabs { items: Vec<TabItem { label, count }>, selected, onselect(index) }` |
 | `NavItem` | An entry of a side navigation | `NavItem { label, hint?, leading?, count?: (n, Tone), dot?, selected?, indent?, onclick }` |
 
@@ -71,8 +72,8 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 
 | Component | When | API |
 | --- | --- | --- |
-| `TextField` | A field outside the notebook's text, without a frame (inside a `Composer`, the sidebar search). Blitz draws no placeholder, so it overlays one while empty. Keys stay inside the field. | `TextField { value: Signal<String>, placeholder, multiline?, id?, onenter?, onescape? }` |
-| `Field` | A text field in a form: a `TextField` in the one framed look, accent while focused, 44 px tall on narrow windows. `mono` for URLs, codes and ids. | `Field { value, placeholder, id?, mono?, multiline?, class? (layout only), onenter?, onescape? }` |
+| `TextField` | A field outside the notebook's text, without a frame (inside a `Composer`, the sidebar search). Blitz draws no placeholder, so it overlays one while empty. Keys stay inside the field. | `TextField { value: Signal<String>, placeholder, multiline?, id?, disabled?, onenter?, onescape? }` |
+| `Field` | A text field in a form: a `TextField` in the one framed look, accent while focused, 44 px tall on narrow windows. `mono` for URLs, codes and ids; `secret` for a token or key, shown as dots (Blitz paints password inputs as text, so natively a mask follows the input's scroll). | `Field { value, placeholder?, id?, mono?, multiline?, secret?, disabled?, class? (layout only), onenter?, onescape? }`. A secret field's mask is `{id}-mask`. |
 | `Composer` | A message box: field plus send. Holds its own draft, so typing re-renders only it. | `Composer { placeholder, onsend(String), multiline?, send_label?, field_id?, send_id?, onescape? }`. Without `send_label` the button is an arrow. |
 | `Checkbox` | The notebook's 15px box (`.marker-face`), anywhere a checkbox is drawn | `Checkbox { checked }` |
 | `CheckItem` | A checklist line outside the notebook (procedures, lists, shopping) | `CheckItem { text, checked, tag?, onclick }` |
@@ -112,7 +113,8 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
 | `Tag` | A topic's linked Telegram chats |
 | `Dialog` / `DialogFrame` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`) |
-| `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All) |
+| `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, new space mode |
+| `Disclosure` | Connection (Enter a gateway URL manually) |
 | `Tabs` | Topic page |
 | `NavItem` | Topics sidebar (Today, Inbox, topics, sub-topics) |
 | `TextField` | Topics search; inside every `Field` and `Composer` |

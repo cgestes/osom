@@ -697,9 +697,9 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                     if !read_only {
                         ui::Segmented { label: "Markdown view",
                             items: vec![
-                                ui::Segment { id: "rich-mode", label: "Rich", tip: Some("Rich editing (delimiters stay hidden)"), selected: is_rich },
-                                ui::Segment { id: "live-mode", label: "Live", tip: Some("Keyboard-first Markdown live editing"), selected: is_md_live },
-                                ui::Segment { id: "source-mode", label: "Source", tip: None, selected: view() == Pane::Source },
+                                ui::Segment { id: "rich-mode".into(), label: "Rich", tip: Some("Rich editing (delimiters stay hidden)"), selected: is_rich },
+                                ui::Segment { id: "live-mode".into(), label: "Live", tip: Some("Keyboard-first Markdown live editing"), selected: is_md_live },
+                                ui::Segment { id: "source-mode".into(), label: "Source", tip: None, selected: view() == Pane::Source },
                             ],
                             onselect: move |i: usize| match i {
                                 0 => set_edit_mode(projection::EditMode::Rich),

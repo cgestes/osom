@@ -367,13 +367,13 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
                         label: "Chat scope",
                         items: vec![
                             Segment {
-                                id: "osom-chat-scope-topic",
+                                id: "osom-chat-scope-topic".into(),
                                 label: "Topic",
                                 tip: Some("Chat in this topic’s session"),
                                 selected: !on_general,
                             },
                             Segment {
-                                id: "osom-chat-scope-general",
+                                id: "osom-chat-scope-general".into(),
                                 label: "General",
                                 tip: Some("Switch to General space chat without leaving this page"),
                                 selected: on_general,
