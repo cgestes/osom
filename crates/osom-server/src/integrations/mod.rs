@@ -22,11 +22,13 @@ pub use google::callback as google_callback;
 pub use tools::serve_tools;
 
 type PendingSignIns = HashMap<(String, [u8; 32]), google::Flow>;
+type PendingClaims = HashMap<(String, [u8; 32]), telegram::Claim>;
 
 #[derive(Clone)]
 pub struct Integrations {
     http: reqwest::Client,
     flows: Arc<Mutex<PendingSignIns>>,
+    claims: Arc<Mutex<PendingClaims>>,
     changes: Arc<tokio::sync::Mutex<()>>,
     telegram_api: String,
     gws: std::path::PathBuf,
@@ -44,6 +46,7 @@ impl Default for Integrations {
                 .build()
                 .expect("HTTP client"),
             flows: Default::default(),
+            claims: Default::default(),
             changes: Default::default(),
             telegram_api: "https://api.telegram.org".into(),
             gws: "gws".into(),
@@ -72,6 +75,14 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/status",
             get(telegram::health),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/claim",
+            post(telegram::start_claim).get(telegram::claim_status),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/claim/cancel",
+            post(telegram::cancel_claim),
         )
         .route(
             "/api/spaces/{id}/connections/telegram/disconnect",

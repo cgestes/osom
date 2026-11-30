@@ -108,6 +108,17 @@ impl VerifiedBot {
     }
 }
 
+/// Where a one-time Start link stands, for the device that asked for it.
+/// `person` names the Telegram account that tapped Start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum TelegramClaim {
+    Waiting { link: String, expires_in: u64 },
+    Connected { channel: String, username: String, person: String },
+    Expired,
+    Failed { message: String },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TelegramHealth {

@@ -31,6 +31,25 @@ impl ZeroClaw {
         .await
     }
 
+    /// Verify a new bot's token and start its one-time Start link: whoever
+    /// taps Start with it gets the bot. A bot ZeroClaw already runs is refused,
+    /// and takes a username instead (`connect_verified_telegram`).
+    pub async fn start_telegram_claim(&self, id: &str, token: &str) -> Result<TelegramClaim> {
+        let path = format!("/api/spaces/{}/connections/telegram/claim", encode(id));
+        self.send_json(Method::POST, &path, &json!({"token":token}), "Telegram Start link", None)
+            .await
+    }
+
+    /// Where this device's Start link stands, if it has one.
+    pub async fn telegram_claim(&self, id: &str) -> Result<Option<TelegramClaim>> {
+        self.get(&format!("/api/spaces/{}/connections/telegram/claim", encode(id)))
+            .await
+    }
+
+    pub async fn cancel_telegram_claim(&self, id: &str) -> Result<()> {
+        self.connection_action(id, "telegram/claim/cancel", json!({})).await
+    }
+
     pub async fn telegram_health(&self, id: &str, channel: &str) -> Result<TelegramHealth> {
         self.get(&format!(
             "/api/spaces/{}/connections/telegram/status?channel={}",

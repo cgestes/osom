@@ -215,10 +215,10 @@ fn save_grant(store: &ConfigStore, id: &str, grant: &Grant) -> ApiResult<()> {
     Ok(())
 }
 
-fn random() -> String {
+pub(super) fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
-fn fingerprint(token: &Token) -> [u8; 32] {
+pub(super) fn fingerprint(token: &Token) -> [u8; 32] {
     Sha256::digest(token.0.as_bytes()).into()
 }
 fn binding(id: &str, agent: &str) -> String {

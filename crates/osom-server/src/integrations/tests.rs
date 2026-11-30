@@ -7,7 +7,7 @@ use axum::extract::Request;
 use axum::response::IntoResponse;
 use axum::routing::any;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use osom_integrations::{Access, GoogleAccess, GoogleSignIn};
+use osom_integrations::{Access, GoogleAccess, GoogleSignIn, TelegramClaim};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
@@ -35,6 +35,8 @@ struct Mock {
     telegram_rows: Arc<Mutex<Vec<Value>>>,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     next_error: Arc<Mutex<Option<(String, StatusCode)>>>,
+    /// What the bot's `getUpdates` returns, from its `offset`.
+    updates: Arc<Mutex<Vec<Value>>>,
 }
 
 async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
@@ -173,6 +175,13 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
         _ if path == format!("/bot{TOKEN}/getMe") => {
             json!({"ok":true,"result":{"id":12345,"is_bot":true,"username":"fixture_bot"}})
         }
+        _ if path == format!("/bot{TOKEN}/getUpdates") => {
+            let offset = serde_json::from_slice::<Value>(&bytes).ok().and_then(|b| b["offset"].as_i64()).unwrap_or(0);
+            let unread: Vec<Value> = m.updates.lock().unwrap().iter()
+                .filter(|u| u["update_id"].as_i64().unwrap() >= offset).cloned().collect();
+            json!({"ok":true,"result":unread})
+        }
+        _ if path == format!("/bot{TOKEN}/sendMessage") => json!({"ok":true,"result":{}}),
         _ => {
             assert_eq!(auth, "Bearer fixture-access");
             json!({"ok":true})
@@ -192,6 +201,7 @@ async fn fixture() -> Fixture {
         calls: Default::default(),
         telegram_rows: Default::default(),
         next_error: Default::default(),
+        updates: Default::default(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -1000,4 +1010,46 @@ async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_go
         .unwrap()["tools"]
         .to_string();
     assert!(tools.contains("search_files") && !tools.contains("read_gmail") && !tools.contains("upload_file"));
+}
+
+#[tokio::test]
+async fn a_start_link_gives_the_bot_to_the_first_person_who_taps_start() {
+    let f = fixture().await;
+    let claim = "/api/spaces/family/connections/telegram/claim";
+    let (status, body) = f.request(claim, "device-a", Some(json!({"token": TOKEN}))).await;
+    assert_eq!(status, 200, "{body}");
+    let Ok(TelegramClaim::Waiting { link, expires_in }) = serde_json::from_str(&body) else { panic!("{body}") };
+    assert!(link.starts_with("https://t.me/fixture_bot?start=") && expires_in > 500);
+    let code = link.split("?start=").nth(1).unwrap().to_owned();
+    f.provider.updates.lock().unwrap().extend([
+        json!({"update_id": 1, "message": {"chat": {"type": "private"}, "from": {"id": 777, "first_name": "Eve"}, "text": "/start not-the-code"}}),
+        json!({"update_id": 2, "message": {"chat": {"type": "group"}, "from": {"id": 888, "first_name": "Group"}, "text": format!("/start {code}")}}),
+        json!({"update_id": 3, "message": {"chat": {"type": "private"}, "from": {"id": 4242, "first_name": "Sam", "username": "sam_k"}, "text": format!("/start {code}")}}),
+    ]);
+    let mut connected = None;
+    for _ in 0..100 {
+        let (_, body) = f.request(claim, "device-a", None).await;
+        if let Ok(Some(TelegramClaim::Connected { channel, username, person })) = serde_json::from_str(&body) {
+            connected = Some((channel, username, person));
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (channel, username, person) = connected.expect("the Start tap connects the bot");
+    assert_eq!((channel.as_str(), username.as_str(), person.as_str()), ("telegram.osom_bot_12345", "fixture_bot", "Sam (@sam_k)"));
+    let cfg = f.provider.cfg.lock().unwrap().clone();
+    assert_eq!(cfg["peer_groups"]["telegram_osom_bot_12345"]["external_peers"], json!(["4242"]), "allowed by numeric ID");
+    assert_eq!(cfg["channels"]["telegram"]["osom_bot_12345"]["bot_token"], TOKEN);
+    assert!(strings(&cfg["agents"]["family"]["channels"]).contains(&channel));
+    let calls = f.provider.calls.lock().unwrap().clone();
+    let greeting = calls.iter().find(|(_, path, _)| path.ends_with("/sendMessage")).expect("the bot says hello");
+    assert_eq!(serde_json::from_slice::<Value>(&greeting.2).unwrap()["chat_id"], 4242);
+    let acked = calls.iter().filter(|(_, path, _)| path.ends_with("/getUpdates"))
+        .filter_map(|(_, _, body)| serde_json::from_slice::<Value>(body).ok()).any(|b| b["offset"] == 4 && b["timeout"] == 0);
+    assert!(acked, "the code is marked read before ZeroClaw takes over");
+    assert_eq!(f.request(claim, "device-b", None).await.1, "null", "another device has no Start link");
+
+    // The bot now runs in ZeroClaw, which reads its messages: a second
+    // person is added by username instead.
+    assert_eq!(f.request(claim, "device-a", Some(json!({"token": TOKEN}))).await.0, 409);
 }

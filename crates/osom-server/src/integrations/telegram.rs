@@ -1,7 +1,8 @@
 use super::*;
-use osom_integrations::{TelegramChannel, TelegramHealth, VerifiedBot};
+use osom_integrations::{TelegramChannel, TelegramClaim, TelegramHealth, VerifiedBot};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 #[derive(Deserialize)]
 pub(super) struct Setup {
@@ -368,8 +369,21 @@ pub(super) async fn connect(
             "Enter your Telegram username or numeric user ID.",
         )
     })?;
-    let token = body.token.trim();
     let _guard = state.integrations.changes.lock().await;
+    bind_bot(&state, &id, &device, body.token.trim(), peer).await
+}
+
+/// Give the space's agent this bot, and let `peer` (a username or numeric
+/// ID) chat with it: a new channel, or a person added to the bot's existing
+/// channel, its token updated. The caller holds `changes`.
+async fn bind_bot(
+    state: &AppState,
+    id: &str,
+    device: &Token,
+    token: &str,
+    peer: &str,
+) -> ApiResult<Json<Value>> {
+    let (state, id, device) = (state.clone(), id.to_owned(), device.clone());
     let (agent, cfg) = config_for(&state, &id, &device).await?;
     let verified = verify_token(&state, token).await?;
     if verified.is_bot_identity(peer) {
@@ -526,4 +540,219 @@ pub(super) async fn disconnect(
     })
     .await?;
     Ok(Json(json!({})))
+}
+
+/// How long a one-time Start link waits for its tap.
+const CLAIM_TTL: Duration = Duration::from_secs(600);
+/// How long one `getUpdates` call waits for a message.
+const POLL: Duration = Duration::from_secs(15);
+
+/// A one-time Start link for a bot ZeroClaw does not run yet. Until someone
+/// sends `/start <code>`, the gateway reads the bot's messages itself (a bot
+/// has one reader at a time), then gives the bot to the space's agent with
+/// that sender allowed by numeric ID. The token stays in memory.
+pub(super) struct Claim {
+    code: String,
+    link: String,
+    expires: Instant,
+    stage: ClaimStage,
+}
+
+#[derive(Clone)]
+enum ClaimStage {
+    Waiting,
+    Connected { channel: String, username: String, person: String },
+    Failed(String),
+}
+
+impl Claim {
+    fn view(&self) -> TelegramClaim {
+        match &self.stage {
+            ClaimStage::Waiting if self.expires <= Instant::now() => TelegramClaim::Expired,
+            ClaimStage::Waiting => TelegramClaim::Waiting {
+                link: self.link.clone(),
+                expires_in: self.expires.saturating_duration_since(Instant::now()).as_secs(),
+            },
+            ClaimStage::Connected { channel, username, person } => TelegramClaim::Connected {
+                channel: channel.clone(),
+                username: username.clone(),
+                person: person.clone(),
+            },
+            ClaimStage::Failed(message) => TelegramClaim::Failed { message: message.clone() },
+        }
+    }
+}
+
+/// `POST …/telegram/claim`: verify the token and start a one-time Start link.
+pub(super) async fn start_claim(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(body): Json<BotToken>,
+) -> ApiResult<Json<TelegramClaim>> {
+    let token = body.token.trim().to_owned();
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let bot = verify_token(&state, &token).await?;
+    let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
+    if configured_channel(&cfg, &registry, &agent, &bot)?.is_some() {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "ZeroClaw already runs this bot, so it can't wait for a Start here. Enter the person's Telegram username instead.",
+        ));
+    }
+    let code = google::random();
+    let claim = Claim {
+        link: format!("https://t.me/{}?start={code}", bot.username),
+        code: code.clone(),
+        expires: Instant::now() + CLAIM_TTL,
+        stage: ClaimStage::Waiting,
+    };
+    let view = claim.view();
+    {
+        let mut claims = state.integrations.claims.lock().expect("Telegram claims");
+        claims.retain(|_, c| c.expires > Instant::now());
+        claims.insert((id.clone(), google::fingerprint(&device)), claim);
+    }
+    tokio::spawn(watch_for_start(state, id, device, token, code, bot));
+    Ok(Json(view))
+}
+
+/// `GET …/telegram/claim`: where this device's Start link stands, if any.
+pub(super) async fn claim_status(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+) -> ApiResult<Json<Option<TelegramClaim>>> {
+    owner(&state.config.get(), &id)?;
+    let claims = state.integrations.claims.lock().expect("Telegram claims");
+    Ok(Json(claims.get(&(id, google::fingerprint(&device))).map(Claim::view)))
+}
+
+/// `POST …/telegram/claim/cancel`: stop waiting for a Start.
+pub(super) async fn cancel_claim(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(_): Json<serde_json::Map<String, Value>>,
+) -> ApiResult<Json<Value>> {
+    state
+        .integrations
+        .claims
+        .lock()
+        .expect("Telegram claims")
+        .remove(&(id, google::fingerprint(&device)));
+    Ok(Json(json!({})))
+}
+
+/// The text of `/start <code>` from a person in a private chat: their numeric
+/// ID and how to name them.
+fn start_sender(message: &Value, code: &str) -> Option<(u64, String)> {
+    let text = message["text"].as_str()?.trim();
+    let (command, param) = text.split_once(' ')?;
+    if message["chat"]["type"] != "private"
+        || message["from"]["is_bot"] == true
+        || command.split('@').next() != Some("/start")
+        || param.trim() != code
+    {
+        return None;
+    }
+    let from = &message["from"];
+    let id = from["id"].as_u64()?;
+    let first = from["first_name"].as_str().unwrap_or("").trim();
+    let person = match (first, from["username"].as_str()) {
+        ("", Some(user)) => format!("@{user}"),
+        ("", None) => format!("Telegram user {id}"),
+        (first, Some(user)) => format!("{first} (@{user})"),
+        (first, None) => first.to_owned(),
+    };
+    Some((id, person))
+}
+
+async fn watch_for_start(state: AppState, id: String, device: Token, token: String, code: String, bot: VerifiedBot) {
+    let key = (id.clone(), google::fingerprint(&device));
+    let api = format!("{}/bot{token}", state.integrations.telegram_api);
+    let set = |stage: ClaimStage| {
+        if let Some(claim) = state.integrations.claims.lock().expect("Telegram claims").get_mut(&key)
+            && claim.code == code
+        {
+            claim.stage = stage;
+        }
+    };
+    let waiting = || {
+        state.integrations.claims.lock().expect("Telegram claims").get(&key).is_some_and(|c| {
+            c.code == code && matches!(c.stage, ClaimStage::Waiting) && c.expires > Instant::now()
+        })
+    };
+    let mut offset = 0i64;
+    while waiting() {
+        let reply = state
+            .integrations
+            .http
+            .post(format!("{api}/getUpdates"))
+            .timeout(POLL + Duration::from_secs(10))
+            .json(&json!({"offset": offset, "timeout": POLL.as_secs(), "allowed_updates": ["message"]}))
+            .send()
+            .await;
+        let updates = match reply {
+            Ok(r) if r.status() == StatusCode::CONFLICT => {
+                set(ClaimStage::Failed(
+                    "Something else reads this bot's messages (a webhook or another server). Enter the person's Telegram username instead.".into(),
+                ));
+                return;
+            }
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+            _ => None,
+        };
+        let list = updates.as_ref().and_then(|u| u["result"].as_array()).cloned().unwrap_or_default();
+        if list.is_empty() {
+            // A long poll waits by itself; this only paces errors and quick replies.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            continue;
+        }
+        for update in list {
+            offset = offset.max(update["update_id"].as_i64().unwrap_or(0) + 1);
+            let Some((sender, person)) = start_sender(&update["message"], &code) else { continue };
+            // Mark everything read, so ZeroClaw does not answer the code once it takes over.
+            let _ = state
+                .integrations
+                .http
+                .post(format!("{api}/getUpdates"))
+                .json(&json!({"offset": offset, "timeout": 0}))
+                .send()
+                .await;
+            let bound = {
+                let _guard = state.integrations.changes.lock().await;
+                bind_bot(&state, &id, &device, &token, &sender.to_string()).await
+            };
+            match bound {
+                Ok(Json(done)) => {
+                    let title = state.config.get().spaces.get(&id).map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone());
+                    let _ = state
+                        .integrations
+                        .http
+                        .post(format!("{api}/sendMessage"))
+                        .json(&json!({"chat_id": sender, "text": format!("Hi! I'm the assistant of {title} in Osom. Ask me anything here.")}))
+                        .send()
+                        .await;
+                    set(ClaimStage::Connected {
+                        channel: done["channel"].as_str().unwrap_or(&bot.channel).to_owned(),
+                        username: bot.username.clone(),
+                        person,
+                    });
+                }
+                Err(e) => set(ClaimStage::Failed(error_text(e).await)),
+            }
+            return;
+        }
+    }
+}
+
+/// The message of an `ApiError`, for a step that finished in the background.
+async fn error_text(e: crate::api::ApiError) -> String {
+    use axum::response::IntoResponse;
+    let body = axum::body::to_bytes(e.into_response().into_body(), 64 * 1024).await.unwrap_or_default();
+    serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "The bot couldn't be connected. Try again.".into())
 }
