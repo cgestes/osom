@@ -185,7 +185,7 @@ pub trait Remote: Send + Sync {
 
 ## Success Criteria
 
-1. **Multi-space discovery & offline boot:** With two spaces (`personal`, `family`) declared on ZeroClaw, the client lists both via `GET /api/spaces`, syncs independent local replicas under `~/.config/osom/spaces/`, and reopens both offline with zero network calls.
+1. **Multi-space discovery & offline boot:** With two spaces (`personal`, `family`) declared on ZeroClaw, the client lists both via `GET /api/spaces`, syncs independent local replicas under `~/.config/osom/spaces-v2/` (one folder per gateway URL), and reopens both offline with zero network calls.
 2. **Strict zero cross-space isolation verified by test:** An agent bound to `family` attempting to read a git file, `files_dir` file, or memory from `personal` is denied — and `personal`'s agent attempting to read `family` is likewise denied.
 3. **Zero-loss merge + conflict handoff verified by test:** Automated tests pass for all merge cases (one-sided edit, non-overlapping 3-way merge, overlapping conflict returning addressable commit SHAs for client-agent rebase, JSON conflict copy + `Sidecar::merge`, edit-beats-delete, simultaneous creation), retry idempotency (`change_id`), and unseen working-tree edit recovery.
 4. **Per-space user-files folder verified by test:** Dropping a file into `<files-root>/family/` makes it readable by `family`'s agent and inaccessible to `personal`'s agent, without entering git history.

@@ -66,7 +66,7 @@ To finish:
 2. Build: `scripts/osom-server-zeroclaw.sh --build-only`. It builds ZeroClaw from `~/src/osom/zeroclaw` with our features and our plugins, and osom-server.
 3. With that ZeroClaw on `PATH` (or in `ZEROCLAW_BIN`) and ZeroClaw stopped: `cd ~/.zeroclaw && git pull --rebase --autostash && scripts/switch-to-space-agents.sh`. It is in p-zc-conf, and was tested end to end on a replica. It creates the four agents, gives `tka` its bot, and moves the channels and the two space clones (to `agents/<agent>/workspace/space`). It writes `~/.zeroclaw/osom/server.toml`, installs the `osom` skill bundle, and sets `trust_forwarded_headers`. It recreates luc's jobs: 7 for `tka`, plus a DM sweep and the day brief for `ced`. It turns auto-sync into a systemd timer, and deletes luc and scribe. Backups of `config.toml` and the jobs database come first.
 4. Start the unit below, or `scripts/osom-server-zeroclaw.sh` in a terminal. Then `osom-server pair`.
-5. osom-server puts itself on HTTPS port 8444 of the tailnet when it starts (`[tailscale] https_port`), and logs the address. Point the apps at it: `osom setup tka https://ctankerbook.<tailnet>.ts.net:8444 tka` (or `ced … ced`), then `osom pair <code>`.
+5. osom-server puts itself on HTTPS port 8444 of the tailnet when it starts (`[tailscale] https_port`), and logs the address. Point the apps at it: `osom setup https://ctankerbook.<tailnet>.ts.net:8444`, then `osom pair <code>`. The space, and with it the agent, is chosen in the app.
 
 Any device paired with ZeroClaw can read both spaces. Until osom-server checks who may read which space, pair only Cedric's devices.
 
