@@ -637,7 +637,7 @@ pub struct ZeroClaw {
     http: reqwest::Client,
 }
 
-pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail, GoogleAccess, GoogleAccount, GoogleSetup, GoogleSignIn, TelegramChannel, TelegramClaim, VerifiedBot, TelegramHealth, telegram_person};
+pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail, GoogleAccess, GoogleAccount, GoogleSetup, GoogleSignIn, TelegramChannel, TelegramClaim, VerifiedBot, TelegramHealth, google_scope_purpose, telegram_person};
 mod integrations;
 
 impl ZeroClaw {

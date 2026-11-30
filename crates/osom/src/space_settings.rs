@@ -512,7 +512,7 @@ pub(super) fn SpaceSettings(
                                 GoogleSignIn::Checking => false,
                                 GoogleSignIn::Failed { .. } => true,
                             }) {
-                                GoogleClientSetup { setup: data.google_setup, client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
+                                GoogleClientSetup { setup: data.google_setup, access: access(), client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
                                     busy: busy(), onretry: move |_| status.restart(), onescape: move |_| onback.call(None) }
                             }
                             if let Some(sign_in) = data.sign_in {

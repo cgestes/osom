@@ -1,8 +1,103 @@
 use super::*;
+use hub::{GoogleAccess, google_scope_purpose};
+
+const CLOUD: &str = "https://console.cloud.google.com";
+
+/// One numbered step of a guide: its number, what to do, and the links and
+/// values it needs.
+#[component]
+fn GuideStep(number: usize, title: String, children: Element) -> Element {
+    rsx! {
+        li { class: "flex gap-3 min-w-0",
+            span { class: "flex-none pt-px", Badge { text: number.to_string(), tone: Tone::Accent } }
+            div { class: "min-w-0 flex-1 flex flex-col gap-1.5",
+                div { class: "type-control text-ink", "{title}" }
+                {children}
+            }
+        }
+    }
+}
+
+fn open_button(label: &'static str, url: String) -> Element {
+    rsx! { div { Button { label, text: label, icon: Icon::Open, onclick: move |_| margin_editor::open_url(&url) } } }
+}
+
+/// Creating the Google Cloud Web client this space signs in with: the
+/// project, the APIs and the permissions (scopes) for the services ticked
+/// above, the consent screen, and the client with Osom's redirect URI.
+#[component]
+fn GoogleCloudGuide(access: GoogleAccess, callback: String) -> Element {
+    let apis = access.apis();
+    let scopes = access.scope_names();
+    let scope_list = access.scopes().join(",");
+    rsx! {
+        ol { id: "space-google-guide", class: "m-0 p-0 list-none flex flex-col gap-4",
+            GuideStep { number: 1, title: "Pick a Google Cloud project",
+                p { class: "m-0 type-ui text-muted", "Create one for Osom, or use one you have. Later pages act on the project selected at the top of the console." }
+                {open_button("Create a project", format!("{CLOUD}/projectcreate"))}
+            }
+            GuideStep { number: 2, title: "Turn on the APIs",
+                if apis.is_empty() {
+                    p { class: "m-0 type-ui text-muted", "Tick the Google services above first." }
+                } else {
+                    p { class: "m-0 type-ui text-muted", "Open each one and choose Enable." }
+                    div { class: "flex flex-wrap gap-2",
+                        for (name, id) in apis {
+                            {
+                                let url = format!("{CLOUD}/apis/library/{id}");
+                                rsx! { Button { key: "{id}", label: format!("Enable the {name}"), text: name, icon: Icon::Open,
+                                    onclick: move |_| margin_editor::open_url(&url) } }
+                            }
+                        }
+                    }
+                }
+            }
+            GuideStep { number: 3, title: "Set up the consent screen",
+                p { class: "m-0 type-ui text-muted",
+                    "In Google Auth Platform, choose Get started. Name the app Osom, give your email, and pick External as the audience (Internal if your Google Workspace organization owns the account)."
+                }
+                {open_button("Open Google Auth Platform", format!("{CLOUD}/auth/overview"))}
+                p { class: "m-0 type-ui text-muted", "Then, under Audience, add the Google account you will sign in with as a test user." }
+                {open_button("Open Audience", format!("{CLOUD}/auth/audience"))}
+            }
+            GuideStep { number: 4, title: "Add the permissions Osom asks for",
+                if !access.any() {
+                    p { class: "m-0 type-ui text-muted", "Tick the Google services above first." }
+                } else {
+                    p { class: "m-0 type-ui text-muted", "Under Data Access, choose Add or remove scopes. Paste this list under Manually add scopes, add it, and save." }
+                    {open_button("Open Data Access", format!("{CLOUD}/auth/scopes"))}
+                    Rows { CopyLine { label: "Scopes for the services ticked above", value: scope_list } }
+                    div { class: "flex flex-col gap-0.5",
+                        for name in scopes {
+                            div { key: "{name}", class: "flex flex-wrap gap-x-2 type-hint",
+                                span { class: "font-mono text-ink", "{name}" }
+                                span { class: "text-muted", "{google_scope_purpose(name)}" }
+                            }
+                        }
+                    }
+                }
+            }
+            GuideStep { number: 5, title: "Create the Web client",
+                p { class: "m-0 type-ui text-muted", "Under Clients, choose Create client and Web application. Add this address under Authorized redirect URIs, create the client, then download its JSON." }
+                {open_button("Open Clients", format!("{CLOUD}/auth/clients"))}
+                Rows { CopyLine { label: "Authorized redirect URI", value: callback } }
+            }
+            GuideStep { number: 6, title: "Give Osom the client",
+                p { class: "m-0 type-ui text-muted", "Paste the downloaded JSON below. Osom keeps it for this space only." }
+            }
+        }
+        Banner {
+            id: "space-google-testing-note",
+            text: "While the app's audience is in Testing, Google ends the sign-in after 7 days, and you sign in again. To keep it, choose Publish app under Audience. Google then shows an “unverified app” warning at sign-in: choose Advanced, then go on to Osom. It is your own app.",
+            tone: Tone::Info,
+        }
+    }
+}
 
 #[component]
 pub(super) fn GoogleClientSetup(
     setup: Option<GoogleSetup>,
+    access: GoogleAccess,
     mut client_json: Signal<String>,
     callback: String,
     busy: bool,
@@ -11,16 +106,14 @@ pub(super) fn GoogleClientSetup(
 ) -> Element {
     let mut paste = use_signal(|| !cfg!(target_arch = "wasm32"));
     rsx! {
-        div { class: "pt-2 flex flex-col gap-2",
+        div { class: "pt-2 flex flex-col gap-3",
             match setup {
                 Some(GoogleSetup::NeedsWebClient) => rsx! {
-                    div { class: "type-control text-ink", "Set up Google for this space" }
+                    div { class: "type-control text-ink", "Create this space's Google client" }
                     p { class: "m-0 type-ui text-muted",
-                        "In your Google Cloud project, create or open a Web application OAuth client. Add this redirect URI and download the client JSON."
+                        "This gateway has no Google client of its own, so this space brings one. It takes about five minutes in Google Cloud, once."
                     }
-                    CopyLine { label: "Authorized redirect URI", value: callback }
-                    div { Button { label: "Open Google Cloud clients", text: "Open Google Cloud clients", icon: Icon::Open,
-                        onclick: |_| margin_editor::open_url("https://console.cloud.google.com/auth/clients") } }
+                    GoogleCloudGuide { access, callback }
                     if paste() {
                         label { r#for: "space-google-client", class: "type-hint text-muted", "Paste Web client JSON" }
                         Field { id: "space-google-client", value: client_json, secret: true, disabled: busy, onescape }
@@ -80,5 +173,26 @@ fn GoogleClientFile(mut client_json: Signal<String>, busy: bool) -> Element {
             }
         }
         if let Some(message) = error() { Banner { text: message, tone: Tone::Warn } }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_names_the_apis_and_scopes_for_the_ticked_services() {
+        use margin_editor::testing::{has, open, text};
+        let doc = open(VirtualDom::new(|| {
+            let access = GoogleAccess { docs: hub::Access::Write, gmail: true, ..Default::default() };
+            rsx! { GoogleCloudGuide { access, callback: "https://home.example/_osom/google/callback" } }
+        }));
+        let guide = text(&doc, "space-google-guide");
+        for wanted in ["Google Drive API", "Gmail API", "Google Docs API", "drive.metadata.readonly", "gmail.readonly", "documents", "Create and edit Docs", "https://home.example/_osom/google/callback"] {
+            assert!(guide.contains(wanted), "{wanted} missing from the guide");
+        }
+        assert!(!guide.contains("Google Sheets API") && !guide.contains("spreadsheets"), "only what was ticked");
+        assert!(text(&doc, "space-google-testing-note").contains("7 days"));
+        assert!(has(&doc, "space-google-guide"));
     }
 }

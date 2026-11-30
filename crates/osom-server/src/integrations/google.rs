@@ -15,35 +15,6 @@ use std::time::Instant;
 const TTL: Duration = Duration::from_secs(600);
 const CALLBACK: &str = "/_osom/google/callback";
 
-pub(super) fn scopes(access: GoogleAccess) -> Vec<String> {
-    let mut scopes = vec!["userinfo.email"];
-    if access.drive != Access::Off {
-        scopes.push("drive.readonly");
-    } else if access.docs != Access::Off || access.sheets != Access::Off {
-        scopes.push("drive.metadata.readonly");
-    }
-    if access.drive == Access::Write {
-        scopes.push("drive.file");
-    }
-    if access.gmail {
-        scopes.push("gmail.readonly");
-    }
-    for (level, read, write) in [
-        (access.docs, "documents.readonly", "documents"),
-        (access.sheets, "spreadsheets.readonly", "spreadsheets"),
-    ] {
-        match level {
-            Access::Read => scopes.push(read),
-            Access::Write => scopes.push(write),
-            Access::Off => {}
-        }
-    }
-    scopes
-        .into_iter()
-        .map(|name| format!("https://www.googleapis.com/auth/{name}"))
-        .collect()
-}
-
 /// The part of `wanted` that the scopes Google `granted` allow. Each service
 /// keeps the highest level its own scopes cover; without Drive, finding
 /// documents and spreadsheets also needs Drive's file list.
@@ -51,7 +22,7 @@ pub(super) fn granted_access(wanted: GoogleAccess, granted: &[&str]) -> GoogleAc
     let has = |name: &str| {
         granted
             .iter()
-            .any(|g| g.strip_prefix("https://www.googleapis.com/auth/") == Some(name))
+            .any(|g| g.strip_prefix(osom_integrations::GOOGLE_SCOPES) == Some(name))
     };
     let level = |want: Access, read: &[&str], write: &[&str]| match want {
         Access::Write if write.iter().all(|s| has(s)) => Access::Write,
@@ -369,7 +340,7 @@ pub(super) async fn start(
         ("response_type", "code"),
         ("access_type", "offline"),
         ("prompt", "consent select_account"),
-        ("scope", &scopes(access).join(" ")),
+        ("scope", &access.scopes().join(" ")),
         ("state", &nonce),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),

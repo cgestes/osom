@@ -152,18 +152,18 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
                 let scope = match fields["code"].as_str() {
                     "partial" => "email".into(),
                     // Docs and Sheets unticked on Google's screen.
-                    "subset" => google::scopes(GoogleAccess {
+                    "subset" => GoogleAccess::scopes(GoogleAccess {
                         drive: Access::Write,
                         gmail: true,
                         ..Default::default()
                     })
                     .join(" "),
-                    "editor" => google::scopes(GoogleAccess {
+                    "editor" => GoogleAccess::scopes(GoogleAccess {
                         docs: Access::Write,
                         ..Default::default()
                     })
                     .join(" "),
-                    _ => google::scopes(ACCESS).join(" "),
+                    _ => GoogleAccess::scopes(ACCESS).join(" "),
                 };
                 json!({"access_token":"fixture-access","refresh_token":"fixture-refresh","scope":scope})
             }
@@ -460,7 +460,7 @@ impl Fixture {
             .query_pairs()
             .into_owned()
             .collect::<HashMap<_, _>>();
-        assert_eq!(params["scope"], google::scopes(access).join(" "));
+        assert_eq!(params["scope"], GoogleAccess::scopes(access).join(" "));
         assert_eq!(params["code_challenge_method"], "S256");
         let callback = format!(
             "/_osom/google/callback?state={}&code={code}",
@@ -955,7 +955,7 @@ async fn document_editors_can_create_and_edit_and_revoked_tokens_never_replay_wr
 
 #[test]
 fn each_service_keeps_the_level_its_granted_scopes_allow() {
-    let all = google::scopes(ACCESS);
+    let all = GoogleAccess::scopes(ACCESS);
     let granted = |names: &[&str]| -> Vec<String> {
         names.iter().map(|n| format!("https://www.googleapis.com/auth/{n}")).collect()
     };
@@ -972,7 +972,7 @@ fn each_service_keeps_the_level_its_granted_scopes_allow() {
     let docs = GoogleAccess { docs: Access::Read, ..Default::default() };
     assert_eq!(google::granted_access(docs, &refs(&granted(&["documents.readonly"]))), GoogleAccess::default(),
         "without Drive, documents need Drive's file list to be found");
-    assert_eq!(google::granted_access(docs, &refs(&google::scopes(docs))), docs);
+    assert_eq!(google::granted_access(docs, &refs(&GoogleAccess::scopes(docs))), docs);
 }
 
 #[tokio::test]

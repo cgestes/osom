@@ -159,7 +159,19 @@ cargo test --locked -p osom --lib telegram_onboarding
 
 ### Gateway setup for Google
 
-1. In a Google Cloud project, enable the Google Drive API and whichever of the Gmail, Google Docs, and Google Sheets APIs you will use. Configure the OAuth consent screen and add the intended accounts as test users if the app is in testing.
+1. In a Google Cloud project, enable the Google Drive API (Docs and Sheets are found through it), plus the Gmail, Google Docs and Google Sheets APIs for the services you will use. In **Google Auth Platform**, choose **Get started**, name the app, and pick **External** (or **Internal** for an account your Google Workspace organization owns). Under **Audience**, add the accounts that will sign in as test users. Under **Data Access**, choose **Add or remove scopes** and add the scopes the spaces will ask for:
+
+   | Scope | Asked for when the space can |
+   | --- | --- |
+   | `userinfo.email` | always: shows which account is connected |
+   | `drive.readonly` | search and read Drive files |
+   | `drive.metadata.readonly` | find Docs and Sheets without Drive access |
+   | `drive.file` | upload files to Drive |
+   | `gmail.readonly` | search and read Gmail |
+   | `documents.readonly` / `documents` | read Docs / create and edit them |
+   | `spreadsheets.readonly` / `spreadsheets` | read Sheets / create and edit them |
+
+   Each scope's full name starts with `https://www.googleapis.com/auth/`. While the audience is in **Testing**, Google ends each sign-in after 7 days. **Publish app** under **Audience** keeps it; Google then warns at sign-in that it has not verified the app, which you pass with **Advanced**. When the gateway has no client, Space settings walks through these steps with links and copyable values for the services ticked there.
 2. Create an OAuth client of type **Web application**. Register the exact gateway callback URL that the sign-in browser can reach, for example `https://notes.example.com/_osom/google/callback`. Include the port when the gateway uses one. For development on the gateway machine, `http://localhost:8445/_osom/google/callback` also works.
 3. Download the client JSON to an owner-readable file outside your repositories. Set its path at the top of `~/.zeroclaw/osom/server.toml`, before any section headers.
 

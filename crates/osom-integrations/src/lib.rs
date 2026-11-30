@@ -19,9 +19,65 @@ pub struct GoogleAccess {
     pub sheets: Access,
 }
 
+/// Where the full name of a Google OAuth scope starts.
+pub const GOOGLE_SCOPES: &str = "https://www.googleapis.com/auth/";
+
 impl GoogleAccess {
     pub fn any(self) -> bool {
         self != Self::default()
+    }
+
+    /// The OAuth scopes this access asks Google for, by short name
+    /// (`drive.readonly`). Without Drive, finding Docs and Sheets needs
+    /// Drive's file list.
+    pub fn scope_names(self) -> Vec<&'static str> {
+        let mut scopes = vec!["userinfo.email"];
+        if self.drive != Access::Off {
+            scopes.push("drive.readonly");
+        } else if self.docs != Access::Off || self.sheets != Access::Off {
+            scopes.push("drive.metadata.readonly");
+        }
+        if self.drive == Access::Write {
+            scopes.push("drive.file");
+        }
+        if self.gmail {
+            scopes.push("gmail.readonly");
+        }
+        for (level, read, write) in [
+            (self.docs, "documents.readonly", "documents"),
+            (self.sheets, "spreadsheets.readonly", "spreadsheets"),
+        ] {
+            match level {
+                Access::Read => scopes.push(read),
+                Access::Write => scopes.push(write),
+                Access::Off => {}
+            }
+        }
+        scopes
+    }
+
+    /// The full scope URLs to request from Google.
+    pub fn scopes(self) -> Vec<String> {
+        self.scope_names().into_iter().map(|name| format!("{GOOGLE_SCOPES}{name}")).collect()
+    }
+
+    /// The Google Cloud APIs a project turns on for this access, as (name,
+    /// service id). Docs and Sheets are found through Drive's file list.
+    pub fn apis(self) -> Vec<(&'static str, &'static str)> {
+        let mut apis = Vec::new();
+        if self.drive != Access::Off || self.docs != Access::Off || self.sheets != Access::Off {
+            apis.push(("Google Drive API", "drive.googleapis.com"));
+        }
+        if self.gmail {
+            apis.push(("Gmail API", "gmail.googleapis.com"));
+        }
+        if self.docs != Access::Off {
+            apis.push(("Google Docs API", "docs.googleapis.com"));
+        }
+        if self.sheets != Access::Off {
+            apis.push(("Google Sheets API", "sheets.googleapis.com"));
+        }
+        apis
     }
 
     /// Whether every service is at most at `other`'s level: a change from
@@ -78,6 +134,22 @@ pub enum GoogleSignIn {
     Failed {
         message: String,
     },
+}
+
+/// What a Google scope, by short name, lets the space's agent do.
+pub fn google_scope_purpose(name: &str) -> &'static str {
+    match name {
+        "userinfo.email" => "See which Google account is connected",
+        "drive.readonly" => "Search and read Drive files",
+        "drive.metadata.readonly" => "Find Docs and Sheets by name",
+        "drive.file" => "Upload files from the space, and change only those",
+        "gmail.readonly" => "Search and read Gmail, without sending",
+        "documents.readonly" => "Read Docs",
+        "documents" => "Create and edit Docs",
+        "spreadsheets.readonly" => "Read Sheets",
+        "spreadsheets" => "Create and edit Sheets",
+        _ => "",
+    }
 }
 
 /// Connection preferences initially chosen during space creation. Google also requires consent.
@@ -201,4 +273,31 @@ pub struct Connections {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway_gmail: Option<GatewayGmail>,
     pub sign_in: Option<GoogleSignIn>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_google_service_names_its_scopes_and_apis() {
+        let everything = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Write, sheets: Access::Read };
+        assert_eq!(
+            everything.scope_names(),
+            ["userinfo.email", "drive.readonly", "drive.file", "gmail.readonly", "documents", "spreadsheets.readonly"]
+        );
+        assert_eq!(everything.scopes()[0], "https://www.googleapis.com/auth/userinfo.email");
+        assert_eq!(everything.apis().len(), 4);
+        let sheets = GoogleAccess { sheets: Access::Write, ..Default::default() };
+        assert_eq!(sheets.scope_names(), ["userinfo.email", "drive.metadata.readonly", "spreadsheets"]);
+        assert_eq!(
+            sheets.apis().iter().map(|(_, id)| *id).collect::<Vec<_>>(),
+            ["drive.googleapis.com", "sheets.googleapis.com"],
+            "Sheets are found through Drive"
+        );
+        assert!(GoogleAccess::default().apis().is_empty());
+        for name in everything.scope_names().into_iter().chain(["drive.metadata.readonly", "documents.readonly", "spreadsheets"]) {
+            assert!(!google_scope_purpose(name).is_empty(), "{name} has no purpose");
+        }
+    }
 }
