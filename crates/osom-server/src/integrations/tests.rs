@@ -1,5 +1,6 @@
 mod reconnect;
 mod telegram_chats;
+mod telegram_test;
 
 use super::*;
 use crate::config::{ConfigStore, ServerConfig, SpaceConfig, Workspaces};
@@ -182,7 +183,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
                 .filter(|u| u["update_id"].as_i64().unwrap() >= offset).cloned().collect();
             json!({"ok":true,"result":unread})
         }
-        _ if path == format!("/bot{TOKEN}/sendMessage") => json!({"ok":true,"result":{}}),
+        _ if path == format!("/bot{TOKEN}/sendMessage") => return telegram_test::telegram_reply(&bytes),
         _ => {
             assert_eq!(auth, "Bearer fixture-access");
             json!({"ok":true})

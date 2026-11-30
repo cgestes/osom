@@ -438,6 +438,7 @@ mod tests {
     #[test]
     fn link_to_telegram_lists_groups_by_name_with_one_action_each() {
         let mut doc = window(1320, space(), vec![named("-1001", "Car family"), named("-1002", "Book club")]);
+        tap(&mut doc, "topic-telegram");
         tap(&mut doc, "topic-telegram-link");
         let groups = text(&doc, "link-telegram-groups");
         for name in ["Car family", "Book club", "Hen party", "Linked here", "Linked to Wedding"] {
@@ -460,6 +461,7 @@ mod tests {
     fn link_to_telegram_without_groups_says_how_to_get_one() {
         let car = TopicView { id: "car".into(), title: "Car".into(), vault_path: "car/".into(), ..Default::default() };
         let mut doc = window(1320, Workspace { topics: vec![car], ..Default::default() }, Vec::new());
+        tap(&mut doc, "topic-telegram");
         tap(&mut doc, "topic-telegram-link");
         assert!(!has(&doc, "link-telegram-groups"));
         let empty = text(&doc, "link-telegram-empty");
@@ -479,6 +481,7 @@ mod tests {
         for (name, w, ws) in [("link-telegram", 1320, space()), ("link-telegram-phone", 390, space()), ("link-telegram-empty", 1320, empty)] {
             let h = 860;
             let mut doc = window(w, ws, names());
+            tap(&mut doc, "topic-telegram");
             tap(&mut doc, "topic-telegram-link");
             doc.inner.borrow_mut().resolve(0.0);
             let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
@@ -499,6 +502,7 @@ mod tests {
     fn link_to_telegram_fits_a_phone() {
         let width = 390;
         let mut doc = window(width, space(), vec![named("-1002", "Our book club, the one that meets on Thursdays")]);
+        tap(&mut doc, "topic-telegram");
         tap(&mut doc, "topic-telegram-link");
         for id in ["link-telegram-link-1002", "link-telegram-unlink-1001", "link-telegram-ask", "link-telegram-close"] {
             let [x, _, w, h] = bounds(&doc, id);

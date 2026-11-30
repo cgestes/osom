@@ -40,7 +40,7 @@ use today::*;
 use topic::*;
 use margin_ui as ui;
 use margin_ui::{
-    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, CheckOption, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
+    self, Badge, Banner, Button, Card, CardTitle, CheckItem, CheckOption, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
     Field, Message, MessageStyle, NavItem, QrCode, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
     Tone, Variant,
 };
@@ -2063,42 +2063,88 @@ mod tests {
     fn a_topic_lists_its_telegram_chats_and_links_a_group_the_bot_is_in() {
         use blitz_traits::shell::Viewport;
         use dioxus_native::{DioxusDocument, DocumentConfig};
-        use margin_editor::testing::{has, render, tap, text};
+        use margin_editor::testing::{attribute, bounds, has, press, render, tap, text};
 
-        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
-        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
-        let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
-        doc.initial_build();
-        doc.vdom.in_scope(ScopeId::APP, || {
-            let mut ui = consume_context::<Ui>();
-            ui.live.set(None);
-            ui.error.set(None);
-            ui.ws.set(Some(Workspace {
-                topics: vec![TopicView {
-                    id: "car".into(),
-                    title: "Car".into(),
-                    vault_path: "car/".into(),
-                    telegram: vec![TelegramLink { chat_id: "-1001".into(), label: "Telegram · Car".into() }],
-                    ..Default::default()
-                }],
-                telegram_groups: vec![
-                    TelegramGroupRow { chat_id: "-1001".into(), label: "Telegram · Car".into(), topics: vec!["car".into()], ..Default::default() },
-                    TelegramGroupRow { chat_id: "-1002".into(), label: "Telegram group".into(), snippet: "Tyres on Friday?".into(), ..Default::default() },
+        let workspace = || Workspace {
+            topics: vec![TopicView {
+                id: "car".into(),
+                title: "Car".into(),
+                vault_path: "car/".into(),
+                telegram: vec![
+                    TelegramLink { chat_id: "-1009000000001".into(), label: "Telegram · Car".into() },
+                    TelegramLink { chat_id: "-1001".into(), label: "Old car group".into() },
                 ],
                 ..Default::default()
-            }));
-        });
-        render(&mut doc);
+            }],
+            telegram_groups: vec![
+                TelegramGroupRow { chat_id: "-1009000000001".into(), label: "Telegram · Car".into(), topics: vec!["car".into()], ..Default::default() },
+                TelegramGroupRow { chat_id: "-1002".into(), label: "Telegram group".into(), snippet: "Tyres on Friday?".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let show = |width: u32| {
+            let viewport = Viewport { window_size: (width, 860), ..Default::default() };
+            let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
+            let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+            doc.initial_build();
+            doc.vdom.in_scope(ScopeId::APP, || {
+                let mut ui = consume_context::<Ui>();
+                ui.live.set(None);
+                ui.error.set(None);
+                ui.ws.set(Some(workspace()));
+            });
+            render(&mut doc);
+            doc
+        };
+        let mut doc = show(1320);
 
-        let row = text(&doc, "topic-telegram");
-        assert!(row.contains("Telegram · Car") && row.contains("Unlink"), "{row}");
+        // The header has a button with the count, not a row of its own.
+        let button = text(&doc, "topic-telegram");
+        assert!(button.contains("Telegram") && button.contains('2'), "{button}");
+        assert!(!has(&doc, "topic-telegram-menu"));
+        let [_, header_y, _, _] = bounds(&doc, "topic-telegram");
+        let [_, tabs_y, _, _] = bounds(&doc, "topic-tabs");
+        assert!(header_y < tabs_y, "the button sits in the header, above the tabs");
+
+        tap(&mut doc, "topic-telegram");
+        let menu = text(&doc, "topic-telegram-menu");
+        assert!(menu.contains("Telegram · Car") && menu.contains("-1009000000001") && menu.contains("Unlink"), "{menu}");
+        assert_eq!(attribute(&doc, "topic-telegram-open--1009000000001", "title").as_deref(), Some("https://t.me/c/9000000001/1"), "at its General topic");
+        assert!(!has(&doc, "topic-telegram-open--1001"), "a basic group has no link");
+        assert!(menu.contains("basic group: no link to open"), "{menu}");
+
+        // A test says why it couldn't go.
+        tap(&mut doc, "topic-telegram-test--1009000000001");
+        let tested = text(&doc, "topic-telegram-tested--1009000000001");
+        assert!(tested.contains("Connect Osom to the gateway"), "{tested}");
+        assert!(has(&doc, "topic-telegram-menu"), "the menu stays open for the answer");
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(!has(&doc, "topic-telegram-menu"), "Escape closes the menu");
+
+        // Link Telegram… opens the dialog in place of the menu.
+        tap(&mut doc, "topic-telegram");
         tap(&mut doc, "topic-telegram-link");
-        let dialog = text(&doc, "link-telegram-dialog");
-        assert!(dialog.contains("-1002") && dialog.contains("Tyres on Friday?"), "{dialog}");
-        assert!(!dialog.contains("-1001"), "a chat linked already is not offered again");
-        assert!(dialog.contains("Message the agent's Telegram bot once") || dialog.contains("Pair Osom"), "{dialog}");
+        assert!(!has(&doc, "topic-telegram-menu"));
+        assert!(has(&doc, "link-telegram-dialog"));
         tap(&mut doc, "link-telegram-close");
         assert!(!has(&doc, "link-telegram-dialog"));
+
+        // A press outside closes the menu, and so does its button.
+        tap(&mut doc, "topic-telegram");
+        assert!(has(&doc, "topic-telegram-menu"));
+        tap(&mut doc, "topic-tabs");
+        assert!(!has(&doc, "topic-telegram-menu"));
+        tap(&mut doc, "topic-telegram");
+        tap(&mut doc, "topic-telegram");
+        assert!(!has(&doc, "topic-telegram-menu"));
+
+        // On a phone, the menu fits the screen and takes taps.
+        let mut doc = show(390);
+        tap(&mut doc, "topic-telegram");
+        let [x, _, w, _] = bounds(&doc, "topic-telegram-menu");
+        assert!(x >= 0.0 && x + w <= 390.0, "menu at {x} wide {w}");
+        tap(&mut doc, "topic-telegram-test--1009000000001");
+        assert!(has(&doc, "topic-telegram-tested--1009000000001"), "a tap reaches the menu's buttons");
     }
 
     #[test]

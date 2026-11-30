@@ -178,6 +178,26 @@ impl ZeroClaw {
         self.connection_action(id, "telegram/disconnect", json!({ "channel": channel }))
             .await
     }
+
+    /// Have the space's bot post a short test message in Telegram chat
+    /// `chat_id`, naming `topic`, the topic it is linked to. Gives the bot
+    /// that posted it (`@family_bot`), or why none could, in words for the
+    /// user.
+    pub async fn test_telegram_chat(&self, id: &str, chat_id: &str, topic: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Sent {
+            bot: String,
+        }
+        let path = format!("/api/spaces/{}/connections/telegram/test", encode(id));
+        let sent: Sent = self
+            .send_json(Method::POST, &path, &json!({ "chat_id": chat_id, "topic": topic }), "Telegram test", None)
+            .await
+            .map_err(|e| match e.split_once(": ") {
+                Some((status, why)) if status.starts_with("HTTP ") => why.to_owned(),
+                _ => e,
+            })?;
+        Ok(sent.bot)
+    }
 }
 
 /// A redirect must never forward a space's OAuth client secret to another recipient.
