@@ -84,18 +84,21 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
 }
 
 #[component]
-fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -> Element {
-    let ui = use_context::<Ui>();
+fn PendingGoogle(
+    space: String,
+    #[props(default)] url: Option<String>,
+    gateway: Signal<Option<Live>>,
+    reload: EventHandler<()>,
+) -> Element {
     use_future(move || {
-        let live = ui.live();
         let id = space.clone();
         async move {
-            let Some(live) = live else { return };
             loop {
                 #[cfg(target_arch = "wasm32")]
                 gloo_timers::future::TimeoutFuture::new(3000).await;
                 #[cfg(not(target_arch = "wasm32"))]
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                hub::pause(std::time::Duration::from_secs(3)).await;
+                let Some(live) = gateway() else { continue };
                 match live.zc.google_sign_in(&id).await {
                     Ok(Some(GoogleSignIn::Waiting { .. } | GoogleSignIn::Checking)) => {}
                     _ => {
@@ -458,10 +461,10 @@ pub(super) fn SpaceSettings(
                             if let Some(sign_in) = data.sign_in {
                                 match sign_in {
                                     GoogleSignIn::Waiting { url, access: requested } if requested == access() => rsx! {
-                                        PendingGoogle { space: space.id.clone(), url, reload: move |_| status.restart() }
+                                        PendingGoogle { space: space.id.clone(), url, gateway: ui.live, reload: move |_| status.restart() }
                                     },
                                     GoogleSignIn::Checking => rsx! {
-                                        PendingGoogle { space: space.id.clone(), reload: move |_| status.restart() }
+                                        PendingGoogle { space: space.id.clone(), gateway: ui.live, reload: move |_| status.restart() }
                                     },
                                     GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() && account.access != asked(requested, account.access) => {
                                         let requested = asked(requested, account.access);
@@ -553,5 +556,23 @@ pub(super) fn SpaceSettings(
             } }
             SpaceDetails { space, busy, onupdated, onback }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    /// The window runs no Tokio runtime of its own: a Google sign-in left
+    /// open in a browser waits on the hub's timer, not one that panics here.
+    #[test]
+    fn a_pending_google_sign_in_waits_without_its_own_runtime() {
+        use margin_editor::testing::{open, render, text};
+        let mut doc = open(VirtualDom::new(|| {
+            let gateway = use_signal(|| Live::new(Endpoints::new("", "http://127.0.0.1:9", "")).ok());
+            rsx! { div { id: "pending-google", PendingGoogle { space: "family", gateway, reload: |_| {} } } }
+        }));
+        render(&mut doc);
+        assert!(text(&doc, "pending-google").contains("Check sign-in"));
     }
 }
