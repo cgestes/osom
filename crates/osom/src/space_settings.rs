@@ -12,60 +12,8 @@ use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
     telegram_person,
 };
+use hub::GoogleService::{self, Docs, Drive, Sheets};
 use telegram::{BotEntry, TelegramOnboarding};
-
-#[derive(Clone, Copy, Debug)]
-enum Service {
-    Drive,
-    Gmail,
-    Docs,
-    Sheets,
-}
-use Service::*;
-
-impl Service {
-    fn label(self) -> &'static str {
-        match self {
-            Drive => "Google Drive",
-            Gmail => "Gmail",
-            Docs => "Google Docs",
-            Sheets => "Google Sheets",
-        }
-    }
-    fn icon(self) -> Icon {
-        match self {
-            Drive => Icon::Folder,
-            Gmail => Icon::Inbox,
-            Docs => Icon::File,
-            Sheets => Icon::Table,
-        }
-    }
-    fn choices(self) -> &'static [(Access, &'static str)] {
-        use Access::{Off, Read, Write};
-        match self {
-            Drive => &[(Off, "Off"), (Read, "Read"), (Write, "Read + upload")],
-            Gmail => &[(Off, "Off"), (Read, "Read")],
-            Docs | Sheets => &[(Off, "Off"), (Read, "Read"), (Write, "Read + edit")],
-        }
-    }
-    fn get(self, a: GoogleAccess) -> Access {
-        match self {
-            Drive => a.drive,
-            Gmail if a.gmail => Access::Read,
-            Gmail => Access::Off,
-            Docs => a.docs,
-            Sheets => a.sheets,
-        }
-    }
-    fn set(self, a: &mut GoogleAccess, level: Access) {
-        match self {
-            Drive => a.drive = level,
-            Gmail => a.gmail = level != Access::Off,
-            Docs => a.docs = level,
-            Sheets => a.sheets = level,
-        }
-    }
-}
 
 /// What a finished sign-in asked Google for. An older gateway does not say,
 /// and only reports what was granted.
@@ -74,19 +22,10 @@ fn asked(requested: GoogleAccess, granted: GoogleAccess) -> GoogleAccess {
 }
 
 pub(super) fn summary(a: GoogleAccess) -> String {
-    [Drive, Gmail, Docs, Sheets]
+    GoogleService::ALL
         .into_iter()
-        .filter_map(|service| {
-            let selected = service.get(a);
-            if selected == Access::Off {
-                return None;
-            }
-            let (_, label) = service
-                .choices()
-                .iter()
-                .find(|(level, _)| *level == selected)?;
-            Some(format!("{} · {label}", service.label()))
-        })
+        .filter(|service| service.level(a) != Access::Off)
+        .map(|service| format!("{} · {}", service.label(), service.level_label(service.level(a))))
         .collect::<Vec<_>>()
         .join(" / ")
 }
@@ -96,7 +35,7 @@ pub(super) fn summary(a: GoogleAccess) -> String {
 /// includes reading it; Gmail stays read-only.
 #[component]
 pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] disabled: bool) -> Element {
-    const WRITES: [(Service, &str, &str); 3] = [
+    const WRITES: [(GoogleService, &str, &str); 3] = [
         (Drive, "Upload files to Drive", "Adds files from this space. It can’t change or delete your other files."),
         (Docs, "Create and edit Docs", "Any document this Google account can edit."),
         (Sheets, "Create and edit Sheets", "Any spreadsheet this Google account can edit."),
@@ -107,15 +46,15 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Search and read" }
                 div { class: "grid grid-cols-2 max-sm:grid-cols-1 gap-x-4",
-                    for service in [Drive, Gmail, Docs, Sheets] {
+                    for service in GoogleService::ALL {
                         CheckOption {
                             key: "{service.label()}",
                             id: format!("space-read-{service:?}"),
                             label: service.label(),
-                            checked: service.get(current) != Access::Off,
+                            checked: service.level(current) != Access::Off,
                             disabled,
                             onclick: move |_| {
-                                let on = service.get(access()) != Access::Off;
+                                let on = service.level(access()) != Access::Off;
                                 service.set(&mut access.write(), if on { Access::Off } else { Access::Read });
                             },
                         }
@@ -130,10 +69,10 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
                         id: format!("space-write-{service:?}"),
                         label,
                         hint: hint.to_string(),
-                        checked: service.get(current) == Access::Write,
+                        checked: service.level(current) == Access::Write,
                         disabled,
                         onclick: move |_| {
-                            let on = service.get(access()) == Access::Write;
+                            let on = service.level(access()) == Access::Write;
                             service.set(&mut access.write(), if on { Access::Read } else { Access::Write });
                         },
                     }
@@ -291,7 +230,7 @@ fn GatewayGmailRow(gmail: GatewayGmail) -> Element {
     rsx! {
         div { id: "space-gateway-gmail", class: "flex flex-col gap-1",
             div { class: "flex flex-wrap items-center gap-1.5 type-ui text-ink",
-                {Gmail.icon().svg("w-4 h-4 flex-none text-muted")} "Gmail"
+                {Icon::Inbox.svg("w-4 h-4 flex-none text-muted")} "Gmail"
                 if let Some(email) = account { span { class: "min-w-0 break-all", "{email}" } }
             }
             div { class: "min-w-0 [&>span]:whitespace-normal", Badge { text: status, tone } }

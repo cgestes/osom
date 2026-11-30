@@ -4,7 +4,7 @@ use crate::config::{ConfigStore, expand_home};
 use axum::extract::Query;
 use axum::response::{Html, IntoResponse, Response};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use osom_integrations::{Access, GoogleAccess, GoogleAccount, GoogleSignIn};
+use osom_integrations::{GoogleAccess, GoogleAccount, GoogleSignIn};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -14,33 +14,6 @@ use std::time::Instant;
 
 const TTL: Duration = Duration::from_secs(600);
 const CALLBACK: &str = "/_osom/google/callback";
-
-/// The part of `wanted` that the scopes Google `granted` allow. Each service
-/// keeps the highest level its own scopes cover; without Drive, finding
-/// documents and spreadsheets also needs Drive's file list.
-pub(super) fn granted_access(wanted: GoogleAccess, granted: &[&str]) -> GoogleAccess {
-    let has = |name: &str| {
-        granted
-            .iter()
-            .any(|g| g.strip_prefix(osom_integrations::GOOGLE_SCOPES) == Some(name))
-    };
-    let level = |want: Access, read: &[&str], write: &[&str]| match want {
-        Access::Write if write.iter().all(|s| has(s)) => Access::Write,
-        Access::Write | Access::Read if read.iter().all(|s| has(s)) => Access::Read,
-        _ => Access::Off,
-    };
-    let mut got = GoogleAccess {
-        drive: level(wanted.drive, &["drive.readonly"], &["drive.readonly", "drive.file"]),
-        gmail: wanted.gmail && has("gmail.readonly"),
-        docs: level(wanted.docs, &["documents.readonly"], &["documents"]),
-        sheets: level(wanted.sheets, &["spreadsheets.readonly"], &["spreadsheets"]),
-    };
-    if got.drive == Access::Off && !has("drive.metadata.readonly") {
-        got.docs = Access::Off;
-        got.sheets = Access::Off;
-    }
-    got
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ClientConfig {
@@ -477,7 +450,7 @@ async fn exchange(
         .split_whitespace()
         .collect::<Vec<_>>();
     // Google lets people untick permissions on its screen: keep what it granted.
-    let access = granted_access(access, &granted);
+    let access = access.granted_by(&granted);
     if !access.any() {
         return Err(
             "Google did not grant any of the selected permissions. Start again and allow at least one.",

@@ -1,7 +1,8 @@
 //! The non-secret part of a space's external connections, shared by the apps and gateway.
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+/// How much a space may do with a Google service, in increasing order.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
     #[default]
@@ -22,9 +23,115 @@ pub struct GoogleAccess {
 /// Where the full name of a Google OAuth scope starts.
 pub const GOOGLE_SCOPES: &str = "https://www.googleapis.com/auth/";
 
+/// Drive's file list, which finds Docs and Sheets when Drive itself is off.
+const DRIVE_LIST: &str = "drive.metadata.readonly";
+
+/// A Google service a space can reach. This is the one table of them: the
+/// scopes each level asks for, the API a Cloud project turns on, the
+/// agent's tools and the apps' choices all read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GoogleService {
+    Drive,
+    Gmail,
+    Docs,
+    Sheets,
+}
+
+impl GoogleService {
+    /// In the order the apps list them.
+    pub const ALL: [Self; 4] = [Self::Drive, Self::Gmail, Self::Docs, Self::Sheets];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Drive => "Google Drive",
+            Self::Gmail => "Gmail",
+            Self::Docs => "Google Docs",
+            Self::Sheets => "Google Sheets",
+        }
+    }
+
+    /// The most a space may do with it: Gmail stays read-only.
+    pub fn most(self) -> Access {
+        match self {
+            Self::Gmail => Access::Read,
+            _ => Access::Write,
+        }
+    }
+
+    /// What `level` lets the agent do, in a few words.
+    pub fn level_label(self, level: Access) -> &'static str {
+        match (self, level.min(self.most())) {
+            (_, Access::Off) => "Off",
+            (_, Access::Read) => "Read",
+            (Self::Drive, Access::Write) => "Read + upload",
+            (_, Access::Write) => "Read + edit",
+        }
+    }
+
+    pub fn level(self, access: GoogleAccess) -> Access {
+        match self {
+            Self::Drive => access.drive,
+            Self::Gmail if access.gmail => Access::Read,
+            Self::Gmail => Access::Off,
+            Self::Docs => access.docs,
+            Self::Sheets => access.sheets,
+        }
+    }
+
+    /// Set its level, at most `most()`.
+    pub fn set(self, access: &mut GoogleAccess, level: Access) {
+        let level = level.min(self.most());
+        match self {
+            Self::Drive => access.drive = level,
+            Self::Gmail => access.gmail = level != Access::Off,
+            Self::Docs => access.docs = level,
+            Self::Sheets => access.sheets = level,
+        }
+    }
+
+    /// The OAuth scopes `level` asks Google for, by short name.
+    pub fn scopes(self, level: Access) -> &'static [&'static str] {
+        match (self, level.min(self.most())) {
+            (_, Access::Off) => &[],
+            (Self::Drive, Access::Read) => &["drive.readonly"],
+            (Self::Drive, Access::Write) => &["drive.readonly", "drive.file"],
+            (Self::Gmail, _) => &["gmail.readonly"],
+            (Self::Docs, Access::Read) => &["documents.readonly"],
+            (Self::Docs, Access::Write) => &["documents"],
+            (Self::Sheets, Access::Read) => &["spreadsheets.readonly"],
+            (Self::Sheets, Access::Write) => &["spreadsheets"],
+        }
+    }
+
+    /// Its Google Cloud API, as (name, service id).
+    pub fn api(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Drive => ("Google Drive API", "drive.googleapis.com"),
+            Self::Gmail => ("Gmail API", "gmail.googleapis.com"),
+            Self::Docs => ("Google Docs API", "docs.googleapis.com"),
+            Self::Sheets => ("Google Sheets API", "sheets.googleapis.com"),
+        }
+    }
+
+    /// Its files are found through Drive's file list.
+    fn in_drive(self) -> bool {
+        self != Self::Gmail
+    }
+}
+
 impl GoogleAccess {
     pub fn any(self) -> bool {
         self != Self::default()
+    }
+
+    /// The services this access reaches, at least read.
+    fn on(self) -> impl Iterator<Item = GoogleService> {
+        GoogleService::ALL.into_iter().filter(move |s| s.level(self) != Access::Off)
+    }
+
+    /// Whether the agent needs Drive's file list, to find files at all.
+    fn finds_files(self) -> bool {
+        self.on().any(GoogleService::in_drive)
     }
 
     /// The OAuth scopes this access asks Google for, by short name
@@ -32,27 +139,10 @@ impl GoogleAccess {
     /// Drive's file list.
     pub fn scope_names(self) -> Vec<&'static str> {
         let mut scopes = vec!["userinfo.email"];
-        if self.drive != Access::Off {
-            scopes.push("drive.readonly");
-        } else if self.docs != Access::Off || self.sheets != Access::Off {
-            scopes.push("drive.metadata.readonly");
+        if self.drive == Access::Off && self.finds_files() {
+            scopes.push(DRIVE_LIST);
         }
-        if self.drive == Access::Write {
-            scopes.push("drive.file");
-        }
-        if self.gmail {
-            scopes.push("gmail.readonly");
-        }
-        for (level, read, write) in [
-            (self.docs, "documents.readonly", "documents"),
-            (self.sheets, "spreadsheets.readonly", "spreadsheets"),
-        ] {
-            match level {
-                Access::Read => scopes.push(read),
-                Access::Write => scopes.push(write),
-                Access::Off => {}
-            }
-        }
+        scopes.extend(GoogleService::ALL.into_iter().flat_map(|s| s.scopes(s.level(self))));
         scopes
     }
 
@@ -64,48 +154,49 @@ impl GoogleAccess {
     /// The Google Cloud APIs a project turns on for this access, as (name,
     /// service id). Docs and Sheets are found through Drive's file list.
     pub fn apis(self) -> Vec<(&'static str, &'static str)> {
-        let mut apis = Vec::new();
-        if self.drive != Access::Off || self.docs != Access::Off || self.sheets != Access::Off {
-            apis.push(("Google Drive API", "drive.googleapis.com"));
+        let drive = self.finds_files().then(|| GoogleService::Drive.api());
+        drive.into_iter().chain(self.on().filter(|s| *s != GoogleService::Drive).map(GoogleService::api)).collect()
+    }
+
+    /// The part of this access that the scopes Google `granted` (full
+    /// URLs) allow. Each service keeps the highest level its own scopes
+    /// cover; without Drive, Docs and Sheets also need Drive's file list.
+    pub fn granted_by(self, granted: &[&str]) -> Self {
+        let has = |name: &str| granted.iter().any(|g| g.strip_prefix(GOOGLE_SCOPES) == Some(name));
+        let mut got = Self::default();
+        for service in GoogleService::ALL {
+            let level = [Access::Write, Access::Read]
+                .into_iter()
+                .filter(|level| *level <= service.level(self))
+                .find(|level| service.scopes(*level).iter().all(|name| has(name)))
+                .unwrap_or(Access::Off);
+            service.set(&mut got, level);
         }
-        if self.gmail {
-            apis.push(("Gmail API", "gmail.googleapis.com"));
+        if got.drive == Access::Off && !has(DRIVE_LIST) {
+            for service in GoogleService::ALL.into_iter().filter(|s| s.in_drive()) {
+                service.set(&mut got, Access::Off);
+            }
         }
-        if self.docs != Access::Off {
-            apis.push(("Google Docs API", "docs.googleapis.com"));
-        }
-        if self.sheets != Access::Off {
-            apis.push(("Google Sheets API", "sheets.googleapis.com"));
-        }
-        apis
+        got
     }
 
     /// Whether every service is at most at `other`'s level: a change from
     /// `other` to `self` only removes access.
     pub fn within(self, other: Self) -> bool {
-        fn rank(a: Access) -> u8 {
-            match a {
-                Access::Off => 0,
-                Access::Read => 1,
-                Access::Write => 2,
-            }
-        }
-        rank(self.drive) <= rank(other.drive)
-            && (!self.gmail || other.gmail)
-            && rank(self.docs) <= rank(other.docs)
-            && rank(self.sheets) <= rank(other.sheets)
+        GoogleService::ALL.into_iter().all(|s| s.level(self) <= s.level(other))
     }
 
     /// The services where `granted` falls short of `self`, at the level
     /// `self` asked for: what Google declined.
     pub fn declined(self, granted: Self) -> Self {
-        let short = |want: Access, got: Access| if want != got { want } else { Access::Off };
-        Self {
-            drive: short(self.drive, granted.drive),
-            gmail: self.gmail && !granted.gmail,
-            docs: short(self.docs, granted.docs),
-            sheets: short(self.sheets, granted.sheets),
+        let mut short = Self::default();
+        for service in GoogleService::ALL {
+            let want = service.level(self);
+            if want != service.level(granted) {
+                service.set(&mut short, want);
+            }
         }
+        short
     }
 }
 
@@ -349,25 +440,25 @@ pub struct Connections {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_telegram_channel_id_names_its_alias_peer_group_and_settings() {
-        let osom = super::TelegramChannelId::osom_bot(4821);
+        let osom = TelegramChannelId::osom_bot(4821);
         assert_eq!(osom.as_str(), "telegram.osom_bot_4821");
         assert_eq!((osom.alias(), osom.osom_bot_id()), ("osom_bot_4821", Some(4821)));
         assert_eq!(osom.peer_group(), "telegram_osom_bot_4821");
         assert_eq!(osom.settings_path(), "/channels/telegram/osom_bot_4821");
-        assert_eq!(super::TelegramChannelId::parse("telegram.osom_bot_4821"), Some(osom));
+        assert_eq!(TelegramChannelId::parse("telegram.osom_bot_4821"), Some(osom));
 
-        let home = super::TelegramChannelId::parse("telegram.home").unwrap();
+        let home = TelegramChannelId::parse("telegram.home").unwrap();
         assert_eq!((home.alias(), home.osom_bot_id()), ("home", None));
-        assert_eq!(super::TelegramChannelId::from_alias("home"), home);
+        assert_eq!(TelegramChannelId::from_alias("home"), home);
         for not_a_bot in ["slack.main", "telegram.", "telegram", "telegramhome"] {
-            assert_eq!(super::TelegramChannelId::parse(not_a_bot), None, "{not_a_bot}");
+            assert_eq!(TelegramChannelId::parse(not_a_bot), None, "{not_a_bot}");
         }
-        assert_eq!(super::TelegramChannelId::parse("telegram.osom_bot_12a").unwrap().osom_bot_id(), None);
+        assert_eq!(TelegramChannelId::parse("telegram.osom_bot_12a").unwrap().osom_bot_id(), None);
     }
-
-    use super::*;
 
     #[test]
     fn each_google_service_names_its_scopes_and_apis() {
@@ -386,6 +477,17 @@ mod tests {
             "Sheets are found through Drive"
         );
         assert!(GoogleAccess::default().apis().is_empty());
+
+        // Gmail stays read-only, whatever a caller asks for.
+        let mut gmail = GoogleAccess::default();
+        GoogleService::Gmail.set(&mut gmail, Access::Write);
+        assert_eq!((gmail.gmail, GoogleService::Gmail.level(gmail)), (true, Access::Read));
+        assert_eq!(GoogleService::Gmail.scopes(Access::Write), ["gmail.readonly"]);
+        assert_eq!(GoogleService::Drive.level_label(Access::Write), "Read + upload");
+        assert_eq!(GoogleService::Docs.level_label(Access::Write), "Read + edit");
+        let read_sheets = GoogleAccess { sheets: Access::Read, ..Default::default() };
+        assert!(read_sheets.within(everything) && !everything.within(read_sheets) && !sheets.within(everything));
+        assert_eq!(everything.declined(read_sheets), GoogleAccess { sheets: Access::Off, ..everything });
         for name in everything.scope_names().into_iter().chain(["drive.metadata.readonly", "documents.readonly", "spreadsheets"]) {
             assert!(!google_scope_purpose(name).is_empty(), "{name} has no purpose");
         }

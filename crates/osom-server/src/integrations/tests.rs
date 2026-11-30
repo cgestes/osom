@@ -962,17 +962,17 @@ fn each_service_keeps_the_level_its_granted_scopes_allow() {
     fn refs(v: &[String]) -> Vec<&str> {
         v.iter().map(String::as_str).collect()
     }
-    assert_eq!(google::granted_access(ACCESS, &refs(&all)), ACCESS);
+    assert_eq!(ACCESS.granted_by(&refs(&all)), ACCESS);
     let read_only = granted(&["userinfo.email", "drive.readonly", "spreadsheets.readonly"]);
     assert_eq!(
-        google::granted_access(ACCESS, &refs(&read_only)),
+        ACCESS.granted_by(&refs(&read_only)),
         GoogleAccess { drive: Access::Read, sheets: Access::Read, ..Default::default() },
         "a service granted only its read scope keeps read access"
     );
     let docs = GoogleAccess { docs: Access::Read, ..Default::default() };
-    assert_eq!(google::granted_access(docs, &refs(&granted(&["documents.readonly"]))), GoogleAccess::default(),
+    assert_eq!(docs.granted_by(&refs(&granted(&["documents.readonly"]))), GoogleAccess::default(),
         "without Drive, documents need Drive's file list to be found");
-    assert_eq!(google::granted_access(docs, &refs(&GoogleAccess::scopes(docs))), docs);
+    assert_eq!(docs.granted_by(&refs(&GoogleAccess::scopes(docs))), docs);
 }
 
 #[tokio::test]

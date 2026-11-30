@@ -5,7 +5,7 @@ use super::*;
 use crate::config::{ConfigStore, ResolvedSpace, Workspaces};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
-use osom_integrations::{Access, GoogleAccess};
+use osom_integrations::{Access, GoogleAccess, GoogleService};
 use reqwest::{Client, RequestBuilder, Url};
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -62,19 +62,23 @@ const TOOLS: &[Tool] = &[
 ];
 
 impl Tool {
-    fn allowed(self, a: GoogleAccess) -> bool {
+    /// The access the tool needs: any one of these services at this level.
+    fn needs(self) -> &'static [(GoogleService, Access)] {
+        use Access::{Read, Write};
+        use GoogleService::{Docs, Drive, Gmail, Sheets};
         match self {
-            Search => [a.drive, a.docs, a.sheets]
-                .iter()
-                .any(|v| *v != Access::Off),
-            File => a.drive != Access::Off,
-            Upload => a.drive == Access::Write,
-            Messages | Message => a.gmail,
-            Doc => a.docs != Access::Off,
-            CreateDoc | EditDoc => a.docs == Access::Write,
-            Sheet => a.sheets != Access::Off,
-            CreateSheet | WriteCells => a.sheets == Access::Write,
+            Search => &[(Drive, Read), (Docs, Read), (Sheets, Read)],
+            File => &[(Drive, Read)],
+            Upload => &[(Drive, Write)],
+            Messages | Message => &[(Gmail, Read)],
+            Doc => &[(Docs, Read)],
+            CreateDoc | EditDoc => &[(Docs, Write)],
+            Sheet => &[(Sheets, Read)],
+            CreateSheet | WriteCells => &[(Sheets, Write)],
         }
+    }
+    fn allowed(self, a: GoogleAccess) -> bool {
+        self.needs().iter().any(|(service, level)| service.level(a) >= *level)
     }
     fn spec(
         self,
