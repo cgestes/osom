@@ -117,11 +117,18 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, _draft: String, refresh: bool) {
     h.scan.set(ScanState::Scanning);
     h.streamed.set(Vec::new());
     let active_live = ui.live();
+    // The card describes the gateway this browser uses, which is not always
+    // the site that serves the page.
+    let active = active_live
+        .as_ref()
+        .map(|l| l.endpoints.zeroclaw.clone())
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "/_zeroclaw".into());
     spawn(async move {
-        if let Ok(site) = hub::discovery::verify_gateway("/_zeroclaw").await
+        if let Ok(info) = hub::discovery::verify_gateway(&active).await
             && *h.scan_seq.peek() == seq
         {
-            h.verify.set(VerifyState::Ok(site));
+            h.verify.set(VerifyState::Ok(info));
         }
         let result = if let Some(l) = active_live.filter(Live::paired) {
             l.zc.tailnet_gateways(refresh).await.unwrap_or_else(|why| TailnetDiscovery {
