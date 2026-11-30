@@ -10,11 +10,9 @@
 //! counts as empty.
 use super::*;
 use crate::config::ConfigStore;
-use osom_integrations::{TelegramChannel, TelegramName, is_telegram_id};
+use osom_integrations::{TelegramChannel, TelegramName, is_telegram_id, osom_bot_id};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
-use std::path::PathBuf;
 
 /// How many people one lookup asks Telegram about.
 const MAX_LOOKUPS: usize = 30;
@@ -24,6 +22,9 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_NAME: usize = 64;
 
 type Names = BTreeMap<String, TelegramName>;
+
+/// Where the names are kept, in the private folder.
+const NAMES_FILE: &str = "telegram-names.json";
 
 /// A Telegram `User`, or the private `Chat` with one, as a name. `None`
 /// when it has neither a name nor a username. Control and text-direction
@@ -59,34 +60,19 @@ pub(super) async fn look_up(
     token: &str,
     ids: impl IntoIterator<Item = String>,
 ) -> Names {
-    let api = format!("{}/bot{token}/getChat", state.integrations.telegram_api);
     let ids: BTreeSet<u64> = ids
         .into_iter()
         .filter(|id| is_telegram_id(id))
         .filter_map(|id| id.trim().parse().ok())
         .collect();
-    let asks = ids.into_iter().take(MAX_LOOKUPS).map(|id| {
-        let request = state
-            .integrations
-            .http
-            .post(&api)
-            .timeout(LOOKUP_TIMEOUT)
-            .json(&json!({ "chat_id": id }));
-        async move {
-            let reply: Value = request
-                .send()
-                .await
-                .ok()?
-                .error_for_status()
-                .ok()?
-                .json()
-                .await
-                .ok()?;
-            let chat = &reply["result"];
-            let private =
-                reply["ok"] == true && chat["type"] == "private" && chat["id"].as_u64() == Some(id);
-            Some((id.to_string(), name_of(chat).filter(|_| private)?))
-        }
+    let asks = ids.into_iter().take(MAX_LOOKUPS).map(|id| async move {
+        let reply = bot_api::call(state, token, "getChat", &json!({ "chat_id": id }), Some(LOOKUP_TIMEOUT)).await.ok()?;
+        let chat = &reply.body["result"];
+        let private = reply.status.is_success()
+            && reply.body["ok"] == true
+            && chat["type"] == "private"
+            && chat["id"].as_u64() == Some(id);
+        Some((id.to_string(), name_of(chat).filter(|_| private)?))
     });
     futures_util::future::join_all(asks)
         .await
@@ -95,15 +81,8 @@ pub(super) async fn look_up(
         .collect()
 }
 
-fn names_file(store: &ConfigStore) -> Option<PathBuf> {
-    let settings = store.path()?;
-    let mut private = settings.file_name()?.to_os_string();
-    private.push(".connections-private");
-    Some(settings.parent()?.join(private).join("telegram-names.json"))
-}
-
 fn read_all(store: &ConfigStore) -> BTreeMap<String, Names> {
-    let bytes = names_file(store).and_then(|path| std::fs::read(path).ok());
+    let bytes = private_store::path(store, NAMES_FILE).and_then(|path| std::fs::read(path).ok());
     bytes
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
@@ -119,7 +98,7 @@ pub(super) fn read(store: &ConfigStore, id: &str) -> Names {
 /// give again, so it is not an error.
 fn keep(store: &ConfigStore, id: &str, listed: &BTreeSet<String>, found: Names) {
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let Some(path) = names_file(store) else {
+    let Some(path) = private_store::path(store, NAMES_FILE) else {
         return;
     };
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -134,35 +113,14 @@ fn keep(store: &ConfigStore, id: &str, listed: &BTreeSet<String>, found: Names) 
     if names.is_empty() {
         all.remove(id);
     }
-    let _ = write(&path, &all);
+    let _ = private_store::write(&path, &all);
 }
 
-fn write(path: &std::path::Path, all: &BTreeMap<String, Names>) -> std::io::Result<()> {
-    let dir = path.parent().expect("private directory");
-    let mut mkdir = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        mkdir.mode(0o700);
-    }
-    mkdir.recursive(true).create(dir)?;
-    std::fs::write(dir.join(".gitignore"), "*\n")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut tmp, all)?;
-    tmp.flush()?;
-    tmp.persist(path)?;
-    Ok(())
-}
-
-/// Everyone who can chat with one of `agent`'s bots, as `cfg` lists them,
-/// without `person` on `channel`, or without anyone on it when `person` is `None`.
-pub(super) fn listed_without(
-    cfg: &Value,
-    agent: &str,
-    channel: &str,
-    person: Option<&str>,
-) -> BTreeSet<String> {
-    telegram::inventory(cfg, agent, &Value::Null, &BTreeMap::new())
+/// Forget the name of `person` on `channel`, or of everyone on it when
+/// `person` is `None`, once `cfg` (`agent`'s config before the change) no
+/// longer lists them with another of the space's bots.
+pub(super) fn forget(state: &AppState, id: &str, cfg: &Value, agent: &str, channel: &str, person: Option<&str>) {
+    let listed: BTreeSet<String> = telegram::inventory(cfg, agent, &Value::Null, &BTreeMap::new())
         .into_iter()
         .flat_map(|bot| {
             let gone = bot.channel == channel;
@@ -170,12 +128,8 @@ pub(super) fn listed_without(
                 .into_iter()
                 .filter(move |p| !(gone && person.is_none_or(|x| p.eq_ignore_ascii_case(x))))
         })
-        .collect()
-}
-
-/// Forget the names of the people no bot of the space `id` lists any more.
-pub(super) fn forget_unlisted(state: &AppState, id: &str, listed: &BTreeSet<String>) {
-    keep(&state.config, id, listed, Names::new());
+        .collect();
+    keep(&state.config, id, &listed, Names::new());
 }
 
 /// Each bot's people with the names kept for them.
@@ -193,11 +147,10 @@ pub(super) fn attach(bots: &mut [TelegramChannel], names: &Names) {
 /// Connect): ask Telegram what that bot's people are called, keep it, and
 /// add `peer`'s name to the reply. `known` is what the Start tap already
 /// said about `peer`. The bot is connected either way: names don't fail it.
-#[allow(clippy::too_many_arguments)]
+/// Runs after the change is made, outside `changes`.
 pub(super) async fn after_bind(
     state: &AppState,
     id: &str,
-    agent: &str,
     device: &Token,
     token: &str,
     peer: &str,
@@ -206,8 +159,8 @@ pub(super) async fn after_bind(
 ) -> Json<Value> {
     let peer = peer.trim().trim_start_matches('@').to_owned();
     let mut found: Names = known.into_iter().map(|name| (peer.clone(), name)).collect();
-    if let Ok(cfg) = gateway(state, device, Method::GET, "/api/config", None).await {
-        let bots = telegram::inventory(&cfg, agent, &Value::Null, &BTreeMap::new());
+    if let Ok((agent, cfg)) = config_for(state, id, device).await {
+        let bots = telegram::inventory(&cfg, &agent, &Value::Null, &BTreeMap::new());
         let channel = done["channel"].as_str().unwrap_or_default();
         let unknown: Vec<String> = bots
             .iter()
@@ -240,9 +193,7 @@ pub(super) async fn names(
     Json(body): Json<LookUp>,
 ) -> ApiResult<Json<Names>> {
     let token = body.token.trim();
-    let (agent, cfg) = config_for(&state, &id, &device).await?;
-    let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
-    let bots = telegram::inventory(&cfg, &agent, &registry, &BTreeMap::new());
+    let bots = bot_api::space_bots(&state, &id, &device).await?;
     let bot = bots
         .iter()
         .find(|b| b.channel == body.channel)
@@ -253,10 +204,7 @@ pub(super) async fn names(
             )
         })?;
     let verified = telegram::verify_token(&state, token).await?;
-    let token_bot = verified
-        .channel
-        .strip_prefix("telegram.osom_bot_")
-        .and_then(|n| n.parse::<u64>().ok());
+    let token_bot = osom_bot_id(&verified.channel);
     if verified.channel != bot.channel && (bot.bot_id.is_none() || bot.bot_id != token_bot) {
         return Err(fail(
             StatusCode::BAD_REQUEST,

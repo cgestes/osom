@@ -388,8 +388,22 @@ impl VerifiedBot {
     pub fn is_bot_identity(&self, identity: &str) -> bool {
         let identity = identity.trim().trim_start_matches('@');
         self.username.eq_ignore_ascii_case(identity)
-            || self.channel.strip_prefix("telegram.osom_bot_") == Some(identity)
+            || self.channel.strip_prefix(OSOM_BOT) == Some(identity)
     }
+}
+
+/// How the channel key of a bot Osom added starts: `telegram.osom_bot_<bot id>`.
+const OSOM_BOT: &str = "telegram.osom_bot_";
+
+/// The channel key Osom gives the bot with this id.
+pub fn osom_bot_channel(bot_id: u64) -> String {
+    format!("{OSOM_BOT}{bot_id}")
+}
+
+/// The bot id in the channel key of a bot Osom added; `None` for any other
+/// channel.
+pub fn osom_bot_id(channel: &str) -> Option<u64> {
+    channel.strip_prefix(OSOM_BOT)?.parse().ok()
 }
 
 /// Where a one-time Start link stands, for the device that asked for it.

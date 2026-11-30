@@ -1,6 +1,8 @@
 //! Space-owned integrations. Only the owning agent receives a channel or tool bundle.
+mod bot_api;
 mod gateway_gmail;
 mod google;
+mod private_store;
 mod telegram;
 mod telegram_names;
 mod telegram_chat;

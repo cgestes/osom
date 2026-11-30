@@ -1,5 +1,5 @@
 use super::*;
-use osom_integrations::{TelegramChannel, TelegramClaim, TelegramHealth, TelegramName, VerifiedBot, telegram_person};
+use osom_integrations::{TelegramChannel, TelegramClaim, TelegramHealth, TelegramName, VerifiedBot, osom_bot_channel, osom_bot_id, telegram_person};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -129,7 +129,7 @@ pub(super) fn inventory(
         .filter(|(name, _)| check_owner(cfg, agent, name).is_ok())
         .map(|(channel, state)| {
             let (enabled, bot_id) = state.unwrap_or_default();
-            let key = bot_id.map(|id| format!("telegram.osom_bot_{id}"));
+            let key = bot_id.map(osom_bot_channel);
             TelegramChannel {
                 username: usernames.get(key.as_ref().unwrap_or(&channel)).cloned(),
                 people: people(cfg, &channel),
@@ -152,10 +152,7 @@ fn configured_channel(
     agent: &str,
     bot: &VerifiedBot,
 ) -> ApiResult<Option<String>> {
-    let id = bot
-        .channel
-        .strip_prefix("telegram.osom_bot_")
-        .and_then(|id| id.parse::<u64>().ok());
+    let id = osom_bot_id(&bot.channel);
     let rows = registry["channels"].as_array().ok_or_else(|| {
         fail(
             StatusCode::BAD_GATEWAY,
@@ -273,18 +270,9 @@ pub(super) struct BotToken {
 }
 
 pub(super) async fn verify_token(state: &AppState, token: &str) -> ApiResult<VerifiedBot> {
-    let Some((number, secret)) = token.split_once(':') else {
+    let Some((number, _)) = token.split_once(':').filter(|_| bot_api::token_shape(token)) else {
         return Err(invalid_token());
     };
-    if number.is_empty()
-        || !number.bytes().all(|c| c.is_ascii_digit())
-        || !(20..=128).contains(&secret.len())
-        || !secret
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    {
-        return Err(invalid_token());
-    }
     let response = state
         .integrations
         .http
@@ -322,7 +310,7 @@ pub(super) async fn verify_token(state: &AppState, token: &str) -> ApiResult<Ver
         return Err(invalid_token());
     }
     Ok(VerifiedBot {
-        channel: format!("telegram.osom_bot_{bot_id}"),
+        channel: osom_bot_channel(bot_id),
         username: username.to_owned(),
     })
 }
@@ -390,22 +378,24 @@ pub(super) async fn connect(
             "Enter your Telegram username or numeric user ID.",
         )
     })?;
-    let _guard = state.integrations.changes.lock().await;
-    bind_bot(&state, &id, &device, body.token.trim(), peer, None).await
+    let token = body.token.trim();
+    let done = {
+        let _guard = state.integrations.changes.lock().await;
+        bind_bot(&state, &id, &device, token, peer).await?
+    };
+    Ok(telegram_names::after_bind(&state, &id, &device, token, peer, None, done).await)
 }
 
 /// Give the space's agent this bot, and let `peer` (a username or numeric
 /// ID) chat with it: a new channel, or a person added to the bot's existing
-/// channel, its token updated. Then ask Telegram what the bot's people are
-/// called; `known` is what the Start tap said about `peer`. The caller holds
-/// `changes`.
+/// channel, its token updated. The caller holds `changes`, and asks
+/// Telegram for names once it lets go (`telegram_names::after_bind`).
 async fn bind_bot(
     state: &AppState,
     id: &str,
     device: &Token,
     token: &str,
     peer: &str,
-    known: Option<TelegramName>,
 ) -> ApiResult<Json<Value>> {
     let (state, id, device) = (state.clone(), id.to_owned(), device.clone());
     let (agent, cfg) = config_for(&state, &id, &device).await?;
@@ -432,8 +422,7 @@ async fn bind_bot(
             "channel_type": "telegram", "alias": &channel["telegram.".len()..], "identity": peer,
             "space_bot": {"agent": agent, "token": token},
         }))).await?;
-        let done = remember_bot(&state, &id, &agent, &channel, verified).await?;
-        return Ok(telegram_names::after_bind(&state, &id, &agent, &device, token, peer, known, done).await);
+        return remember_bot(&state, &id, &agent, &channel, verified).await;
     }
     let channel = verified.channel.clone();
     let alias = channel.trim_start_matches("telegram.");
@@ -487,8 +476,7 @@ async fn bind_bot(
         field(peer_path, peers),
     ]);
     apply(&state, &device, ops).await?;
-    let done = remember_bot(&state, &id, &agent, &channel, verified).await?;
-    Ok(telegram_names::after_bind(&state, &id, &agent, &device, token, peer, known, done).await)
+    remember_bot(&state, &id, &agent, &channel, verified).await
 }
 
 async fn remember_bot(
@@ -560,7 +548,7 @@ pub(super) async fn disconnect(
         ),
     ]);
     apply(&state, &device, ops).await?;
-    telegram_names::forget_unlisted(&state, &id, &telegram_names::listed_without(&cfg, &agent, &body.channel, None));
+    telegram_names::forget(&state, &id, &cfg, &agent, &body.channel, None);
     update_choices(&state, &id, &agent, |s| {
         s.telegram_usernames.remove(&body.channel);
         s.connections.telegram = !s.telegram_usernames.is_empty();
@@ -603,7 +591,7 @@ pub(super) async fn remove_person(
         return Err(fail(StatusCode::NOT_FOUND, "This person can't chat with this bot."));
     }
     apply(&state, &device, ops).await?;
-    telegram_names::forget_unlisted(&state, &id, &telegram_names::listed_without(&cfg, &agent, &body.channel, Some(&body.person)));
+    telegram_names::forget(&state, &id, &cfg, &agent, &body.channel, Some(&body.person));
     Ok(Json(json!({})))
 }
 
@@ -780,7 +768,11 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
                 .await;
             let bound = {
                 let _guard = state.integrations.changes.lock().await;
-                bind_bot(&state, &id, &device, &token, &sender.to_string(), name).await
+                bind_bot(&state, &id, &device, &token, &sender.to_string()).await
+            };
+            let bound = match bound {
+                Ok(done) => Ok(telegram_names::after_bind(&state, &id, &device, &token, &sender.to_string(), name, done).await),
+                Err(e) => Err(e),
             };
             match bound {
                 Ok(Json(done)) => {

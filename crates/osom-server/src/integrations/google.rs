@@ -8,7 +8,7 @@ use osom_integrations::{GoogleAccess, GoogleAccount, GoogleSignIn};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path as FsPath, PathBuf};
 use std::time::Instant;
 
@@ -109,14 +109,7 @@ fn grant_path(store: &ConfigStore, id: &str) -> ApiResult<PathBuf> {
     if !is_valid_id(id) {
         return Err(fail(StatusCode::BAD_REQUEST, "Invalid space ID."));
     }
-    let path = store.path().ok_or_else(storage_error)?;
-    let mut private_dir = path.file_name().ok_or_else(storage_error)?.to_os_string();
-    private_dir.push(".connections-private");
-    Ok(path
-        .parent()
-        .unwrap_or(FsPath::new("."))
-        .join(private_dir)
-        .join(format!("{id}.json")))
+    private_store::path(store, &format!("{id}.json")).ok_or_else(storage_error)
 }
 fn storage_error() -> ApiError {
     fail(
@@ -137,26 +130,27 @@ pub(super) fn read_grant(store: &ConfigStore, id: &str) -> ApiResult<Option<Gran
     }
 }
 fn save_grant(store: &ConfigStore, id: &str, grant: &Grant) -> ApiResult<()> {
-    let path = grant_path(store, id)?;
-    let dir = path.parent().expect("private directory");
-    let mut mkdir = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        mkdir.mode(0o700);
-    }
-    mkdir
-        .recursive(true)
-        .create(dir)
-        .map_err(|_| storage_error())?;
-    std::fs::write(dir.join(".gitignore"), "*\n").map_err(|_| storage_error())?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| storage_error())?;
-    serde_json::to_writer(&mut tmp, grant).map_err(|_| storage_error())?;
-    tmp.flush()
-        .and_then(|()| tmp.as_file().sync_all())
-        .map_err(|_| storage_error())?;
-    tmp.persist(path).map_err(|_| storage_error())?;
-    Ok(())
+    private_store::write(&grant_path(store, id)?, grant).map_err(|_| storage_error())
+}
+
+/// Google's answer to renewing `grant`'s access with its `client`: the
+/// status and the body (`null` when it isn't JSON). `Err` when Google didn't
+/// answer.
+pub(super) async fn renew(service: &Integrations, grant: &Grant, client: &ClientConfig) -> Result<(StatusCode, Value), ()> {
+    let response = service
+        .http
+        .post(&service.google_token)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &grant.refresh_token),
+            ("client_id", &client.client_id),
+            ("client_secret", &client.client_secret),
+        ])
+        .send()
+        .await
+        .map_err(|_| ())?;
+    let status = response.status();
+    Ok((status, response.json().await.unwrap_or(Value::Null)))
 }
 
 pub(super) fn random() -> String {
@@ -520,21 +514,9 @@ pub(super) async fn check(
         .ok()
         .filter(|client| client.client_id == grant.client_id)
         .ok_or_else(|| fail(StatusCode::CONFLICT, "The Google client changed. Reconnect the account."))?;
-    let response = state
-        .integrations
-        .http
-        .post(&state.integrations.google_token)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", &grant.refresh_token),
-            ("client_id", &client.client_id),
-            ("client_secret", &client.client_secret),
-        ])
-        .send()
+    let (status, oauth) = renew(&state.integrations, &grant, &client)
         .await
-        .map_err(|_| fail(StatusCode::BAD_GATEWAY, "Google is unavailable. Try again."))?;
-    let status = response.status();
-    let oauth: Value = response.json().await.unwrap_or(Value::Null);
+        .map_err(|()| fail(StatusCode::BAD_GATEWAY, "Google is unavailable. Try again."))?;
     let granted = if oauth["error"] == "invalid_grant" {
         Vec::new()
     } else if status.is_success() && oauth["scope"].is_string() {

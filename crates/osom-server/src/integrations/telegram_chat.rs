@@ -1,10 +1,9 @@
 //! Posting in a Telegram chat as one of the space's bots: the test message a
 //! topic's Telegram menu sends.
 //!
-//! ZeroClaw has no API that posts to a chat, and masks a bot's token in
-//! `GET /api/config`, so the server reads the tokens from ZeroClaw's
-//! `config.toml`, as the group names do (`telegram_chats::bot_tokens`), and
-//! calls the Bot API's `sendMessage` itself. The tokens stay here.
+//! ZeroClaw has no API that posts to a chat, so the server calls the Bot
+//! API's `sendMessage` itself, with the bot's token from ZeroClaw's config
+//! (`bot_api`).
 use super::*;
 use osom_integrations::TelegramChannel;
 use serde::Deserialize;
@@ -34,22 +33,19 @@ pub(super) async fn test_chat(
         .ok()
         .filter(|c| *c != 0)
         .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "This isn't a Telegram chat ID."))?;
-    let (agent, cfg) = config_for(&state, &id, &device).await?;
-    let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
-    let (bots, space) = {
+    let bots = bot_api::space_bots(&state, &id, &device).await?;
+    let space = {
         let config = state.config.get();
         let space = owner(&config, &id)?;
-        let title = Some(space.title.trim()).filter(|t| !t.is_empty()).unwrap_or(&id).to_owned();
-        (telegram::inventory(&cfg, &agent, &registry, &space.telegram_usernames), title)
+        Some(space.title.trim()).filter(|t| !t.is_empty()).unwrap_or(&id).to_owned()
     };
     if bots.is_empty() {
         return Err(fail(StatusCode::NOT_FOUND, "This space has no Telegram bot. Add one in Spaces."));
     }
-    let dir = state.config.get().zeroclaw.dir();
-    let ready: Vec<(&TelegramChannel, String)> = bots
-        .iter()
-        .filter(|bot| bot.enabled)
-        .filter_map(|bot| Some((bot, telegram_chats::bot_tokens(&dir, std::slice::from_ref(&bot.channel)).pop()?)))
+    let enabled: Vec<&str> = bots.iter().filter(|bot| bot.enabled).map(|bot| bot.channel.as_str()).collect();
+    let ready: Vec<(&TelegramChannel, String)> = bot_api::bot_tokens(&state.config.get().zeroclaw.dir(), &enabled)
+        .into_iter()
+        .filter_map(|(channel, token)| Some((bots.iter().find(|bot| bot.channel == channel)?, token)))
         .collect();
     if ready.is_empty() {
         return Err(fail(
@@ -83,21 +79,13 @@ fn test_text(topic: &str, space: &str) -> String {
 }
 
 async fn send(state: &AppState, token: &str, chat: i64, text: &str) -> Result<(), Refusal> {
-    let reply = state
-        .integrations
-        .http
-        .post(format!("{}/bot{token}/sendMessage", state.integrations.telegram_api))
-        .json(&json!({"chat_id": chat, "text": text}))
-        .send()
+    let reply = bot_api::call(state, token, "sendMessage", &json!({"chat_id": chat, "text": text}), None)
         .await
-        // The error names the URL, and so the token: keep only that it failed.
-        .map_err(|_| Refusal::Unavailable)?;
-    let status = reply.status().as_u16();
-    let body: Value = reply.json().await.unwrap_or_default();
-    if (200..300).contains(&status) && body["ok"] == true {
+        .map_err(|()| Refusal::Unavailable)?;
+    if reply.status.is_success() && reply.body["ok"] == true {
         return Ok(());
     }
-    Err(refusal(status, &body))
+    Err(refusal(reply.status.as_u16(), &reply.body))
 }
 
 /// Why Telegram did not post a bot's message.

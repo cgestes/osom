@@ -1,5 +1,5 @@
 use super::*;
-use crate::integrations::telegram_chats::bot_tokens;
+use crate::integrations::bot_api::bot_tokens;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use osom_integrations::TelegramChat;
@@ -96,16 +96,21 @@ async fn group_names_come_from_telegram_through_each_of_the_spaces_bots() {
 #[test]
 fn bot_tokens_are_read_plain_or_opened_with_zeroclaws_key() {
     let dir = tempfile::tempdir().unwrap();
-    let channels = ["telegram.osom_bot_12345".to_string(), "telegram.home".to_string(), "telegram.legacy".to_string()];
+    let channels = ["telegram.osom_bot_12345", "telegram.home", "telegram.legacy"];
     let config = format!(
         "[channels.telegram.osom_bot_12345]\nbot_token = \"{}\"\n[channels.telegram.home]\nbot_token = \"{HOME}\"\n[channels.telegram.legacy]\nbot_token = \"enc:0011\"\n",
         sealed(TOKEN, &KEY)
     );
     std::fs::write(dir.path().join("config.toml"), config).unwrap();
-    assert_eq!(bot_tokens(dir.path(), &channels), [HOME], "without ZeroClaw's key, only the plain token");
+    let tokens = |channels: &[&str]| bot_tokens(dir.path(), channels).into_iter().map(|(_, token)| token).collect::<Vec<_>>();
+    assert_eq!(tokens(&channels), [HOME], "without ZeroClaw's key, only the plain token");
     std::fs::write(dir.path().join(".secret_key"), hex(&[9; 32])).unwrap();
-    assert_eq!(bot_tokens(dir.path(), &channels), [HOME], "another key opens nothing");
+    assert_eq!(tokens(&channels), [HOME], "another key opens nothing");
     std::fs::write(dir.path().join(".secret_key"), format!("{}\n", hex(&KEY))).unwrap();
-    assert_eq!(bot_tokens(dir.path(), &channels), [TOKEN, HOME]);
-    assert_eq!(bot_tokens(dir.path(), &channels[1..2]), [HOME], "only the bots asked for");
+    assert_eq!(
+        bot_tokens(dir.path(), &channels),
+        [("telegram.osom_bot_12345".to_string(), TOKEN.to_string()), ("telegram.home".to_string(), HOME.to_string())],
+        "each with its bot"
+    );
+    assert_eq!(tokens(&channels[1..2]), [HOME], "only the bots asked for");
 }

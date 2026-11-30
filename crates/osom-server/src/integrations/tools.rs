@@ -538,20 +538,9 @@ async fn bearer(
     {
         return Ok(c.token.clone());
     }
-    let resp = service
-        .http
-        .post(&service.google_token)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", &grant.refresh_token),
-            ("client_id", &client.client_id),
-            ("client_secret", &client.client_secret),
-        ])
-        .send()
+    let (status, data) = super::google::renew(service, grant, &client)
         .await
-        .map_err(|_| "Google is unavailable.")?;
-    let status = resp.status();
-    let data: Value = resp.json().await.unwrap_or(Value::Null);
+        .map_err(|()| "Google is unavailable.")?;
     if data["error"] == "invalid_grant" {
         return Err("Google access expired. Reconnect the account in the space settings.".into());
     }
