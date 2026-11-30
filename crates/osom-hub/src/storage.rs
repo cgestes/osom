@@ -571,15 +571,19 @@ mod imp {
             site.zeroclaw = gateway_url(&site.zeroclaw, true).ok()?.into();
             let site = tidy(site);
             // `scripts/dev-osom --web` signs its pages in with the dev
-            // profile's device token. A release build never reads it.
+            // profile's device token, once per page load: an Unpair in the
+            // page holds until it reloads. A release build never reads it.
             #[cfg(debug_assertions)]
             {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static SEEDED: AtomicBool = AtomicBool::new(false);
                 #[derive(serde::Deserialize)]
                 struct Dev {
                     dev_token: Option<String>,
                 }
                 if let Ok(Dev { dev_token: Some(dev) }) = serde_json::from_slice(&bytes)
                     && let Ok(account) = site.account()
+                    && !SEEDED.swap(true, Ordering::Relaxed)
                 {
                     let _ = token::store(&account, &dev);
                 }
