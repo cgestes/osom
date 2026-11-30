@@ -58,3 +58,7 @@ web-sys = { version = "0.3", features = [
     "WebSocket",
     "Window",
 ] }
+
+# The native tests run on `#[tokio::test]`.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
