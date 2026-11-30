@@ -44,6 +44,33 @@ pub(super) fn scopes(access: GoogleAccess) -> Vec<String> {
         .collect()
 }
 
+/// The part of `wanted` that the scopes Google `granted` allow. Each service
+/// keeps the highest level its own scopes cover; without Drive, finding
+/// documents and spreadsheets also needs Drive's file list.
+pub(super) fn granted_access(wanted: GoogleAccess, granted: &[&str]) -> GoogleAccess {
+    let has = |name: &str| {
+        granted
+            .iter()
+            .any(|g| g.strip_prefix("https://www.googleapis.com/auth/") == Some(name))
+    };
+    let level = |want: Access, read: &[&str], write: &[&str]| match want {
+        Access::Write if write.iter().all(|s| has(s)) => Access::Write,
+        Access::Write | Access::Read if read.iter().all(|s| has(s)) => Access::Read,
+        _ => Access::Off,
+    };
+    let mut got = GoogleAccess {
+        drive: level(wanted.drive, &["drive.readonly"], &["drive.readonly", "drive.file"]),
+        gmail: wanted.gmail && has("gmail.readonly"),
+        docs: level(wanted.docs, &["documents.readonly"], &["documents"]),
+        sheets: level(wanted.sheets, &["spreadsheets.readonly"], &["spreadsheets"]),
+    };
+    if got.drive == Access::Off && !has("drive.metadata.readonly") {
+        got.docs = Access::Off;
+        got.sheets = Access::Off;
+    }
+    got
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ClientConfig {
     pub client_id: String,
@@ -238,6 +265,7 @@ pub(super) fn pending(
         Stage::Ready(grant) => Some(GoogleSignIn::Ready {
             account: grant.account.clone(),
             ticket: f.state.clone(),
+            requested: f.access,
         }),
         Stage::Failed(msg) => Some(GoogleSignIn::Failed {
             message: (*msg).into(),
@@ -477,12 +505,11 @@ async fn exchange(
         .unwrap_or("")
         .split_whitespace()
         .collect::<Vec<_>>();
-    if !scopes(access).iter().all(|s| {
-        granted.contains(&s.as_str())
-            || (s.ends_with("/userinfo.email") && granted.contains(&"email"))
-    }) {
+    // Google lets people untick permissions on its screen: keep what it granted.
+    let access = granted_access(access, &granted);
+    if !access.any() {
         return Err(
-            "Google did not grant all selected permissions. Start again and select the services you want.",
+            "Google did not grant any of the selected permissions. Start again and allow at least one.",
         );
     }
     let refresh = oauth["refresh_token"]
@@ -657,6 +684,38 @@ pub(super) async fn confirm(
         .lock()
         .expect("OAuth flows")
         .retain(|(space, _), _| space != &id);
+    Ok(Json(json!({})))
+}
+
+/// `POST …/google/access`: save less access for the connected account. The
+/// account already granted more, so Google is not asked again; the tools
+/// read the saved access on every call. Adding access goes through `start`.
+pub(super) async fn narrow(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(access): Json<GoogleAccess>,
+) -> ApiResult<Json<Value>> {
+    if !access.any() {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "To remove all Google access, disconnect the account.",
+        ));
+    }
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, _) = config_for(&state, &id, &device).await?;
+    let mut grant = read_grant(&state.config, &id)?
+        .filter(|grant| grant.agent == agent)
+        .ok_or_else(|| fail(StatusCode::CONFLICT, "Connect a Google account to this space first."))?;
+    if !access.within(grant.account.access) {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "Adding Google access needs Google sign-in. Choose Change access.",
+        ));
+    }
+    grant.account.access = access;
+    save_grant(&state.config, &id, &grant)?;
+    update_choices(&state, &id, &agent, |s| s.connections.google = access).await?;
     Ok(Json(json!({})))
 }
 

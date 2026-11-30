@@ -66,6 +66,12 @@ impl Service {
     }
 }
 
+/// What a finished sign-in asked Google for. An older gateway does not say,
+/// and only reports what was granted.
+fn asked(requested: GoogleAccess, granted: GoogleAccess) -> GoogleAccess {
+    if requested.any() { requested } else { granted }
+}
+
 fn summary(a: GoogleAccess) -> String {
     [Drive, Gmail, Docs, Sheets]
         .into_iter()
@@ -158,7 +164,10 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
 enum Action {
     RemoveBot(String),
     Start(GoogleAccess, Option<GoogleSetup>),
-    Confirm(String),
+    /// Confirm the account Google returned, with the access it granted.
+    Confirm(String, GoogleAccess),
+    /// Keep the connected account with less access, without Google.
+    Narrow(GoogleAccess),
     Disconnect,
 }
 
@@ -259,7 +268,7 @@ pub(super) fn SpaceSettings(
         {
             let pending = match &data.sign_in {
                 Some(GoogleSignIn::Waiting { access, .. }) => Some(*access),
-                Some(GoogleSignIn::Ready { account, .. }) => Some(account.access),
+                Some(GoogleSignIn::Ready { requested, account, .. }) => Some(asked(*requested, account.access)),
                 _ => None,
             };
             access.set(
@@ -304,11 +313,19 @@ pub(super) fn SpaceSettings(
                         String::new()
                     })
                 }
-                Action::Confirm(ticket) => live
+                Action::Confirm(ticket, granted) => live
                     .zc
                     .confirm_google(&id, &ticket)
                     .await
-                    .map(|_| "Google connected. Open a new agent chat to use its tools.".into()),
+                    .map(|_| {
+                        access.set(granted);
+                        "Google connected. Open a new agent chat to use its tools.".into()
+                    }),
+                Action::Narrow(less) => live
+                    .zc
+                    .narrow_google(&id, less)
+                    .await
+                    .map(|_| "Google access saved. It applies to the agent's next request.".into()),
                 Action::Disconnect => live.zc.disconnect_google(&id).await.map(|_| {
                     access.set(Default::default());
                     "Google disconnected.".into()
@@ -419,7 +436,7 @@ pub(super) fn SpaceSettings(
                             GooglePermissions { access }
                             if !data.google_available && data.sign_in.as_ref().is_none_or(|flow| match flow {
                                 GoogleSignIn::Waiting { access: pending, .. } => *pending != access(),
-                                GoogleSignIn::Ready { account, .. } => account.access != access(),
+                                GoogleSignIn::Ready { requested, account, .. } => asked(*requested, account.access) != access(),
                                 GoogleSignIn::Checking => false,
                                 GoogleSignIn::Failed { .. } => true,
                             }) {
@@ -434,7 +451,29 @@ pub(super) fn SpaceSettings(
                                     GoogleSignIn::Checking => rsx! {
                                         PendingGoogle { space: space.id.clone(), reload: move |_| status.restart() }
                                     },
-                                    GoogleSignIn::Ready { account, ticket } if account.access == access() => {
+                                    GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() && account.access != asked(requested, account.access) => {
+                                        let requested = asked(requested, account.access);
+                                        // Google lets people untick permissions on its own screen.
+                                        let granted = account.access;
+                                        rsx! {
+                                            Banner {
+                                                id: "space-google-partial",
+                                                text: format!(
+                                                    "Google didn't allow {}. {} can still be connected with {}.",
+                                                    summary(requested.declined(granted)), account.email, summary(granted)
+                                                ),
+                                                tone: Tone::Warn,
+                                                actions: rsx! {
+                                                    Button { id: "space-google-keep-granted", label: "Connect with these permissions",
+                                                        text: "Connect with these", variant: Variant::Primary, disabled: busy(),
+                                                        onclick: move |_| action.call(Action::Confirm(ticket.clone(), granted)) }
+                                                    Button { label: "Ask Google again", disabled: busy(),
+                                                        onclick: move |_| action.call(Action::Start(requested, data.google_setup)) }
+                                                },
+                                            }
+                                        }
+                                    }
+                                    GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() => {
                                         rsx! {
                                             div { class: "pt-2 flex flex-col gap-2",
                                                 div { class: PAGE_META, "{summary(account.access)}" }
@@ -444,7 +483,7 @@ pub(super) fn SpaceSettings(
                                                     class: "h-auto min-h-8 max-w-full py-1.5 [&>.tool-caption]:min-w-0 [&>.tool-caption]:whitespace-normal [&>.tool-caption]:break-all",
                                                     variant: Variant::Primary,
                                                     disabled: busy(),
-                                                    onclick: move |_| action.call(Action::Confirm(ticket.clone())),
+                                                    onclick: move |_| action.call(Action::Confirm(ticket.clone(), account.access)),
                                                 }
                                             }
                                         }
@@ -457,6 +496,21 @@ pub(super) fn SpaceSettings(
                                     },
                                 }
                             }
+                            if let Some(current) = data.google.as_ref().filter(|_| !data.google_detached).map(|a| a.access) {
+                                div { class: PAGE_META, "Removing access applies at once. Adding access asks Google again." }
+                                if access() != current && access().any() && access().within(current) {
+                                    div { class: "flex",
+                                        Button {
+                                            id: "space-google-save-access",
+                                            label: "Save Google access",
+                                            text: "Save access",
+                                            variant: Variant::Primary,
+                                            disabled: busy(),
+                                            onclick: move |_| action.call(Action::Narrow(access())),
+                                        }
+                                    }
+                                }
+                            }
                             div { class: "flex flex-wrap items-center gap-2",
                                 Button {
                                     label:
@@ -467,7 +521,8 @@ pub(super) fn SpaceSettings(
                                     },
                                     text: if data.google.is_some() { "Change access" } else { "Set up Google sign-in" },
                                     variant: Variant::Default,
-                                    disabled: busy() || !access().any() || !(data.google_available || (data.google_setup == Some(GoogleSetup::NeedsWebClient) && !client_json.read().trim().is_empty())),
+                                    disabled: busy() || !access().any() || !(data.google_available || (data.google_setup == Some(GoogleSetup::NeedsWebClient) && !client_json.read().trim().is_empty()))
+                                        || data.google.as_ref().is_some_and(|a| !data.google_detached && access().within(a.access)),
                                     onclick: move |_| action.call(Action::Start(access(), data.google_setup)),
                                 }
                                 if data.google.is_some() || data.google_detached {

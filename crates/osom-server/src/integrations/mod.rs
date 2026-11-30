@@ -86,6 +86,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(google::confirm),
         )
         .route(
+            "/api/spaces/{id}/connections/google/access",
+            post(google::narrow),
+        )
+        .route(
             "/api/spaces/{id}/connections/google/disconnect",
             post(google::disconnect),
         )

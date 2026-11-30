@@ -137,6 +137,13 @@ impl ZeroClaw {
             .await
     }
 
+    /// Save less Google access for the connected account, without asking
+    /// Google again. More access goes through `start_google`.
+    pub async fn narrow_google(&self, id: &str, access: GoogleAccess) -> Result<()> {
+        self.connection_action(id, "google/access", serde_json::to_value(access).map_err(|e| e.to_string())?)
+            .await
+    }
+
     pub async fn disconnect_google(&self, id: &str) -> Result<()> {
         self.connection_action(id, "google/disconnect", json!({}))
             .await

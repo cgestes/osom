@@ -149,6 +149,13 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
                 assert_eq!(fields["client_secret"], "fixture-secret");
                 let scope = match fields["code"].as_str() {
                     "partial" => "email".into(),
+                    // Docs and Sheets unticked on Google's screen.
+                    "subset" => google::scopes(GoogleAccess {
+                        drive: Access::Write,
+                        gmail: true,
+                        ..Default::default()
+                    })
+                    .join(" "),
                     "editor" => google::scopes(GoogleAccess {
                         docs: Access::Write,
                         ..Default::default()
@@ -934,4 +941,63 @@ async fn document_editors_can_create_and_edit_and_revoked_tokens_never_replay_wr
     assert!(space.read_committed("note.txt", 1).is_err());
     assert!(space.read_committed("../client.json", 100).is_err());
     assert_eq!(head, space.committed_head().unwrap());
+}
+
+#[test]
+fn each_service_keeps_the_level_its_granted_scopes_allow() {
+    let all = google::scopes(ACCESS);
+    let granted = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|n| format!("https://www.googleapis.com/auth/{n}")).collect()
+    };
+    fn refs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+    assert_eq!(google::granted_access(ACCESS, &refs(&all)), ACCESS);
+    let read_only = granted(&["userinfo.email", "drive.readonly", "spreadsheets.readonly"]);
+    assert_eq!(
+        google::granted_access(ACCESS, &refs(&read_only)),
+        GoogleAccess { drive: Access::Read, sheets: Access::Read, ..Default::default() },
+        "a service granted only its read scope keeps read access"
+    );
+    let docs = GoogleAccess { docs: Access::Read, ..Default::default() };
+    assert_eq!(google::granted_access(docs, &refs(&granted(&["documents.readonly"]))), GoogleAccess::default(),
+        "without Drive, documents need Drive's file list to be found");
+    assert_eq!(google::granted_access(docs, &refs(&google::scopes(docs))), docs);
+}
+
+#[tokio::test]
+async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_google() {
+    let f = fixture().await;
+    let (ticket, _) = f.signin("subset", ACCESS).await;
+    let allowed = GoogleAccess { drive: Access::Write, gmail: true, ..Default::default() };
+    let Some(GoogleSignIn::Ready { account, requested, .. }) = f.status("family", "device-a").await.sign_in else {
+        panic!("a partial grant is still ready to confirm")
+    };
+    assert_eq!((account.access, requested), (allowed, ACCESS));
+    assert_eq!(ACCESS.declined(allowed), GoogleAccess { docs: Access::Read, sheets: Access::Write, ..Default::default() });
+    let confirm = "/api/spaces/family/connections/google/confirm";
+    assert_eq!(f.request(confirm, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
+    assert_eq!(f.status("family", "device-a").await.google.unwrap().access, allowed);
+
+    let narrow = "/api/spaces/family/connections/google/access";
+    let less = GoogleAccess { drive: Access::Read, ..Default::default() };
+    let calls = f.provider.calls.lock().unwrap().len();
+    assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
+    assert!(
+        f.provider.calls.lock().unwrap()[calls..].iter().all(|(_, path, _)| path != "/token"),
+        "removing access never asks Google"
+    );
+    assert_eq!(f.status("family", "device-a").await.google.unwrap().access, less);
+    assert_eq!(f.status("family", "device-a").await.choices.google, less);
+    assert_eq!(f.request(narrow, "device-a", Some(json!(ACCESS))).await.0, 409, "more access needs Google");
+    assert_eq!(f.request(narrow, "device-a", Some(json!(GoogleAccess::default()))).await.0, 400);
+    assert_eq!(f.request(narrow, "wrong", Some(json!(less))).await.0, 401);
+
+    let grant = google::read_grant(&f.state.config, "family").unwrap().unwrap();
+    let list = json!({"method":"tools/list"});
+    let tools = tools::dispatch(&list, &f.state.config, "family", "family", &f.state.integrations, &grant.tool_key, &mut None)
+        .await
+        .unwrap()["tools"]
+        .to_string();
+    assert!(tools.contains("search_files") && !tools.contains("read_gmail") && !tools.contains("upload_file"));
 }

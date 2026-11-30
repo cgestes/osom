@@ -23,6 +23,34 @@ impl GoogleAccess {
     pub fn any(self) -> bool {
         self != Self::default()
     }
+
+    /// Whether every service is at most at `other`'s level: a change from
+    /// `other` to `self` only removes access.
+    pub fn within(self, other: Self) -> bool {
+        fn rank(a: Access) -> u8 {
+            match a {
+                Access::Off => 0,
+                Access::Read => 1,
+                Access::Write => 2,
+            }
+        }
+        rank(self.drive) <= rank(other.drive)
+            && (!self.gmail || other.gmail)
+            && rank(self.docs) <= rank(other.docs)
+            && rank(self.sheets) <= rank(other.sheets)
+    }
+
+    /// The services where `granted` falls short of `self`, at the level
+    /// `self` asked for: what Google declined.
+    pub fn declined(self, granted: Self) -> Self {
+        let short = |want: Access, got: Access| if want != got { want } else { Access::Off };
+        Self {
+            drive: short(self.drive, granted.drive),
+            gmail: self.gmail && !granted.gmail,
+            docs: short(self.docs, granted.docs),
+            sheets: short(self.sheets, granted.sheets),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,9 +67,13 @@ pub enum GoogleSignIn {
         access: GoogleAccess,
     },
     Checking,
+    /// `account.access` is what Google granted, which can be less than
+    /// `requested` when the person unticked permissions on its screen.
     Ready {
         account: GoogleAccount,
         ticket: String,
+        #[serde(default)]
+        requested: GoogleAccess,
     },
     Failed {
         message: String,
