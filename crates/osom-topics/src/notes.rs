@@ -2,7 +2,9 @@
 //! `notes/` folder: `car/notes/2026-11-30-1432-call-the-garage.md`. The name
 //! starts with the day and time it was written, so the newest sorts first.
 //! The note's first line is its title, and the line under it shows in the
-//! list. A `notes/` folder is never a sub-topic, and notes are not docs.
+//! list. Notes are not docs, and a `notes/` folder is no sub-topic, unless
+//! it has a topic's own page (a README, reminders or questions) or the
+//! channel map routes to it: a space may have had such a folder before notes.
 use crate::calendar;
 use crate::page::{plain, shorten};
 use crate::space::{SpaceFile, basename, slug};
@@ -15,19 +17,52 @@ const NAME_CHARS: usize = 40;
 /// Characters of the line shown under a note's title.
 const SNIPPET_CHARS: usize = 200;
 
-/// The topic whose notes folder holds `path`: `car` for
-/// `car/notes/2026-11-30-1432-tyres.md`, `people/nikki` for a person's
-/// `people/nikki/notes/…`. Case is ignored: the Mac's disk does.
-pub(crate) fn notes_owner(path: &str) -> Option<&str> {
+/// The pages that make a folder a topic.
+const TOPIC_PAGES: [&str; 3] = ["readme.md", "reminders.md", "questions.md"];
+
+/// The `notes` folders `path` is inside, outermost first, each with the
+/// topic it would belong to: (`car`, `car/notes`) for
+/// `car/notes/2026-11-30-1432-tyres.md`. Case is ignored: the Mac's disk does.
+fn notes_folders(path: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut at = 0;
     let mut segments = path.split('/').enumerate().peekable();
-    while let Some((i, segment)) = segments.next() {
-        if i > 0 && segments.peek().is_some() && segment.eq_ignore_ascii_case(NOTES_FOLDER) {
-            return Some(&path[..at - 1]);
+    std::iter::from_fn(move || {
+        while let Some((i, segment)) = segments.next() {
+            let start = at;
+            at += segment.len() + 1;
+            if i > 0 && segments.peek().is_some() && segment.eq_ignore_ascii_case(NOTES_FOLDER) {
+                return Some((&path[..start - 1], &path[..start + segment.len()]));
+            }
         }
-        at += segment.len() + 1;
+        None
+    })
+}
+
+/// The `notes` folders that are sub-topics instead, lowercased: those with
+/// a topic's own page, and those `targets` (the channel map's) route to.
+pub(crate) fn topic_notes_folders<'a>(files: impl Iterator<Item = &'a str>, targets: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
+    let mut out: std::collections::HashSet<String> = targets
+        .filter(|t| t.rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(NOTES_FOLDER)))
+        .map(str::to_lowercase)
+        .collect();
+    for path in files {
+        let page = basename(path).to_ascii_lowercase();
+        if let Some((_, folder)) = notes_folders(path).last()
+            && path.len() == folder.len() + 1 + page.len()
+            && TOPIC_PAGES.contains(&page.as_str())
+        {
+            out.insert(folder.to_lowercase());
+        }
     }
-    None
+    out
+}
+
+/// The topic whose notes folder holds `path`: `car` for
+/// `car/notes/2026-11-30-1432-tyres.md`, `people/nikki` for a person's
+/// `people/nikki/notes/…`, past the `notes` folders that are sub-topics
+/// (`topics`, from `topic_notes_folders`).
+pub(crate) fn notes_owner<'a>(path: &'a str, topics: &std::collections::HashSet<String>) -> Option<&'a str> {
+    notes_folders(path).find(|(_, folder)| !topics.contains(&folder.to_lowercase())).map(|(owner, _)| owner)
 }
 
 /// Whether a file of a notes folder is a note: a Markdown page whose name

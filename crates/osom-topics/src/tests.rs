@@ -631,6 +631,29 @@ fn a_topics_notes_are_its_own_newest_first_and_never_a_sub_topic() {
 }
 
 #[test]
+fn a_notes_folder_with_a_topics_page_or_a_route_stays_a_sub_topic() {
+    let readme = "| Chat | Channel ID | Folder |\n|---|---|---|\n| Lectures | -1009 | `lab/notes/` |\n";
+    let t = topics(&files(&[
+        "school/README.md",
+        "school/Notes/README.md",
+        "school/Notes/reminders.md",
+        "school/Notes/maths.md",
+        "school/Notes/notes/2026-11-30-1000-exam.md",
+        "lab/README.md",
+        "lab/notes/plan.md",
+        "car/README.md",
+        "car/notes/2026-11-30-0900-tyres.md",
+    ]), &routes(readme));
+    let school = find(&t, "school").unwrap();
+    assert!(school.notes.is_empty(), "its pages are not school's notes: {:?}", school.notes);
+    let folder = find(&t, "school/Notes").expect("a notes folder with a README is a sub-topic");
+    assert_eq!(folder.notes, ["school/Notes/notes/2026-11-30-1000-exam.md"], "and has notes of its own");
+    assert!(folder.files.iter().any(|f| f == "school/Notes/maths.md"));
+    assert!(find(&t, "lab/notes").is_some(), "the channel map routes to it");
+    assert_eq!(find(&t, "car").unwrap().notes, ["car/notes/2026-11-30-0900-tyres.md"], "a plain notes folder holds notes");
+}
+
+#[test]
 fn a_note_name_says_when_it_was_written() {
     let n = note_name("car/notes/2026-11-30-1432-call-the-garage.md");
     assert_eq!((n.date.as_str(), n.time.as_str(), n.slug.as_str()), ("2026-11-30", "14:32", "call-the-garage"));

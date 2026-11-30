@@ -84,7 +84,7 @@ A note is what someone wrote down at the time: a call, an idea, what was said in
 - **Where:** one page per note in the topic's `notes/` folder. A person's notes go in `people/<firstname>-<lastname>/notes/`.
 - **Name:** `<YYYY-MM-DD>-<HHMM>-<title>.md`, with the local day and time it was written and its title as a file name: `car/notes/2026-11-30-1432-call-the-garage.md`. The app lists notes newest first by this name, so never rename one.
 - **Content:** the first line is the title, as a `# ` heading. The note follows. The app shows the title, the date from the name, and the first line under the title.
-- **Not a sub-topic, not a doc:** a `notes/` folder inside a topic is never a sub-topic, so never name a sub-topic `notes`. The app does not list notes under Docs, and their checklists don't roll up into Lists.
+- **Not a sub-topic, not a doc:** a `notes/` folder inside a topic is not a sub-topic, so never name a new sub-topic `notes`. An older `notes/` folder with its own README, `reminders.md` or `questions.md`, or one the channel map routes to, stays a sub-topic: leave it as it is. The app does not list notes under Docs, and their checklists don't roll up into Lists.
 - **Keep it as written:** don't rewrite someone's note. When it holds a fact, a deadline or a question, also put that where it belongs (the README, `reminders.md`, `questions.md`) with the note as its source: `[note](/car/notes/2026-11-30-1432-call-the-garage.md)`.
 - **Never an empty one:** the app does not keep a note with nothing in it, and neither do you.
 

@@ -81,7 +81,7 @@ people/
   README.md                      # Topic overview + optional YAML frontmatter (title, icon, hue, channel)
   questions.md                   # Open & Answered Questions Bank
   log.md                         # Append-only chronological execution/event log
-  notes/YYYY-MM-DD-HHMM-<slug>.md # One note each, named after when it was started and its title (never a sub-topic)
+  notes/YYYY-MM-DD-HHMM-<slug>.md # One note each, named after when it was started and its title (not a sub-topic, unless it has a README, reminders or questions page, or a route)
   maintenance.md / procedures/   # Living checklists & playbooks improved over time
   lists/                         # Checklists & shopping lists
   <other>.md                     # Additional topic docs
@@ -174,7 +174,7 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
 
 | Layer | Location | What it verifies |
 |---|---|---|
-| Topic & facet parser unit tests | `crates/osom-topics/src/tests.rs` | Folder/sub-topic/people-registry tree, notes (never a sub-topic, never docs, newest first, a person's and a routed page's, any case), note names, titles and first lines, hidden `_osom/` roots, frontmatter title/channel parsing, Questions Bank open/answered split, Procedures + Logs detection, shopping list rollups, space-wide backlink index & wikilink resolution |
+| Topic & facet parser unit tests | `crates/osom-topics/src/tests.rs` | Folder/sub-topic/people-registry tree, notes (not a sub-topic unless it has a topic's page or a route, never docs, newest first, a person's and a routed page's, any case), note names, titles and first lines, hidden `_osom/` roots, frontmatter title/channel parsing, Questions Bank open/answered split, Procedures + Logs detection, shopping list rollups, space-wide backlink index & wikilink resolution |
 | Markdown comment sidecar unit tests | `crates/margin-core/src/comments.rs` (`#[cfg(test)]`) | Frontmatter `id:` extraction & lazy insertion, `_osom/comments/<page-id>.md` rename immunity, Markdown round-trip (threads, anchors, messages, proposals, multiline text, special characters), anchor re-attach after external edits, legacy `_margin/*.json` fallback read, deterministic deduplication after merge |
 | Notes UI | `crates/osom/src/topic_notes.rs` (`#[cfg(test)]`) | New note opens with the caret in the title, an empty note is refused and leaves nothing, the first save names the file, later saves go to it, the Notes tab lists it first |
 | Link preview & navigation tests | `crates/margin-projection/src/link_preview.rs`, `crates/margin-editor/src/tests.rs` | Relative links, `[[wikilinks]]`, `#heading` jumps, path traversal blocking, clicking `#link-card-open` invokes in-app `on_navigate` callback, backlink counts |

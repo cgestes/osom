@@ -1,6 +1,6 @@
 //! The space's files as topics: a folder, a page in a registry, or a page a
 //! channel routes to.
-use crate::notes::{is_note, newest_first, notes_owner};
+use crate::notes::{is_note, newest_first, notes_owner, topic_notes_folders};
 use crate::routes::Route;
 use margin_core::heading::{h1, split_heading};
 use serde::Deserialize;
@@ -263,6 +263,10 @@ pub fn topic_readme(title: &str, about: &str) -> String {
 pub fn topics(files: &[SpaceFile], routes: &[Route]) -> Vec<Topic> {
     let mut roots: Vec<Topic> = Vec::new();
     let mut notes: Vec<(&str, &str)> = Vec::new();
+    let notes_topics = topic_notes_folders(
+        files.iter().map(|f| f.name.as_str()),
+        routes.iter().map(|r| r.target.trim_end_matches('/')),
+    );
     for file in files {
         let parts: Vec<&str> = file.name.split('/').collect();
         if parts.len() < 2
@@ -274,7 +278,7 @@ pub fn topics(files: &[SpaceFile], routes: &[Route]) -> Vec<Topic> {
         }
         // A topic's notes folder is not a sub-topic: its pages are the
         // topic's notes, the rest is what they embed.
-        if let Some(owner) = notes_owner(&file.name) {
+        if let Some(owner) = notes_owner(&file.name, &notes_topics) {
             if is_note(&file.name) {
                 notes.push((owner, &file.name));
             }
