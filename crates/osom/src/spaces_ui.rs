@@ -84,6 +84,30 @@ pub(super) fn SpaceSwitcher() -> Element {
     }
 }
 
+pub(super) const SPACE_DIALOG_BODY: &str = "min-h-0 flex-auto overflow-y-auto flex flex-col gap-4 p-3 sm:p-5 max-sm:[&_.ui-btn]:min-h-10";
+
+#[component]
+pub(super) fn SpaceDialogHeader(
+    crumb: String,
+    title: String,
+    #[props(default)] description: Option<String>,
+    children: Element,
+) -> Element {
+    rsx! {
+        header { class: "flex-none flex items-start justify-between gap-3 px-4 sm:px-5 py-4 border-0 border-b border-solid border-line bg-surface max-sm:[&_.ui-btn]:min-h-10",
+            div { class: "min-w-0",
+                div { class: "{CRUMB} truncate", title: "{crumb}", "{crumb}" }
+                h1 { id: "space-dialog-title", tabindex: "-1", class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal break-words focus:outline-none",
+                    onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); },
+                    "{title}"
+                }
+                if let Some(description) = description { div { class: PAGE_META, "{description}" } }
+            }
+            {children}
+        }
+    }
+}
+
 /// Modal dialog overlay for managing spaces on top of the entire window:
 /// create, switch, rename, archive, and restore isolated spaces.
 #[component]
@@ -276,7 +300,8 @@ pub(super) fn SpacesDialog() -> Element {
     rsx! {
         ModalFrame {
             id: "spaces-dialog", label: if configure.read().is_some() { "Edit space" } else { "Manage spaces" },
-            sizing: "max-w-[740px] max-h-[85vh]", onclose: close, onescape: back,
+            labelledby: "space-dialog-title", inset: "p-2 sm:p-5",
+            sizing: "max-w-[740px] max-h-full sm:max-h-[88vh]", onclose: close, onescape: back,
                 if let Some((space, start_bot)) = configure() {
                     SpaceSettings {
                         key: "{active_gateway}/{space.id}/{space.enabled}",
@@ -289,15 +314,9 @@ pub(super) fn SpacesDialog() -> Element {
                         },
                     }
                 } else {
-                div { class: "flex-none flex items-start justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
-                    div { class: "min-w-0",
-                        div { class: CRUMB, "Osom · Isolation" }
-                        h1 { tabindex: "-1", class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal",
-                            onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); }, "Spaces" }
-                        div { class: PAGE_META,
-                            "Each space has its own isolated git repository, agent, and read-only review agent."
-                        }
-                    }
+                SpaceDialogHeader {
+                    title: "Spaces", crumb: "Osom · Isolation",
+                    description: "Each space has its own isolated git repository, agent, and read-only review agent.",
                     Button {
                         label: "Close",
                         text: "Close",
@@ -305,7 +324,7 @@ pub(super) fn SpacesDialog() -> Element {
                         disabled: busy(), onclick: move |_| close(()),
                     }
                 }
-                div { class: "flex-auto min-h-0 overflow-y-auto p-5 flex flex-col gap-4",
+                div { class: SPACE_DIALOG_BODY,
 
             if let Some((text, tone)) = notice.read().clone() {
                 Banner { text, tone }
@@ -474,7 +493,7 @@ pub(super) fn SpacesDialog() -> Element {
                                         div { class: "min-w-0 flex-auto",
                                             div { class: "flex items-center gap-2",
                                                 Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
-                                                strong { class: "text-[13.5px]", "{title}" }
+                                                strong { class: "min-w-0 text-[13.5px] break-words", "{title}" }
                                                 if is_current { Badge { text: "Current", tone: Tone::Accent } }
                                             }
                                             div { class: "mt-0.5 text-[11.5px] text-faint font-mono", "{meta}" }
@@ -484,7 +503,7 @@ pub(super) fn SpacesDialog() -> Element {
                                                 Button { label: "Open", text: "Open", onclick: move |_| ui.switch_space(switch_target.clone()) }
                                             }
                                             if paired {
-                                                Button { label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
+                                                Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
                                                     disabled: busy(), onclick: move |_| edit.call(s.clone()) }
                                             }
                                         }
@@ -506,12 +525,12 @@ pub(super) fn SpacesDialog() -> Element {
                                 let title = s.display_title().to_string();
                                 rsx! {
                                     div { key: "{id}", class: "ui-row py-2 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
-                                        div { class: "min-w-0 flex items-baseline gap-2",
-                                            span { class: "font-medium text-muted", "{title}" }
-                                            span { class: "text-[11.5px] text-faint font-mono", "{id}" }
+                                        div { class: "min-w-0 flex flex-wrap items-baseline gap-x-2",
+                                            span { class: "min-w-0 font-medium text-muted break-words", "{title}" }
+                                            span { class: "min-w-0 text-[11.5px] text-faint font-mono break-all", "{id}" }
                                         }
                                         if paired {
-                                            Button { label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
+                                            Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
                                                 disabled: busy(), onclick: move |_| edit.call(s.clone()) }
                                         }
                                     }

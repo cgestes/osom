@@ -7,6 +7,8 @@ use details::SpaceDetails;
 use telegram::{BotEntry, TelegramOnboarding};
 use hub::{Access, GoogleAccess, GoogleSignIn, SpaceInfo};
 
+const SETTINGS_FIELD: &str = "relative min-w-0 h-9 max-sm:h-11 px-2.5 flex items-center rounded-md border border-solid border-line-strong bg-surface focus-within:border-accent focus-within:outline-2 focus-within:outline-accent";
+
 #[derive(Clone, Copy, Debug)]
 enum Service {
     Drive,
@@ -23,6 +25,14 @@ impl Service {
             Gmail => "Gmail",
             Docs => "Google Docs",
             Sheets => "Google Sheets",
+        }
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Drive => Icon::Folder,
+            Gmail => Icon::Inbox,
+            Docs => Icon::File,
+            Sheets => Icon::Table,
         }
     }
     fn choices(self) -> &'static [&'static str] {
@@ -73,12 +83,15 @@ pub(super) fn GooglePermissions(mut access: Signal<GoogleAccess>) -> Element {
             for service in [Drive, Gmail, Docs, Sheets] {
                 div {
                     key: "{service.label()}",
-                    class: "py-1.5 flex items-center justify-between flex-wrap gap-1 border-0 border-b border-solid border-line",
-                    span { class: "text-[13px] font-medium", "{service.label()}" }
+                    class: "min-w-0 flex flex-col min-[360px]:flex-row min-[360px]:items-center justify-between gap-x-3 gap-y-1 py-2 border-0 border-b border-solid border-line last:border-b-0",
+                    span { class: "flex items-center gap-2 type-ui text-ink",
+                        {service.icon().svg("w-4 h-4 flex-none text-muted")}
+                        "{service.label()}"
+                    }
                     div {
                         role: "group",
                         aria_label: service.label(),
-                        class: "flex gap-0.5 items-center",
+                        class: "flex items-center self-start min-[360px]:self-auto gap-0.5 p-0.5 border border-solid border-line rounded-md bg-rail",
                         for (i, label) in service.choices().iter().enumerate() {
                             {
                                 let level = [Access::Off, Access::Read, Access::Write][i];
@@ -89,7 +102,7 @@ pub(super) fn GooglePermissions(mut access: Signal<GoogleAccess>) -> Element {
                                         label: format!("{} · {label}", service.label()),
                                         text: (*label).to_owned(),
                                         variant: Variant::Segment,
-                                        class: "min-h-8 px-2",
+                                        class: "min-h-8 px-2 whitespace-nowrap",
                                         selected: Some(service.get(access()) == level),
                                         onclick: move |_| service.set(&mut access.write(), level),
                                     }
@@ -254,14 +267,7 @@ pub(super) fn SpaceSettings(
         } };
     }
     rsx! {
-        div { class: "flex-none flex items-center justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
-            div { class: "min-w-0",
-                div { class: CRUMB, "Edit space" }
-                h1 { tabindex: "-1", class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal",
-                    onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); },
-                    "{space.display_title()}"
-                }
-            }
+        SpaceDialogHeader { crumb: "Edit space", title: space.display_title().to_owned(),
             Button {
                 label: "Back to spaces",
                 icon: Icon::Back,
@@ -270,7 +276,7 @@ pub(super) fn SpaceSettings(
                 disabled: busy(), onclick: move |_| onback.call(None),
             }
         }
-        div { class: "flex-auto min-h-0 overflow-y-auto p-4 flex flex-col gap-3",
+        div { class: SPACE_DIALOG_BODY,
             if let Some((text, tone)) = notice() {
                 Banner { text, tone }
             }
@@ -279,42 +285,45 @@ pub(super) fn SpaceSettings(
                     div { role: "status", class: PAGE_META, "Loading connections…" }
                 },
                 Some(Err(e)) => rsx! {
-                    Banner { text: e, tone: Tone::Alert }
-                    div { class: "flex flex-wrap gap-2",
-                        Button { label: "Retry connections", text: "Retry connections", onclick: move |_| status.restart() }
-                        Button { label: "Add Telegram bot", text: "Add bot", icon: Icon::Telegram,
-                            onclick: move |_| wizard.set(Some(BotEntry::New)) }
+                    div { class: "flex flex-col gap-2",
+                        Banner { text: e, tone: Tone::Alert }
+                        div { class: "flex flex-wrap gap-2",
+                            Button { label: "Retry connections", text: "Retry connections", onclick: move |_| status.restart() }
+                            Button { id: "space-add-bot", label: "Add Telegram bot", text: "Add bot", icon: Icon::Telegram,
+                                onclick: move |_| wizard.set(Some(BotEntry::New)) }
+                        }
                     }
                 },
                 Some(Ok(data)) => rsx! {
-                    Card {
-                        div { class: "flex flex-wrap items-center justify-between gap-2",
-                            strong { "Telegram bot" }
+                    Card { class: "flex flex-col gap-2",
+                        div { class: "flex flex-wrap items-center justify-between gap-2 [&>h3]:mb-0",
+                            CardTitle { text: "Telegram bot", icon: Icon::Telegram }
                             Button {
-                                label: "Add Telegram bot", text: "Add bot", icon: Icon::Plus,
+                                id: "space-add-bot", label: "Add Telegram bot", text: "Add bot", icon: Icon::Plus,
                                 disabled: busy(), onclick: move |_| wizard.set(Some(BotEntry::New)),
                             }
                         }
                         if data.telegram.is_empty() {
-                            div { class: PAGE_META, "Chat with this space’s agent in Telegram." }
+                            p { class: "m-0 type-ui text-muted", "Chat with this space’s agent in Telegram." }
                         }
                         for bot in data.telegram {
                             div {
                                 key: "{bot.channel}",
-                                class: "pt-2 flex flex-wrap items-center gap-2",
+                                class: "flex flex-wrap items-center gap-1.5",
                                 if let Some(name) = bot.username {
                                     {
                                         let verified = hub::VerifiedBot { username: name.clone(), channel: bot.channel.clone() };
                                         let url = format!("https://t.me/{name}");
                                         rsx! {
                                             Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
+                                                class: "max-w-full [&>.tool-caption]:min-w-0 [&>.tool-caption]:truncate",
                                                 variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) }
                                             Button { label: format!("Test @{name}"), text: "Test chat", variant: Variant::Default,
                                                 disabled: busy(), onclick: move |_| wizard.set(Some(BotEntry::Test(verified.clone()))) }
                                         }
                                     }
                                 } else {
-                                    span { class: PAGE_META, "{bot.channel}" }
+                                    span { class: "min-w-0 font-mono text-muted break-all", "{bot.channel}" }
                                 }
                                 if bot.channel.starts_with("telegram.osom_bot_") {
                                     Button {
@@ -328,11 +337,13 @@ pub(super) fn SpaceSettings(
                             }
                         }
                     }
-                    Card {
-                        div { class: "flex flex-wrap items-center justify-between gap-2",
-                            strong { "Google Workspace" }
+                    Card { class: "flex flex-col gap-2",
+                        div { class: "flex flex-wrap items-center justify-between gap-2 [&>h3]:mb-0",
+                            CardTitle { text: "Google Workspace", icon: Icon::Link }
                             if let Some(account) = &data.google {
-                                Badge { text: account.email.clone(), tone: if data.google_detached { Tone::Warn } else { Tone::Ok } }
+                                span { class: "min-w-0 [&>span]:whitespace-normal [&>span]:break-all",
+                                    Badge { text: account.email.clone(), tone: if data.google_detached { Tone::Warn } else { Tone::Ok } }
+                                }
                             }
                         }
                         if data.google_detached {
@@ -344,9 +355,7 @@ pub(super) fn SpaceSettings(
                         if let Some(account) = &data.google && account.access != access() {
                             div { class: PAGE_META, "Current access · {summary(account.access)}" }
                         }
-                        div { class: PAGE_META,
-                            "Read includes search. Editing lets the agent create and update documents or spreadsheets."
-                        }
+                        p { class: "m-0 type-ui text-muted", "Read includes search. Edit access lets the agent create and update documents and spreadsheets." }
                         GooglePermissions { access }
                         if !data.google_available {
                             div { class: "pt-2 text-[12px] text-muted",
@@ -368,6 +377,7 @@ pub(super) fn SpaceSettings(
                                             Button {
                                                 label: format!("Connect {}", account.email),
                                                 text: format!("Connect {}", account.email),
+                                                class: "h-auto min-h-8 max-w-full py-1.5 [&>.tool-caption]:min-w-0 [&>.tool-caption]:whitespace-normal [&>.tool-caption]:break-all",
                                                 variant: Variant::Primary,
                                                 disabled: busy(),
                                                 onclick: move |_| action.call(Action::Confirm(ticket.clone())),
@@ -383,7 +393,7 @@ pub(super) fn SpaceSettings(
                                 },
                             }
                         }
-                        div { class: "pt-2 flex flex-wrap items-center gap-2",
+                        div { class: "flex flex-wrap items-center gap-2",
                             Button {
                                 label:
                                 if data.google.is_some() {

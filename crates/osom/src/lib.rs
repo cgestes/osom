@@ -1016,6 +1016,7 @@ pub fn Shell(start: Start) -> Element {
             },
             Titlebar {}
             div { id: "osom-panes", class: "flex flex-row flex-auto min-h-0 overflow-hidden",
+                inert: (ui.spaces_modal)().then_some(""),
                 Sidebar {}
                 main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
                     if let Some(e) = ui.error.read().clone()
@@ -1078,6 +1079,7 @@ fn Titlebar() -> Element {
     rsx! {
         header {
             id: "osom-titlebar",
+            inert: (ui.spaces_modal)().then_some(""),
             class: "relative z-[15] flex items-center justify-between gap-2 flex-none {bar_pad} bg-rail border-0 border-b border-solid border-line select-none",
             onpointerdown: move |e| {
                 if integrated && e.trigger_button().is_some_and(|b| b.into_web_code() == 0) {

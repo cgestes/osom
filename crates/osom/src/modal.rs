@@ -34,6 +34,8 @@ pub(super) fn ModalFrame(
     id: &'static str,
     label: String,
     sizing: String,
+    #[props(default = "p-5")] inset: &'static str,
+    #[props(default)] labelledby: Option<&'static str>,
     onclose: EventHandler<()>,
     #[props(default)] onescape: Option<EventHandler<()>>,
     children: Element,
@@ -42,7 +44,7 @@ pub(super) fn ModalFrame(
     rsx! {
         div {
             id: "{id}-backdrop",
-            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center p-5 bg-[#0f0e0c6b]",
+            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center {inset} bg-[#0f0e0c6b]",
             onclick: move |_| onclose.call(()),
             onkeydown: move |e| {
                 if e.key() == Key::Named(NamedKey::Escape) {
@@ -54,7 +56,7 @@ pub(super) fn ModalFrame(
                 id,
                 role: "dialog",
                 aria_modal: "true",
-                aria_label: "{label}",
+                aria_label: "{label}", aria_labelledby: labelledby,
                 tabindex: "-1",
                 class: "w-full {sizing} flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden outline-none",
                 onmounted: move |e| ui::focus_mounted(&e),

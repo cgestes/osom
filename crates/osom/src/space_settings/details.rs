@@ -106,25 +106,35 @@ pub(super) fn SpaceDetails(
     let changed = title.read().trim() != space.display_title()
         || review.read().trim() != space.review_agent.as_deref().unwrap_or("");
     rsx! {
-        Card {
+        section { class: "min-w-0 py-2",
             Button {
                 id: "space-details-toggle", label: "Space details", text: "Space details", icon: Icon::ChevronDown, hint: if space.enabled { "Name and archive" } else { "Archived" },
+                class: "w-full min-h-11 justify-start [&_.ui-btn-hint]:font-sans [&[aria-expanded=false]_.tool-icon]:-rotate-90",
                 expanded: Some(expanded()), variant: Variant::Ghost,
                 onclick: move |_| { expanded.toggle(); confirming.set(false); },
             }
             if expanded() {
-                div { class: "pt-3 flex flex-col gap-3",
-                    div { class: PAGE_META, "Space ID · {space.id}     Agent · @{space.agent}" }
-                    label { r#for: "space-edit-title", class: "text-[13px] font-medium", "Space name" }
-                    div { class: "h-9 px-2 rounded-md border border-solid border-line bg-surface flex items-center",
-                        TextField { id: "space-edit-title", value: title, placeholder: "Space name", onenter: move |_| change.call(Change::Save), onescape: cancel }
+                div { class: "pt-3 pb-4 flex flex-col gap-4",
+                    div { class: "flex flex-col sm:flex-row gap-3",
+                        div { class: "min-w-0 flex-1 flex flex-col gap-1.5",
+                            label { r#for: "space-edit-title", class: "type-control text-ink", "Space name" }
+                            div { class: SETTINGS_FIELD,
+                                TextField { id: "space-edit-title", value: title, placeholder: "Space name", onenter: move |_| change.call(Change::Save), onescape: cancel }
+                            }
+                        }
+                        div { class: "min-w-0 flex-1 flex flex-col gap-1.5",
+                            label { r#for: "space-edit-review", class: "type-control text-ink", "Review agent" }
+                            div { class: SETTINGS_FIELD,
+                                TextField { id: "space-edit-review", value: review, placeholder: "Default review agent", onenter: move |_| change.call(Change::Save), onescape: cancel }
+                            }
+                        }
                     }
-                    label { r#for: "space-edit-review", class: "text-[13px] font-medium", "Review agent" }
-                    div { class: "h-9 px-2 rounded-md border border-solid border-line bg-surface flex items-center",
-                        TextField { id: "space-edit-review", value: review, placeholder: "Default review agent", onenter: move |_| change.call(Change::Save), onescape: cancel }
+                    div { class: "flex flex-wrap gap-x-4 gap-y-1 type-hint text-muted",
+                        span { class: "min-w-0 break-all", "Space ID · " code { "{space.id}" } }
+                        span { class: "min-w-0 break-all", "Agent · " code { "@{space.agent}" } }
                     }
                     div { class: "flex",
-                        Button { label: "Save space details", text: "Save changes", variant: Variant::Default,
+                        Button { label: "Save space details", text: "Save changes", variant: Variant::Default, class: "min-h-9",
                             disabled: busy() || !changed || title.read().trim().is_empty(), onclick: move |_| change.call(Change::Save) }
                     }
                     if let Some((text, tone)) = message() { Banner { text, tone } }
