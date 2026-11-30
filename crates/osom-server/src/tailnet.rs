@@ -63,6 +63,7 @@ fn host_short_name() -> &'static str {
 /// This server's id: random, kept in `<ZeroClaw dir>/osom/server-id` so it
 /// survives restarts, and the same whichever address a client reaches it
 /// at. It says nothing about the server but that two addresses are one.
+/// Git ignores it: a server cloned from a pushed folder needs its own.
 fn server_id(state: &AppState) -> String {
     state
         .tailnet
@@ -75,9 +76,8 @@ fn server_id(state: &AppState) -> String {
                 return kept.trim().to_owned();
             }
             let id: String = rand::random::<[u8; 12]>().iter().map(|b| format!("{b:02x}")).collect();
-            let saved = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, &id));
-            if let Err(why) = saved {
-                eprintln!("osom-server: could not keep the server id in {}: {why}", path.display());
+            if let Err(why) = crate::zeroclaw::write_private(&path, &id) {
+                eprintln!("osom-server: could not keep the server id: {why}");
             }
             id
         })

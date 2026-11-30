@@ -55,7 +55,7 @@ Older versions sometimes paired a device without saving a gateway URL, particula
 - It forwards ZeroClaw's client API (`/api/*`, `/ws/*`, `POST /pair`) under `/_zeroclaw` and at the root, so the browser and the Mac app use one address.
 - It starts ZeroClaw when no ZeroClaw answers, restarts it if it exits, and stops it when it stops.
 
-ZeroClaw still decides who may connect: each request carries the device's ZeroClaw token, and ZeroClaw checks it. A token it accepted keeps working for a day while ZeroClaw is down, so the spaces stay usable. Its files live in ZeroClaw's folder: settings in `~/.zeroclaw/osom/server.toml`, and its own device token beside them, which a `.gitignore` keeps out of git. [Why it is built this way](docs/zeroclaw-integration.md)
+ZeroClaw still decides who may connect: each request carries the device's ZeroClaw token, and ZeroClaw checks it. A token it accepted keeps working for a day while ZeroClaw is down, so the spaces stay usable. Its files live in ZeroClaw's folder: settings in `~/.zeroclaw/osom/server.toml`, and beside them its own device token and its id (`server-id`, which the apps use to list it once), which a `.gitignore` keeps out of git. [Why it is built this way](docs/zeroclaw-integration.md)
 
 | Command | What it does |
 | --- | --- |

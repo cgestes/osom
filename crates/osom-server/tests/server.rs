@@ -805,6 +805,8 @@ async fn osom_web_is_served_with_its_routes_and_defaults() {
     assert_eq!(json_of(&b)["id"], id);
     let kept = std::fs::read_to_string(f.zeroclaw_dir.join("osom/server-id")).unwrap();
     assert_eq!(kept, id);
+    let ignored = std::fs::read_to_string(f.zeroclaw_dir.join("osom/.gitignore")).unwrap();
+    assert!(ignored.lines().any(|l| l == "/server-id"), "a clone of a pushed folder gets its own id");
     let (s, h, b) = call(&f.app, get_req("/go/home/car/log.md?tab=docs")).await;
     assert_eq!(s, StatusCode::OK, "a link gets the page that opens it");
     assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");

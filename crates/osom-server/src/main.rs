@@ -255,7 +255,7 @@ async fn pair(store: ConfigStore, code: Option<String>) -> Result<(), String> {
     };
     let token = zc.pair(&code).await?;
     let path = cfg.token_file();
-    zeroclaw::write_token(&path, &token)?;
+    zeroclaw::write_private(&path, &token)?;
     println!(
         "Paired with ZeroClaw at {}. Token saved to {}.",
         zc.base(),
