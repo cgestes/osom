@@ -79,6 +79,8 @@ pub fn Gallery(children: Element) -> Element {
                 div { class: ROW,
                     Tag { label: "Telegram · Car club", tip: "-1001234567890".to_string(),
                         action: rsx! { Button { label: "Unlink Car club", text: "Unlink", variant: Variant::Ghost, onclick: noop } } }
+                    Tag { label: "Sam Kim (@sam_k)", detail: "ID 4242".to_string(),
+                        action: rsx! { Button { label: "Remove Sam Kim (@sam_k)", text: "Remove", variant: Variant::Ghost, onclick: noop } } }
                     Tag { label: "No action" }
                     QrCode { text: "https://t.me/BotFather?text=%2Fnewbot", label: "QR code that opens BotFather", size: 96 }
                 }

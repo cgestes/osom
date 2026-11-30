@@ -2,6 +2,7 @@
 mod gateway_gmail;
 mod google;
 mod telegram;
+mod telegram_names;
 mod tools;
 
 use std::collections::HashMap;
@@ -91,6 +92,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/people/remove",
             post(telegram::remove_person),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/people/names",
+            post(telegram_names::names),
         )
         .route(
             "/api/spaces/{id}/connections/google/start",
@@ -342,12 +347,13 @@ async fn status(
             "The space agent changed. Refresh its connections.",
         ));
     }
-    let telegram = telegram::inventory(
+    let mut telegram = telegram::inventory(
         &cfg,
         &agent,
         &registry.unwrap_or_default(),
         &space.telegram_usernames,
     );
+    telegram_names::attach(&mut telegram, &telegram_names::read(&state.config, &id));
     let saved = google::read_grant(&state.config, &id)?;
     let current_grant = saved.as_ref().filter(|g| g.agent == agent);
     let gateway_client = google::client_config(&state.config).ok();

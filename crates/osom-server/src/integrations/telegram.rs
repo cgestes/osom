@@ -1,5 +1,5 @@
 use super::*;
-use osom_integrations::{TelegramChannel, TelegramClaim, TelegramHealth, VerifiedBot};
+use osom_integrations::{TelegramChannel, TelegramClaim, TelegramHealth, TelegramName, VerifiedBot, telegram_person};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -133,6 +133,7 @@ pub(super) fn inventory(
             TelegramChannel {
                 username: usernames.get(key.as_ref().unwrap_or(&channel)).cloned(),
                 people: people(cfg, &channel),
+                names: BTreeMap::new(),
                 channel,
                 bot_id,
                 enabled,
@@ -271,7 +272,7 @@ pub(super) struct BotToken {
     token: String,
 }
 
-async fn verify_token(state: &AppState, token: &str) -> ApiResult<VerifiedBot> {
+pub(super) async fn verify_token(state: &AppState, token: &str) -> ApiResult<VerifiedBot> {
     let Some((number, secret)) = token.split_once(':') else {
         return Err(invalid_token());
     };
@@ -390,18 +391,21 @@ pub(super) async fn connect(
         )
     })?;
     let _guard = state.integrations.changes.lock().await;
-    bind_bot(&state, &id, &device, body.token.trim(), peer).await
+    bind_bot(&state, &id, &device, body.token.trim(), peer, None).await
 }
 
 /// Give the space's agent this bot, and let `peer` (a username or numeric
 /// ID) chat with it: a new channel, or a person added to the bot's existing
-/// channel, its token updated. The caller holds `changes`.
+/// channel, its token updated. Then ask Telegram what the bot's people are
+/// called; `known` is what the Start tap said about `peer`. The caller holds
+/// `changes`.
 async fn bind_bot(
     state: &AppState,
     id: &str,
     device: &Token,
     token: &str,
     peer: &str,
+    known: Option<TelegramName>,
 ) -> ApiResult<Json<Value>> {
     let (state, id, device) = (state.clone(), id.to_owned(), device.clone());
     let (agent, cfg) = config_for(&state, &id, &device).await?;
@@ -428,7 +432,8 @@ async fn bind_bot(
             "channel_type": "telegram", "alias": &channel["telegram.".len()..], "identity": peer,
             "space_bot": {"agent": agent, "token": token},
         }))).await?;
-        return remember_bot(&state, &id, &agent, &channel, verified).await;
+        let done = remember_bot(&state, &id, &agent, &channel, verified).await?;
+        return Ok(telegram_names::after_bind(&state, &id, &agent, &device, token, peer, known, done).await);
     }
     let channel = verified.channel.clone();
     let alias = channel.trim_start_matches("telegram.");
@@ -482,7 +487,8 @@ async fn bind_bot(
         field(peer_path, peers),
     ]);
     apply(&state, &device, ops).await?;
-    remember_bot(&state, &id, &agent, &channel, verified).await
+    let done = remember_bot(&state, &id, &agent, &channel, verified).await?;
+    Ok(telegram_names::after_bind(&state, &id, &agent, &device, token, peer, known, done).await)
 }
 
 async fn remember_bot(
@@ -554,6 +560,7 @@ pub(super) async fn disconnect(
         ),
     ]);
     apply(&state, &device, ops).await?;
+    telegram_names::forget_unlisted(&state, &id, &telegram_names::listed_without(&cfg, &agent, &body.channel, None));
     update_choices(&state, &id, &agent, |s| {
         s.telegram_usernames.remove(&body.channel);
         s.connections.telegram = !s.telegram_usernames.is_empty();
@@ -596,6 +603,7 @@ pub(super) async fn remove_person(
         return Err(fail(StatusCode::NOT_FOUND, "This person can't chat with this bot."));
     }
     apply(&state, &device, ops).await?;
+    telegram_names::forget_unlisted(&state, &id, &telegram_names::listed_without(&cfg, &agent, &body.channel, Some(&body.person)));
     Ok(Json(json!({})))
 }
 
@@ -702,8 +710,8 @@ pub(super) async fn cancel_claim(
 }
 
 /// The text of `/start <code>` from a person in a private chat: their numeric
-/// ID and how to name them.
-fn start_sender(message: &Value, code: &str) -> Option<(u64, String)> {
+/// ID and what Telegram calls them.
+fn start_sender(message: &Value, code: &str) -> Option<(u64, Option<TelegramName>)> {
     let text = message["text"].as_str()?.trim();
     let (command, param) = text.split_once(' ')?;
     if message["chat"]["type"] != "private"
@@ -714,15 +722,7 @@ fn start_sender(message: &Value, code: &str) -> Option<(u64, String)> {
         return None;
     }
     let from = &message["from"];
-    let id = from["id"].as_u64()?;
-    let first = from["first_name"].as_str().unwrap_or("").trim();
-    let person = match (first, from["username"].as_str()) {
-        ("", Some(user)) => format!("@{user}"),
-        ("", None) => format!("Telegram user {id}"),
-        (first, Some(user)) => format!("{first} (@{user})"),
-        (first, None) => first.to_owned(),
-    };
-    Some((id, person))
+    Some((from["id"].as_u64()?, telegram_names::name_of(from)))
 }
 
 async fn watch_for_start(state: AppState, id: String, device: Token, token: String, code: String, bot: VerifiedBot) {
@@ -768,7 +768,8 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
         }
         for update in list {
             offset = offset.max(update["update_id"].as_i64().unwrap_or(0) + 1);
-            let Some((sender, person)) = start_sender(&update["message"], &code) else { continue };
+            let Some((sender, name)) = start_sender(&update["message"], &code) else { continue };
+            let person = name.as_ref().and_then(TelegramName::display).unwrap_or_else(|| telegram_person(&sender.to_string()));
             // Mark everything read, so ZeroClaw does not answer the code once it takes over.
             let _ = state
                 .integrations
@@ -779,7 +780,7 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
                 .await;
             let bound = {
                 let _guard = state.integrations.changes.lock().await;
-                bind_bot(&state, &id, &device, &token, &sender.to_string()).await
+                bind_bot(&state, &id, &device, &token, &sender.to_string(), name).await
             };
             match bound {
                 Ok(Json(done)) => {
