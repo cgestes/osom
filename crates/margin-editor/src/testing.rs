@@ -2,7 +2,7 @@
 //! select, type and read fields. The editor's own tests use it, and so do the
 //! tests of the apps that embed the editor.
 use blitz_dom::Document;
-use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent};
+use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent};
 use blitz_traits::shell::Viewport;
 use dioxus_native::prelude::*;
 use dioxus_native::{DioxusDocument, NodeId};
@@ -82,9 +82,13 @@ fn press_with(
         .unwrap()
         .synthetic_click_event_data(modifiers);
     pointer.id = pointer_id;
-    {
+    // Where the element is now: measured before the hover and again before
+    // the press, since the render between them can move it (a banner that
+    // appears above it).
+    let aim = |doc: &DioxusDocument, pointer: &mut BlitzPointerEvent| {
         let dom = doc.inner.borrow();
-        let rect = dom.get_client_bounding_rect(element).unwrap();
+        // Gone after the hover: press where it was.
+        let Some(rect) = dom.get_client_bounding_rect(element) else { return };
         let scroll = dom.viewport_scroll();
         let (dx, dy) = point.unwrap_or(((rect.width * 0.5) as f32, (rect.height * 0.5) as f32));
         let x = rect.x as f32 + dx;
@@ -95,9 +99,11 @@ fn press_with(
         pointer.coords.page_y = y + scroll.y as f32;
         pointer.coords.client_y = y;
         pointer.coords.screen_y = y;
-    }
+    };
+    aim(doc, &mut pointer);
     doc.handle_ui_event(UiEvent::PointerMove(pointer.clone()));
     render(doc);
+    aim(doc, &mut pointer);
     pointer.buttons = MouseEventButtons::Primary;
     doc.handle_ui_event(UiEvent::PointerDown(pointer.clone()));
     pointer.buttons = MouseEventButtons::None;
