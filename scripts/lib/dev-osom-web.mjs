@@ -30,13 +30,19 @@ const zeroclaw = String(config.zeroclaw || "").replace(/\/+$/, "");
 if (!/^https?:\/\//i.test(zeroclaw)) fail(`${configPath}: "zeroclaw" must be an http(s) URL, not "${zeroclaw}"`);
 const gateway = new URL(zeroclaw);
 
-// Loading the dev profile also adopts any previously paired v1 gateway.
-const tokenFile = execFileSync("cargo", [
+// Loading the dev profile also adopts any previously paired v1 gateway. The
+// hub also names the localStorage key each origin of this server reads its
+// token from, so this script never builds one itself.
+const origins = [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
+const [tokenFile, ...keyLines] = execFileSync("cargo", [
   "run", "--quiet", "--locked", "-p", "osom-hub", "--example", "dev_gateway", "--", zeroclaw,
-], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+  ...origins.flatMap((origin) => ["--web-origin", origin]),
+], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim().split("\n");
+const tokenKeys = Object.fromEntries(keyLines.map((line) => line.split("\t")));
 const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "";
+const asScript = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 const signIn = token
-  ? `<script>try{localStorage.setItem("osom.v2.token."+encodeURIComponent(location.origin+"/_zeroclaw"),${JSON.stringify(token).replace(/</g, "\\u003c")})}catch(e){}</script>`
+  ? `<script>try{const k=${asScript(tokenKeys)}[location.origin];if(k)localStorage.setItem(k,${asScript(token)})}catch(e){}</script>`
   : "";
 const pageConfig = JSON.stringify({ ...config, zeroclaw: "/_zeroclaw" });
 

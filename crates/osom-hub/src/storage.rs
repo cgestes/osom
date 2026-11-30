@@ -627,7 +627,7 @@ mod imp {
         }
 
         fn key(account: &str) -> String {
-            format!("osom.v2.token.{}", crate::encode(account))
+            crate::storage::web_token_key(account)
         }
 
         pub fn load(account: &str) -> Option<String> {
@@ -794,12 +794,26 @@ pub(crate) mod known {
 }
 pub use imp::{local_tz_offset_secs, token};
 
+/// Where a browser keeps its device token for the gateway `account`
+/// (`Endpoints::account`), in `localStorage`. The web dev launcher signs
+/// its pages in with it.
+pub fn web_token_key(account: &str) -> String {
+    format!("osom.v2.token.{}", crate::encode(account))
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::imp::platform_config_dir;
     use std::path::Path;
 
     use crate::Endpoints;
+
+    #[test]
+    fn a_browser_keeps_its_token_under_the_encoded_site_gateway() {
+        // Browsers already hold tokens under this key: it must not change.
+        let site = Endpoints::new("", "http://localhost:8080/_zeroclaw", "").account().unwrap();
+        assert_eq!(super::web_token_key(&site), "osom.v2.token.http%3A%2F%2Flocalhost%3A8080%2F_zeroclaw");
+    }
 
     #[test]
     fn an_installed_iphone_profile_recovers_only_after_confirming_its_original_url() {
