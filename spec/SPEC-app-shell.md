@@ -65,7 +65,10 @@ crates/osom/                       → Main `osom` desktop app crate:
   src/main.rs                      → Binary entry point (CLI + desktop launch)
   src/cli.rs                       → `osom` CLI (`setup`, `pair`, `status`, `--open`, `--tab`, `--doc`; no `--demo`)
   src/commands.rs                  → Headless CLI command handlers
-  src/lib.rs                       → Shell root, Space switcher, keyboard shortcuts (⌘O, ⌘⇧F, ⌘L), onboarding/pairing, sidebar & sync footer
+  src/lib.rs                       → Shell root, window state (`Ui`), keyboard shortcuts (⌘O, ⌘⇧F, ⌘L), title bar, sidebar & sync footer
+  src/connection.rs                → The gateway and space the window is bound to: switching them, and following the server's list of spaces
+  src/link.rs                      → Links to a place in a space (`/go/…`, `osom://go/…`): parsing, following one, offering the app
+  src/tests.rs                     → The window rendered headless: what each part shows and does
   src/live.rs                      → Multi-space backend adapter (replicas, SSE sync, cached transcripts/calendar)
   src/today.rs                     → Active-space Today view (reminders, cached calendar events, recent discussions, shopping rollup)
   src/topic.rs                     → Topic header, facet tabs, Inbox triage, conflict-merge banner

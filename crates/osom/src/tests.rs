@@ -1,0 +1,1045 @@
+//! The window, rendered headless: what each part shows and does.
+use super::*;
+use crate::connection::{SpaceResolution, resolve_active_space};
+
+#[test]
+fn a_cut_hint_keeps_its_date_and_ends_in_an_ellipsis() {
+    assert_eq!(fit("WOF · 14 Dec", 23), "WOF · 14 Dec");
+    assert_eq!(fit("Upload the SNS CDI form · 27 Nov", 23), "Upload the SN… · 27 Nov");
+    assert_eq!(fit("Antalya trip: book the bungalow · 29 Dec", 23), "Antalya trip… · 29 Dec");
+    assert_eq!(fit("Ex-girlfriend; main co-owner of the Mazda", 21), "Ex-girlfriend; main…");
+    assert_eq!(fit("Sebag-Peyrelevade-Kergozou", 10), "Sebag-Pey…");
+}
+
+/// Paint the live window for each view into `target/topics-shots`.
+/// `cargo test -p osom topics_shots -- --ignored --nocapture`
+#[test]
+#[ignore = "writes screenshots; live mode needs the tailnet"]
+fn topics_shots() {
+    use blitz_dom::Document;
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::DioxusDocument;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/<name> sits two levels below the workspace").join("target/topics-shots");
+    std::fs::create_dir_all(&dir).unwrap();
+    let views: &[(&str, &str, &str, &str)] = &[
+        ("live-today", "today", "", ""),
+        ("live-car", "car", "", ""),
+        ("live-wedding-questions", "wedding", "questions", ""),
+        ("live-unfiled", "inbox", "", ""),
+        ("live-doc", "car", "", "car/maintenance.md"),
+    ];
+    for (name, open, tab, doc) in views {
+        let start = Start::new(Some(open), Some(tab), Some(doc));
+        let (w, h) = (1320u32, 860u32);
+        let config = dioxus_native::DocumentConfig {
+            font_ctx: Some(margin_ui::typefaces::fonts()),
+            viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
+            ..Default::default()
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new_with_props(Shell, ShellProps { start }), config);
+        doc.initial_build();
+        let settle = Duration::from_millis(4000);
+        let started = std::time::Instant::now();
+        while started.elapsed() < settle {
+            doc.poll(None);
+            doc.inner.borrow_mut().resolve(0.0);
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+            |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
+            w,
+            h,
+        );
+        let path = dir.join(format!("{name}.png"));
+        let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&pixels).unwrap();
+        println!("{}", path.display());
+    }
+}
+
+#[test]
+fn start_options_choose_where_the_window_opens() {
+    let s = Start::new(None, None, None);
+    assert_eq!((s.place, s.tab, s.doc, s.spaces_open), (Place::Today, Tab::Overview, None, false));
+    let s = Start::new(Some("inbox"), Some("questions"), Some("car/log.md"));
+    assert_eq!((s.place, s.tab, s.doc.as_deref(), s.spaces_open), (Place::Inbox, Tab::Questions, Some("car/log.md"), false));
+    let s = Start::new(Some("spaces"), None, None);
+    assert_eq!((s.place, s.spaces_open), (Place::Today, true));
+}
+
+#[test]
+fn a_new_space_shows_its_connections_and_editing_a_service_includes_reading_it() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{attribute, has, render, tap};
+
+    let start = Start::new(Some("spaces"), None, None);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        font_ctx: Some(margin_ui::typefaces::fonts()),
+        viewport: Some(Viewport { window_size: (1320, 960), ..Default::default() }),
+        ..Default::default()
+    });
+    doc.initial_build();
+    render(&mut doc);
+    let checked = |doc: &DioxusDocument, id: &str| attribute(doc, id, "aria-checked").as_deref() == Some("true");
+    assert!(has(&doc, "space-connections") && !has(&doc, "space-connection-options"), "no disclosure to open first");
+    for service in ["Drive", "Gmail", "Docs", "Sheets"] {
+        assert!(!checked(&doc, &format!("space-read-{service}")), "{service} starts off");
+    }
+    tap(&mut doc, "space-write-Docs");
+    assert!(checked(&doc, "space-write-Docs") && checked(&doc, "space-read-Docs"), "editing Docs includes reading them");
+    tap(&mut doc, "space-read-Docs");
+    assert!(!checked(&doc, "space-write-Docs") && !checked(&doc, "space-read-Docs"));
+    tap(&mut doc, "space-read-Sheets");
+    assert!(checked(&doc, "space-read-Sheets") && !checked(&doc, "space-write-Sheets") && !checked(&doc, "space-read-Drive"));
+    assert!(!has(&doc, "space-write-Gmail"), "Gmail stays read-only");
+    tap(&mut doc, "space-add-telegram");
+    assert!(checked(&doc, "space-add-telegram"));
+}
+
+#[test]
+fn spaces_page_rerenders_cleanly_when_space_count_changes() {
+    use blitz_dom::Document;
+    use dioxus_native::DioxusDocument;
+
+    let start = Start::new(Some("spaces"), None, None);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+    let mut doc = DioxusDocument::new(dom, Default::default());
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![hub::SpaceInfo {
+            id: "personal".into(),
+            title: "Personal".into(),
+            agent: "personal".into(),
+            enabled: true,
+            ..Default::default()
+        }]);
+    });
+    doc.poll(None);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![
+            hub::SpaceInfo {
+                id: "personal".into(),
+                title: "Personal".into(),
+                agent: "personal".into(),
+                enabled: true,
+                ..Default::default()
+            },
+            hub::SpaceInfo {
+                id: "family".into(),
+                title: "Family".into(),
+                agent: "family".into(),
+                enabled: true,
+                ..Default::default()
+            },
+        ]);
+    });
+    doc.poll(None);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![]);
+    });
+    doc.poll(None);
+}
+
+#[test]
+fn archived_spaces_separate_title_and_id() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::render;
+
+    let start = Start::new(Some("spaces"), None, None);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        font_ctx: Some(margin_ui::typefaces::fonts()),
+        viewport: Some(Viewport { window_size: (1320, 860), ..Default::default() }),
+        ..Default::default()
+    });
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.spaces.set(vec![
+            hub::SpaceInfo {
+                id: "work".into(),
+                title: "Work".into(),
+                agent: "work".into(),
+                enabled: true,
+                ..Default::default()
+            },
+            hub::SpaceInfo {
+                id: "family".into(),
+                title: "Family".into(),
+                agent: "family".into(),
+                enabled: false,
+                ..Default::default()
+            },
+            hub::SpaceInfo {
+                id: "personal".into(),
+                title: "Personal".into(),
+                agent: "personal".into(),
+                enabled: false,
+                ..Default::default()
+            },
+        ]);
+    });
+    render(&mut doc);
+
+    let dom = doc.inner.borrow();
+    let backdrop = dom
+        .query_selector("#spaces-dialog-backdrop")
+        .unwrap()
+        .and_then(|id| dom.get_client_bounding_rect(id))
+        .expect("spaces dialog backdrop");
+    assert_eq!((backdrop.width, backdrop.height), (1320.0, 860.0), "dialog backdrop covers the full window");
+    let dialog = dom
+        .query_selector("#spaces-dialog")
+        .unwrap()
+        .and_then(|id| dom.get_client_bounding_rect(id))
+        .expect("spaces dialog panel");
+    assert!(dialog.x > 0.0 && dialog.width <= 740.0, "dialog sits centered inside the window: {dialog:?}");
+
+    let spans = dom.query_selector_all("#spaces-dialog span").unwrap();
+    let find_rect = |needle: &str| {
+        spans
+            .iter()
+            .copied()
+            .find(|&id| dom.get_node(id).map(|n| n.text_content()).as_deref() == Some(needle))
+            .and_then(|id| dom.get_client_bounding_rect(id))
+            .unwrap_or_else(|| {
+                let seen: Vec<_> = spans
+                    .iter()
+                    .filter_map(|&id| dom.get_node(id).map(|n| (n.text_content(), dom.get_client_bounding_rect(id))))
+                    .collect();
+                panic!("missing span for {needle:?}; seen={seen:?}")
+            })
+    };
+    let title = find_rect("Family");
+    let slug = find_rect("family");
+    let gap = slug.x - (title.x + title.width);
+    assert!(
+        gap >= 6.0,
+        "archived space title and slug should have visible horizontal separation, got gap={gap:.2} (title={title:?}, slug={slug:?})"
+    );
+    drop(dom);
+
+    // Switching the Create card to "From Git" reveals the Git import controls.
+    margin_editor::testing::tap(&mut doc, "space-mode-git");
+    let dom = doc.inner.borrow();
+    let dialog_text = dom
+        .query_selector("#spaces-dialog")
+        .unwrap()
+        .and_then(|id| dom.get_node(id))
+        .map(|n| n.text_content())
+        .unwrap_or_default();
+    assert!(dialog_text.contains("Import a space from Git"), "{dialog_text}");
+    assert!(dialog_text.contains("Import space"), "{dialog_text}");
+}
+
+#[test]
+fn resolve_active_space_clears_or_switches_away_from_missing_or_archived_spaces() {
+    let archived = |id: &str| hub::SpaceInfo {
+        id: id.into(),
+        title: id.into(),
+        agent: id.into(),
+        enabled: false,
+        ..Default::default()
+    };
+    let active = |id: &str| hub::SpaceInfo {
+        id: id.into(),
+        title: id.into(),
+        agent: id.into(),
+        enabled: true,
+        ..Default::default()
+    };
+    let selected = |id: &str| Endpoints::new(id, "https://gateway.example", id);
+
+    // No active spaces on server -> drop stale "personal" instead of syncing a 404.
+    assert_eq!(
+        resolve_active_space(&selected("personal"), true, &[archived("family"), archived("personal")]),
+        SpaceResolution::Clear
+    );
+    assert_eq!(resolve_active_space(&selected("personal"), true, &[]), SpaceResolution::Clear);
+    // Already cleared and no active spaces -> steady state (no loop).
+    assert_eq!(resolve_active_space(&selected(""), false, &[archived("personal")]), SpaceResolution::Keep);
+    // Active space exists while saved space is archived/missing -> switch to first active.
+    let work = active("work");
+    assert_eq!(
+        resolve_active_space(&selected("personal"), true, &[archived("personal"), work.clone()]),
+        SpaceResolution::Switch(work.clone())
+    );
+    assert_eq!(resolve_active_space(&selected(""), false, std::slice::from_ref(&work)), SpaceResolution::Switch(work.clone()));
+    // Saved space is active -> keep it.
+    assert_eq!(resolve_active_space(&selected("work"), true, &[archived("personal"), work]), SpaceResolution::Keep);
+}
+
+#[test]
+fn changing_a_review_agent_keeps_the_current_space_connection() {
+    let current = Endpoints::new("work", "https://gateway.example", "assistant");
+    let updated = hub::SpaceInfo {
+        id: "work".into(), enabled: true, agent: "assistant".into(),
+        review_agent: Some("new-reviewer".into()), ..Default::default()
+    };
+    assert_eq!(
+        resolve_active_space(&current, true, std::slice::from_ref(&updated)),
+        SpaceResolution::UpdateAgents(current.with_space(&updated)),
+    );
+}
+
+#[test]
+fn no_configured_space_hides_stale_space_and_sync_banner() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::render;
+
+    let start = Start::new(Some("today"), None, None);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        font_ctx: Some(margin_ui::typefaces::fonts()),
+        viewport: Some(Viewport { window_size: (1320, 860), ..Default::default() }),
+        ..Default::default()
+    });
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        let live = Live::new(Endpoints::new("", "https://example.ts.net", "")).unwrap();
+        assert!(live.space.is_none());
+        ui.live.set(Some(live));
+        ui.ws.set(None);
+        ui.sync.set(hub::Status {
+            offline: Some(r#"HTTP 404: {"error":"no space 'personal'"}"#.into()),
+            ..Default::default()
+        });
+        ui.spaces.set(vec![hub::SpaceInfo {
+            id: "personal".into(),
+            title: "Personal".into(),
+            agent: "personal".into(),
+            enabled: false,
+            ..Default::default()
+        }]);
+    });
+    render(&mut doc);
+
+    let dom = doc.inner.borrow();
+    let body_text = dom
+        .query_selector("#osom-shell")
+        .unwrap()
+        .and_then(|id| dom.get_node(id))
+        .map(|n| n.text_content())
+        .unwrap_or_default();
+    assert!(body_text.contains("No space"), "switcher should show 'No space': {body_text}");
+    assert!(body_text.contains("No space configured yet."), "center should prompt to configure a space: {body_text}");
+    assert!(!body_text.contains("no space 'personal'"), "must not show stale 404 sync warning: {body_text}");
+}
+
+/// Detach a test window from this machine's Osom setup, which `Shell`
+/// boots from: a load or sync of the real space would change the page
+/// under the test. The refresh drops a load already under way.
+fn offline(doc: &mut dioxus_native::DioxusDocument) {
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.refresh.call(());
+    });
+}
+
+#[test]
+fn phone_navigation_gives_each_pane_the_screen() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{render, tap};
+
+    let viewport = |width| Viewport { window_size: (width, 812), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        viewport: Some(viewport(375)),
+        ..Default::default()
+    });
+    doc.initial_build();
+    offline(&mut doc);
+    render(&mut doc);
+    let width = |doc: &DioxusDocument, selector: &str| {
+        let dom = doc.inner.borrow();
+        let id = dom.query_selector(selector).unwrap().unwrap();
+        dom.get_client_bounding_rect(id).map_or(0.0, |rect| rect.width)
+    };
+    assert_eq!(width(&doc, "#osom-panes > main"), 375.0, "Today fills the mini at launch");
+    tap(&mut doc, "osom-show-chat");
+    assert_eq!(width(&doc, "#osom-panes > section"), 375.0);
+    tap(&mut doc, "osom-show-topics");
+    assert_eq!(width(&doc, "aside"), 375.0);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().go(Place::Today));
+    render(&mut doc);
+    assert_eq!(width(&doc, "#osom-panes > main"), 375.0, "reselecting Today opens the page");
+
+    doc.inner.borrow_mut().set_viewport(viewport(1320));
+    render(&mut doc);
+    assert_eq!(width(&doc, "aside"), 220.0);
+    assert_eq!(width(&doc, "#osom-panes > section"), 300.0);
+    assert_eq!(width(&doc, "#osom-panes > main"), 800.0);
+}
+
+#[test]
+fn titlebar_toggles_and_resizing_adjust_left_and_chat_panes() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{render, tap};
+
+    let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        viewport: Some(viewport),
+        ..Default::default()
+    });
+    doc.initial_build();
+    offline(&mut doc);
+    render(&mut doc);
+    let width = |doc: &DioxusDocument, selector: &str| {
+        let dom = doc.inner.borrow();
+        let id = dom.query_selector(selector).unwrap().unwrap();
+        dom.get_client_bounding_rect(id).map_or(0.0, |rect| rect.width)
+    };
+
+    // Default three-pane widths.
+    assert_eq!(width(&doc, "#osom-sidebar"), 220.0);
+    assert_eq!(width(&doc, "#osom-chat"), 300.0);
+    assert_eq!(width(&doc, "#osom-panes > main"), 800.0);
+
+    // Toggle left sidebar closed from the titlebar.
+    tap(&mut doc, "osom-toggle-sidebar");
+    assert_eq!(width(&doc, "#osom-sidebar"), 0.0);
+    assert_eq!(width(&doc, "#osom-panes > main"), 1020.0);
+
+    // Toggle chat panel closed from the titlebar.
+    tap(&mut doc, "osom-toggle-chat");
+    assert_eq!(width(&doc, "#osom-chat"), 0.0);
+    assert_eq!(width(&doc, "#osom-panes > main"), 1320.0);
+
+    // Reopen both and adjust their widths.
+    tap(&mut doc, "osom-toggle-sidebar");
+    tap(&mut doc, "osom-toggle-chat");
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.left_width.set(280.0);
+        ui.chat_width.set(380.0);
+    });
+    render(&mut doc);
+    assert_eq!(width(&doc, "#osom-sidebar"), 280.0);
+    assert_eq!(width(&doc, "#osom-chat"), 380.0);
+    assert_eq!(width(&doc, "#osom-panes > main"), 660.0);
+
+    // Open the titlebar status & settings menu and open the Connection dialog.
+    tap(&mut doc, "osom-status-trigger");
+    assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_some());
+    assert!(doc.inner.borrow().query_selector("#osom-menu-refresh").unwrap().is_some());
+    tap(&mut doc, "osom-menu-settings");
+    assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+    assert!(doc.inner.borrow().query_selector("#osom-connection-dialog").unwrap().is_some());
+    assert!(doc.inner.borrow().query_selector("#osom-settings-save").unwrap().is_some());
+    {
+        let dom = doc.inner.borrow();
+        let inputs = dom.query_selector_all("#osom-connection-dialog input").unwrap();
+        assert_eq!(inputs.len(), 1, "unconfigured connection settings only edit the gateway");
+        assert!(dom.query_selector("#osom-gateway-url").unwrap().is_some());
+        assert!(dom.query_selector("#osom-find-gateways").unwrap().is_some());
+    }
+    // Close button dismisses the connection dialog.
+    tap(&mut doc, "osom-connection-close");
+    assert!(doc.inner.borrow().query_selector("#osom-connection-dialog").unwrap().is_none());
+}
+
+#[cfg(all(debug_assertions, not(target_os = "ios")))]
+#[test]
+fn saving_a_gateway_loads_its_cached_spaces_and_shows_inline_pairing() {
+    use margin_editor::testing::{commit_text, open, select, tap};
+    use std::process::Command;
+
+    // Isolate the device settings and pairing store from other tests and the user's profile.
+    if std::env::var_os("OSOM_TEST_SETTINGS_SAVE").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::saving_a_gateway_loads_its_cached_spaces_and_shows_inline_pairing"])
+            .env("OSOM_TEST_SETTINGS_SAVE", "1")
+            .env("OSOM_CONFIG", dir.path().join("config.json"))
+            .env("HOME", dir.path())
+            .env_remove("ZEROCLAW_TOKEN")
+            .env_remove("OSOM_ZEROCLAW_URL")
+            .env_remove("MARGIN_ZEROCLAW_URL")
+            .env_remove("OSOM_SPACE")
+            .env_remove("MARGIN_SPACE")
+            .output().unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+
+    let previous = Endpoints::new("", "https://previous.invalid", "");
+    let next = Endpoints::new("", "https://next.invalid", "");
+    previous.save().unwrap();
+    let cached = hub::SpaceInfo { id: "family".into(), enabled: true, ..Default::default() };
+    hub::SpaceRegistry::for_endpoints(&next).unwrap().save_cache(std::slice::from_ref(&cached)).unwrap();
+
+    let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) }));
+    tap(&mut doc, "osom-status-trigger");
+    tap(&mut doc, "osom-menu-settings");
+    tap(&mut doc, "osom-gateway-url");
+    select(&doc, "osom-gateway-url", [0, previous.zeroclaw.len()]);
+    commit_text(&mut doc, &next.zeroclaw);
+    tap(&mut doc, "osom-settings-save");
+
+    assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+    assert!(doc.inner.borrow().query_selector("#osom-connection-dialog").unwrap().is_some());
+    assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_some());
+    assert!(doc.inner.borrow().query_selector("#osom-pair-code").unwrap().is_some());
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        assert_eq!(ui.live().unwrap().endpoints.zeroclaw, next.zeroclaw);
+        assert_eq!(&*ui.spaces.read(), &[cached]);
+    });
+
+    // Pairing a gateway and then signing out clears the token and restores inline pairing.
+    hub::token::store(&next.account().unwrap(), "test-token").unwrap();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.apply_live(Live::new(next.clone()).unwrap(), false);
+    });
+    margin_editor::testing::render(&mut doc);
+    assert!(doc.inner.borrow().query_selector("#osom-connection-signout").unwrap().is_some());
+    assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_none());
+    tap(&mut doc, "osom-connection-signout");
+    assert!(Endpoints::has_token_for(&next.zeroclaw), "unpairing waits for its confirmation");
+    tap(&mut doc, "osom-connection-signout-confirm");
+    assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_some());
+    assert!(!Endpoints::has_token_for(&next.zeroclaw));
+
+    // From a paired gateway, a new one is paired before the switch: the
+    // current one stays until then, and Cancel keeps it.
+    hub::token::store(&previous.account().unwrap(), "previous-token").unwrap();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.apply_live(Live::new(previous.clone()).unwrap(), false);
+    });
+    margin_editor::testing::render(&mut doc);
+    tap(&mut doc, "osom-settings-save");
+    assert!(doc.inner.borrow().query_selector("#osom-pair-cancel").unwrap().is_some());
+    assert_eq!(margin_editor::testing::attribute(&doc, "osom-pair-submit", "aria-label").as_deref(), Some("Pair and switch"));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        assert_eq!(consume_context::<Ui>().live().unwrap().endpoints.zeroclaw, previous.zeroclaw);
+    });
+    tap(&mut doc, "osom-pair-cancel");
+    assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_none());
+    doc.vdom.in_scope(ScopeId::APP, || {
+        assert_eq!(consume_context::<Ui>().live().unwrap().endpoints.zeroclaw, previous.zeroclaw);
+    });
+}
+
+#[test]
+fn a_link_switches_to_its_space_and_opens_its_page() {
+    use margin_editor::testing::{open, render, settle};
+    use std::process::Command;
+
+    // Isolate the device settings and pairing store from other tests and the user's profile.
+    if std::env::var_os("OSOM_TEST_LINK").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_link_switches_to_its_space_and_opens_its_page"])
+            .env("OSOM_TEST_LINK", "1")
+            .env("OSOM_CONFIG", dir.path().join("config.json"))
+            .env("HOME", dir.path())
+            .env_remove("ZEROCLAW_TOKEN")
+            .env_remove("OSOM_ZEROCLAW_URL")
+            .env_remove("MARGIN_ZEROCLAW_URL")
+            .env_remove("OSOM_SPACE")
+            .env_remove("MARGIN_SPACE")
+            .output().unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+
+    let endpoints = Endpoints::new("personal", "https://links.invalid", "");
+    endpoints.save().unwrap();
+    let space = |id: &str| hub::SpaceInfo { id: id.into(), enabled: true, ..Default::default() };
+    hub::SpaceRegistry::for_endpoints(&endpoints).unwrap().save_cache(&[space("personal"), space("family")]).unwrap();
+
+    let link = Link::parse("https://links.invalid/go/family/reminders.md#june");
+    let start = Start::new(None, None, None).with_link(link);
+    let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start }));
+    let space_of = |doc: &dioxus_native::DioxusDocument| {
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().live().map(|l| l.endpoints.space))
+    };
+    settle(&mut doc, Duration::from_secs(10), |doc| space_of(doc).as_deref() == Some("family"));
+
+    // The page opens once the space is read.
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        if ui.ws.peek().is_none() {
+            ui.ws.set(Some(Workspace::default()));
+        }
+    });
+    render(&mut doc);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        assert_eq!(*ui.link.peek(), None);
+        assert_eq!(*ui.place.peek(), Place::Today);
+        assert_eq!(*ui.pane.peek(), Pane::Doc("reminders.md#june".into()));
+        // A link to the space shown opens at once, over any dialog.
+        ui.connection_modal.set(true);
+        ui.link.set(Link::parse("osom://go/family"));
+    });
+    render(&mut doc);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        assert_eq!(*ui.pane.peek(), Pane::Tab, "back to Today");
+        assert!(!*ui.connection_modal.peek(), "the page shows, not the Connection dialog");
+        ui.link.set(Link::parse("osom://go/elsewhere/car"));
+    });
+    render(&mut doc);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        assert_eq!(*ui.link.peek(), None);
+        assert_eq!(ui.live().map(|l| l.endpoints.space).as_deref(), Some("family"));
+        let error = ui.error.peek().clone().unwrap_or_default();
+        assert!(error.contains("“elsewhere”"), "{error}");
+    });
+}
+
+#[test]
+fn a_browser_opened_by_a_link_offers_the_app_until_set_aside() {
+    use margin_editor::testing::{has, open, render, tap, text};
+
+    let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) }));
+    assert!(!has(&doc, "osom-open-in-app"), "a window the system opened has no app to offer");
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.ws.set(Some(Workspace::default()));
+        ui.app_link.set(Some("osom://go/personal/car".into()));
+    });
+    render(&mut doc);
+    let bar = text(&doc, "osom-open-in-app");
+    assert!(bar.contains("Open in Osom") && bar.contains("Always on this device"), "{bar}");
+    tap(&mut doc, "osom-open-in-app-dismiss");
+    assert!(!has(&doc, "osom-open-in-app"));
+}
+
+#[test]
+fn new_topic_dialog_names_the_folder_and_explains_the_telegram_group() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{commit_text, has, press, render, tap, text};
+
+    let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+    doc.initial_build();
+    render(&mut doc);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.ws.set(Some(Workspace {
+            topics: vec![TopicView { id: "car".into(), title: "Car".into(), vault_path: "car/".into(), ..Default::default() }],
+            telegram: Some(model::TelegramDm { channel: "telegram.home".into(), user: "1000000001".into() }),
+            ..Default::default()
+        }));
+    });
+    render(&mut doc);
+
+    // The dialog takes the focus, so Escape closes it before any field is touched.
+    tap(&mut doc, "new-topic");
+    assert!(has(&doc, "new-topic-dialog"));
+    press(&mut doc, Key::Named(NamedKey::Escape), false);
+    assert!(!has(&doc, "new-topic-dialog"));
+
+    tap(&mut doc, "new-topic");
+    let dialog = text(&doc, "new-topic-dialog");
+    assert!(dialog.contains("Create a Telegram group for it"), "{dialog}");
+    tap(&mut doc, "new-topic-title");
+    commit_text(&mut doc, "Mariage à Lyon");
+    assert!(text(&doc, "new-topic-dialog").contains("mariage-a-lyon/README.md"));
+
+    press(&mut doc, Key::Named(NamedKey::Escape), false);
+    assert!(!has(&doc, "new-topic-dialog"));
+}
+
+#[test]
+fn a_topic_lists_its_telegram_chats_and_links_a_group_the_bot_is_in() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{has, render, tap, text};
+
+    let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.ws.set(Some(Workspace {
+            topics: vec![TopicView {
+                id: "car".into(),
+                title: "Car".into(),
+                vault_path: "car/".into(),
+                telegram: vec![TelegramLink { chat_id: "-1001".into(), label: "Telegram · Car".into() }],
+                ..Default::default()
+            }],
+            telegram_groups: vec![
+                TelegramGroupRow { chat_id: "-1001".into(), label: "Telegram · Car".into(), topics: vec!["car".into()], ..Default::default() },
+                TelegramGroupRow { chat_id: "-1002".into(), label: "Telegram group".into(), snippet: "Tyres on Friday?".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        }));
+    });
+    render(&mut doc);
+
+    let row = text(&doc, "topic-telegram");
+    assert!(row.contains("Telegram · Car") && row.contains("Unlink"), "{row}");
+    tap(&mut doc, "topic-telegram-link");
+    let dialog = text(&doc, "link-telegram-dialog");
+    assert!(dialog.contains("-1002") && dialog.contains("Tyres on Friday?"), "{dialog}");
+    assert!(!dialog.contains("-1001"), "a chat linked already is not offered again");
+    assert!(dialog.contains("Message the agent's Telegram bot once") || dialog.contains("Pair Osom"), "{dialog}");
+    tap(&mut doc, "link-telegram-close");
+    assert!(!has(&doc, "link-telegram-dialog"));
+}
+
+#[test]
+fn spaces_dialog_closes_on_escape_and_a_new_topic_shows_before_the_reload() {
+    use dioxus_native::DioxusDocument;
+    use margin_editor::testing::{has, press, render};
+
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("spaces"), None, None) });
+    let mut doc = DioxusDocument::new(dom, Default::default());
+    doc.initial_build();
+    offline(&mut doc);
+    render(&mut doc);
+    assert!(has(&doc, "spaces-dialog"));
+    press(&mut doc, Key::Named(NamedKey::Escape), false);
+    assert!(!has(&doc, "spaces-dialog"), "the dialog took the focus when it opened");
+
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.ws.set(Some(Workspace {
+            topics: vec![TopicView { id: "boat".into(), title: "Boat".into(), ..Default::default() }],
+            ..Default::default()
+        }));
+        ui.show_topic(new_topic_view("boat/crew", "Crew"));
+        ui.show_topic(new_topic_view("ant", "Ant"));
+        ui.show_topic(new_topic_view("ant", "Ant"));
+        let ws = ui.ws.peek();
+        let w = ws.as_ref().unwrap();
+        let ids: Vec<&str> = w.topics.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["ant", "boat"]);
+        assert_eq!(w.find("boat/crew").map(|t| t.chat_context.as_str()), Some("Crew · space path boat/crew/ · 0 reminders · 0 open questions"));
+    });
+}
+
+#[test]
+fn chat_scope_switcher_tool_pills_and_copy_work_on_topics() {
+    use blitz_traits::shell::{ClipboardError, ShellProvider, Viewport};
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{render, tap};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct TestClipboard(Mutex<String>);
+    impl ShellProvider for TestClipboard {
+        fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
+            *self.0.lock().unwrap() = text;
+            Ok(())
+        }
+    }
+
+    let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        viewport: Some(viewport),
+        ..Default::default()
+    });
+    let clipboard = Arc::new(TestClipboard::default());
+    doc.inner.borrow_mut().shell_provider = clipboard.clone();
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.ws.set(Some(Workspace {
+            today: "2026-11-29".into(),
+            agent: "luc".into(),
+            topics: vec![TopicView {
+                id: "car".into(),
+                title: "Mazda".into(),
+                chat_context: "Mazda · space path car/".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        ui.chat.set(ChatState {
+            session: model::chat_session("car"),
+            lines: vec![ChatLine {
+                from_user: false,
+                text: "Updated the maintenance log.".into(),
+                at: "2026-11-29 03:11".into(),
+                tools: vec!["file_edit".into()],
+                tool_calls: vec![model::ToolUse {
+                    name: "file_edit".into(),
+                    path: Some("car/maintenance.md".into()),
+                    summary: Some("car/maintenance.md".into()),
+                }],
+                ..Default::default()
+            }],
+            error: Some("The agent closed the connection".into()),
+            failed_prompt: Some("Check WOF date".into()),
+            ..Default::default()
+        });
+    });
+    render(&mut doc);
+    // As if ZeroClaw answered `GET /api/status?agent=luc`.
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().agent_model.set(Some(("luc".into(), "claude-opus-5-5".into()))));
+    render(&mut doc);
+
+    // The header names the model the agent answers with, not its provider.
+    let chat_text = {
+        let dom = doc.inner.borrow();
+        dom.query_selector("#osom-chat").unwrap().and_then(|id| dom.get_node(id)).map(|n| n.text_content()).unwrap_or_default()
+    };
+    assert!(chat_text.contains("@luc · claude-opus-5-5 · "), "{chat_text}");
+
+    // Retry button is present on a failed turn.
+    assert!(doc.inner.borrow().query_selector("#osom-chat-retry").unwrap().is_some());
+
+    // Tool strip toggles open and reveals the detailed call list.
+    assert!(doc.inner.borrow().query_selector("#osom-chat-tools-detail-0").unwrap().is_none());
+    tap(&mut doc, "osom-chat-tools-0");
+    assert!(doc.inner.borrow().query_selector("#osom-chat-tools-detail-0").unwrap().is_some());
+
+    // Copy button writes the reply text to the native clipboard.
+    tap(&mut doc, "osom-chat-copy-0");
+    assert_eq!(clipboard.0.lock().unwrap().as_str(), "Updated the maintenance log.");
+
+    // Scope switcher flips between Topic and General without leaving `Place::Topic("car")`,
+    // and cancels any in-flight stream from the previous session.
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.chat.write().cancel = Some(cancel_tx);
+        ui.pending.set(Some(ChatLine { text: "partial".into(), ..Default::default() }));
+    });
+    render(&mut doc);
+    tap(&mut doc, "osom-chat-scope-general");
+    assert!(*cancel_rx.borrow(), "switching sessions cancels the active stream");
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        assert_eq!((ui.place)(), Place::Topic("car".into()));
+        assert_eq!(ui.session(), model::GENERAL_CHAT);
+        assert!(ui.pending.read().is_none(), "pending reply from previous session is cleared");
+    });
+    tap(&mut doc, "osom-chat-scope-topic");
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        assert_eq!(ui.session(), model::chat_session("car"));
+    });
+}
+
+/// Render deterministic fixture screenshots of the reworked shell & status menu into `target/ux-preview/`.
+/// `cargo test -p osom ux_rework_preview_shots -- --ignored --nocapture`
+#[test]
+#[ignore = "writes screenshots"]
+fn ux_rework_preview_shots() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{render, tap};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root")
+        .join("target/ux-preview");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let (w, h) = (1320u32, 860u32);
+    let config = DocumentConfig {
+        font_ctx: Some(margin_ui::typefaces::fonts()),
+        viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
+        ..Default::default()
+    };
+    let mut doc = DioxusDocument::new(
+        VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("today"), None, None) }),
+        config,
+    );
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.spaces.set(vec![
+            hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
+            hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
+        ]);
+        ui.ws.set(Some(Workspace {
+            today: "2026-11-29".into(),
+            agent: "personal".into(),
+            inbox_title: "Inbox".into(),
+            inbox_note: "Unfiled conversations".into(),
+            topics: vec![
+                TopicView {
+                    id: "car".into(),
+                    title: "Mazda".into(),
+                    icon: Icon::Car,
+                    hue: Hue::Slate,
+                    next: "WOF · 14 Dec".into(),
+                    unread: true,
+                    agenda: vec![Agenda { title: "Book contrôle technique".into(), sort: "2026-12-03".into(), primary: true, deliver_to: "Telegram · Car".into(), ..Default::default() }],
+                    ..Default::default()
+                },
+                TopicView {
+                    id: "house".into(),
+                    title: "House".into(),
+                    icon: Icon::Home,
+                    hue: Hue::Clay,
+                    next: "Plumber · Thu".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }));
+        let transcript = model::transcript(&[
+            model::Message {
+                role: "user".into(),
+                content: "[2026-11-28 19:40:10 +01:00] Remind me about the WOF next week".into(),
+                created_at: None,
+            },
+            model::Message {
+                role: "assistant".into(),
+                content: r#"{"content":null,"tool_calls":[{"id":"1","name":"file_edit","arguments":"{\"path\":\"car/maintenance.md\"}"},{"id":"2","name":"memory_recall","arguments":"{\"query\":\"wof schedule\"}"}]}"#.into(),
+                created_at: None,
+            },
+            model::Message {
+                role: "assistant".into(),
+                content: "Added a reminder for **14 Dec** under `car/maintenance.md`.".into(),
+                created_at: Some("2026-11-28T18:40:25+00:00".into()),
+            },
+            model::Message {
+                role: "user".into(),
+                content: "[CURRENT DATE & TIME: 2026-11-29 03:11:14 +01:00] what spaces and topics do we have?".into(),
+                created_at: None,
+            },
+            model::Message {
+                role: "assistant".into(),
+                content: "You have **2 spaces** (`Personal`, `Family`) and **2 active topics** here: **Mazda** and **House**.".into(),
+                created_at: Some("2026-11-29T02:11:22+00:00".into()),
+            },
+        ]);
+        ui.place.set(Place::Topic("car".into()));
+        ui.chat.set(ChatState {
+            session: model::chat_session("car"),
+            lines: transcript,
+            ..Default::default()
+        });
+    });
+
+    let snap = |doc: &mut DioxusDocument, name: &str| {
+        render(doc);
+        let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+            |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
+            w,
+            h,
+        );
+        let path = dir.join(format!("{name}.png"));
+        let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&pixels).unwrap();
+        println!("{}", path.display());
+    };
+
+    snap(&mut doc, "01-default-shell");
+    tap(&mut doc, "osom-chat-tools-1");
+    snap(&mut doc, "04-topic-chat-tools");
+    tap(&mut doc, "osom-status-trigger");
+    snap(&mut doc, "02-status-menu");
+    tap(&mut doc, "osom-menu-settings");
+    snap(&mut doc, "03-settings-menu");
+}
+
+#[test]
+fn returning_to_today_requests_a_refresh_once_per_navigation() {
+    use dioxus_native::DioxusDocument;
+
+    let start = Start::new(Some("today"), None, None);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+    let mut doc = DioxusDocument::new(dom, Default::default());
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        let mut requests = Signal::new(0);
+        ui.refresh = Callback::new(move |()| *requests.write() += 1);
+
+        ui.go(Place::Today);
+        ui.go(Place::Inbox);
+        assert_eq!(*requests.peek(), 0);
+        ui.go(Place::Today);
+        ui.go(Place::Today);
+        assert_eq!(*requests.peek(), 1);
+        ui.open(Pane::Doc(model::PLANNING_PAGE.into()));
+        ui.open(Pane::Tab);
+        assert_eq!(*requests.peek(), 2);
+    });
+}
+
+#[test]
+fn today_shows_planning_dates_even_without_a_deadline_reminder() {
+    let md = "## Key dates\n- 2031-04-07 Old\n- 2031-04-08 Appointment\n- 2031-04-14 Visit\n- 2031-04-28 Concert\n- 2031-04-29 Later";
+    let w = Workspace {
+        today: "2031-04-08".into(),
+        key_dates: model::key_dates(md),
+        ..Default::default()
+    };
+    let today = today_data(&w);
+    assert!(today.agenda.is_empty());
+    assert_eq!(today.key_dates.iter().map(|d| d.markdown.as_str()).collect::<Vec<_>>(),
+        ["2031-04-08 Appointment", "2031-04-14 Visit", "2031-04-28 Concert"]);
+    assert_eq!(upcoming_key_dates(&w, 7).count(), 2);
+}
+
+#[test]
+fn workspace_flattens_nested_topics_and_deduplicates_primary_agenda() {
+    let w = Workspace {
+        today: "2026-11-26".into(),
+        topics: vec![
+            TopicView {
+                id: "house".into(),
+                title: "House".into(),
+                agenda: vec![Agenda { title: "Plumber".into(), sort: "2026-11-28".into(), primary: true, ..Default::default() }],
+                children: vec![TopicView {
+                    id: "house/hot-water".into(),
+                    title: "Hot water".into(),
+                    agenda: vec![
+                        Agenda { title: "Plumber".into(), sort: "2026-11-28".into(), primary: false, ..Default::default() },
+                        Agenda { title: "Cylinder check".into(), sort: "2026-11-30".into(), primary: true, ..Default::default() },
+                    ],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            TopicView {
+                id: "car".into(),
+                title: "Car".into(),
+                agenda: vec![Agenda { title: "WOF".into(), sort: "2026-12-20".into(), primary: true, ..Default::default() }],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let ids: Vec<_> = w.all().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["house", "house/hot-water", "car"]);
+    let soon: Vec<_> = upcoming(&w, 7).into_iter().map(|(a, _)| a.title).collect();
+    assert_eq!(soon, ["Plumber", "Cylinder check"]);
+}
