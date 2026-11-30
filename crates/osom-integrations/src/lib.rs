@@ -261,7 +261,7 @@ impl ConnectionChoices {
 /// `telegram_<alias>`, its settings under `/channels/telegram/<alias>`.
 /// A bot added through Osom has the alias `osom_bot_<its Telegram id>`.
 /// JSON carries it as the plain string.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TelegramChannelId(String);
 
 impl TelegramChannelId {
@@ -291,6 +291,11 @@ impl TelegramChannelId {
         &self.0[Self::PREFIX.len()..]
     }
 
+    /// Whether the bot was added through Osom (and so can be removed there).
+    pub fn is_osom_bot(&self) -> bool {
+        self.osom_bot_id().is_some()
+    }
+
     /// The Telegram id of a bot added through Osom.
     pub fn osom_bot_id(&self) -> Option<u64> {
         let id = self.alias().strip_prefix(Self::OSOM_BOT)?;
@@ -302,27 +307,20 @@ impl TelegramChannelId {
         format!("telegram_{}", self.alias())
     }
 
+    /// Where ZeroClaw's config keeps that peer group.
+    pub fn peer_group_path(&self) -> String {
+        format!("/peer_groups/{}", self.peer_group())
+    }
+
     /// Where ZeroClaw's config keeps this bot's settings.
     pub fn settings_path(&self) -> String {
         format!("/channels/telegram/{}", self.alias())
     }
 }
 
-impl std::fmt::Display for TelegramChannelId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 impl From<TelegramChannelId> for String {
     fn from(id: TelegramChannelId) -> String {
         id.0
-    }
-}
-
-impl PartialEq<str> for TelegramChannelId {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
     }
 }
 
@@ -448,11 +446,12 @@ mod tests {
         assert_eq!(osom.as_str(), "telegram.osom_bot_4821");
         assert_eq!((osom.alias(), osom.osom_bot_id()), ("osom_bot_4821", Some(4821)));
         assert_eq!(osom.peer_group(), "telegram_osom_bot_4821");
+        assert_eq!(osom.peer_group_path(), "/peer_groups/telegram_osom_bot_4821");
         assert_eq!(osom.settings_path(), "/channels/telegram/osom_bot_4821");
         assert_eq!(TelegramChannelId::parse("telegram.osom_bot_4821"), Some(osom));
 
         let home = TelegramChannelId::parse("telegram.home").unwrap();
-        assert_eq!((home.alias(), home.osom_bot_id()), ("home", None));
+        assert_eq!((home.alias(), home.osom_bot_id(), home.is_osom_bot()), ("home", None, false));
         assert_eq!(TelegramChannelId::from_alias("home"), home);
         for not_a_bot in ["slack.main", "telegram.", "telegram", "telegramhome"] {
             assert_eq!(TelegramChannelId::parse(not_a_bot), None, "{not_a_bot}");

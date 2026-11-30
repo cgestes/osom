@@ -69,6 +69,12 @@ fn display_gateway_url(active_url: &str) -> String {
     active_url.to_owned()
 }
 
+/// Whether `gw` is the gateway at `url`, at any of its addresses.
+fn is_at(gw: &DiscoveredGateway, url: &str) -> bool {
+    let wanted = Endpoints::new("", url, "");
+    gw.urls().any(|address| wanted.uses_gateway(address))
+}
+
 fn kind_label(kind: GatewayKind) -> Option<&'static str> {
     match kind {
         GatewayKind::Service => Some("Tailscale Service"),
@@ -137,29 +143,36 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, _draft: String, refresh: bool) {
         .map(|l| l.endpoints.zeroclaw.clone())
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| "/_zeroclaw".into());
+    let on_site = active == "/_zeroclaw";
     spawn(async move {
-        let checked = hub::discovery::verify_gateway(&active).await;
-        if let Ok(info) = &checked
-            && *h.scan_seq.peek() == seq
-        {
-            h.verify.set(VerifyState::Ok(info.clone()));
-        }
-        // The site that serves this page is a gateway too: list it, so a
-        // browser using another one can come back to it.
-        let site = if active == "/_zeroclaw" { checked.ok() } else { hub::discovery::verify_gateway("/_zeroclaw").await.ok() };
-        let mut result = if let Some(l) = active_live.filter(Live::paired) {
-            l.zc.tailnet_gateways(refresh).await.unwrap_or_else(|why| TailnetDiscovery {
-                state: TailscaleState::Unavailable,
-                message: Some(why),
-                ..Default::default()
-            })
-        } else {
-            TailnetDiscovery::default()
+        // The card's gateway, the site that serves this page (a gateway too:
+        // listed, a browser using another one can come back to it) and the
+        // paired gateway's tailnet list, asked together.
+        let card = async {
+            let checked = hub::discovery::verify_gateway(&active).await.ok();
+            if let Some(info) = &checked
+                && *h.scan_seq.peek() == seq
+            {
+                h.verify.set(VerifyState::Ok(info.clone()));
+            }
+            checked
         };
-        let others = std::mem::take(&mut result.gateways);
-        hub::discovery::merge_gateways(&mut result.gateways, site.into_iter().chain(others));
+        let site = async {
+            if on_site { None } else { hub::discovery::verify_gateway("/_zeroclaw").await.ok() }
+        };
+        let tailnet = async {
+            match active_live.filter(Live::paired) {
+                Some(l) => l.zc.tailnet_gateways(refresh).await.unwrap_or_else(|why| TailnetDiscovery {
+                    state: TailscaleState::Unavailable,
+                    message: Some(why),
+                    ..Default::default()
+                }),
+                None => TailnetDiscovery::default(),
+            }
+        };
+        let (card, site, mut result) = futures_util::future::join3(card, site, tailnet).await;
+        hub::discovery::merge_gateways(&mut result.gateways, if on_site { card } else { site });
         if *h.scan_seq.peek() == seq {
-            h.streamed.set(result.gateways.clone());
             h.scan.set(ScanState::Done(result));
         }
     });
@@ -200,7 +213,7 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, draft: String, refresh: bool) {
         if *h.scan_seq.peek() != seq {
             return;
         }
-        if let Some(active) = result.gateways.iter().find(|g| g.url == current || g.also.contains(&current)) {
+        if let Some(active) = result.gateways.iter().find(|g| is_at(g, &current)) {
             h.verify.set(VerifyState::Ok(active.clone()));
         }
         h.custom_open.set(result.gateways.is_empty());
@@ -441,17 +454,14 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
     .into_iter()
     // The web lists the gateway in use only in the card above. The server
     // that answers the tailnet list marks itself `is_self`.
-    .filter(|g| !cfg!(target_arch = "wasm32") || !(g.is_self || g.url == active_url))
+    .filter(|g| !cfg!(target_arch = "wasm32") || !(g.is_self || is_at(g, &active_url)))
     .collect();
     // Paired before, not current, and not among the gateways that answered.
     let used_before: Vec<String> = known
         .read()
         .iter()
         .filter(|url| !live.as_ref().is_some_and(|l| l.endpoints.uses_gateway(url)))
-        .filter(|url| {
-            let saved = Endpoints::new("", url, "");
-            !tailnet_rows.iter().any(|g| std::iter::once(&g.url).chain(&g.also).any(|u| saved.uses_gateway(u)))
-        })
+        .filter(|url| !tailnet_rows.iter().any(|g| is_at(g, url)))
         .cloned()
         .collect();
     let scanned = matches!(scan_state, ScanState::Done(_));
@@ -580,7 +590,7 @@ fn CurrentGatewayCard(
                         div { class: "flex items-center gap-1.5 flex-wrap",
                             span { class: "font-semibold text-body text-ink", "{name}" }
                             if cfg!(target_arch = "wasm32") && active_url.starts_with('/') {
-                                Badge { text: "This site".to_string(), tone: Tone::Neutral }
+                                Badge { text: kind_label(GatewayKind::Site).unwrap_or_default().to_string(), tone: Tone::Neutral }
                             }
                         }
                         div { class: "mt-0.5 font-mono text-mono text-faint break-all", "{url_text}" }
@@ -854,7 +864,7 @@ fn TailscaleSection(
                     for gw in rows {
                         GatewayRow {
                             key: "{gw.url}",
-                            is_active: !active_url.is_empty() && (active_url == gw.url || gw.also.contains(&active_url)),
+                            is_active: is_at(&gw, &active_url),
                             active_paired: paired,
                             gw,
                             onselect,

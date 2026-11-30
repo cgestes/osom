@@ -4,13 +4,13 @@
 //! origin, macOS/Linux Tailscale CLI, iOS MagicDNS + bundled/cached hints;
 //! the bundled ones come from `osom-tailnet-hints` at install time).
 pub use osom_discovery::{
-    Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, add_gateway,
-    merge_gateways, sort_checked, sort_gateways,
+    Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, merge_gateways,
+    sort_checked, sort_gateways,
 };
 
 use crate::{Endpoints, Result, gateway_url, resolve_url, ws};
 use futures_util::{StreamExt, stream};
-use osom_discovery::{Candidate, discovery_client, probe};
+use osom_discovery::{Candidate, add_gateway, discovery_client, probe};
 
 fn short_name_from_url(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');

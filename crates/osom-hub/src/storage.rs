@@ -631,16 +631,12 @@ mod imp {
             Ok(())
         }
 
-        fn key(account: &str) -> String {
-            crate::storage::web_token_key(account)
-        }
-
         pub fn load(account: &str) -> Option<String> {
             let store = storage()?;
             let get = |key: &str| store.get_item(key).ok().flatten()
                 .map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
             let url = reqwest::Url::parse(account).ok()?;
-            get(&key(account))
+            get(&crate::storage::web_token_key(account))
                 .or_else(|| get(&format!("osom.v2.adopted.{}", crate::encode(account))))
                 .or_else(|| {
                     // A relative v1 token was already isolated by the page origin, including its scheme.
@@ -653,13 +649,13 @@ mod imp {
         pub fn store(account: &str, token: &str) -> Result<()> {
             if account.is_empty() { return Err("Missing gateway account.".into()); }
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
-            s.set_item(&key(account), token.trim()).map_err(js_err)
+            s.set_item(&crate::storage::web_token_key(account), token.trim()).map_err(js_err)
         }
 
         pub fn clear(account: &str) -> Result<()> {
             if account.is_empty() { return Ok(()); }
             let Some(s) = storage() else { return Ok(()) };
-            let _ = s.remove_item(&key(account));
+            let _ = s.remove_item(&crate::storage::web_token_key(account));
             let _ = s.remove_item(&format!("osom.v2.adopted.{}", crate::encode(account)));
             if let Ok(url) = reqwest::Url::parse(account)
                 && let Some(origin) = web_sys::window().and_then(|w| w.location().origin().ok())

@@ -124,7 +124,7 @@ PY
 # iOS cannot run the Tailscale CLI. Give the phone the tailnet as this Mac
 # sees it, read by the same code as the Mac app's, so it can check Osom's
 # discovery endpoint itself, even before pairing.
-(cd "$root" && RUSTC_WRAPPER= cargo run --locked --quiet --package osom-discovery --bin osom-tailnet-hints) \
+(cd "$root" && cargo run --locked --quiet --package osom-discovery --bin osom-tailnet-hints) \
   > "$app/tailnet-hosts.json"
 
 codesign --force --sign "$identity" --entitlements "$stage/entitlements.plist" \

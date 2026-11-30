@@ -67,6 +67,13 @@ pub struct DiscoveredGateway {
     pub also: Vec<String>,
 }
 
+impl DiscoveredGateway {
+    /// Every address this gateway answered at: `url`, then `also`.
+    pub fn urls(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.url.as_str()).chain(self.also.iter().map(String::as_str))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TailnetDiscovery {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,19 +260,19 @@ pub fn add_gateway(list: &mut Vec<DiscoveredGateway>, mut gateway: DiscoveredGat
         };
         (!g.paired, kind)
     };
-    let (mut keep, other) = if rank(&gateway) < rank(same) {
-        (gateway, same.clone())
-    } else {
-        (same.clone(), gateway)
-    };
-    keep.is_self |= other.is_self;
-    keep.os = keep.os.or(other.os);
-    for url in other.also.into_iter().chain([other.url]) {
-        if url != keep.url && !keep.also.contains(&url) {
-            keep.also.push(url);
+    // `same` keeps the better address; the other joins its `also`.
+    if rank(&gateway) < rank(same) {
+        std::mem::swap(same, &mut gateway);
+    }
+    same.is_self |= gateway.is_self;
+    if same.os.is_none() {
+        same.os = gateway.os;
+    }
+    for url in gateway.also.into_iter().chain([gateway.url]) {
+        if url != same.url && !same.also.contains(&url) {
+            same.also.push(url);
         }
     }
-    *same = keep;
 }
 
 /// `add_gateway` for each of `found`, then sorted.

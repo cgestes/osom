@@ -150,7 +150,7 @@ fn configured_channel(
     registry: &Value,
     agent: &str,
     bot: &VerifiedBot,
-) -> ApiResult<Option<String>> {
+) -> ApiResult<Option<TelegramChannelId>> {
     let id = TelegramChannelId::parse(&bot.channel).and_then(|c| c.osom_bot_id());
     let rows = registry["channels"].as_array().ok_or_else(|| {
         fail(
@@ -216,7 +216,8 @@ fn configured_channel(
             "This bot belongs to another space agent.",
         ));
     }
-    Ok(found)
+    // Every name in `ids` parsed as a Telegram channel above.
+    Ok(found.as_deref().and_then(TelegramChannelId::parse))
 }
 
 /// The first explicit agent binding switches ZeroClaw out of its legacy
@@ -333,7 +334,7 @@ pub(super) async fn verify(
     let mut bot = verify_token(&state, body.token.trim()).await?;
     let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
     if let Some(channel) = configured_channel(&cfg, &registry, &agent, &bot)? {
-        bot.channel = channel;
+        bot.channel = channel.into();
     }
     Ok(Json(bot))
 }
@@ -411,13 +412,10 @@ async fn bind_bot(
     }
     let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
     if let Some(channel) = configured_channel(&cfg, &registry, &agent, &verified)? {
-        let Some(alias) = TelegramChannelId::parse(&channel).map(|c| c.alias().to_owned()) else {
-            return Err(fail(StatusCode::BAD_GATEWAY, "ZeroClaw named a Telegram bot without an alias."));
-        };
         let assigned = inventory(&cfg, &agent, &registry, &BTreeMap::new());
         if !assigned
             .iter()
-            .any(|bot| bot.channel == channel && bot.enabled)
+            .any(|bot| bot.channel == channel.as_str() && bot.enabled)
         {
             return Err(fail(
                 StatusCode::CONFLICT,
@@ -425,10 +423,10 @@ async fn bind_bot(
             ));
         }
         gateway(&state, &device, Method::POST, "/api/channels/bind", Some(json!({
-            "channel_type": "telegram", "alias": alias, "identity": peer,
+            "channel_type": "telegram", "alias": channel.alias(), "identity": peer,
             "space_bot": {"agent": agent, "token": token},
         }))).await?;
-        return remember_bot(&state, &id, &agent, &channel, verified).await;
+        return remember_bot(&state, &id, &agent, channel.as_str(), verified).await;
     }
     let channel = verified.channel.clone();
     let Some(bot_channel) = TelegramChannelId::parse(&channel) else {
@@ -466,7 +464,7 @@ async fn bind_bot(
     }
     let root = bot_channel.settings_path();
     let mut ops = bind_channel(&cfg, &registry, &agent, &channel)?;
-    let peer_path = format!("/peer_groups/{group}/external_peers");
+    let peer_path = format!("{}/external_peers", bot_channel.peer_group_path());
     let mut peers = strings(&own_group["external_peers"]);
     if own_group.is_object() {
         ops.push(json!({"op":"test", "path":&peer_path, "value": &peers}));
@@ -480,7 +478,7 @@ async fn bind_bot(
     ops.extend([
         field(format!("{root}/bot_token"), token),
         field(format!("{root}/enabled"), true),
-        field(format!("/peer_groups/{group}/channel"), &channel),
+        field(format!("{}/channel", bot_channel.peer_group_path()), &channel),
         field(peer_path, peers),
     ]);
     apply(&state, &device, ops).await?;
@@ -527,7 +525,7 @@ pub(super) async fn disconnect(
     let (agent, cfg) = config_for(&state, &id, &device).await?;
     let channels = strings(&cfg["agents"][&agent]["channels"]);
     let bot = TelegramChannelId::parse(&body.channel)
-        .filter(|c| c.osom_bot_id().is_some())
+        .filter(TelegramChannelId::is_osom_bot)
         .ok_or_else(|| {
             fail(
                 StatusCode::BAD_REQUEST,
@@ -545,7 +543,7 @@ pub(super) async fn disconnect(
     ops.extend([
         field(format!("{}/enabled", bot.settings_path()), false),
         json!({"op":"remove","path":format!("{}/bot_token", bot.settings_path())}),
-        field(format!("/peer_groups/{}/external_peers", bot.peer_group()), Vec::<String>::new()),
+        field(format!("{}/external_peers", bot.peer_group_path()), Vec::<String>::new()),
     ]);
     apply(&state, &device, ops).await?;
     update_choices(&state, &id, &agent, |s| {

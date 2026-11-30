@@ -37,7 +37,7 @@ const gateway = new URL(zeroclaw);
 const origins = [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
 const [tokenFile, ...keyLines] = execFileSync("cargo", [
   "run", "--quiet", "--locked", "-p", "osom-hub", "--example", "dev_gateway", "--", zeroclaw,
-  ...origins.flatMap((origin) => ["--web-origin", origin]),
+  ...origins,
 ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim().split("\n");
 const tokenKeys = Object.fromEntries(keyLines.map((line) => line.split("\t")));
 const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "";

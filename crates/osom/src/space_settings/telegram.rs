@@ -229,9 +229,6 @@ fn StartTap(
         let id = id.clone();
         async move {
             loop {
-                #[cfg(target_arch = "wasm32")]
-                gloo_timers::future::TimeoutFuture::new(2000).await;
-                #[cfg(not(target_arch = "wasm32"))]
                 hub::pause(std::time::Duration::from_secs(2)).await;
                 let Some(live) = gateway() else { continue };
                 match live.zc.telegram_claim(&id).await {

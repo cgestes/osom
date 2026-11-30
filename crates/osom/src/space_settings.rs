@@ -86,7 +86,7 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
 #[component]
 fn PendingGoogle(
     space: String,
-    #[props(default)] url: Option<String>,
+    url: Option<String>,
     gateway: Signal<Option<Live>>,
     reload: EventHandler<()>,
 ) -> Element {
@@ -94,9 +94,6 @@ fn PendingGoogle(
         let id = space.clone();
         async move {
             loop {
-                #[cfg(target_arch = "wasm32")]
-                gloo_timers::future::TimeoutFuture::new(3000).await;
-                #[cfg(not(target_arch = "wasm32"))]
                 hub::pause(std::time::Duration::from_secs(3)).await;
                 let Some(live) = gateway() else { continue };
                 match live.zc.google_sign_in(&id).await {
@@ -180,7 +177,7 @@ fn BotRow(
                     text: "Test chat", disabled: busy, onclick: move |_| ontest.call(test_bot.clone()) }
             }
             // Only a bot added here can be disconnected here.
-            if hub::TelegramChannelId::parse(&bot.channel).is_some_and(|c| c.osom_bot_id().is_some()) {
+            if hub::TelegramChannelId::parse(&bot.channel).is_some_and(|c| c.is_osom_bot()) {
                 Button { label: "Disconnect Telegram bot", text: "Disconnect", variant: Variant::Ghost,
                     disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
             }

@@ -39,12 +39,14 @@ pub use storage::{copy_to_clipboard, copy_to_clipboard_confirmed};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws::block_on;
 
-/// Wait `d` on the hub's runtime, so a UI future can pause wherever it runs,
-/// with or without a Tokio runtime of its own.
-#[cfg(not(target_arch = "wasm32"))]
+/// Wait `d`, wherever a UI future runs: natively on the hub's runtime, with
+/// or without a Tokio runtime of its own, and in a browser on its timer.
 pub async fn pause(d: std::time::Duration) {
     // Made inside the runtime: a timer registers where it is created.
-    ws::io(async move { tokio::time::sleep(d).await }).await
+    #[cfg(not(target_arch = "wasm32"))]
+    ws::io(async move { tokio::time::sleep(d).await }).await;
+    #[cfg(target_arch = "wasm32")]
+    gloo_timers::future::sleep(d).await;
 }
 
 pub type Result<T> = std::result::Result<T, String>;
