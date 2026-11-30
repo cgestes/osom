@@ -686,7 +686,11 @@ impl Ui {
             return;
         };
         self.link.set(None);
+        // The page the link opens shows, whatever was open over the window.
         self.close_spaces();
+        self.close_connection();
+        self.status_menu_open.set(false);
+        self.new_topic_modal.set(false);
         self.go(place);
         self.tab.set(tab);
         if pane != Pane::Tab {
@@ -1947,6 +1951,15 @@ mod tests {
             assert_eq!(*ui.link.peek(), None);
             assert_eq!(*ui.place.peek(), Place::Today);
             assert_eq!(*ui.pane.peek(), Pane::Doc("reminders.md#june".into()));
+            // A link to the space shown opens at once, over any dialog.
+            ui.connection_modal.set(true);
+            ui.link.set(Link::parse("osom://go/family"));
+        });
+        render(&mut doc);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            assert_eq!(*ui.pane.peek(), Pane::Tab, "back to Today");
+            assert!(!*ui.connection_modal.peek(), "the page shows, not the Connection dialog");
             ui.link.set(Link::parse("osom://go/elsewhere/car"));
         });
         render(&mut doc);
