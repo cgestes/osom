@@ -233,46 +233,66 @@ pub async fn probe(
     })
 }
 
-/// Add `gateway` to `list`, once per server: an address already listed is
-/// replaced, and a second address of a listed server (same `server_id`)
-/// keeps the better one in the row and the other in `also`. Better means
-/// paired, then this site, a Tailscale Service, a host, a saved address.
-pub fn add_gateway(list: &mut Vec<DiscoveredGateway>, mut gateway: DiscoveredGateway) {
-    if let Some(same) = list.iter_mut().find(|g| g.url == gateway.url) {
-        gateway.also = std::mem::take(&mut same.also);
-        *same = gateway;
-        return;
+/// Add `gateway` to `list`.
+///
+/// An address already listed (as a row's `url` or in its `also`) updates
+/// that row, which keeps its own address and measurements and learns what
+/// the newcomer knows. Addresses of one server (same `server_id`) become one
+/// row only when this device is paired with one of them, and a paired
+/// address stays the row's: anyone on the tailnet can answer with a
+/// server's public id, so an unpaired address must not hide another. This
+/// site's own row (`Site`) always stays its own.
+pub fn add_gateway(list: &mut Vec<DiscoveredGateway>, gateway: DiscoveredGateway) {
+    let id = gateway.server_id.clone();
+    match list.iter_mut().find(|g| g.urls().any(|u| u == gateway.url)) {
+        Some(row) => absorb(row, gateway),
+        None => list.push(gateway),
     }
-    let Some(same) = gateway
-        .server_id
-        .as_ref()
-        .and_then(|id| list.iter_mut().find(|g| g.server_id.as_ref() == Some(id)))
-    else {
-        list.push(gateway);
-        return;
-    };
-    let rank = |g: &DiscoveredGateway| {
-        let kind = match g.kind {
-            GatewayKind::Site => 0,
-            GatewayKind::Service => 1,
-            GatewayKind::Host => 2,
-            GatewayKind::Saved => 3,
-        };
-        (!g.paired, kind)
-    };
-    // `same` keeps the better address; the other joins its `also`.
-    if rank(&gateway) < rank(same) {
-        std::mem::swap(same, &mut gateway);
+    if let Some(id) = id {
+        join_server(list, &id);
     }
-    same.is_self |= gateway.is_self;
-    if same.os.is_none() {
-        same.os = gateway.os;
+}
+
+/// `row` learns what `other`, an address of the same gateway, knows. It
+/// keeps its own address and measurements.
+fn absorb(row: &mut DiscoveredGateway, other: DiscoveredGateway) {
+    row.paired |= other.paired;
+    row.is_self |= other.is_self;
+    if other.kind == GatewayKind::Site {
+        row.kind = GatewayKind::Site;
     }
-    for url in gateway.also.into_iter().chain([gateway.url]) {
-        if url != same.url && !same.also.contains(&url) {
-            same.also.push(url);
+    row.os = row.os.take().or(other.os);
+    row.latency_ms = row.latency_ms.or(other.latency_ms);
+    row.server_id = row.server_id.take().or(other.server_id);
+    for url in other.also.into_iter().chain([other.url]) {
+        if url != row.url && !row.also.contains(&url) {
+            row.also.push(url);
         }
     }
+}
+
+/// Make the rows of server `id` one, kept at the address this device is
+/// paired with (by kind, when it is paired with several): a Tailscale
+/// Service, then a host, then a saved address. Unpaired, they stay apart.
+fn join_server(list: &mut Vec<DiscoveredGateway>, id: &str) {
+    let of_server = |g: &DiscoveredGateway| g.kind != GatewayKind::Site && g.server_id.as_deref() == Some(id);
+    if list.iter().filter(|g| of_server(g)).count() < 2 || !list.iter().any(|g| of_server(g) && g.paired) {
+        return;
+    }
+    let (mut rows, rest): (Vec<_>, Vec<_>) = std::mem::take(list).into_iter().partition(of_server);
+    *list = rest;
+    let rank = |kind: GatewayKind| match kind {
+        GatewayKind::Site => 0,
+        GatewayKind::Service => 1,
+        GatewayKind::Host => 2,
+        GatewayKind::Saved => 3,
+    };
+    let keep = (0..rows.len()).filter(|&i| rows[i].paired).min_by_key(|&i| rank(rows[i].kind)).unwrap_or(0);
+    let mut row = rows.swap_remove(keep);
+    for other in rows {
+        absorb(&mut row, other);
+    }
+    list.push(row);
 }
 
 /// `add_gateway` for each of `found`, then sorted.
@@ -398,33 +418,44 @@ mod tests {
     }
 
     #[test]
-    fn one_server_at_two_addresses_is_listed_once() {
+    fn a_server_is_one_row_once_this_device_is_paired_with_it() {
         let host = found("http://studio.net.ts.net:8444", GatewayKind::Host, Some("a1"));
         let service = found("https://osom.net.ts.net", GatewayKind::Service, Some("a1"));
         let other = found("http://nas.net.ts.net:8444", GatewayKind::Host, Some("b2"));
+        let paired = |g: &DiscoveredGateway| DiscoveredGateway { paired: true, ..g.clone() };
 
+        // Unpaired, each address keeps its row: an id is public, and an
+        // impostor claiming it must not take the real server's place.
         let mut list = Vec::new();
         merge_gateways(&mut list, [host.clone(), other.clone(), service.clone()]);
-        assert_eq!(list.len(), 2);
-        let studio = list.iter().find(|g| g.server_id.as_deref() == Some("a1")).unwrap();
-        assert_eq!(studio.url, service.url, "a Tailscale Service beats a host and port");
-        assert_eq!(studio.also, [host.url.clone()]);
+        assert_eq!(list.len(), 3);
 
-        // The address this device paired with wins, whichever answers first.
+        // The paired address is the row's, whichever answers first.
+        for order in [[service.clone(), paired(&host)], [paired(&host), service.clone()]] {
+            let mut list = Vec::new();
+            merge_gateways(&mut list, order);
+            assert_eq!(list.len(), 1);
+            assert_eq!((list[0].url.as_str(), list[0].also.as_slice()), (host.url.as_str(), [service.url.clone()].as_slice()));
+        }
+
+        // An address answering again keeps its row's measurements and
+        // learns the other addresses it brings.
+        let mut list = vec![paired(&service)];
+        add_gateway(&mut list, DiscoveredGateway { latency_ms: Some(90), also: vec![host.url.clone()], ..service.clone() });
+        assert_eq!((list.len(), list[0].latency_ms), (1, Some(5)));
+        assert_eq!(list[0].also, [host.url.clone()]);
+        assert!(list[0].paired);
+
+        // This site's row stays its own, so it can always be chosen.
+        let site = found("/_zeroclaw", GatewayKind::Site, Some("a1"));
         let mut list = Vec::new();
-        merge_gateways(&mut list, [service.clone(), DiscoveredGateway { paired: true, ..host.clone() }]);
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].url, host.url);
-        assert_eq!(list[0].also, [service.url.clone()]);
-
-        // An address answering again replaces its row and keeps the others.
-        add_gateway(&mut list, DiscoveredGateway { paired: true, latency_ms: Some(9), ..host.clone() });
-        assert_eq!((list.len(), list[0].latency_ms), (1, Some(9)));
-        assert_eq!(list[0].also, [service.url.clone()]);
+        merge_gateways(&mut list, [paired(&host), site.clone()]);
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().any(|g| g.kind == GatewayKind::Site && g.also.is_empty()));
 
         // Servers older than the id each keep their row.
         let mut list = Vec::new();
-        merge_gateways(&mut list, [found("http://a:8444", GatewayKind::Host, None), found("https://b", GatewayKind::Service, None)]);
+        merge_gateways(&mut list, [paired(&found("http://a:8444", GatewayKind::Host, None)), found("https://b", GatewayKind::Service, None)]);
         assert_eq!(list.len(), 2);
     }
 

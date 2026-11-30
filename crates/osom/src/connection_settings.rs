@@ -130,94 +130,39 @@ fn copy_command(handle: Option<&ui::ScrollHandle>, text: String) -> bool {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn spawn_scan(ui: Ui, mut h: ScanHandles, _draft: String, refresh: bool) {
-    let seq = next_seq(h.scan_seq);
-    h.scan.set(ScanState::Scanning);
-    h.streamed.set(Vec::new());
-    let active_live = ui.live();
-    // The card describes the gateway this browser uses, which is not always
-    // the site that serves the page.
-    let active = active_live
-        .as_ref()
-        .map(|l| l.endpoints.zeroclaw.clone())
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| "/_zeroclaw".into());
-    let on_site = active == "/_zeroclaw";
-    spawn(async move {
-        // The card's gateway, the site that serves this page (a gateway too:
-        // listed, a browser using another one can come back to it) and the
-        // paired gateway's tailnet list, asked together.
-        let card = async {
-            let checked = hub::discovery::verify_gateway(&active).await.ok();
-            if let Some(info) = &checked
-                && *h.scan_seq.peek() == seq
-            {
-                h.verify.set(VerifyState::Ok(info.clone()));
-            }
-            checked
-        };
-        let site = async {
-            if on_site { None } else { hub::discovery::verify_gateway("/_zeroclaw").await.ok() }
-        };
-        let tailnet = async {
-            match active_live.filter(Live::paired) {
-                Some(l) => l.zc.tailnet_gateways(refresh).await.unwrap_or_else(|why| TailnetDiscovery {
-                    state: TailscaleState::Unavailable,
-                    message: Some(why),
-                    ..Default::default()
-                }),
-                None => TailnetDiscovery::default(),
-            }
-        };
-        let (card, site, mut result) = futures_util::future::join3(card, site, tailnet).await;
-        hub::discovery::merge_gateways(&mut result.gateways, if on_site { card } else { site });
-        if *h.scan_seq.peek() == seq {
-            h.scan.set(ScanState::Done(result));
-        }
-    });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
+/// Scan for gateways (`discover_stream` asks what this platform can reach)
+/// and, at the same time, check the gateway in use for the card: the card
+/// describes that address, not the row it may share with others.
 fn spawn_scan(ui: Ui, mut h: ScanHandles, draft: String, refresh: bool) {
     let seq = next_seq(h.scan_seq);
     h.scan.set(ScanState::Scanning);
     h.streamed.set(Vec::new());
-    let current = ui
-        .live()
-        .map(|l| l.endpoints.zeroclaw)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(draft);
-    let _ = refresh;
+    let live = ui.live();
+    let paired = live.as_ref().filter(|l| l.paired()).map(|l| l.zc.clone());
+    // In a browser that is not set up yet, the site serves the gateway.
+    let fallback = if cfg!(target_arch = "wasm32") { "/_zeroclaw".to_owned() } else { draft };
+    let current = live.map(|l| l.endpoints.zeroclaw).filter(|url| !url.is_empty()).unwrap_or(fallback);
+    let mut verify = h.verify;
     spawn(async move {
-        #[allow(unused_mut)]
-        let mut result = hub::discovery::discover_stream(&current, move |gw| {
-            if *h.scan_seq.peek() != seq {
-                return;
+        let card = async {
+            if let Ok(info) = hub::discovery::verify_gateway(&current).await
+                && *h.scan_seq.peek() == seq
+            {
+                verify.set(VerifyState::Ok(info));
             }
-            hub::discovery::merge_gateways(&mut h.streamed.write(), [gw]);
-        })
-        .await;
-        #[cfg(target_os = "ios")]
-        if let Some(l) = ui.live().filter(Live::paired)
-            && let Ok(remote) = l.zc.tailnet_gateways(refresh).await
-        {
-            hub::discovery::merge_gateways(&mut result.gateways, remote.gateways);
-            for c in remote.checked {
-                if !result.checked.iter().any(|mine| mine.url == c.url) {
-                    result.checked.push(c);
-                }
+        };
+        let scan = hub::discovery::discover_stream(&current, paired, refresh, move |gw| {
+            if *h.scan_seq.peek() == seq {
+                hub::discovery::merge_gateways(&mut h.streamed.write(), [gw]);
             }
-            hub::discovery::sort_checked(&mut result.checked);
-        }
+        });
+        let ((), result) = futures_util::future::join(card, scan).await;
         if *h.scan_seq.peek() != seq {
             return;
         }
-        if let Some(active) = result.gateways.iter().find(|g| is_at(g, &current)) {
-            h.verify.set(VerifyState::Ok(active.clone()));
+        if !cfg!(target_arch = "wasm32") {
+            h.custom_open.set(result.gateways.is_empty());
         }
-        h.custom_open.set(result.gateways.is_empty());
-        h.streamed.set(result.gateways.clone());
         h.scan.set(ScanState::Done(result));
     });
 }
@@ -804,7 +749,10 @@ fn TailscaleSection(
     onselect: EventHandler<String>,
 ) -> Element {
     let searching = scan_state == ScanState::Scanning;
-    let (badge_text, badge_tone) = scan_badge(&scan_state, rows.len());
+    // A browser sees the tailnet only through a gateway it is paired with.
+    let tailnet_searching = searching && (paired || !cfg!(target_arch = "wasm32"));
+    let tailnet_rows = rows.iter().filter(|g| g.kind != GatewayKind::Site).count();
+    let (badge_text, badge_tone) = scan_badge(&scan_state, tailnet_rows);
     let title = if cfg!(target_arch = "wasm32") { "Other gateways on your tailnet" } else { "Available on Tailscale" };
     let rescan_label = if cfg!(target_arch = "wasm32") { "Check tailnet" } else { "Find on Tailscale" };
 
@@ -833,13 +781,13 @@ fn TailscaleSection(
             } else {
                 if let ScanState::Done(ref d) = scan_state {
                     if let Some(ref msg) = d.message
-                        && rows.is_empty()
+                        && tailnet_rows == 0
                     {
                         Banner {
                             text: msg.clone(),
                             tone: if cfg!(target_arch = "wasm32") { Tone::Neutral } else { Tone::Warn },
                         }
-                    } else if rows.is_empty() {
+                    } else if tailnet_rows == 0 {
                         div { class: "p-3 border border-dashed border-line-strong rounded-lg text-faint text-small",
                             if cfg!(target_arch = "wasm32") {
                                 "No other Osom gateways answered on this tailnet."
@@ -870,13 +818,13 @@ fn TailscaleSection(
                             onselect,
                         }
                     }
-                    if searching {
+                    if tailnet_searching {
                         div { class: "px-3 py-2 text-faint text-small",
                             "Checking remaining online peers on Tailscale…"
                         }
                     }
                 }
-            } else if searching {
+            } else if tailnet_searching {
                 div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-faint text-small",
                     "Scanning Tailscale peers and services…"
                 }

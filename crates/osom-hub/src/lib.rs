@@ -742,14 +742,7 @@ impl ZeroClaw {
             "/api/tailnet/gateways"
         };
         let mut found: discovery::TailnetDiscovery = self.get(path).await?;
-        found.gateways.retain_mut(|gw| {
-            let Some(clean) = safe_external_gateway_url(&gw.url) else {
-                return false;
-            };
-            gw.url = clean;
-            gw.paired = Endpoints::has_token_for(&gw.url);
-            true
-        });
+        found.gateways = discovery::regroup(found.gateways, Endpoints::has_token_for);
         #[cfg(not(target_arch = "wasm32"))]
         discovery::save_cached_tailnet(&found);
         Ok(found)

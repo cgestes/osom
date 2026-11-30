@@ -50,6 +50,7 @@ web-sys = { version = "0.3", features = [
     "ErrorEvent",
     "Headers",
     "Location",
+    "Navigator",
     "MessageEvent",
     "RequestInit",
     "RequestRedirect",
