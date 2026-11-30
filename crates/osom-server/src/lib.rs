@@ -4,6 +4,7 @@
 //! - `/api/spaces`: the spaces, git-backed and offline-first ([`api`]).
 //! - The committer that commits agents' edits and pushes ([`committer`]).
 //! - osom-web at `/` ([`web`]).
+//! - Itself on the tailnet, through `tailscale serve` ([`expose`]).
 //! - The ZeroClaw client API on the same origin ([`proxy`]).
 //! - ZeroClaw itself, started and kept up when nothing else does
 //!   ([`supervisor`]).
@@ -14,6 +15,7 @@
 pub mod api;
 pub mod committer;
 pub mod config;
+pub mod expose;
 pub mod proxy;
 pub mod supervisor;
 pub mod tailnet;

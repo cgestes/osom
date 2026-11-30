@@ -31,6 +31,8 @@ pub struct ServerConfig {
     pub zeroclaw: ZeroClawConfig,
     /// The committer (`[sync]`).
     pub sync: SyncConfig,
+    /// Where the server puts itself on the tailnet (`[tailscale]`).
+    pub tailscale: TailscaleConfig,
     /// The spaces (`[spaces.<id>]`).
     pub spaces: BTreeMap<String, SpaceConfig>,
 }
@@ -43,8 +45,25 @@ impl Default for ServerConfig {
             web_dir: None,
             zeroclaw: ZeroClawConfig::default(),
             sync: SyncConfig::default(),
+            tailscale: TailscaleConfig::default(),
             spaces: BTreeMap::new(),
         }
+    }
+}
+
+/// How the server puts itself on the tailnet (`[tailscale]`): when it
+/// starts, `tailscale serve` sends this HTTPS port to it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TailscaleConfig {
+    /// The HTTPS port on the tailnet. Default 8444; the apps' Find on
+    /// Tailscale checks it and 443. `0` leaves Tailscale alone.
+    pub https_port: u16,
+}
+
+impl Default for TailscaleConfig {
+    fn default() -> Self {
+        Self { https_port: 8444 }
     }
 }
 
@@ -492,6 +511,16 @@ mod tests {
         );
         assert!(ws.agent("luc").is_some());
         assert!(ws.agent("unknown").is_none());
+    }
+
+    #[test]
+    fn the_server_goes_on_the_tailnet_unless_told_not_to() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("server.toml");
+        std::fs::write(&path, "listen = \"127.0.0.1:8445\"\n").expect("write");
+        assert_eq!(read_settings(&path).expect("settings").tailscale.https_port, 8444);
+        std::fs::write(&path, "[tailscale]\nhttps_port = 0\n").expect("write");
+        assert_eq!(read_settings(&path).expect("settings").tailscale.https_port, 0);
     }
 
     #[test]

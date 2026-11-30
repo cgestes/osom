@@ -257,6 +257,7 @@ fi
 cd "$ROOT"
 # osom-server starts this ZeroClaw ($ZEROCLAW_BIN) and stops it on Ctrl-C.
 # OSOM_WEB_DIR serves an osom-web bundle too (scripts/build-osom-web.sh).
+# --no-tailscale: the dev server stays off the tailnet, where a real one may be.
 export ZEROCLAW_BIN="$BIN"
-exec cargo run --locked -p osom-server -- --config "$SERVER_DIR/server.toml" serve \
+exec cargo run --locked -p osom-server -- --config "$SERVER_DIR/server.toml" serve --no-tailscale \
   ${OSOM_WEB_DIR:+--web-dir "$OSOM_WEB_DIR"}

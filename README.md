@@ -70,7 +70,7 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | `scripts/install-osom-mac.sh` | Builds `Osom.app` and installs it in `/Applications`, replacing (and first quitting) the one there, then opens it. Allow the Keychain once, on the first launch: it is signed with this Mac's Apple Development identity, so later installs don't ask again. |
 | `scripts/install-osom-ios.sh [DEVICE]` | Builds the native Osom for iPhone and iPad, then installs and opens it on a paired device: the only one, when `DEVICE` is left out. The phone opens Today and has controls for Topics, Workspace, and Chat. |
 | `scripts/build-osom-web.sh` | Builds `target/osom-web/`, the Dioxus Web build of Osom (same UI, live only — no Margin or demos) ready for Tailscale hosting. |
-| `scripts/serve-osom-web.sh` | Configures `tailscale serve` on the ZeroClaw host to put `osom-server` on one HTTPS origin (tailnet only). It serves `osom-web`, the spaces, and ZeroClaw's client API under `/_zeroclaw`, with zero CORS setup. |
+| `scripts/serve-osom-web.sh` | `osom-server` puts itself on the tailnet when it starts; this does it by hand, for a server started with `--no-tailscale`. It configures `tailscale serve` on the ZeroClaw host to put `osom-server` on one HTTPS origin (tailnet only). It serves `osom-web`, the spaces, and ZeroClaw's client API under `/_zeroclaw`, with zero CORS setup. |
 | `scripts/dev-osom --web` | Runs `osom-web` on http://localhost:8080 the same way, against the gateway `scripts/dev-osom` uses, with its space, agents and device token: no pairing. Start that stack first with `scripts/dev-osom-server-zeroclaw.sh`, or set `OSOM_CONFIG` to use another config. |
 | `scripts/release-osom.sh <tag>` | Builds `Osom.app` and `osom-web` and publishes them to a GitHub Release via `gh` (also automated on `osom-v*` tags in `.github/workflows/release-osom.yml`). |
 | `margin ui` | The design system's gallery: every component in every state, and Markdown as the editor crate draws it. `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`. [Design system](docs/design-system.md) |
@@ -95,6 +95,7 @@ Older versions sometimes paired a device without saving a gateway URL, particula
 - It serves the spaces at `/api/spaces` ([protocol](docs/spaces-protocol.md)).
 - It commits the agents' edits, as the agent that made them, and pushes when a remote is set.
 - It serves `osom-web` at `/`, and the page that opens a link to a place in a space (`/go/…`) in the app or in `osom-web`.
+- It puts itself on the tailnet when it starts: `tailscale serve` sends HTTPS port 8444 of the machine to it, where the apps' **Find on Tailscale** finds it. Pick another port with `[tailscale] https_port` in `server.toml` (443 drops the port from its address), or `0` to leave Tailscale alone. On Linux, a server that is not run as root needs `sudo tailscale set --operator=$USER` once.
 - It forwards ZeroClaw's client API (`/api/*`, `/ws/*`, `POST /pair`) under `/_zeroclaw` and at the root, so the browser and the Mac app use one address.
 - It starts ZeroClaw when no ZeroClaw answers, restarts it if it exits, and stops it when it stops.
 

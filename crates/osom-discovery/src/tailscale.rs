@@ -352,21 +352,27 @@ pub fn build_plan(
     })
 }
 
+/// The Tailscale CLI, also where an app launched from the Finder has no
+/// shell `PATH`.
+#[cfg(not(target_os = "ios"))]
+pub fn cli() -> tokio::process::Command {
+    #[cfg(target_os = "macos")]
+    {
+        let app_cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+        if std::path::Path::new(app_cli).is_file() {
+            let mut cli = tokio::process::Command::new(app_cli);
+            cli.env("TAILSCALE_BE_CLI", "1");
+            return cli;
+        }
+    }
+    tokio::process::Command::new("tailscale")
+}
+
 #[cfg(not(target_os = "ios"))]
 async fn tailscale_cli(args: &'static [&'static str]) -> Result<Vec<u8>, (TailscaleState, String)> {
     use std::time::Duration;
-    use tokio::process::Command;
 
-    let mut cli = Command::new("tailscale");
-    #[cfg(target_os = "macos")]
-    {
-        // Finder-launched apps do not inherit a shell's PATH.
-        let app_cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
-        if std::path::Path::new(app_cli).is_file() {
-            cli = Command::new(app_cli);
-            cli.env("TAILSCALE_BE_CLI", "1");
-        }
-    }
+    let mut cli = cli();
     let output = tokio::time::timeout(
         Duration::from_secs(5),
         cli.args(args).kill_on_drop(true).output(),

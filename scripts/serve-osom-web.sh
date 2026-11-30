@@ -3,7 +3,9 @@
 # Funnel). osom-server serves osom-web, the spaces and ZeroClaw's client API
 # on one origin, so the browser and the Mac app need one address and no CORS.
 #
-# Run this on the machine where osom-server runs:
+# osom-server does this itself when it starts (`[tailscale] https_port` in
+# server.toml). This script is for a server started with that set to 0 or
+# with --no-tailscale. Run it on the machine where osom-server runs:
 #   scripts/serve-osom-web.sh
 #
 # Options:

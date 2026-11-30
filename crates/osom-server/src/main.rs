@@ -39,6 +39,10 @@ enum Cmd {
         /// Don't start ZeroClaw, whatever `[zeroclaw] daemon` says.
         #[arg(long)]
         no_daemon: bool,
+        /// Don't put the server on the tailnet, whatever `[tailscale]
+        /// https_port` says.
+        #[arg(long)]
+        no_tailscale: bool,
     },
     /// Give this server its own ZeroClaw device token, so it commits an
     /// agent's edits as soon as its turn ends.
@@ -71,12 +75,14 @@ fn main() -> std::process::ExitCode {
             listen: None,
             web_dir: None,
             no_daemon: false,
+            no_tailscale: false,
         }) {
             Cmd::Serve {
                 listen,
                 web_dir,
                 no_daemon,
-            } => serve(store, listen, web_dir, no_daemon).await,
+                no_tailscale,
+            } => serve(store, listen, web_dir, no_daemon, no_tailscale).await,
             Cmd::Pair { code } => pair(store, code).await,
             Cmd::ImportZeroclaw { from, force } => import_zeroclaw(store, from, force).await,
             Cmd::Spaces => spaces(store).await,
@@ -96,6 +102,7 @@ async fn serve(
     listen: Option<String>,
     web_dir: Option<PathBuf>,
     no_daemon: bool,
+    no_tailscale: bool,
 ) -> Result<(), String> {
     let config = store.get();
     // Bind first: a server that can't listen must not leave a ZeroClaw it
@@ -104,6 +111,20 @@ async fn serve(
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
+    let https_port = if no_tailscale { 0 } else { config.tailscale.https_port };
+    if https_port != 0
+        && let Ok(local) = listener.local_addr()
+    {
+        tokio::spawn(async move {
+            match osom_server::expose::expose(https_port, local).await {
+                Ok(at) => eprintln!("osom-server: on the tailnet at {at}"),
+                Err(e) => eprintln!(
+                    "osom-server: not on the tailnet: {e}. Set [tailscale] https_port = 0 \
+                     to leave Tailscale alone."
+                ),
+            }
+        });
+    }
 
     let zc = ZeroClaw::new(&config.zeroclaw.url);
     let workspaces = Arc::new(Workspaces::new(config.zeroclaw.dir()));

@@ -25,7 +25,7 @@ Name the folder at the top of \`~/.zeroclaw/osom/server.toml\`, before any \`[ta
 \`\`\`toml
 web_dir = "~/osom-web"
 \`\`\`
-Put \`osom-server\` on your tailnet with \`scripts/serve-osom-web.sh\` from a checkout of this repository, or directly:
+\`osom-server\` puts itself on your tailnet when it starts, on HTTPS port 8444 (\`[tailscale] https_port\` in \`server.toml\`; \`0\` turns it off). By hand, it is:
 \`\`\`sh
 tailscale serve --bg --https=8444 --set-path=/ http://127.0.0.1:8445
 \`\`\`
