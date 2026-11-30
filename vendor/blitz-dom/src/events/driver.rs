@@ -188,6 +188,8 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
+                // OSOM PATCH: whether or not a handler cancels its default action.
+                super::pointer::begin_press(&mut doc, event.page_x(), event.page_y());
             }
             UiEvent::PointerUp(event) => {
                 hover_node_id = self.handle_pointer_move(event);

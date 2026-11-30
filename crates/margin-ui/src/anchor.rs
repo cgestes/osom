@@ -294,7 +294,7 @@ mod rendered {
     use super::*;
     use crate::Button;
     use blitz_dom::Document;
-    use blitz_traits::events::{BlitzKeyEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent};
+    use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent};
     use blitz_traits::shell::Viewport;
     use dioxus_native::{DioxusDocument, DocumentConfig};
 
@@ -309,6 +309,7 @@ mod rendered {
 
     fn app(props: Fixture) -> Element {
         let mut open = use_signal(|| false);
+        let mut acted = use_signal(|| false);
         rsx! {
             style { "{crate::CSS}" }
             div { style: "position:absolute; {props.at}",
@@ -322,10 +323,13 @@ mod rendered {
                     for i in 0..8 {
                         div { id: "item-{i}", class: "h-[30px]", "Item {i}" }
                     }
-                    Button { id: "act", label: "Act", onclick: |_| {} }
+                    Button { id: "act", label: "Act", onclick: move |_| acted.set(true) }
                 }
             }
             button { id: "elsewhere", style: "position:absolute; left:150px; top:540px;", "Elsewhere" }
+            if acted() {
+                span { id: "acted" }
+            }
         }
     }
 
@@ -355,18 +359,25 @@ mod rendered {
         Some([r.x, r.y, r.width, r.height])
     }
 
+    /// A finger's tap on the middle of `id`. Like a finger on glass, it moves
+    /// a pixel between touching down and lifting.
     fn tap(doc: &mut DioxusDocument, id: &str) {
         let [x, y, w, h] = bounds(doc, id).unwrap_or_else(|| panic!("no {id}"));
         let element = doc.inner.borrow().get_element_by_id(id).unwrap();
         let mut pointer = doc.inner.borrow().get_node(element).unwrap().synthetic_click_event_data(Modifiers::empty());
         pointer.id = BlitzPointerId::Finger(1);
+        let at = |pointer: &mut BlitzPointerEvent, (cx, cy): (f32, f32)| {
+            (pointer.coords.client_x, pointer.coords.client_y) = (cx, cy);
+            (pointer.coords.page_x, pointer.coords.page_y) = (cx, cy);
+            (pointer.coords.screen_x, pointer.coords.screen_y) = (cx, cy);
+        };
         let (cx, cy) = ((x + w / 2.0) as f32, (y + h / 2.0) as f32);
-        (pointer.coords.client_x, pointer.coords.client_y) = (cx, cy);
-        (pointer.coords.page_x, pointer.coords.page_y) = (cx, cy);
-        (pointer.coords.screen_x, pointer.coords.screen_y) = (cx, cy);
+        at(&mut pointer, (cx, cy));
         doc.handle_ui_event(UiEvent::PointerMove(pointer.clone()));
         pointer.buttons = MouseEventButtons::Primary;
         doc.handle_ui_event(UiEvent::PointerDown(pointer.clone()));
+        at(&mut pointer, (cx + 1.0, cy + 1.0));
+        doc.handle_ui_event(UiEvent::PointerMove(pointer.clone()));
         pointer.buttons = MouseEventButtons::None;
         doc.handle_ui_event(UiEvent::PointerUp(pointer));
         render(doc);
@@ -424,6 +435,9 @@ mod rendered {
         assert!(shown(&doc));
         tap(&mut doc, "act");
         assert!(shown(&doc), "a press inside keeps it");
+        // The popover keeps the focus by cancelling the press's default
+        // action; the finger moving a pixel is still a tap, not a scroll.
+        assert!(doc.inner.borrow().get_element_by_id("acted").is_some(), "a tap reaches its buttons");
         press(&mut doc, Key::Named(NamedKey::Escape));
         assert!(!shown(&doc), "Escape closes it");
 
