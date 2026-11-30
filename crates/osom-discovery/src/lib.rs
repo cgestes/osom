@@ -65,6 +65,10 @@ pub struct DiscoveredGateway {
     /// Other addresses that reached the same server.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
+    /// The gateway this device uses now, at one of its addresses. The
+    /// device marks it; a list never carries it.
+    #[serde(default, skip_serializing)]
+    pub in_use: bool,
 }
 
 impl DiscoveredGateway {
@@ -82,6 +86,10 @@ pub struct TailnetDiscovery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     pub gateways: Vec<DiscoveredGateway>,
+    /// In a browser: the gateway of the site that serves the page, when the
+    /// browser uses another one, so it can come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<DiscoveredGateway>,
     /// Every address the scan tried, and what it said, gateways included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<Checked>,
@@ -230,6 +238,7 @@ pub async fn probe(
         is_self: candidate.is_self,
         server_id,
         also: Vec::new(),
+        in_use: false,
     })
 }
 
@@ -240,8 +249,7 @@ pub async fn probe(
 /// the newcomer knows. Addresses of one server (same `server_id`) become one
 /// row only when this device is paired with one of them, and a paired
 /// address stays the row's: anyone on the tailnet can answer with a
-/// server's public id, so an unpaired address must not hide another. This
-/// site's own row (`Site`) always stays its own.
+/// server's public id, so an unpaired address must not hide another.
 pub fn add_gateway(list: &mut Vec<DiscoveredGateway>, gateway: DiscoveredGateway) {
     let id = gateway.server_id.clone();
     match list.iter_mut().find(|g| g.urls().any(|u| u == gateway.url)) {
@@ -258,9 +266,7 @@ pub fn add_gateway(list: &mut Vec<DiscoveredGateway>, gateway: DiscoveredGateway
 fn absorb(row: &mut DiscoveredGateway, other: DiscoveredGateway) {
     row.paired |= other.paired;
     row.is_self |= other.is_self;
-    if other.kind == GatewayKind::Site {
-        row.kind = GatewayKind::Site;
-    }
+    row.in_use |= other.in_use;
     row.os = row.os.take().or(other.os);
     row.latency_ms = row.latency_ms.or(other.latency_ms);
     row.server_id = row.server_id.take().or(other.server_id);
@@ -275,24 +281,24 @@ fn absorb(row: &mut DiscoveredGateway, other: DiscoveredGateway) {
 /// paired with (by kind, when it is paired with several): a Tailscale
 /// Service, then a host, then a saved address. Unpaired, they stay apart.
 fn join_server(list: &mut Vec<DiscoveredGateway>, id: &str) {
-    let of_server = |g: &DiscoveredGateway| g.kind != GatewayKind::Site && g.server_id.as_deref() == Some(id);
-    if list.iter().filter(|g| of_server(g)).count() < 2 || !list.iter().any(|g| of_server(g) && g.paired) {
-        return;
-    }
-    let (mut rows, rest): (Vec<_>, Vec<_>) = std::mem::take(list).into_iter().partition(of_server);
+    let (mut rows, rest): (Vec<_>, Vec<_>) =
+        std::mem::take(list).into_iter().partition(|g| g.server_id.as_deref() == Some(id));
     *list = rest;
     let rank = |kind: GatewayKind| match kind {
-        GatewayKind::Site => 0,
-        GatewayKind::Service => 1,
-        GatewayKind::Host => 2,
-        GatewayKind::Saved => 3,
+        GatewayKind::Service => 0,
+        GatewayKind::Host => 1,
+        GatewayKind::Saved | GatewayKind::Site => 2,
     };
-    let keep = (0..rows.len()).filter(|&i| rows[i].paired).min_by_key(|&i| rank(rows[i].kind)).unwrap_or(0);
-    let mut row = rows.swap_remove(keep);
-    for other in rows {
-        absorb(&mut row, other);
+    match (0..rows.len()).filter(|&i| rows[i].paired).min_by_key(|&i| rank(rows[i].kind)) {
+        Some(keep) => {
+            let mut row = rows.swap_remove(keep);
+            for other in rows {
+                absorb(&mut row, other);
+            }
+            list.push(row);
+        }
+        None => list.extend(rows),
     }
-    list.push(row);
 }
 
 /// `add_gateway` for each of `found`, then sorted.
@@ -414,6 +420,7 @@ mod tests {
             is_self: false,
             server_id: id.map(str::to_owned),
             also: Vec::new(),
+            in_use: false,
         }
     }
 
@@ -445,13 +452,6 @@ mod tests {
         assert_eq!((list.len(), list[0].latency_ms), (1, Some(5)));
         assert_eq!(list[0].also, [host.url.clone()]);
         assert!(list[0].paired);
-
-        // This site's row stays its own, so it can always be chosen.
-        let site = found("/_zeroclaw", GatewayKind::Site, Some("a1"));
-        let mut list = Vec::new();
-        merge_gateways(&mut list, [paired(&host), site.clone()]);
-        assert_eq!(list.len(), 2);
-        assert!(list.iter().any(|g| g.kind == GatewayKind::Site && g.also.is_empty()));
 
         // Servers older than the id each keep their row.
         let mut list = Vec::new();

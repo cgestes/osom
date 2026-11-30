@@ -500,6 +500,7 @@ pub async fn discover_tailnet() -> crate::TailnetDiscovery {
         message: plan.message,
         gateways,
         checked,
+        site: None,
     }
 }
 

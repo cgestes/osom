@@ -76,12 +76,17 @@ pub async fn verify_gateway(raw: &str) -> Result<DiscoveredGateway> {
         .map_err(|miss| miss_message(&url, miss))
 }
 
+/// Whether a scan here searches the tailnet: a browser sees it only
+/// through a gateway it is paired with.
+pub fn searches_tailnet(paired: bool) -> bool {
+    paired || !cfg!(target_arch = "wasm32")
+}
+
 /// Discover reachable Osom gateways, calling `on_found` as each answers so
 /// fast gateways show without waiting for slow ones. Each platform asks what
-/// it can reach: the Mac its Tailscale CLI; the iPhone MagicDNS, its install
-/// hints and its last scan; the browser the site that serves the page. With
-/// `paired`, the iPhone and the browser also list what that gateway sees on
-/// its tailnet (`refresh` skips its short cache).
+/// it can reach (`local`); the iPhone and the browser also ask the gateway
+/// they are `paired` with what it sees on its tailnet (`refresh` skips its
+/// short cache), at the same time. Rows at `current` are marked `in_use`.
 pub async fn discover_stream<F>(
     current: &str,
     paired: Option<std::sync::Arc<ZeroClaw>>,
@@ -91,70 +96,86 @@ pub async fn discover_stream<F>(
 where
     F: FnMut(DiscoveredGateway),
 {
-    #[cfg(not(target_arch = "wasm32"))]
-    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
-    let mut result = native::scan(current, &mut on_found).await;
-    #[cfg(target_arch = "wasm32")]
-    let mut result = {
-        let _ = current;
-        TailnetDiscovery { state: TailscaleState::Running, ..Default::default() }
+    let using = Endpoints::new("", current, "");
+    let in_use = |gw: &DiscoveredGateway| gw.urls().any(|address| using.uses_gateway(address));
+    let mut found = |mut gw: DiscoveredGateway| {
+        gw.in_use |= in_use(&gw);
+        on_found(gw);
     };
-
-    #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
-    let _ = (paired, refresh);
-    #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
-    {
-        let remote = async {
-            match paired {
-                Some(zc) => Some(zc.tailnet_gateways(refresh).await),
-                None => None,
-            }
-        };
-        #[cfg(target_arch = "wasm32")]
-        let (remote, site) = futures_util::future::join(remote, this_site()).await;
-        #[cfg(target_os = "ios")]
-        let (remote, site) = (remote.await, None::<DiscoveredGateway>);
-        let mut found: Vec<DiscoveredGateway> = site.into_iter().collect();
-        match remote {
-            Some(Ok(listed)) => {
-                result.tailnet = result.tailnet.or(listed.tailnet);
-                found.extend(listed.gateways.into_iter().map(|mut gw| {
-                    // The listing gateway marks itself; this device is not it.
-                    gw.is_self &= cfg!(target_arch = "wasm32");
-                    gw
-                }));
-                for c in listed.checked {
-                    if !result.checked.iter().any(|mine| mine.url == c.url) {
-                        result.checked.push(c);
-                    }
+    // The Mac sees the tailnet itself.
+    let asked = paired.filter(|_| cfg!(any(target_os = "ios", target_arch = "wasm32")));
+    let listing = async move {
+        match asked {
+            Some(zc) => Some(zc.tailnet_gateways(refresh).await),
+            None => None,
+        }
+    };
+    let (mut result, listed) = futures_util::future::join(local(current, &mut found), listing).await;
+    match listed {
+        Some(Ok(listed)) => {
+            result.tailnet = result.tailnet.or(listed.tailnet);
+            for c in listed.checked {
+                if !result.checked.iter().any(|mine| mine.url == c.url) {
+                    result.checked.push(c);
                 }
             }
-            Some(Err(why)) if cfg!(target_arch = "wasm32") => {
-                result.state = TailscaleState::Unavailable;
-                result.message = Some(why);
+            for mut gw in listed.gateways {
+                // The listing gateway marks itself: it is the one in use.
+                gw.in_use = std::mem::take(&mut gw.is_self);
+                found(gw.clone());
+                add_gateway(&mut result.gateways, gw);
             }
-            _ => {}
         }
-        for gw in found {
-            on_found(gw.clone());
-            add_gateway(&mut result.gateways, gw);
+        // A browser has no other way to see the tailnet.
+        Some(Err(why)) if cfg!(target_arch = "wasm32") => {
+            result.state = TailscaleState::Unavailable;
+            result.message = Some(why);
         }
-        sort_gateways(&mut result.gateways);
-        sort_checked(&mut result.checked);
+        _ => {}
     }
+    for gw in &mut result.gateways {
+        gw.in_use |= in_use(gw);
+    }
+    sort_gateways(&mut result.gateways);
+    sort_checked(&mut result.checked);
     result
 }
 
-/// The gateway of the site that serves this page, as `config.json`
-/// publishes it (what **Use this site** switches to). A browser that saved
-/// another gateway is offered it even when it does not answer: it is the
-/// way back.
+/// What this device reaches by itself: its Tailscale peers and services.
+#[cfg(not(target_arch = "wasm32"))]
+async fn local(current: &str, on_found: &mut impl FnMut(DiscoveredGateway)) -> TailnetDiscovery {
+    native::scan(current, on_found).await
+}
+
+/// A browser reaches only the site that serves the page by itself.
 #[cfg(target_arch = "wasm32")]
-async fn this_site() -> Option<DiscoveredGateway> {
-    let site = Endpoints::site_defaults().await.zeroclaw;
-    let row = match verify_gateway(&site).await {
-        Ok(row) => row,
-        Err(_) if Endpoints::load_saved().is_some() => DiscoveredGateway {
+async fn local(current: &str, _: &mut impl FnMut(DiscoveredGateway)) -> TailnetDiscovery {
+    TailnetDiscovery { state: TailscaleState::Running, site: this_site(current).await, ..Default::default() }
+}
+
+/// The gateway of the site that serves this page, as its `config.json`
+/// publishes it (what **Use this site** switches to; read once per page),
+/// when the browser uses another one. Offered even when it does not answer
+/// if the browser saved another gateway: it is the way back.
+#[cfg(target_arch = "wasm32")]
+async fn this_site(current: &str) -> Option<DiscoveredGateway> {
+    thread_local! {
+        static SITE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    }
+    let site = match SITE.with_borrow(Clone::clone) {
+        Some(site) => site,
+        None => {
+            let site = Endpoints::site_defaults().await.zeroclaw;
+            SITE.set(Some(site.clone()));
+            site
+        }
+    };
+    if Endpoints::new("", &site, "").uses_gateway(current) {
+        return None;
+    }
+    match verify_gateway(&site).await {
+        Ok(row) => Some(DiscoveredGateway { kind: GatewayKind::Site, ..row }),
+        Err(_) if Endpoints::load_saved().is_some() => Some(DiscoveredGateway {
             name: short_name_from_url(&site),
             kind: GatewayKind::Site,
             os: None,
@@ -163,11 +184,11 @@ async fn this_site() -> Option<DiscoveredGateway> {
             is_self: false,
             server_id: None,
             also: Vec::new(),
+            in_use: false,
             url: site,
-        },
-        Err(_) => return None,
-    };
-    Some(DiscoveredGateway { kind: GatewayKind::Site, ..row })
+        }),
+        Err(_) => None,
+    }
 }
 
 /// The gateways a paired gateway listed, one row per address, each marked
@@ -187,21 +208,6 @@ pub(crate) fn regroup(listed: Vec<DiscoveredGateway>, paired: impl Fn(&str) -> b
     let mut out = Vec::new();
     merge_gateways(&mut out, rows);
     out
-}
-
-/// Return selectable gateway URLs. The browser can check the server that
-/// hosts it. Native apps can also reach MagicDNS hosts directly.
-pub async fn find_gateways(current: &str) -> Result<Vec<String>> {
-    let result = discover_stream(current, None, false, |_| {}).await;
-    if result.gateways.is_empty()
-        && let Some(msg) = result.message
-        && result.state != TailscaleState::Running
-    {
-        return Err(msg);
-    }
-    let mut urls: Vec<String> = result.gateways.into_iter().map(|g| g.url).collect();
-    urls.sort();
-    Ok(urls)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -263,7 +269,7 @@ mod native {
         }
         sort_gateways(&mut found);
         sort_checked(&mut checked);
-        TailnetDiscovery { tailnet, state, message, gateways: found, checked }
+        TailnetDiscovery { tailnet, state, message, gateways: found, checked, site: None }
     }
 
     async fn candidates(
@@ -310,25 +316,22 @@ mod native {
             })
             .collect();
 
-        let (tailnet, cached_peers, extra_urls) = load_cached_tailnet().map(cached_hints).unwrap_or_default();
-        peers.extend(cached_peers);
+        let cached = load_cached_tailnet().map(cached_hints).unwrap_or_default();
+        peers.extend(cached.peers);
 
         Ok(tailscale::TailnetHints {
-            tailnet,
+            tailnet: cached.tailnet,
             peers,
             services: bundled.services,
             serve_urls: bundled.serve_urls,
-            extra_urls,
+            extra_urls: cached.extra_urls,
         })
     }
 
     /// What the last scan found, to check again: every HTTPS MagicDNS address
     /// of each gateway, its row's and its others (`also`).
     #[cfg(any(target_os = "ios", test))]
-    #[allow(clippy::type_complexity)]
-    pub(super) fn cached_hints(
-        cached: TailnetDiscovery,
-    ) -> (Option<String>, Vec<tailscale::PeerHint>, Vec<(String, String, GatewayKind, Option<String>)>) {
+    pub(super) fn cached_hints(cached: TailnetDiscovery) -> tailscale::TailnetHints {
         let (mut peers, mut extra_urls) = (Vec::new(), Vec::new());
         for gw in cached.gateways {
             for (i, address) in gw.urls().enumerate() {
@@ -348,7 +351,7 @@ mod native {
                 extra_urls.push((address.to_owned(), gw.name.clone(), kind, gw.os.clone()));
             }
         }
-        (cached.tailnet, peers, extra_urls)
+        tailscale::TailnetHints { tailnet: cached.tailnet, peers, extra_urls, ..Default::default() }
     }
 
     /// MagicDNS adds the active tailnet to the system search domains. Ask
@@ -422,6 +425,7 @@ mod tests {
             is_self: false,
             server_id: Some("a1".into()),
             also: also.iter().map(|a| a.to_string()).collect(),
+            in_use: false,
         }
     }
 
@@ -447,10 +451,10 @@ mod tests {
             gateways: vec![row("https://osom.net.ts.net", GatewayKind::Service, &["https://box.net.ts.net:9444", "http://10.0.0.2:8444"])],
             ..Default::default()
         };
-        let (tailnet, peers, extra) = native::cached_hints(cached);
-        assert_eq!(tailnet.as_deref(), Some("net.ts.net"));
-        assert_eq!(peers.iter().map(|p| p.dns_name.as_str()).collect::<Vec<_>>(), ["osom.net.ts.net", "box.net.ts.net"]);
-        let kinds: Vec<_> = extra.iter().map(|(url, _, kind, _)| (url.as_str(), *kind)).collect();
+        let hints = native::cached_hints(cached);
+        assert_eq!(hints.tailnet.as_deref(), Some("net.ts.net"));
+        assert_eq!(hints.peers.iter().map(|p| p.dns_name.as_str()).collect::<Vec<_>>(), ["osom.net.ts.net", "box.net.ts.net"]);
+        let kinds: Vec<_> = hints.extra_urls.iter().map(|(url, _, kind, _)| (url.as_str(), *kind)).collect();
         assert_eq!(kinds, [("https://osom.net.ts.net", GatewayKind::Service), ("https://box.net.ts.net:9444", GatewayKind::Saved)]);
     }
 }

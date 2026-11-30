@@ -69,10 +69,10 @@ fn display_gateway_url(active_url: &str) -> String {
     active_url.to_owned()
 }
 
-/// Whether `gw` is the gateway at `url`, at any of its addresses.
-fn is_at(gw: &DiscoveredGateway, url: &str) -> bool {
+/// Whether a row is the gateway at `url`, at any of its addresses.
+fn at(url: &str) -> impl Fn(&DiscoveredGateway) -> bool {
     let wanted = Endpoints::new("", url, "");
-    gw.urls().any(|address| wanted.uses_gateway(address))
+    move |gw| gw.urls().any(|address| wanted.uses_gateway(address))
 }
 
 fn kind_label(kind: GatewayKind) -> Option<&'static str> {
@@ -392,21 +392,24 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
     let paired = live.as_ref().is_some_and(Live::paired);
     let active_url = live.as_ref().map(|l| l.endpoints.zeroclaw.clone()).unwrap_or_default();
     let scan_state = handles.scan.read().clone();
+    let site = match &scan_state {
+        ScanState::Done(d) => d.site.clone(),
+        ScanState::Scanning | ScanState::Idle => None,
+    };
     let tailnet_rows: Vec<DiscoveredGateway> = match &scan_state {
         ScanState::Done(d) => d.gateways.clone(),
         ScanState::Scanning | ScanState::Idle => handles.streamed.read().clone(),
     }
     .into_iter()
-    // The web lists the gateway in use only in the card above. The server
-    // that answers the tailnet list marks itself `is_self`.
-    .filter(|g| !cfg!(target_arch = "wasm32") || !(g.is_self || is_at(g, &active_url)))
+    // The web shows the gateway in use only in the card above.
+    .filter(|g| !cfg!(target_arch = "wasm32") || !g.in_use)
     .collect();
     // Paired before, not current, and not among the gateways that answered.
     let used_before: Vec<String> = known
         .read()
         .iter()
         .filter(|url| !live.as_ref().is_some_and(|l| l.endpoints.uses_gateway(url)))
-        .filter(|url| !tailnet_rows.iter().any(|g| is_at(g, url)))
+        .filter(|url| !tailnet_rows.iter().any(at(url)))
         .cloned()
         .collect();
     let scanned = matches!(scan_state, ScanState::Done(_));
@@ -459,8 +462,8 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
 
             TailscaleSection {
                 scan_state,
+                site,
                 rows: tailnet_rows,
-                active_url,
                 paired,
                 onrescan: move |()| run_scan.call(true),
                 onselect: pick,
@@ -742,17 +745,19 @@ fn InlinePairingCard(
 #[component]
 fn TailscaleSection(
     scan_state: ScanState,
+    /// In a browser using another gateway, the site's own.
+    site: Option<DiscoveredGateway>,
     rows: Vec<DiscoveredGateway>,
-    active_url: String,
     paired: bool,
     onrescan: EventHandler<()>,
     onselect: EventHandler<String>,
 ) -> Element {
     let searching = scan_state == ScanState::Scanning;
-    // A browser sees the tailnet only through a gateway it is paired with.
-    let tailnet_searching = searching && (paired || !cfg!(target_arch = "wasm32"));
-    let tailnet_rows = rows.iter().filter(|g| g.kind != GatewayKind::Site).count();
-    let (badge_text, badge_tone) = scan_badge(&scan_state, tailnet_rows);
+    let searches_tailnet = hub::discovery::searches_tailnet(paired);
+    let tailnet_searching = searching && searches_tailnet;
+    let (badge_text, badge_tone) = scan_badge(&scan_state, rows.len());
+    let tailnet_empty = rows.is_empty();
+    let listed: Vec<DiscoveredGateway> = site.into_iter().chain(rows).collect();
     let title = if cfg!(target_arch = "wasm32") { "Other gateways on your tailnet" } else { "Available on Tailscale" };
     let rescan_label = if cfg!(target_arch = "wasm32") { "Check tailnet" } else { "Find on Tailscale" };
 
@@ -774,20 +779,20 @@ fn TailscaleSection(
                 }
             }
 
-            if cfg!(target_arch = "wasm32") && !paired {
+            if !searches_tailnet {
                 div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-muted text-small",
                     "Pair this browser above to discover other Osom gateways on your tailnet."
                 }
             } else {
                 if let ScanState::Done(ref d) = scan_state {
                     if let Some(ref msg) = d.message
-                        && tailnet_rows == 0
+                        && tailnet_empty
                     {
                         Banner {
                             text: msg.clone(),
                             tone: if cfg!(target_arch = "wasm32") { Tone::Neutral } else { Tone::Warn },
                         }
-                    } else if tailnet_rows == 0 {
+                    } else if tailnet_empty {
                         div { class: "p-3 border border-dashed border-line-strong rounded-lg text-faint text-small",
                             if cfg!(target_arch = "wasm32") {
                                 "No other Osom gateways answered on this tailnet."
@@ -807,12 +812,12 @@ fn TailscaleSection(
                 }
             }
 
-            if !rows.is_empty() {
+            if !listed.is_empty() {
                 div { class: "flex flex-col border border-solid border-line rounded-lg bg-surface overflow-hidden max-h-[220px] overflow-y-auto",
-                    for gw in rows {
+                    for gw in listed {
                         GatewayRow {
                             key: "{gw.url}",
-                            is_active: is_at(&gw, &active_url),
+                            is_active: gw.in_use,
                             active_paired: paired,
                             gw,
                             onselect,
