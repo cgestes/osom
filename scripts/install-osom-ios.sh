@@ -37,6 +37,8 @@ import sys
 devices = [
     d for d in json.load(open(sys.argv[1]))["result"]["devices"]
     if d.get("hardwareProperties", {}).get("platform") == "iOS"
+    # devicectl also lists simulators, which say they are paired.
+    and d.get("hardwareProperties", {}).get("reality") != "simulated"
     and d.get("connectionProperties", {}).get("pairingState") == "paired"
 ]
 if len(devices) != 1:
