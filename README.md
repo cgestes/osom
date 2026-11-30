@@ -122,18 +122,18 @@ Build with `--features embed-web` to put `osom-web` inside the binary. Run `scri
 
 ## Connect a space to Telegram and Google
 
-Open **Spaces → New space → Optional connections**. The same choices are available when importing a Git repository. For an existing space, open **Spaces → Edit** beside its name. This window holds its connections. Expand **Space details** to rename it, change its review agent, or archive it. To restore one, choose **Edit** in the archived list. Each service starts off. Select the access the space’s agent needs.
+Open **Spaces → New space**. Under **Connections**, tick **Telegram bot** and the Google access the space’s agent needs. The same choices are available when importing a Git repository. Each starts off. **Search and read** covers Drive files, Gmail, Docs and Sheets. **Make changes** is separate: upload files to Drive, or create and edit Docs or Sheets. Ticking one also ticks reading that service. After **Create space**, a checklist shows what is left. **Set up Google** and **Set up bot** each open the space’s settings and come back, and **Open space** leaves the rest for later. For an existing space, open **Spaces → Edit** beside its name. This window holds its connections. Expand **Space details** to rename it, change its review agent, or archive it. To restore one, choose **Edit** in the archived list.
 
 | Service | Available access |
 | --- | --- |
-| Google Drive | Search and read files. **Read + upload** also uploads a committed file from this space, up to 5 MiB per file. |
+| Google Drive | Search and read files. **Upload files to Drive** also uploads a committed file from this space, up to 5 MiB per file. It can’t change or delete your other files. |
 | Gmail | Search messages and read their contents. |
-| Google Docs | Find and read documents. **Read + edit** also creates and edits documents. |
-| Google Sheets | Find spreadsheets and read cells. **Read + edit** also creates spreadsheets and writes cell ranges. |
+| Google Docs | Find and read documents. **Create and edit Docs** also creates documents and edits any this Google account can edit. |
+| Google Sheets | Find spreadsheets and read cells. **Create and edit Sheets** also creates spreadsheets and writes cell ranges in any this Google account can edit. |
 
 ### Add and test a Telegram bot
 
-Choose **Add bot** in the space editor. Selecting Telegram when you create a space opens the same guide. The examples below use a space named Family.
+Choose **Add bot** in the space editor, or **Set up bot** in the checklist after creating a space with Telegram ticked. The examples below use a space named Family.
 
 | Step | Where | What to do | What to look for |
 | --- | --- | --- | --- |

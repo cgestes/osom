@@ -40,7 +40,7 @@ use today::*;
 use topic::*;
 use margin_ui as ui;
 use margin_ui::{
-    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
+    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, CheckOption, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
     Field, Message, MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
     Tone, Variant,
 };
@@ -1461,10 +1461,10 @@ mod tests {
     }
 
     #[test]
-    fn space_creation_keeps_independent_permissions_when_the_options_are_collapsed() {
+    fn a_new_space_shows_its_connections_and_editing_a_service_includes_reading_it() {
         use blitz_traits::shell::Viewport;
         use dioxus_native::{DioxusDocument, DocumentConfig};
-        use margin_editor::testing::{attribute, click, has, render, tap};
+        use margin_editor::testing::{attribute, has, render, tap};
 
         let start = Start::new(Some("spaces"), None, None);
         let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
@@ -1475,16 +1475,20 @@ mod tests {
         });
         doc.initial_build();
         render(&mut doc);
-        click(&mut doc, "space-connection-options");
+        let checked = |doc: &DioxusDocument, id: &str| attribute(doc, id, "aria-checked").as_deref() == Some("true");
+        assert!(has(&doc, "space-connections") && !has(&doc, "space-connection-options"), "no disclosure to open first");
         for service in ["Drive", "Gmail", "Docs", "Sheets"] {
-            assert_eq!(attribute(&doc, &format!("space-permission-{service}-0"), "aria-pressed").as_deref(), Some("true"));
+            assert!(!checked(&doc, &format!("space-read-{service}")), "{service} starts off");
         }
-        tap(&mut doc, "space-permission-Docs-2");
-        click(&mut doc, "space-connection-options");
-        assert!(!has(&doc, "space-permission-Docs-2"));
-        click(&mut doc, "space-connection-options");
-        assert_eq!(attribute(&doc, "space-permission-Docs-2", "aria-pressed").as_deref(), Some("true"));
-        assert_eq!(attribute(&doc, "space-permission-Sheets-0", "aria-pressed").as_deref(), Some("true"));
+        tap(&mut doc, "space-write-Docs");
+        assert!(checked(&doc, "space-write-Docs") && checked(&doc, "space-read-Docs"), "editing Docs includes reading them");
+        tap(&mut doc, "space-read-Docs");
+        assert!(!checked(&doc, "space-write-Docs") && !checked(&doc, "space-read-Docs"));
+        tap(&mut doc, "space-read-Sheets");
+        assert!(checked(&doc, "space-read-Sheets") && !checked(&doc, "space-write-Sheets") && !checked(&doc, "space-read-Drive"));
+        assert!(!has(&doc, "space-write-Gmail"), "Gmail stays read-only");
+        tap(&mut doc, "space-add-telegram");
+        assert!(checked(&doc, "space-add-telegram"));
     }
 
     #[test]

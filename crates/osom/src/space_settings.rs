@@ -72,7 +72,7 @@ fn asked(requested: GoogleAccess, granted: GoogleAccess) -> GoogleAccess {
     if requested.any() { requested } else { granted }
 }
 
-fn summary(a: GoogleAccess) -> String {
+pub(super) fn summary(a: GoogleAccess) -> String {
     [Drive, Gmail, Docs, Sheets]
         .into_iter()
         .filter_map(|service| {
@@ -90,30 +90,55 @@ fn summary(a: GoogleAccess) -> String {
         .join(" / ")
 }
 
+/// A space's Google access as checkboxes: what the agent may search and
+/// read, then, off unless ticked, what it may change. Changing a service
+/// includes reading it; Gmail stays read-only.
 #[component]
-pub(super) fn GooglePermissions(mut access: Signal<GoogleAccess>) -> Element {
+pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] disabled: bool) -> Element {
+    const WRITES: [(Service, &str, &str); 3] = [
+        (Drive, "Upload files to Drive", "Adds files from this space. It can’t change or delete your other files."),
+        (Docs, "Create and edit Docs", "Any document this Google account can edit."),
+        (Sheets, "Create and edit Sheets", "Any spreadsheet this Google account can edit."),
+    ];
+    let current = access();
     rsx! {
-        div { class: "flex flex-col",
-            for service in [Drive, Gmail, Docs, Sheets] {
-                div {
-                    key: "{service.label()}",
-                    class: "min-w-0 flex flex-col items-start min-[360px]:flex-row min-[360px]:items-center justify-between gap-x-3 gap-y-1 py-2 border-0 border-b border-solid border-line last:border-b-0",
-                    span { class: "flex items-center gap-2 type-ui text-ink",
-                        {service.icon().svg("w-4 h-4 flex-none text-muted")}
-                        "{service.label()}"
-                    }
-                    Segmented {
-                        label: service.label(),
-                        items: service.choices().iter().enumerate().map(|(i, &(level, label))| Segment {
-                            id: format!("space-permission-{service:?}-{i}"),
-                            label,
-                            tip: None,
-                            selected: service.get(access()) == level,
-                        }).collect(),
-                        onselect: move |i: usize| service.set(&mut access.write(), service.choices()[i].0),
+        div { id: "space-google-choices", class: "flex flex-col gap-3",
+            fieldset { class: "m-0 p-0 border-0 min-w-0",
+                legend { class: "p-0 mb-1 text-faint type-label uppercase", "Search and read" }
+                div { class: "grid grid-cols-2 max-sm:grid-cols-1 gap-x-4",
+                    for service in [Drive, Gmail, Docs, Sheets] {
+                        CheckOption {
+                            key: "{service.label()}",
+                            id: format!("space-read-{service:?}"),
+                            label: service.label(),
+                            checked: service.get(current) != Access::Off,
+                            disabled,
+                            onclick: move |_| {
+                                let on = service.get(access()) != Access::Off;
+                                service.set(&mut access.write(), if on { Access::Off } else { Access::Read });
+                            },
+                        }
                     }
                 }
             }
+            fieldset { class: "m-0 p-0 border-0 min-w-0",
+                legend { class: "p-0 mb-1 text-faint type-label uppercase", "Make changes" }
+                for (service, label, hint) in WRITES {
+                    CheckOption {
+                        key: "{label}",
+                        id: format!("space-write-{service:?}"),
+                        label,
+                        hint: hint.to_string(),
+                        checked: service.get(current) == Access::Write,
+                        disabled,
+                        onclick: move |_| {
+                            let on = service.get(access()) == Access::Write;
+                            service.set(&mut access.write(), if on { Access::Read } else { Access::Write });
+                        },
+                    }
+                }
+            }
+            div { class: "type-hint text-faint", "Gmail stays read-only: the agent can’t send or delete mail." }
         }
     }
 }
@@ -432,8 +457,7 @@ pub(super) fn SpaceSettings(
                             div { Button { label: "Connect another Google account", text: "Connect another Google account", onclick: move |_| add_google_account.set(true) } }
                         }
                         if data.gateway_gmail.is_none() || data.google_available || data.google.is_some() || data.google_detached || data.sign_in.is_some() || add_google_account() {
-                            p { class: "m-0 type-ui text-muted", "Read includes search. Edit access lets the agent create and update documents and spreadsheets." }
-                            GooglePermissions { access }
+                            GoogleChoices { access, disabled: busy() }
                             if !data.google_available && data.sign_in.as_ref().is_none_or(|flow| match flow {
                                 GoogleSignIn::Waiting { access: pending, .. } => *pending != access(),
                                 GoogleSignIn::Ready { requested, account, .. } => asked(*requested, account.access) != access(),

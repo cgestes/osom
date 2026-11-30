@@ -2,7 +2,7 @@
 //! create isolated spaces, switch active space cleanly with zero cross-space
 //! bleed, rename, archive (non-destructive), and restore archived spaces.
 use super::*;
-use crate::space_settings::{GooglePermissions, SpaceSettings};
+use crate::space_settings::{GoogleChoices, SpaceSettings, summary};
 use osom_hub::{
     CreateSpaceRequest, SpaceInfo, SpaceRegistry, default_agent_alias,
     repo_name_from_git_url, slugify_space_id,
@@ -110,11 +110,70 @@ pub(super) fn SpaceDialogHeader(
 
 /// Modal dialog overlay for managing spaces on top of the entire window:
 /// create, switch, rename, archive, and restore isolated spaces.
+/// After a space is created with connections: what is done and what is
+/// left. Each step opens its setup in Space settings and comes back here,
+/// ticked once the gateway reports it connected.
+#[component]
+fn FinishSetup(
+    space: SpaceInfo,
+    choices: hub::ConnectionChoices,
+    onsetup: EventHandler<bool>,
+    ondone: EventHandler<SpaceInfo>,
+) -> Element {
+    let ui = use_context::<Ui>();
+    let id = space.id.clone();
+    let status = use_resource(move || {
+        let live = ui.live();
+        let id = id.clone();
+        async move { live?.zc.space_connections(&id).await.ok() }
+    });
+    let (google_done, telegram_done) = match &*status.read() {
+        Some(Some(c)) => (c.google.is_some(), !c.telegram.is_empty()),
+        _ => (false, false),
+    };
+    let agents = format!("{} · @{} · @{}", space.id, space.agent, space.review_agent_or("scribe"));
+    let done = |ok: bool| ok.then(|| "Done".to_string());
+    let title = format!("{} is ready", space.display_title());
+    let opened = space.clone();
+    rsx! {
+        SpaceDialogHeader { crumb: "New space", title,
+            Button { id: "space-finish-open", label: "Open the space", text: "Open space", variant: Variant::Ghost,
+                onclick: move |_| ondone.call(opened.clone()) }
+        }
+        div { id: "space-finish", class: SPACE_DIALOG_BODY,
+            p { class: "m-0 type-ui text-muted", "Finish the connections you chose. Each takes a minute or two, and either can wait." }
+            Card {
+                Rows {
+                    Row { title: "Space and agents", sub: rsx! { SubItem { text: agents } }, trailing: "Done".to_string() }
+                    if choices.google.any() {
+                        Row { title: "Google", sub: rsx! { SubItem { text: summary(choices.google) } }, trailing: done(google_done),
+                            if !google_done {
+                                div { class: "mt-1.5", Button { id: "space-finish-google", label: "Set up Google", variant: Variant::Primary,
+                                    onclick: move |_| onsetup.call(false) } }
+                            }
+                        }
+                    }
+                    if choices.telegram {
+                        Row { title: "Telegram bot", sub: rsx! { SubItem { text: "Create it in BotFather, then paste its token" } }, trailing: done(telegram_done),
+                            if !telegram_done {
+                                div { class: "mt-1.5", Button { id: "space-finish-telegram", label: "Set up bot", variant: Variant::Primary,
+                                    onclick: move |_| onsetup.call(true) } }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: PAGE_META, "Unfinished connections stay in Spaces → Edit." }
+        }
+    }
+}
+
 #[component]
 pub(super) fn SpacesDialog() -> Element {
     let ui = use_context::<Ui>();
     let mut configure = use_signal(|| None::<(SpaceInfo, bool)>);
-    let mut optional = use_signal(|| false);
+    // A space just created with connections to finish: its checklist.
+    let mut finishing = use_signal(|| None::<(SpaceInfo, hub::ConnectionChoices)>);
     let mut add_bot = use_signal(|| false);
     let mut access = use_signal(hub::GoogleAccess::default);
     let mut import_mode = use_signal(|| false);
@@ -258,7 +317,6 @@ pub(super) fn SpacesDialog() -> Element {
                     custom_review.set(String::new());
                     access.set(Default::default());
                     add_bot.set(false);
-                    optional.set(false);
                     let msg = if importing {
                         format!("Imported space \"{}\" (@{}).", created.display_title(), created.agent)
                     } else {
@@ -267,7 +325,7 @@ pub(super) fn SpacesDialog() -> Element {
                     notice.set(Some((msg, Tone::Ok)));
                     ui.refresh_spaces();
                     if needs_setup {
-                        configure.set(Some((created.clone(), connections.telegram)));
+                        finishing.set(Some((created.clone(), connections)));
                         ui.switch_space_inner(created, false);
                     } else {
                         ui.switch_space(created);
@@ -293,6 +351,8 @@ pub(super) fn SpacesDialog() -> Element {
         }
         if configure.peek().is_some() {
             configure.set(None);
+        } else if finishing.peek().is_some() {
+            finishing.set(None);
         } else {
             close(());
         }
@@ -311,6 +371,18 @@ pub(super) fn SpacesDialog() -> Element {
                         onback: move |message: Option<String>| {
                             configure.set(None);
                             notice.set(message.map(|text| (text, Tone::Info)));
+                        },
+                    }
+                } else if let Some((space, choices)) = finishing() {
+                    FinishSetup {
+                        key: "{space.id}",
+                        space: space.clone(),
+                        choices,
+                        onsetup: move |telegram: bool| configure.set(Some((space.clone(), telegram))),
+                        ondone: move |space: SpaceInfo| {
+                            finishing.set(None);
+                            notice.set(None);
+                            ui.switch_space(space);
                         },
                     }
                 } else {
@@ -429,22 +501,21 @@ pub(super) fn SpacesDialog() -> Element {
                             onclick: move |_| show_advanced.set(!show_advanced()),
                         }
                     }
-                    div { class: "pt-2 border-0 border-t border-solid border-line",
-                        Button {
-                            id: "space-connection-options",
-                            label: "Optional connections",
-                            text: "Optional connections", icon: Icon::Link,
-                            expanded: Some(optional()), variant: Variant::Ghost,
-                            onclick: move |_| optional.toggle(),
+                    div { id: "space-connections", class: "pt-2.5 flex flex-col gap-2 border-0 border-t border-solid border-line",
+                        div { class: "flex flex-wrap items-baseline gap-x-2",
+                            span { class: "text-faint type-label uppercase", "Connections" }
+                            span { class: "type-hint text-faint", "Optional. You can change them later." }
                         }
-                        if optional() {
-                            div { class: "flex flex-col gap-2 pt-2",
-                                Button { label: "Set up a Telegram bot", selected: Some(add_bot()), variant: Variant::Default,
-                                    onclick: move |_| add_bot.toggle() }
-                                GooglePermissions { access }
-                                div { class: PAGE_META, "After creating the space, finish the connections you select here." }
-                            }
+                        CheckOption {
+                            id: "space-add-telegram",
+                            label: "Telegram bot",
+                            hint: "Chat with this space’s agent from Telegram. About two minutes with BotFather.".to_string(),
+                            checked: add_bot(),
+                            onclick: move |_| add_bot.toggle(),
                         }
+                        span { class: "mt-1 type-control text-ink", "Google account" }
+                        GoogleChoices { access }
+                        div { class: PAGE_META, "After Create, Osom lists what is left to finish." }
                     }
                     if show_advanced() {
                         div { class: if is_import { "grid grid-cols-2 gap-2 pt-1" } else { "grid grid-cols-3 gap-2 pt-1" },
