@@ -20,6 +20,7 @@ const CACHE_TTL: Duration = Duration::from_secs(15);
 #[derive(Clone, Default)]
 pub struct TailnetCache {
     inner: Arc<Mutex<Option<(Instant, TailnetDiscovery)>>>,
+    id: Arc<OnceLock<String>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -59,6 +60,30 @@ fn host_short_name() -> &'static str {
     })
 }
 
+/// This server's id: random, kept in `<ZeroClaw dir>/osom/server-id` so it
+/// survives restarts, and the same whichever address a client reaches it
+/// at. It says nothing about the server but that two addresses are one.
+fn server_id(state: &AppState) -> String {
+    state
+        .tailnet
+        .id
+        .get_or_init(|| {
+            let path = state.config.get().zeroclaw.dir().join("osom").join("server-id");
+            if let Ok(kept) = std::fs::read_to_string(&path)
+                && !kept.trim().is_empty()
+            {
+                return kept.trim().to_owned();
+            }
+            let id: String = rand::random::<[u8; 12]>().iter().map(|b| format!("{b:02x}")).collect();
+            let saved = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, &id));
+            if let Err(why) = saved {
+                eprintln!("osom-server: could not keep the server id in {}: {why}", path.display());
+            }
+            id
+        })
+        .clone()
+}
+
 /// Unauthenticated public discovery endpoint. Reveals no space names, agents,
 /// or user data — only that this origin is an Osom gateway plus its display name.
 pub async fn handle_discover(State(state): State<AppState>) -> Response {
@@ -67,6 +92,7 @@ pub async fn handle_discover(State(state): State<AppState>) -> Response {
         name: server_name(&state.config.get()),
         version: env!("CARGO_PKG_VERSION").into(),
         gateway: "/_zeroclaw".into(),
+        id: server_id(&state),
     })
 }
 

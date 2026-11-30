@@ -3,8 +3,8 @@
 //! status from the device's token store, and supplies platform hints (web site
 //! origin, macOS/Linux Tailscale CLI, iOS MagicDNS + bundled/cached hints).
 pub use osom_discovery::{
-    Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, sort_checked,
-    sort_gateways,
+    Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, add_gateway,
+    merge_gateways, sort_checked, sort_gateways,
 };
 
 use crate::{Endpoints, Result, gateway_url, resolve_url, ws};
@@ -131,7 +131,7 @@ where
         checked.push(Checked { url, miss: result.as_ref().err().copied() });
         if let Ok(gw) = result {
             on_found(gw.clone());
-            found.push(gw);
+            add_gateway(&mut found, gw);
         }
     }
 

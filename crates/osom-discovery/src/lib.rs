@@ -21,6 +21,10 @@ pub struct DiscoverInfo {
     pub version: String,
     #[serde(default)]
     pub gateway: String,
+    /// A random id the server keeps for its lifetime, so one server reached
+    /// at two addresses is listed once. Empty from servers older than it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +59,12 @@ pub struct DiscoveredGateway {
     pub paired: bool,
     #[serde(default)]
     pub is_self: bool,
+    /// The server's id from `/_osom/discover`, when it sends one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    /// Other addresses that reached the same server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,20 +194,21 @@ pub async fn probe(
 
     let discover_url = resolve_url(&format!("{base}/_osom/discover"));
     let started = now_ms();
-    let (found_name, latency_ms) = match fetch_discover(client, &discover_url).await {
+    let (found_name, latency_ms, server_id) = match fetch_discover(client, &discover_url).await {
         DiscoverOutcome::Found(info) => {
             let name = if info.name.trim().is_empty() {
                 candidate.fallback_name
             } else {
                 info.name.trim().to_owned()
             };
-            (name, now_ms().saturating_sub(started))
+            let id = Some(info.id.trim().to_owned()).filter(|id| !id.is_empty());
+            (name, now_ms().saturating_sub(started), id)
         }
         DiscoverOutcome::FallbackHealth => {
             let health_url = resolve_url(&format!("{base}/_osom/health"));
             let health_started = now_ms();
             answers_health(client, &health_url).await?;
-            (candidate.fallback_name, now_ms().saturating_sub(health_started))
+            (candidate.fallback_name, now_ms().saturating_sub(health_started), None)
         }
         DiscoverOutcome::Unreachable => return Err(Miss::NoAnswer),
     };
@@ -210,7 +221,59 @@ pub async fn probe(
         latency_ms: Some(latency_ms),
         paired: false,
         is_self: candidate.is_self,
+        server_id,
+        also: Vec::new(),
     })
+}
+
+/// Add `gateway` to `list`, once per server: an address already listed is
+/// replaced, and a second address of a listed server (same `server_id`)
+/// keeps the better one in the row and the other in `also`. Better means
+/// paired, then this site, a Tailscale Service, a host, a saved address.
+pub fn add_gateway(list: &mut Vec<DiscoveredGateway>, mut gateway: DiscoveredGateway) {
+    if let Some(same) = list.iter_mut().find(|g| g.url == gateway.url) {
+        gateway.also = std::mem::take(&mut same.also);
+        *same = gateway;
+        return;
+    }
+    let Some(same) = gateway
+        .server_id
+        .as_ref()
+        .and_then(|id| list.iter_mut().find(|g| g.server_id.as_ref() == Some(id)))
+    else {
+        list.push(gateway);
+        return;
+    };
+    let rank = |g: &DiscoveredGateway| {
+        let kind = match g.kind {
+            GatewayKind::Site => 0,
+            GatewayKind::Service => 1,
+            GatewayKind::Host => 2,
+            GatewayKind::Saved => 3,
+        };
+        (!g.paired, kind)
+    };
+    let (mut keep, other) = if rank(&gateway) < rank(same) {
+        (gateway, same.clone())
+    } else {
+        (same.clone(), gateway)
+    };
+    keep.is_self |= other.is_self;
+    keep.os = keep.os.or(other.os);
+    for url in other.also.into_iter().chain([other.url]) {
+        if url != keep.url && !keep.also.contains(&url) {
+            keep.also.push(url);
+        }
+    }
+    *same = keep;
+}
+
+/// `add_gateway` for each of `found`, then sorted.
+pub fn merge_gateways(list: &mut Vec<DiscoveredGateway>, found: impl IntoIterator<Item = DiscoveredGateway>) {
+    for gateway in found {
+        add_gateway(list, gateway);
+    }
+    sort_gateways(list);
 }
 
 pub fn sort_gateways(gateways: &mut [DiscoveredGateway]) {
@@ -313,6 +376,51 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
+    fn found(url: &str, kind: GatewayKind, id: Option<&str>) -> DiscoveredGateway {
+        DiscoveredGateway {
+            url: url.into(),
+            name: "studio".into(),
+            kind,
+            os: None,
+            latency_ms: Some(5),
+            paired: false,
+            is_self: false,
+            server_id: id.map(str::to_owned),
+            also: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn one_server_at_two_addresses_is_listed_once() {
+        let host = found("http://studio.net.ts.net:8444", GatewayKind::Host, Some("a1"));
+        let service = found("https://osom.net.ts.net", GatewayKind::Service, Some("a1"));
+        let other = found("http://nas.net.ts.net:8444", GatewayKind::Host, Some("b2"));
+
+        let mut list = Vec::new();
+        merge_gateways(&mut list, [host.clone(), other.clone(), service.clone()]);
+        assert_eq!(list.len(), 2);
+        let studio = list.iter().find(|g| g.server_id.as_deref() == Some("a1")).unwrap();
+        assert_eq!(studio.url, service.url, "a Tailscale Service beats a host and port");
+        assert_eq!(studio.also, [host.url.clone()]);
+
+        // The address this device paired with wins, whichever answers first.
+        let mut list = Vec::new();
+        merge_gateways(&mut list, [service.clone(), DiscoveredGateway { paired: true, ..host.clone() }]);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].url, host.url);
+        assert_eq!(list[0].also, [service.url.clone()]);
+
+        // An address answering again replaces its row and keeps the others.
+        add_gateway(&mut list, DiscoveredGateway { paired: true, latency_ms: Some(9), ..host.clone() });
+        assert_eq!((list.len(), list[0].latency_ms), (1, Some(9)));
+        assert_eq!(list[0].also, [service.url.clone()]);
+
+        // Servers older than the id each keep their row.
+        let mut list = Vec::new();
+        merge_gateways(&mut list, [found("http://a:8444", GatewayKind::Host, None), found("https://b", GatewayKind::Service, None)]);
+        assert_eq!(list.len(), 2);
+    }
+
     #[tokio::test]
     async fn only_the_public_osom_health_response_identifies_a_gateway() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -404,7 +512,7 @@ mod tests {
             let mut lines = BufReader::new(&sock).lines().map(|l| l.unwrap());
             assert_eq!(lines.next().unwrap(), "GET /_osom/discover HTTP/1.1");
             for _ in lines.take_while(|l| !l.is_empty()) {}
-            let body = r#"{"osom":true,"name":"studio-box","version":"0.4.0","gateway":"/_zeroclaw"}"#;
+            let body = r#"{"osom":true,"name":"studio-box","version":"0.4.0","gateway":"/_zeroclaw","id":"a1"}"#;
             write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
 
             let (mut sock, _) = listener.accept().unwrap();
@@ -431,10 +539,12 @@ mod tests {
         };
         let first = probe_candidate(&client, cand.clone(), str::to_owned).await.unwrap();
         assert_eq!(first.name, "studio-box");
+        assert_eq!(first.server_id.as_deref(), Some("a1"));
         assert!(first.latency_ms.is_some());
 
         let second = probe_candidate(&client, cand, str::to_owned).await.unwrap();
         assert_eq!(second.name, "fallback");
+        assert_eq!(second.server_id, None);
         server.join().unwrap();
     }
 

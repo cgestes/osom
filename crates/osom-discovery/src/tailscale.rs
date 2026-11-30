@@ -1,11 +1,7 @@
 //! Tailscale CLI queries (`status`, `service list`, `serve status`) and
 //! deterministic candidate planning shared by `osom-hub` and `osom-server`.
 
-use crate::{
-    Candidate, Checked, GatewayKind, TailnetDiscovery, TailscaleState, discovery_client, probe, sort_checked,
-    sort_gateways,
-};
-use futures_util::{StreamExt, stream};
+use crate::{Candidate, GatewayKind, TailscaleState};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -425,7 +421,10 @@ pub async fn cli_hints() -> Result<TailnetHints, (TailscaleState, String)> {
 
 /// Discover all reachable Osom gateways on this machine's tailnet (used by `osom-server`).
 #[cfg(not(target_os = "ios"))]
-pub async fn discover_tailnet() -> TailnetDiscovery {
+pub async fn discover_tailnet() -> crate::TailnetDiscovery {
+    use crate::{Checked, TailnetDiscovery, add_gateway, discovery_client, probe, sort_checked, sort_gateways};
+    use futures_util::{StreamExt, stream};
+
     let plan = match build_plan(cli_hints().await, None) {
         Ok(p) => p,
         Err((state, message)) => {
@@ -459,7 +458,9 @@ pub async fn discover_tailnet() -> TailnetDiscovery {
     let (mut gateways, mut checked) = (Vec::new(), Vec::new());
     for (url, result) in results {
         checked.push(Checked { url, miss: result.as_ref().err().copied() });
-        gateways.extend(result.ok());
+        if let Ok(gateway) = result {
+            add_gateway(&mut gateways, gateway);
+        }
     }
     sort_gateways(&mut gateways);
     sort_checked(&mut checked);

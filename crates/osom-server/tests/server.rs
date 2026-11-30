@@ -197,6 +197,7 @@ fn fixture(zeroclaw: Option<&str>, web: bool) -> Fixture {
     .expect("write");
 
     let mut config = ServerConfig::default();
+    config.zeroclaw.dir = zc_dir.clone();
     config.spaces.insert(
         "home".into(),
         SpaceConfig {
@@ -797,6 +798,13 @@ async fn osom_web_is_served_with_its_routes_and_defaults() {
     assert_eq!(info["gateway"], "/_zeroclaw");
     assert!(info["name"].as_str().is_some_and(|n| !n.is_empty()));
     assert!(info.get("spaces").is_none());
+    // One id per server, kept on disk, so its two addresses list once.
+    let id = info["id"].as_str().unwrap().to_owned();
+    assert_eq!(id.len(), 24);
+    let (_, _, b) = call(&f.app, get_req("/_osom/discover")).await;
+    assert_eq!(json_of(&b)["id"], id);
+    let kept = std::fs::read_to_string(f.zeroclaw_dir.join("osom/server-id")).unwrap();
+    assert_eq!(kept, id);
     let (s, h, b) = call(&f.app, get_req("/go/home/car/log.md?tab=docs")).await;
     assert_eq!(s, StatusCode::OK, "a link gets the page that opens it");
     assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");
