@@ -77,6 +77,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Composer` | A message box: field plus send. Holds its own draft, so typing re-renders only it. | `Composer { placeholder, onsend(String), multiline?, send_label?, field_id?, send_id?, onescape? }`. Without `send_label` the button is an arrow. |
 | `Checkbox` | The notebook's 15px box (`.marker-face`), anywhere a checkbox is drawn | `Checkbox { checked }` |
 | `CheckItem` | A checklist line outside the notebook (procedures, lists, shopping) | `CheckItem { text, checked, tag?, onclick }` |
+| `CheckOption` | One choice in a form, with an optional line saying what ticking it allows (a space's Google access, its Telegram bot). A ticked option stays in full ink. | `CheckOption { label, checked, hint?, id?, disabled?, onclick }` |
 
 ### Content
 
@@ -122,6 +123,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Composer` | Topics chat, new comment, comment reply |
 | `Checkbox` | Inside `CheckItem`; its `.marker-face` look is also the editor's own checkbox |
 | `CheckItem` | Topics procedures, lists, Today's shopping |
+| `CheckOption` | A new space's connections, a space's Google access |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
 | `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, procedures, inbox |
 | `Message` | Topics chat panel, transcripts, comment threads |

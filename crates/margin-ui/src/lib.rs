@@ -35,7 +35,7 @@ pub use button::{Button, Chip, Disclosure, Segment, Segmented, TabItem, Tabs, Va
 pub use combobox::{Combobox, ComboboxItem, focus_mounted};
 pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, Rows, SubItem, Tag, Tile, TileSize};
 pub use dialog::{Dialog, DialogFrame};
-pub use field::{CheckItem, Checkbox, Composer, Field, TextField};
+pub use field::{CheckItem, CheckOption, Checkbox, Composer, Field, TextField};
 pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle};

@@ -275,6 +275,36 @@ pub fn Checkbox(checked: bool) -> Element {
     }
 }
 
+/// One choice in a form: the box, a label, and an optional `hint` under it
+/// that says what ticking it allows. Unlike a `CheckItem`, a ticked option
+/// stays in full ink.
+#[component]
+pub fn CheckOption(
+    label: String,
+    checked: bool,
+    #[props(default)] hint: Option<String>,
+    #[props(default)] id: Option<String>,
+    #[props(default)] disabled: bool,
+    onclick: EventHandler<()>,
+) -> Element {
+    rsx! {
+        button {
+            id, disabled,
+            class: "flex items-start justify-start gap-2.5 w-full h-auto min-h-8 max-sm:min-h-11 m-0 py-1.5 px-0 border-0 rounded-none bg-transparent text-ink text-left cursor-pointer disabled:cursor-default disabled:opacity-60 [&_.ui-check]:mt-0.5 [&:hover_.marker-face]:border-accent",
+            role: "checkbox",
+            aria_checked: if checked { "true" } else { "false" },
+            onclick: move |_| onclick.call(()),
+            Checkbox { checked }
+            span { class: "flex flex-col gap-0.5 min-w-0",
+                span { class: "type-ui", "{label}" }
+                if let Some(hint) = hint {
+                    span { class: "type-hint text-faint", "{hint}" }
+                }
+            }
+        }
+    }
+}
+
 /// A checklist line: the box, the text, and an optional tag at the end.
 #[component]
 pub fn CheckItem(

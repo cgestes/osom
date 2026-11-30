@@ -119,6 +119,10 @@ pub fn Gallery(children: Element) -> Element {
                     CheckItem { text: "Ripe mangoes", checked: checked(), onclick: move |_| checked.toggle() }
                     CheckItem { text: "Fresh basil", checked: true, tag: "Nikki".to_string(), onclick: noop }
                 }
+                div { class: "flex flex-col max-w-[360px]",
+                    CheckOption { label: "Google Drive", checked: checked(), onclick: move |_| checked.toggle() }
+                    CheckOption { label: "Create and edit Docs", hint: "Any document this Google account can edit.".to_string(), checked: false, onclick: noop }
+                }
             })}
             {section("Cards and rows", rsx! {
                 div { class: GRID,
