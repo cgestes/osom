@@ -2,7 +2,7 @@
 //! deterministic candidate planning shared by `osom-hub` and `osom-server`.
 
 use crate::{Candidate, GatewayKind, TailscaleState};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 pub struct Plan {
@@ -18,9 +18,12 @@ pub struct PeerHint {
     pub host_name: String,
     pub os: Option<String>,
     pub is_self: bool,
+    /// Only online peers are checked. An iPhone is also given the offline
+    /// ones at install time, since they may be on when it looks.
+    pub online: bool,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ServiceHint {
     pub hostname: String,
@@ -35,6 +38,33 @@ pub struct TailnetHints {
     pub services: Vec<ServiceHint>,
     pub serve_urls: Vec<(String, String)>,
     pub extra_urls: Vec<(String, String, GatewayKind, Option<String>)>,
+}
+
+/// The tailnet as the installing Mac sees it, bundled into the iPhone app
+/// as `tailnet-hosts.json` (`scripts/install-osom-ios.sh`): iOS cannot run
+/// the Tailscale CLI, so the phone checks these names itself.
+#[derive(Default, Deserialize, Serialize)]
+pub struct BundledHints {
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub services: Vec<ServiceHint>,
+    #[serde(default)]
+    pub serve_urls: Vec<(String, String)>,
+}
+
+impl From<TailnetHints> for BundledHints {
+    fn from(hints: TailnetHints) -> Self {
+        let mut hosts: Vec<String> =
+            hints.peers.iter().filter_map(|p| magic_name(&p.dns_name)).map(str::to_owned).collect();
+        hosts.sort();
+        hosts.dedup();
+        Self {
+            hosts,
+            services: hints.services.into_iter().filter(|s| magic_name(&s.hostname).is_some()).collect(),
+            serve_urls: hints.serve_urls,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -135,6 +165,7 @@ pub fn parse_status(
         ));
     }
     let to_hint = |p: Peer, is_self: bool| PeerHint {
+        online: p.online || is_self,
         dns_name: p.dns_name,
         host_name: p.host_name,
         os: (!p.os.trim().is_empty()).then(|| p.os.trim().to_owned()),
@@ -153,7 +184,6 @@ pub fn parse_status(
                 .peer
                 .unwrap_or_default()
                 .into_values()
-                .filter(|p| p.online)
                 .map(|p| to_hint(p, false)),
         )
         .collect();
@@ -317,7 +347,7 @@ pub fn build_plan(
         }
     }
 
-    for peer in hints.peers {
+    for peer in hints.peers.into_iter().filter(|p| p.online) {
         if let Some(host) = magic_name(&peer.dns_name) {
             let name = short_label(host, &peer.host_name);
             let priority = if peer.is_self { 1 } else { 3 };
@@ -544,5 +574,30 @@ mod tests {
             plan.candidates.into_iter().map(|c| c.url).collect::<Vec<_>>(),
             ["https://osom-work.net.ts.net:9443"]
         );
+    }
+
+    #[test]
+    fn an_iphone_is_given_every_magicdns_host_offline_ones_too() {
+        let status = br#"{"BackendState":"Running","Self":{"DNSName":"mac.net.ts.net.","HostName":"mac"},"Peer":{
+          "1":{"DNSName":"home.net.ts.net.","Online":true},
+          "2":{"DNSName":"down.net.ts.net.","Online":false},
+          "3":{"DNSName":"home.net.ts.net.","Online":true},
+          "4":{"DNSName":"bad/path.ts.net","Online":true}}}"#;
+        let (tailnet, peers) = parse_status(status).unwrap();
+        let services = serde_json::from_slice(
+            br#"[{"Hostname":"osom.net.ts.net","Ports":["tcp:443"]},{"Hostname":"db.example","Ports":["tcp:5432"]}]"#,
+        )
+        .unwrap();
+        let serve_urls = vec![("https://mac.net.ts.net:9444".into(), "mac.net.ts.net".into())];
+        let bundled = BundledHints::from(TailnetHints { tailnet, peers, services, serve_urls, ..Default::default() });
+        assert_eq!(bundled.hosts, ["down.net.ts.net", "home.net.ts.net", "mac.net.ts.net"]);
+        assert_eq!(bundled.services.iter().map(|s| s.hostname.as_str()).collect::<Vec<_>>(), ["osom.net.ts.net"]);
+
+        // The JSON the iPhone app reads back.
+        let json = serde_json::to_value(&bundled).unwrap();
+        assert_eq!(json["services"][0]["Hostname"], "osom.net.ts.net");
+        assert_eq!(json["serve_urls"][0][0], "https://mac.net.ts.net:9444");
+        let read: BundledHints = serde_json::from_value(json).unwrap();
+        assert_eq!(read.hosts, bundled.hosts);
     }
 }

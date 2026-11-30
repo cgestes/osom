@@ -1,7 +1,8 @@
 //! Client-side gateway discovery on top of `osom-discovery`:
 //! wraps probes in `ws::io` (for Dioxus's executor), attaches local `paired`
 //! status from the device's token store, and supplies platform hints (web site
-//! origin, macOS/Linux Tailscale CLI, iOS MagicDNS + bundled/cached hints).
+//! origin, macOS/Linux Tailscale CLI, iOS MagicDNS + bundled/cached hints;
+//! the bundled ones come from `osom-tailnet-hints` at install time).
 pub use osom_discovery::{
     Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, add_gateway,
     merge_gateways, sort_checked, sort_gateways,
@@ -200,23 +201,12 @@ mod native {
 
     #[cfg(target_os = "ios")]
     async fn ios_hints() -> std::result::Result<tailscale::TailnetHints, (TailscaleState, String)> {
-        use serde::Deserialize;
         use std::time::Duration;
-
-        #[derive(Default, Deserialize)]
-        struct BundledHints {
-            #[serde(default)]
-            hosts: Vec<String>,
-            #[serde(default)]
-            services: Vec<tailscale::ServiceHint>,
-            #[serde(default)]
-            serve_urls: Vec<(String, String)>,
-        }
 
         let path = std::env::current_exe()
             .map_err(|e| (TailscaleState::Unavailable, e.to_string()))?
             .with_file_name("tailnet-hosts.json");
-        let bundled: BundledHints = std::fs::read(path)
+        let bundled: tailscale::BundledHints = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
@@ -238,6 +228,7 @@ mod native {
                 dns_name,
                 os: None,
                 is_self: false,
+                online: true,
             })
             .collect();
 
@@ -256,6 +247,7 @@ mod native {
                             host_name: gw.name.clone(),
                             os: gw.os.clone(),
                             is_self: false,
+                            online: true,
                         });
                     }
                     extra_urls.push((gw.url, gw.name, gw.kind, gw.os));
