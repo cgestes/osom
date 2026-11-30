@@ -54,7 +54,8 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 
 | Component | When | API |
 | --- | --- | --- |
-| `Dialog` | A task over the window: New topic, Link to Telegram, Connection. A header (crumb, title in `type-title`, meta line, an action such as Close), a body that scrolls, an optional footer. | `Dialog { id, label, title, crumb?, meta?, width? = "max-w-[520px]", action?: Element, footer?: Element, onclose, children }` |
+| `Dialog` | A task over the window: New topic, Link to Telegram, Connection. A `DialogHeader`, a body that scrolls, an optional footer. | `Dialog { id, label, title, crumb?, meta?, width? = "max-w-[520px]", action?: Element, footer?: Element, onclose, children }` |
+| `DialogHeader` | The one header of every dialog, page of a dialog and guided task: an optional crumb above the title (`text-faint type-hint`, cut short on one line), the title (`type-title`), an optional meta line saying what the dialog or step is for (`text-muted type-ui`), an action at its end (Close, Cancel, Back), and children across its bottom (a guided task's `Steps`); `px-4 sm:px-5 py-4` on `--surface` above a rule. With `focus` the title takes the focus when it mounts, so Escape reaches the handlers around it; key the header to focus each step's title. | `DialogHeader { title, crumb?, meta?, title_id?, focus?, action?: Element, children? }`. `title_id` is for the panel's `aria-labelledby`. |
 | `DialogFrame` | A dialog that lays out its own panel (Spaces, which switches between a list, a space's settings and the new-space wizard). The backdrop (`bg-scrim`) and the focused panel; Escape and a click outside call `onclose`. On a phone-width window every dialog is a full-screen sheet with 44 px buttons. | `DialogFrame { id, label, sizing? = "max-w-[520px] max-h-[85vh]", inset? = "p-5", labelledby?, onclose, onescape?, children }` |
 
 ### Guided tasks
@@ -63,9 +64,9 @@ A task done rarely, where people want guidance (a new space): one decision per s
 
 | Component | When | API |
 | --- | --- | --- |
-| `Wizard` | The panel of a guided task, inside a `DialogFrame`: a header (crumb, the step's title, what the step is for, an `action` such as Cancel), the `Steps`, a body that scrolls, and a footer with Back at its start and the step's actions at its end (Later, Next). Give the frame one height for every step so the buttons stay put. Each step's title takes the focus, so Escape reaches the caller's handler around it. | `Wizard { id, title, steps: Vec<StepItem>, crumb?, intro?, title_id?, action?: Element, onback?, back_disabled?, actions?: Element, children }`. Back is `{id}-back` and shows only with `onback`. |
-| `Steps` | How far along a guided task is: a bar per step, in the accent up to the step shown, grey for an optional step left for later, each step's name under its bar. On a phone-width window only the bars show, so the title or crumb says "Step 2 of 6". | `Steps { label, items: Vec<StepItem>, id? }`; `StepItem::new(label, StepState::{Done, Skipped, Current, Todo})` |
-| `Choice` | One of a few exclusive options, as a card with a line saying what choosing it means (start a space empty or from Git). Put the options in a `role="radiogroup"` element. | `Choice { label, selected, hint?, icon?, id?, disabled?, onclick }` |
+| `Wizard` | The panel of a guided task, inside a `DialogFrame`: a `DialogHeader` (crumb, the step's title, what the step is for, an `action` such as Cancel) with the `Steps` in it, a body that scrolls, and a footer with Back at its start and the step's actions at its end (Later, Next). Give the frame one height for every step so the buttons stay put. Each step's title takes the focus, so Escape reaches the caller's handler around it. | `Wizard { id, title, steps: Vec<StepItem>, crumb?, intro?, title_id?, action?: Element, onback?, back_disabled?, actions?: Element, children }`. Back is `{id}-back` and shows only with `onback`. |
+| `Steps` | How far along a guided task is: a bar per step, in the accent up to the step shown, grey for an optional step left for later, each step's name under its bar. On a phone-width window only the bars show, so the title or crumb says "Step 2 of 6". | `Steps { label, items: Vec<StepItem> }`; `StepItem::new(label, StepState::{Done, Skipped, Current, Todo})` |
+| `Choice` | One of a few exclusive options, as a card with a line saying what choosing it means (start a space empty or from Git). Put the options in a `role="radiogroup"` element. | `Choice { label, selected, hint?, icon?, id?, onclick }` |
 
 ### Popovers, menus, toolbars
 
@@ -125,7 +126,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
 | `Tag` | The people who can chat with a space's Telegram bot |
-| `Dialog` / `DialogFrame` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`) |
+| `Dialog` / `DialogFrame` / `DialogHeader` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`), with a `DialogHeader` on each of its pages: the list, a space's settings, the Telegram bot guide and, through `Wizard`, the new-space wizard |
 | `Wizard` / `Steps` / `Choice` | The new-space wizard (Spaces → New space…): its steps, and Start empty or Import from Git; `Steps` alone above the Telegram bot guide it opens |
 | `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, Google permissions per service |
 | `Disclosure` | Manual gateway URL, space details, Telegram token instructions, a new space's own id and agents |

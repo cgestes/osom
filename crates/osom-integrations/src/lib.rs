@@ -1,5 +1,9 @@
-//! The non-secret part of a space's external connections, shared by the apps and gateway.
+//! What the apps and the gateway share about a space: the names of a space
+//! and its agents (`names`), and the non-secret part of its external
+//! connections.
 use std::collections::BTreeMap;
+
+pub mod names;
 
 use serde::{Deserialize, Serialize};
 

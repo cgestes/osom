@@ -224,8 +224,7 @@ impl ZeroClaw {
         let path = format!("/api/spaces/{}/connections/telegram/test", encode(id));
         let sent: Sent = self
             .send_json(Method::POST, &path, &json!({ "chat_id": chat_id, "topic": topic }), "Telegram test", None)
-            .await
-            .map_err(without_status)?;
+            .await?;
         Ok(sent.bot)
     }
 }

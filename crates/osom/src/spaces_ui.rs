@@ -85,27 +85,10 @@ pub(super) fn SpaceSwitcher() -> Element {
 
 pub(super) const SPACE_DIALOG_BODY: &str = "min-h-0 flex-auto overflow-y-auto flex flex-col gap-4 p-3 sm:p-5 max-sm:[&_.ui-btn]:min-h-10";
 
-#[component]
-pub(super) fn SpaceDialogHeader(
-    crumb: String,
-    title: String,
-    #[props(default)] description: Option<String>,
-    children: Element,
-) -> Element {
-    rsx! {
-        header { class: "flex-none flex items-start justify-between gap-3 px-4 sm:px-5 py-4 border-0 border-b border-solid border-line bg-surface max-sm:[&_.ui-btn]:min-h-10",
-            div { class: "min-w-0",
-                div { class: "{CRUMB} truncate", title: "{crumb}", "{crumb}" }
-                h1 { id: "space-dialog-title", tabindex: "-1", class: "m-0 text-ink type-title break-words focus:outline-none",
-                    onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); },
-                    "{title}"
-                }
-                if let Some(description) = description { div { class: PAGE_META, "{description}" } }
-            }
-            {children}
-        }
-    }
-}
+/// The title of each page of the Spaces dialog (the list, a space's
+/// settings, the new-space wizard, the Telegram bot guide): what the dialog
+/// is labelled by. Each page's `DialogHeader` focuses it.
+pub(super) const SPACE_DIALOG_TITLE: &str = "space-dialog-title";
 
 /// Modal dialog overlay for managing spaces on top of the entire window:
 /// switch, rename, archive and restore isolated spaces, and start the
@@ -165,7 +148,7 @@ pub(super) fn SpacesDialog() -> Element {
         DialogFrame {
             id: "spaces-dialog",
             label: if configure.read().is_some() { "Edit space" } else if creating() { "New space" } else { "Manage spaces" },
-            labelledby: "space-dialog-title", inset: "p-2 sm:p-5",
+            labelledby: SPACE_DIALOG_TITLE, inset: "p-2 sm:p-5",
             sizing: sizing.to_string(), onclose: close, onescape: back,
                 if let Some((space, start_bot)) = configure() {
                     SpaceSettings {
@@ -199,16 +182,18 @@ pub(super) fn SpacesDialog() -> Element {
                         },
                     }
                 } else {
-                SpaceDialogHeader {
-                    title: "Spaces", crumb: "Osom · Isolation",
-                    description: "Each space has its own isolated git repository, agent, and read-only review agent.",
-                    Button {
-                        id: "spaces-dialog-close",
-                        label: "Close spaces",
-                        icon: Icon::Close,
-                        variant: Variant::Icon,
-                        disabled: busy(), onclick: move |_| close(()),
-                    }
+                ui::DialogHeader {
+                    title: "Spaces", crumb: "Osom · Isolation", title_id: SPACE_DIALOG_TITLE.to_string(), focus: true,
+                    meta: "Each space has its own isolated git repository, agent, and read-only review agent.",
+                    action: rsx! {
+                        Button {
+                            id: "spaces-dialog-close",
+                            label: "Close spaces",
+                            icon: Icon::Close,
+                            variant: Variant::Icon,
+                            disabled: busy(), onclick: move |_| close(()),
+                        }
+                    },
                 }
                 div { class: SPACE_DIALOG_BODY,
 

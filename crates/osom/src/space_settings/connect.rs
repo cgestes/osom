@@ -1,20 +1,8 @@
-//! A new space's first connections, as the new-space wizard runs them: the
-//! Telegram bot guide, and Google sign-in for a space with no account yet.
+//! A new space's Google sign-in, as the new-space wizard runs it, for a
+//! space with no account yet. Its Telegram bot uses the bot guide of Space
+//! settings (`TelegramOnboarding`).
 use super::*;
 use hub::Connections;
-
-/// The Telegram bot guide for a space that has no bot yet, from BotFather
-/// to the first Start.
-#[component]
-pub(crate) fn ConnectTelegram(
-    gateway: Signal<Option<Live>>,
-    space: SpaceInfo,
-    busy: Signal<bool>,
-    onconnected: EventHandler<()>,
-    onclose: EventHandler<Option<String>>,
-) -> Element {
-    rsx! { TelegramOnboarding { gateway, space, busy, entry: BotEntry::New, onconnected, onclose } }
-}
 
 enum Google {
     Start(GoogleAccess, Option<GoogleSetup>),

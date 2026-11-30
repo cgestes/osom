@@ -265,31 +265,9 @@ pub fn repo_name_from_git_url(raw: &str) -> String {
     tail.strip_suffix(".git").unwrap_or(tail).to_string()
 }
 
-/// The agent alias `osom-server` gives a new space by default: its id with
-/// hyphens as underscores (`family-home` → `family_home`), since ZeroClaw
-/// aliases allow no hyphens. Its review agent is `scribe_<that>`. Same rule
-/// as `osom_server::api::alias_for`; keep the two in step.
-pub fn default_agent_alias(space_id: &str) -> String {
-    let mut out = String::new();
-    for c in space_id.chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    out.truncate(63);
-    out.trim_end_matches('_').to_string()
-}
-
-/// The review agent `osom-server` gives a new space by default:
-/// `scribe_<its agent>`, kept within ZeroClaw's 63 characters. Same rule as
-/// `osom_server::api`'s `fit_alias(scribe_ + alias_for)`; keep the two in step.
-pub fn default_review_alias(space_id: &str) -> String {
-    let mut alias = format!("scribe_{}", default_agent_alias(space_id));
-    alias.truncate(63);
-    alias.trim_end_matches('_').to_string()
-}
+/// The gateway's rules for a space's id and its agents, and the agents it
+/// gives a new space by default: `osom-server` uses the same.
+pub use osom_integrations::names;
 
 /// Metadata for one isolated space returned by `GET /api/spaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,8 +298,6 @@ pub const CREATE_SPACE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// Payload for `POST /api/spaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateSpaceRequest {
-    #[serde(default, skip_serializing_if = "ConnectionChoices::empty")]
-    pub connections: ConnectionChoices,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -349,6 +325,15 @@ pub struct UpdateSpaceRequest {
 }
 
 impl SpaceInfo {
+    /// Its id and agents, to check a new space's names against.
+    pub fn names(&self) -> names::SpaceNames<'_> {
+        names::SpaceNames {
+            id: &self.id,
+            agent: &self.agent,
+            review_agent: self.review_agent.as_deref().unwrap_or_default(),
+        }
+    }
+
     pub fn display_title(&self) -> &str {
         if self.title.is_empty() { &self.id } else { &self.title }
     }
@@ -513,24 +498,21 @@ pub(crate) struct Reply {
     pub body: String,
 }
 
+/// `r`, or why the gateway refused it. `osom-server` and ZeroClaw word
+/// their JSON `error` for people, so it is the message as written; any
+/// other body comes after its status (`HTTP 502: …`).
 pub(crate) fn ok(r: Reply) -> Result<Reply> {
     if (200..300).contains(&r.status) {
-        Ok(r)
-    } else {
-        let json: Option<Value> = serde_json::from_str(&r.body).ok();
-        let message = json.as_ref().and_then(|v| v["error"].as_str()).unwrap_or(&r.body);
-        let detail: String = message.chars().take(240).collect();
-        Err(format!("HTTP {}: {}", r.status, detail.trim()))
+        return Ok(r);
     }
-}
-
-/// An error from `ok` as the server said it, without the `HTTP <status>: `
-/// put first: for a message shown to the user.
-pub(crate) fn without_status(error: String) -> String {
-    match error.split_once(": ") {
-        Some((status, why)) if status.starts_with("HTTP ") => why.to_owned(),
-        _ => error,
-    }
+    let said = serde_json::from_str::<Value>(&r.body)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(|e| e.trim().to_owned()))
+        .filter(|e| !e.is_empty());
+    Err(said.unwrap_or_else(|| {
+        let detail: String = r.body.chars().take(240).collect();
+        format!("HTTP {}: {}", r.status, detail.trim())
+    }))
 }
 
 /// Shared HTTP client builder: `reqwest` uses `rustls` + platform verifier on

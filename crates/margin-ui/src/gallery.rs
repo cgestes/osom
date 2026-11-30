@@ -216,6 +216,11 @@ pub fn Gallery(children: Element) -> Element {
                 div { class: ROW,
                     Button { label: "Open a dialog", onclick: move |_| dialog_open.set(true) }
                 }
+                div { class: "flex flex-col max-w-[520px] border border-solid border-line rounded-lg bg-page overflow-hidden",
+                    DialogHeader { crumb: "Osom · Isolation", title: "Spaces",
+                        meta: "Each space has its own folder, agent and review agent.",
+                        action: rsx! { Button { label: "Close spaces", icon: Icon::Close, variant: Variant::Icon, onclick: noop } } }
+                }
                 if dialog_open() {
                     Dialog { id: "gallery-dialog", label: "New topic", crumb: "Personal", title: "New topic",
                         meta: "A folder and its README in the space.",
