@@ -41,7 +41,7 @@ preserves concurrent edits and a recovery window.
 
 - **Top-Anchored Mode Bar (`#mode-bar`):**
   - Slim, sticky top bar (`height: 36px`), borderless `--page` background, centered.
-  - Contains the segmented view/mode switch (`ui::Segmented`: `Rich | Live | Source`), compact icon buttons (`ui::Button` `Icon` variant: `Table`, `Undo`, `Redo`, `Comments`), and the **Debug Display toggle** (`#toggle-debug`, tooltip `Toggle debug display (F8)`). A notebook editing a page of the space ends the bar with the page's path, its state and **Save** (`#save-page`).
+  - Contains the segmented view/mode switch (`ui::Segmented`: `Rich | Live | Source`), compact icon buttons (`ui::Button` `Icon` variant: `Table`, `Undo`, `Redo`, `Comments`), and the **Debug Display toggle** (`#toggle-debug`, tooltip `Toggle debug display (F8)`). A notebook editing a page of the space ends the bar with the page's path, its state and **Save** (`#save-page`, also `Cmd/Ctrl+S`). `NotebookOptions::caret` opens it with the caret at a byte of the note: a new note opens in its empty title. In an app's pane the bar wraps on a narrow window, so the way back and **Save** stay in reach. **Save** turns on with any edit, the title's included, and a save the server refuses says why until the next one.
   - Must fit cleanly on narrow viewports down to `375px` without wrapping or overflowing.
 - **Debug Display / Inspector (`F8` or `#toggle-debug`):**
   - Toggles field outlines, active caret highlight, live status strip, and JSON report export (`F9` / Save button).

@@ -3259,6 +3259,101 @@ struct NotebookWithProps {
     store: Store,
 }
 
+/// Pages kept in memory as a server keeps them: each write a new version.
+#[derive(Clone, Default)]
+struct ServerPages(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>);
+
+impl PageFiles for ServerPages {
+    fn read(&self, path: String) -> margin_core::files::FileFuture<Result<Option<margin_core::files::Versioned>, String>> {
+        let text = self.0.lock().unwrap().get(&path).cloned();
+        Box::pin(async move { Ok(text.map(|text| margin_core::files::Versioned { etag: Some(text.len().to_string()), text })) })
+    }
+
+    fn write(&self, path: String, text: String, _etag: Option<String>) -> margin_core::files::FileFuture<Result<Option<String>, margin_core::files::WriteError>> {
+        let version = text.len().to_string();
+        self.0.lock().unwrap().insert(path, text);
+        Box::pin(async move { Ok(Some(version)) })
+    }
+}
+
+/// A server where someone else always saved the page first.
+struct ChangedPages;
+
+impl PageFiles for ChangedPages {
+    fn read(&self, _path: String) -> margin_core::files::FileFuture<Result<Option<margin_core::files::Versioned>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn write(&self, _path: String, _text: String, _etag: Option<String>) -> margin_core::files::FileFuture<Result<Option<String>, margin_core::files::WriteError>> {
+        Box::pin(async { Err(margin_core::files::WriteError::Conflict) })
+    }
+}
+
+#[test]
+fn a_save_the_server_refuses_says_why_in_the_bar() {
+    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(ChangedPages), etag: Some("1".into()) };
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: NotebookWithProps| notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(props.store), ..Default::default() }),
+        NotebookWithProps { store: Store::new(OnServer(source)) },
+    ));
+    click(&mut doc, "note-body");
+    commit_text(&mut doc, "Front left. ");
+    click(&mut doc, "save-page");
+    settle(&mut doc, std::time::Duration::from_secs(2), |doc| !text(doc, "mode-bar").contains("Saving"));
+    let bar = text(&doc, "mode-bar");
+    assert!(bar.contains("changed on the server") && !bar.contains("Edited"), "{bar}");
+}
+
+/// A notebook on a page of `ServerPages`.
+struct OnServer(PageSource);
+
+impl NoteStore for OnServer {
+    fn use_persistence(&self, _note: Signal<Note>) -> Signal<String> {
+        use_signal(String::new)
+    }
+
+    fn page(&self) -> Option<PageSource> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
+    let pages = ServerPages::default();
+    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(pages.clone()), etag: Some("1".into()) };
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: NotebookWithProps| notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
+        NotebookWithProps { store: Store::new(OnServer(source)) },
+    ));
+    assert_eq!(attribute(&doc, "save-page", "aria-disabled").as_deref(), Some("true"), "nothing to save yet");
+    click(&mut doc, "note-body");
+    select(&doc, "note-body", ["Tyres.".len(); 2]);
+    commit_text(&mut doc, " Front left.");
+    assert!(text(&doc, "mode-bar").contains("Edited"), "{}", text(&doc, "mode-bar"));
+    assert_eq!(attribute(&doc, "save-page", "aria-disabled"), None);
+    chord(&mut doc, Key::Character("s".into()), Modifiers::META);
+    settle(&mut doc, std::time::Duration::from_secs(2), |doc| text(doc, "mode-bar").contains("Saved"));
+    assert_eq!(pages.0.lock().unwrap().get("car/log.md").map(String::as_str), Some("# Log\n\nTyres. Front left."));
+    assert!(text(&doc, "mode-bar").contains("Saved"));
+    assert_eq!(attribute(&doc, "save-page", "aria-disabled").as_deref(), Some("true"));
+    // The next edit is one to save, whatever renders came between.
+    commit_text(&mut doc, " Rear too.");
+    assert!(text(&doc, "mode-bar").contains("Edited"), "{}", text(&doc, "mode-bar"));
+    chord(&mut doc, Key::Character("s".into()), Modifiers::META);
+    settle(&mut doc, std::time::Duration::from_secs(2), |doc| text(doc, "mode-bar").contains("Saved"));
+    assert_eq!(pages.0.lock().unwrap().get("car/log.md").map(String::as_str), Some("# Log\n\nTyres. Front left. Rear too."));
+
+    // A new page, typed into from its title.
+    let source = PageSource { path: "car/new.md".into(), files: std::sync::Arc::new(pages.clone()), etag: None };
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: NotebookWithProps| notebook_view("# ", NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
+        NotebookWithProps { store: Store::new(OnServer(source)) },
+    ));
+    click(&mut doc, "note-title");
+    commit_text(&mut doc, "Tyres");
+    assert!(text(&doc, "mode-bar").contains("Edited"), "an edit of the title alone: {}", text(&doc, "mode-bar"));
+}
+
 #[component]
 fn NotebookIn(view: View) -> Element {
     notebook_view(SAMPLE, NotebookOptions { view, ..Default::default() })
@@ -3276,6 +3371,21 @@ fn a_page_opened_at_a_heading_starts_there() {
     assert_eq!(doc.inner.borrow().get_focussed_node_id(), Some(id(&doc, "note-heading-0")));
     let doc = open(VirtualDom::new_with_props(NotebookAt, NotebookAtProps { anchor: "no-such-heading".into() }));
     assert_ne!(doc.inner.borrow().get_focussed_node_id(), Some(id(&doc, "note-heading-0")));
+}
+
+#[component]
+fn NotebookWithCaret(md: String, caret: usize) -> Element {
+    notebook_view(&md, NotebookOptions { view: View::Rich, caret: Some(caret), ..Default::default() })
+}
+
+#[test]
+fn a_new_note_opens_ready_to_type_its_title_then_its_body() {
+    let mut doc = open(VirtualDom::new_with_props(NotebookWithCaret, NotebookWithCaretProps { md: "# ".into(), caret: 2 }));
+    assert_focus(&doc, "note-title", [0, 0]);
+    commit_text(&mut doc, "Call the garage");
+    press(&mut doc, Key::Named(NamedKey::Enter), false);
+    commit_text(&mut doc, "Ask about the tyres.");
+    assert_eq!(markdown(&doc), "# Call the garage\nAsk about the tyres.");
 }
 
 #[test]

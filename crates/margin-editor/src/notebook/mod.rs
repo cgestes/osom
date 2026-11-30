@@ -211,6 +211,9 @@ pub struct NotebookOptions {
     /// Open at this heading of the note: `schedule` from a link to
     /// `car/maintenance.md#schedule`. A name no heading has opens the top.
     pub anchor: Option<String>,
+    /// Open with the caret at this byte of the note, ready to type: a new
+    /// note opens in its empty title.
+    pub caret: Option<usize>,
 }
 
 /// What the app around a notebook supplies to it.
@@ -251,7 +254,7 @@ pub struct HostAction {
 
 
 pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
-    let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only, anchor } =
+    let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only, anchor, caret } =
         options;
     let Host { title: host_title, menu: host_menu, bar, open_page } = host;
     let (initial_pane, initial_mode) = match initial_view {
@@ -332,11 +335,14 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     };
     let mut focus = use_signal(|| initial_field.map(|field| (field, [0; 2])));
     let contents = use_memo(move || note.read().markdown());
-    let mut rev_counter = 0u64;
+    // A memo takes the closure of each render, so the count lives in a hook:
+    // a count captured by the closure would start again at each render, and
+    // an edit after a save could get the saved revision's number.
+    let revisions = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0u64)));
     let doc_rev = use_memo(move || {
         contents.read();
-        rev_counter += 1;
-        rev_counter
+        revisions.set(revisions.get() + 1);
+        revisions.get()
     });
     let index = use_memo(move || markdown_markers(&contents.read()));
     let draft_table = use_signal(|| None);
@@ -420,9 +426,16 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
         page: use_signal(move || page_source),
     };
     // A link to a heading of this page (`#schedule`) opens there, once: the
-    // anchor is spent on first use, so later edits don't jump back to it.
+    // anchor is spent on first use, so later edits don't jump back to it. A
+    // caret asked for opens there the same way.
     let mut pending_anchor = use_signal(move || anchor.filter(|_| initial_pane == Pane::Fields));
+    let mut pending_caret = use_signal(move || caret.filter(|_| initial_pane == Pane::Fields && !read_only));
     use_effect(move || {
+        let caret = *pending_caret.peek();
+        if let Some(pos) = caret.map(|pos| pos.min(note.peek().markdown().len())) {
+            pending_caret.set(None);
+            writing.open(writing.field_at(pos), [pos; 2]);
+        }
         let Some(name) = pending_anchor.peek().clone() else {
             return;
         };
@@ -629,7 +642,8 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     } else {
         "flex-none justify-center h-9 py-1 px-3 max-[485px]:px-1.5"
     };
-    let pill_bar_extra = if embedded { "flex-auto min-w-0" } else { "" };
+    // In an app's pane, a narrow window wraps the bar: Back and Save stay in reach.
+    let pill_bar_extra = if embedded { "flex-auto flex-wrap min-w-0" } else { "" };
     let statusbar_pad = if embedded { "px-0" } else { "px-5 max-[650px]:px-3" };
     let notebook_min_h = if embedded { "min-h-0" } else { "min-h-screen" };
     rsx! {
@@ -678,6 +692,16 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                     && (k.eq_ignore_ascii_case("z") || k.eq_ignore_ascii_case("y")) {
                     e.prevent_default();
                     writing.history(source(), e.modifiers().shift() || k.eq_ignore_ascii_case("y"));
+                }
+                // ⌘S saves a page kept on a server, as its Save button does.
+                if !e.is_composing() && !e.modifiers().alt() && !e.modifiers().shift()
+                    && e.modifiers().intersects(Modifiers::CONTROL | Modifiers::META)
+                    && matches!(e.key(), Key::Character(k) if k.eq_ignore_ascii_case("s"))
+                    && writing.page.peek().is_some() {
+                    e.prevent_default();
+                    if !e.is_auto_repeating() && writing.page_dirty() {
+                        writing.save_page();
+                    }
                 }
             },
             div { id: "mode-bar", class: "{DOCK_TOOLS} {dock_layout}",
