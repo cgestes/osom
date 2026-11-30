@@ -40,6 +40,8 @@ struct Mock {
     next_error: Arc<Mutex<Option<(String, StatusCode)>>>,
     /// What the bot's `getUpdates` returns, from its `offset`.
     updates: Arc<Mutex<Vec<Value>>>,
+    /// How long Google's token endpoint takes to answer.
+    token_delay: Arc<Mutex<Duration>>,
 }
 
 async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
@@ -140,6 +142,8 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             json!({"saved":true})
         }
         "/token" => {
+            let delay = *m.token_delay.lock().unwrap();
+            tokio::time::sleep(delay).await;
             let form = String::from_utf8(bytes).unwrap();
             let fields = reqwest::Url::parse(&format!("http://fixture/?{form}"))
                 .unwrap()
@@ -211,6 +215,7 @@ async fn fixture() -> Fixture {
         telegram_rows: Default::default(),
         next_error: Default::default(),
         updates: Default::default(),
+        token_delay: Default::default(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -1039,6 +1044,23 @@ async fn the_account_shows_the_scopes_google_granted_and_can_ask_google_again() 
     let ended = f.status("family", "device-a").await.google.unwrap();
     assert_eq!(ended.scopes, Some(vec![]));
     assert_eq!(ended.ask_again(), Some(allowed));
+}
+
+#[tokio::test]
+async fn checking_with_google_holds_up_no_other_connection_change() {
+    let f = fixture().await;
+    let (ticket, _) = f.signin("subset", ACCESS).await;
+    let confirm = "/api/spaces/family/connections/google/confirm";
+    assert_eq!(f.request(confirm, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
+    *f.provider.token_delay.lock().unwrap() = Duration::from_millis(600);
+    let check = "/api/spaces/family/connections/google/check";
+    let ((status, body), free) = tokio::join!(f.request(check, "device-a", Some(json!({}))), async {
+        // While Google is answering, another change can go ahead.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::timeout(Duration::from_millis(150), f.state.integrations.changes.lock()).await.is_ok()
+    });
+    assert!(free, "the check waited on Google with the changes lock held");
+    assert_eq!(status, 200, "{body}");
 }
 
 #[tokio::test]

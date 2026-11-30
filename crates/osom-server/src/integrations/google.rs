@@ -504,9 +504,8 @@ pub(super) async fn check(
     Extension(device): Extension<Token>,
     Json(_): Json<serde_json::Map<String, Value>>,
 ) -> ApiResult<Json<GoogleAccount>> {
-    let _guard = state.integrations.changes.lock().await;
     let (agent, _) = config_for(&state, &id, &device).await?;
-    let mut grant = read_grant(&state.config, &id)?
+    let grant = read_grant(&state.config, &id)?
         .filter(|grant| grant.agent == agent)
         .ok_or_else(|| fail(StatusCode::CONFLICT, "Connect a Google account to this space first."))?;
     let client = grant
@@ -527,9 +526,15 @@ pub(super) async fn check(
             format!("Google did not say what it grants (HTTP {}). Try again.", status.as_u16()),
         ));
     };
-    grant.account.scopes = Some(granted);
-    save_grant(&state.config, &id, &grant)?;
-    Ok(Json(grant.account))
+    // Google answered without `changes` held, which every connection
+    // change waits on. Keep its answer only for the grant it was asked about.
+    let _guard = state.integrations.changes.lock().await;
+    let mut current = read_grant(&state.config, &id)?
+        .filter(|now| now.agent == agent && now.refresh_token == grant.refresh_token)
+        .ok_or_else(|| fail(StatusCode::CONFLICT, "The Google account changed meanwhile. Check again."))?;
+    current.account.scopes = Some(granted);
+    save_grant(&state.config, &id, &current)?;
+    Ok(Json(current.account))
 }
 
 async fn attach(
