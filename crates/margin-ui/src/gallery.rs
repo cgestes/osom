@@ -348,10 +348,9 @@ mod tests {
         use blitz_dom::Document;
         use blitz_traits::shell::Viewport;
         use dioxus_native::DioxusDocument;
-        let (w, h) = (1180u32, 2600u32);
         let config = dioxus_native::DocumentConfig {
             font_ctx: Some(crate::typefaces::fonts()),
-            viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
+            viewport: Some(Viewport { window_size: (1180, 2600), ..Default::default() }),
             ..Default::default()
         };
         let mut doc = DioxusDocument::new(VirtualDom::new(|| rsx! { Gallery {} }), config);
@@ -360,18 +359,7 @@ mod tests {
             doc.poll(None);
             doc.inner.borrow_mut().resolve(0.0);
         }
-        let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-            |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
-            w,
-            h,
-        );
         let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/<name> sits two levels below the workspace").join("target");
-        std::fs::create_dir_all(&target).unwrap();
-        let path = target.join("ui-gallery.png");
-        let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header().unwrap().write_image_data(&pixels).unwrap();
-        println!("{}", path.display());
+        crate::testing::write_png(&doc, target.join("ui-gallery.png"));
     }
 }

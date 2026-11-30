@@ -29,6 +29,10 @@ mod icon;
 mod menu;
 mod message;
 mod scroll;
+// In every desktop build, not only tests': behind a feature, test builds would
+// compile each crate above this one a second time.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
+pub mod testing;
 pub mod typefaces;
 mod wizard;
 

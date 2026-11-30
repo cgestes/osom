@@ -254,19 +254,15 @@ impl PageFiles for NoteDraft {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use blitz_traits::shell::Viewport;
-    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use crate::test_support::window;
+    use dioxus_native::DioxusDocument;
     use margin_editor::testing::{backspace_text, click, commit_text, has, press, render, select, settle, tap, text, value};
     use osom_hub::{SpaceApi, spaces::Replica};
     use std::time::Duration;
 
-    /// The window on `space`, a copy kept on this Mac.
-    fn window_on(space: &hub::Space, start: Start) -> DioxusDocument {
-        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
-        let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
-        let config = DocumentConfig { viewport: Some(viewport), font_ctx: Some(margin_ui::typefaces::fonts()), ..Default::default() };
-        let mut doc = DioxusDocument::new(dom, config);
-        doc.initial_build();
+    /// The window, `size` big, on `space`, a copy kept on this Mac.
+    fn window_on(space: &hub::Space, start: Start, size: (u32, u32)) -> DioxusDocument {
+        let doc = window(start, size);
         let space = space.clone();
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
@@ -315,7 +311,7 @@ mod tests {
             space.write("car/README.md", "# Car\n", None).await.unwrap();
             space.write("car/notes/2020-01-02-0900-tyres.md", "# Tyres\n\nFront left is low.\n", None).await.unwrap();
         });
-        let mut doc = window_on(&space, Start::new(Some("car"), Some("notes"), None));
+        let mut doc = window_on(&space, Start::new(Some("car"), Some("notes"), None), (1320, 860));
         settle(&mut doc, Duration::from_secs(10), |doc| notes_of(doc, "car") == Some(1));
         render(&mut doc);
         let list = text(&doc, "topic-notes");
@@ -378,7 +374,6 @@ mod tests {
     #[ignore = "writes screenshots"]
     fn notes_shots() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").join("target/topics-shots");
-        std::fs::create_dir_all(&dir).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
         hub::block_on(async {
@@ -392,30 +387,15 @@ mod tests {
                 space.write(&format!("car/notes/{name}.md"), text, None).await.unwrap();
             }
         });
-        for (name, (w, h), open, tab, new) in [
-            ("notes-tab", (1320u32, 860u32), "car", "notes", false),
+        for (name, size, open, tab, new) in [
+            ("notes-tab", (1320, 860), "car", "notes", false),
             ("notes-overview", (1320, 860), "car", "overview", false),
             ("notes-new", (1320, 860), "car", "notes", true),
             ("notes-today", (1320, 860), "today", "", false),
             ("notes-phone", (390, 844), "car", "notes", false),
             ("notes-phone-new", (390, 844), "car", "notes", true),
         ] {
-            let viewport = Viewport { window_size: (w, h), ..Default::default() };
-            let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some(open), Some(tab), None) });
-            let config = DocumentConfig { viewport: Some(viewport), font_ctx: Some(margin_ui::typefaces::fonts()), ..Default::default() };
-            let mut doc = DioxusDocument::new(dom, config);
-            doc.initial_build();
-            let space = space.clone();
-            doc.vdom.in_scope(ScopeId::APP, || {
-                let mut ui = consume_context::<Ui>();
-                ui.error.set(None);
-                ui.live.set(Some(Live {
-                    endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-                    space: Some(space),
-                    zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
-                }));
-                ui.refresh.call(());
-            });
+            let mut doc = window_on(&space, Start::new(Some(open), Some(tab), None), size);
             settle(&mut doc, Duration::from_secs(10), |doc| notes_of(doc, "car") == Some(3));
             render(&mut doc);
             if new {
@@ -423,17 +403,7 @@ mod tests {
                 commit_text(&mut doc, "Tyres");
             }
             render(&mut doc);
-            let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-                |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
-                w,
-                h,
-            );
-            let path = dir.join(format!("{name}.png"));
-            let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&pixels).unwrap();
-            println!("{}", path.display());
+            margin_ui::testing::write_png(&doc, dir.join(format!("{name}.png")));
         }
     }
 }
