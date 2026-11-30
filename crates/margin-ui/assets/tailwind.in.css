@@ -16,86 +16,99 @@
 @source "../../margin-web/src";
 @source "../../osom/src";
 
-@theme {
+@theme inline {
   /* Surfaces */
-  --color-page: #fcfbf8;
-  --color-rail: #f3f2ef;
-  --color-surface: #ffffff;
-  --color-wash: #f4f4fd;
-  --color-pale: #e7e7fb;
+  --color-page: var(--page);
+  --color-rail: var(--rail);
+  --color-surface: var(--surface);
+  --color-wash: var(--wash);
+  --color-pale: var(--pale);
+  --color-qr-surface: var(--qr-surface);
+  --color-qr-ink: var(--qr-ink);
 
   /* Inks */
-  --color-ink: #22211f;
-  --color-ink-strong: #0f0e0c;
-  --color-muted: #5c5953;
-  --color-faint: #75716a;
-  --color-on-accent: #ffffff;
+  --color-ink: var(--ink);
+  --color-ink-strong: var(--ink-strong);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-on-accent: var(--on-accent);
 
   /* Rules */
-  --color-line: #e3e0da;
-  --color-line-strong: #cac6be;
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
 
   /* Accent ramp */
-  --color-accent: #5b5bd6;
-  --color-accent-deep: #4342ad;
-  --color-accent-soft: #d3d3f7;
-  --color-accent-ring: #9e9df0;
+  --color-accent: var(--accent);
+  --color-accent-deep: var(--accent-deep);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ring: var(--accent-ring);
 
   /* Floating dark toolbar */
-  --color-toolbar: #25244f;
-  --color-toolbar-edge: #3a3970;
-  --color-toolbar-ink: #f1f1fd;
-  --color-toolbar-hover: #4a4990;
+  --color-toolbar: var(--toolbar);
+  --color-toolbar-edge: var(--toolbar-edge);
+  --color-toolbar-ink: var(--toolbar-ink);
+  --color-toolbar-hover: var(--toolbar-hover);
 
   /* Status */
-  --color-ok: #3f9a6e;
-  --color-ok-wash: #ebf7f1;
-  --color-ok-line: #bde2ce;
-  --color-info: #2c6a91;
-  --color-info-wash: #ebf3f9;
-  --color-info-line: #bfd6e7;
-  --color-warn: #c97a16;
-  --color-warn-ink: #5f4c17;
-  --color-warn-wash: #f8f2e1;
-  --color-warn-line: #e3d3a8;
-  --color-alert: #944a34;
-  --color-alert-wash: #f9eee8;
-  --color-alert-line: #e3c4b8;
+  --color-ok: var(--ok);
+  --color-ok-wash: var(--ok-wash);
+  --color-ok-line: var(--ok-line);
+  --color-info: var(--info);
+  --color-info-wash: var(--info-wash);
+  --color-info-line: var(--info-line);
+  --color-warn: var(--warn);
+  --color-warn-ink: var(--warn-ink);
+  --color-warn-wash: var(--warn-wash);
+  --color-warn-line: var(--warn-line);
+  --color-alert: var(--alert);
+  --color-alert-wash: var(--alert-wash);
+  --color-alert-line: var(--alert-line);
 
   /* Conversation sources */
-  --color-telegram: #2c6a91;
-  --color-telegram-wash: #ebf3f9;
-  --color-slack: #6d4479;
-  --color-slack-wash: #eee6f0;
-  --color-chat: #5b5bd6;
-  --color-chat-wash: #e7e7fb;
+  --color-telegram: var(--telegram);
+  --color-telegram-wash: var(--telegram-wash);
+  --color-slack: var(--slack);
+  --color-slack-wash: var(--slack-wash);
+  --color-chat: var(--chat);
+  --color-chat-wash: var(--chat-wash);
 
   /* Tile hues */
-  --color-hue-slate: #2f5d75;
-  --color-hue-slate-wash: #e3ebf0;
-  --color-hue-rose: #9a4a42;
-  --color-hue-rose-wash: #f5e5e3;
-  --color-hue-clay: #8a5532;
-  --color-hue-clay-wash: #f3e7dc;
-  --color-hue-ochre: #7a6220;
-  --color-hue-ochre-wash: #f2ecd6;
-  --color-hue-plum: #6a4a82;
-  --color-hue-plum-wash: #ece5f1;
-  --color-hue-pine: #5b5bd6;
-  --color-hue-pine-wash: #e7e7fb;
+  --color-hue-slate: var(--hue-slate);
+  --color-hue-slate-wash: var(--hue-slate-wash);
+  --color-hue-rose: var(--hue-rose);
+  --color-hue-rose-wash: var(--hue-rose-wash);
+  --color-hue-clay: var(--hue-clay);
+  --color-hue-clay-wash: var(--hue-clay-wash);
+  --color-hue-ochre: var(--hue-ochre);
+  --color-hue-ochre-wash: var(--hue-ochre-wash);
+  --color-hue-plum: var(--hue-plum);
+  --color-hue-plum-wash: var(--hue-plum-wash);
+  --color-hue-pine: var(--hue-pine);
+  --color-hue-pine-wash: var(--hue-pine-wash);
 
   /* Syntax highlighting */
-  --color-syn-comment: #6f6a61;
-  --color-syn-keyword: #5b48c8;
-  --color-syn-string: #2b7553;
-  --color-syn-number: #a65518;
-  --color-syn-type: #235d82;
-  --color-syn-function: #4342ad;
-  --color-syn-constant: #88407e;
-  --color-syn-attribute: #7c581c;
-  --color-syn-operator: #6b665e;
-  --color-syn-tag: #9a3e38;
+  --color-syn-comment: var(--syn-comment);
+  --color-syn-keyword: var(--syn-keyword);
+  --color-syn-string: var(--syn-string);
+  --color-syn-number: var(--syn-number);
+  --color-syn-type: var(--syn-type);
+  --color-syn-function: var(--syn-function);
+  --color-syn-constant: var(--syn-constant);
+  --color-syn-attribute: var(--syn-attribute);
+  --color-syn-operator: var(--syn-operator);
+  --color-syn-tag: var(--syn-tag);
 
+  /* Behind a dialog */
+  --color-scrim: var(--scrim);
+
+  /* Shadows */
+  --shadow-pop: var(--shadow-pop);
+  --shadow-menu: var(--shadow-menu);
+  --shadow-bar: var(--shadow-bar);
+  --shadow-side: var(--shadow-side);
+}
+
+@theme {
   /* Fonts */
   --font-sans: "Geist", -apple-system, system-ui, sans-serif;
   --font-display: "Geist", -apple-system, system-ui, sans-serif;
@@ -118,15 +131,6 @@
   --radius-md: 7px;
   --radius-lg: 10px;
   --radius-full: 999px;
-
-  /* Behind a dialog */
-  --color-scrim: #0f0e0c6b;
-
-  /* Shadows */
-  --shadow-pop: 0 6px 20px rgba(22, 21, 44, .14);
-  --shadow-menu: 0 8px 26px rgba(22, 21, 44, .15);
-  --shadow-bar: 0 4px 14px rgba(22, 21, 44, .2);
-  --shadow-side: -8px 0 24px rgba(22, 21, 44, .12);
 }
 
 /* Margin's semantic typography roles (matching theme.css tokens). */

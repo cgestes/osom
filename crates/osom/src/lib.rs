@@ -13,6 +13,7 @@ pub mod commands;
 pub mod link;
 mod live;
 mod view;
+mod appearance;
 mod chat;
 mod connection;
 mod connection_settings;
@@ -298,6 +299,8 @@ struct Ui {
     chat_width: Signal<f64>,
     /// Folded topic ids per space (lowercased for case-insensitive matching).
     folded_topics: Signal<BTreeMap<String, BTreeSet<String>>>,
+    /// Appearance preference: follow system, light, or dark.
+    theme: Signal<hub::ThemePreference>,
     /// Active panel resize drag, if any.
     dragging: Signal<Option<DragEdge>>,
     /// Whether the titlebar status & settings menu popover is open.
@@ -331,8 +334,16 @@ impl Ui {
                 left_width: *self.left_width.peek(),
                 chat_width: *self.chat_width.peek(),
                 folded_topics: self.folded_topics.peek().clone(),
+                theme: *self.theme.peek(),
             };
             let _ = layout.save();
+        }
+    }
+
+    fn set_theme(mut self, theme: hub::ThemePreference) {
+        if *self.theme.peek() != theme {
+            self.theme.set(theme);
+            self.save_layout();
         }
     }
 
@@ -635,6 +646,7 @@ pub fn Shell(start: Start) -> Element {
         left_width: use_signal(|| initial_layout.left_width),
         chat_width: use_signal(|| initial_layout.chat_width),
         folded_topics: use_signal(|| initial_layout.folded_topics.clone()),
+        theme: use_signal(|| initial_layout.theme),
         dragging: use_signal(|| None),
         status_menu_open: use_signal(|| false),
         chat_scope: use_signal(|| ChatScope::Context),
@@ -732,6 +744,7 @@ pub fn Shell(start: Start) -> Element {
             chat::send(ui, q.text);
         }
     });
+    let resolved_theme = appearance::use_theme(ui.theme);
     let shown = (ui.column)().name();
     let left_closed = !(ui.left_open)();
     let chat_closed = !(ui.chat_open)();
@@ -741,6 +754,7 @@ pub fn Shell(start: Start) -> Element {
         style { "{SHELL_CSS}" }
         div {
             id: "osom-shell",
+            "data-theme": resolved_theme.as_str(),
             class: "show-{shown} flex flex-col w-full h-screen overflow-hidden font-sans text-body/[1.45] font-normal text-ink bg-page",
             class: if left_closed { "left-closed" },
             class: if chat_closed { "chat-closed" },

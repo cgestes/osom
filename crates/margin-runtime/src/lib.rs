@@ -20,6 +20,7 @@ mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
 pub mod opened;
+pub mod theme;
 pub mod worker;
 
 /// In a browser, restarting into a newer build is the reload button.

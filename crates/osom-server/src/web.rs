@@ -81,12 +81,16 @@ pub const LINK_PAGE: &str = r#"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Osom</title>
 <style>
-body { margin: 0; padding: 48px 24px; font: 15px/1.5 -apple-system, system-ui, sans-serif; color: #2b2a27; background: #faf9f6; }
+body { margin: 0; padding: 48px 24px; font: 15px/1.5 -apple-system, system-ui, sans-serif; color: #22211f; background: #fcfbf8; }
 main { max-width: 28rem; margin: 0 auto; }
-a { color: #125066; }
+a { color: #5b5bd6; }
+@media (prefers-color-scheme: dark) {
+  body { color: #eae7e0; background: #1b1a18; }
+  a { color: #7f7ff2; }
+}
 </style>
 </head>
 <body>

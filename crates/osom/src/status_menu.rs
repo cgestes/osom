@@ -187,6 +187,8 @@ pub(super) fn StatusMenu() -> Element {
                             ui.open_connection();
                         },
                     }
+                    MenuSeparator {}
+                    appearance::ThemeSwitch {}
                     if live.is_some() && !paired {
                         MenuSeparator {}
                         MenuItem {

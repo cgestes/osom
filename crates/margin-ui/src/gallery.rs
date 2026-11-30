@@ -21,8 +21,9 @@ pub fn section(title: &str, children: Element) -> Element {
 /// The gallery window. Children are sections the host adds for what it
 /// builds from these components (`section`): they go before the icons.
 #[component]
-pub fn Gallery(children: Element) -> Element {
+pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Element {
     let noop = move |_| {};
+    let mut dark = use_signal(move || initial_dark);
     let text = use_signal(String::new);
     let filled = use_signal(|| "Front-left sensor failing".to_string());
     let mut tab = use_signal(|| 1usize);
@@ -52,11 +53,21 @@ pub fn Gallery(children: Element) -> Element {
         .enumerate()
         .map(|(i, l)| Segment { id: ["g-rich", "g-live", "g-source"][i].into(), label: l, tip: None, selected: i == segment() })
         .collect::<Vec<_>>();
+    let theme_segments = vec![
+        Segment { id: "g-theme-light".into(), label: "Light", tip: None, selected: !dark() },
+        Segment { id: "g-theme-dark".into(), label: "Dark", tip: None, selected: dark() },
+    ];
+    let theme_attr = if dark() { "dark" } else { "light" };
     rsx! {
         style { "{CSS}" }
         typefaces::FontFaces {}
-        main { class: "flex flex-col gap-6 px-8 pt-6 pb-12 bg-page text-ink type-ui leading-[1.45]",
-            h1 { class: "m-0 type-h1", "Margin design system" }
+        main {
+            "data-theme": theme_attr,
+            class: "flex flex-col gap-6 min-h-screen px-8 pt-6 pb-12 bg-page text-ink type-ui leading-[1.45]",
+            div { class: "flex items-center justify-between gap-4 flex-wrap",
+                h1 { class: "m-0 type-h1", "Margin design system" }
+                Segmented { label: "Theme", items: theme_segments, onselect: move |i| dark.set(i == 1) }
+            }
             p { class: "m-0 text-muted", "Tokens from assets/theme.css and Tailwind v4 utilities compiled into margin_ui::CSS. Features compose these components; they add layout only." }
             {section("Buttons", rsx! {
                 div { class: ROW,
@@ -315,12 +326,7 @@ pub fn Gallery(children: Element) -> Element {
 mod tests {
     use super::*;
 
-    /// Paint the gallery to `target/ui-gallery.png`: this crate's components,
-    /// without the sections a host adds (`margin ui` shows those too).
-    /// `cargo test -p margin-ui ui_gallery_shot -- --ignored`
-    #[test]
-    #[ignore = "writes a screenshot"]
-    fn ui_gallery_shot() {
+    fn render_gallery(initial_dark: bool, filename: &str) {
         use blitz_dom::Document;
         use blitz_traits::shell::Viewport;
         use dioxus_native::DioxusDocument;
@@ -330,7 +336,13 @@ mod tests {
             viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
             ..Default::default()
         };
-        let mut doc = DioxusDocument::new(VirtualDom::new(|| rsx! { Gallery {} }), config);
+        let mut doc = DioxusDocument::new(
+            VirtualDom::new_with_props(
+                |dark: bool| rsx! { Gallery { initial_dark: dark } },
+                initial_dark,
+            ),
+            config,
+        );
         doc.initial_build();
         for _ in 0..6 {
             doc.poll(None);
@@ -343,11 +355,28 @@ mod tests {
         );
         let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/<name> sits two levels below the workspace").join("target");
         std::fs::create_dir_all(&target).unwrap();
-        let path = target.join("ui-gallery.png");
+        let path = target.join(filename);
         let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header().unwrap().write_image_data(&pixels).unwrap();
         println!("{}", path.display());
+    }
+
+    /// Paint the gallery to `target/ui-gallery.png`: this crate's components,
+    /// without the sections a host adds (`margin ui` shows those too).
+    /// `cargo test -p margin-ui ui_gallery_shot -- --ignored`
+    #[test]
+    #[ignore = "writes a screenshot"]
+    fn ui_gallery_shot() {
+        render_gallery(false, "ui-gallery.png");
+    }
+
+    /// Paint the gallery in dark mode to `target/ui-gallery-dark.png`.
+    /// `cargo test -p margin-ui ui_gallery_dark_shot -- --ignored`
+    #[test]
+    #[ignore = "writes a screenshot"]
+    fn ui_gallery_dark_shot() {
+        render_gallery(true, "ui-gallery-dark.png");
     }
 }

@@ -40,7 +40,17 @@ fn site_connection(published: Option<crate::Endpoints>, previous: Option<crate::
     }
 }
 
-/// Persisted shell panel layout (open state, pixel widths, and folded topics per space).
+/// The user's appearance choice: follow the OS/browser, or pin light or dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Persisted shell panel layout (open state, pixel widths, folded topics per space, and theme).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiLayout {
     #[serde(default = "default_true")]
@@ -53,6 +63,8 @@ pub struct UiLayout {
     pub chat_width: f64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folded_topics: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    pub theme: ThemePreference,
 }
 
 fn default_true() -> bool {
@@ -75,6 +87,7 @@ impl Default for UiLayout {
             left_width: default_left_width(),
             chat_width: default_chat_width(),
             folded_topics: BTreeMap::new(),
+            theme: ThemePreference::System,
         }
     }
 }
@@ -903,5 +916,24 @@ mod tests {
         assert_eq!(reloaded.folded_topics.len(), 1);
         assert!(reloaded.folded_topics["personal"].contains("people"));
         assert!(reloaded.folded_topics["personal"].contains("house"));
+        assert_eq!(reloaded.theme, super::ThemePreference::System);
+    }
+
+    #[test]
+    fn ui_layout_persists_theme_preference_and_defaults_to_system() {
+        let old: super::UiLayout = serde_json::from_str(r#"{"left_open":true}"#).unwrap();
+        assert_eq!(old.theme, super::ThemePreference::System);
+
+        for (pref, expected_json) in [
+            (super::ThemePreference::System, r#""theme":"system""#),
+            (super::ThemePreference::Light, r#""theme":"light""#),
+            (super::ThemePreference::Dark, r#""theme":"dark""#),
+        ] {
+            let layout = super::UiLayout { theme: pref, ..Default::default() };
+            let saved = serde_json::to_string(&layout).unwrap();
+            assert!(saved.contains(expected_json), "expected {expected_json} in {saved}");
+            let reloaded: super::UiLayout = serde_json::from_str(&saved).unwrap();
+            assert_eq!(reloaded.theme, pref);
+        }
     }
 }

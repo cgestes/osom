@@ -301,7 +301,7 @@ pub fn QrCode(text: String, label: String, #[props(default = 136)] size: u32) ->
     }
     let view = width + 4;
     rsx! {
-        span { class: "inline-flex flex-none p-1.5 rounded-md bg-surface border border-solid border-line text-ink",
+        span { class: "inline-flex flex-none p-1.5 rounded-md bg-qr-surface border border-solid border-line text-qr-ink",
             svg { "role": "img", "aria-label": "{label}", width: "{size}", height: "{size}", view_box: "-2 -2 {view} {view}",
                 shape_rendering: "crispEdges", fill: "currentColor",
                 path { d: "{modules}" }

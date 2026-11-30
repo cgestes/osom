@@ -1125,3 +1125,165 @@ fn topics_fold_in_the_sidebar_and_unfold_when_navigating_to_a_descendant() {
         assert!(!ui.is_topic_folded("house/hot-water"));
     });
 }
+
+#[test]
+fn appearance_switch_in_settings_supports_dark_light_and_live_system_changes() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{attribute, has, render, tap};
+    use margin_runtime::theme::{Theme, notify_system_theme, system_theme};
+
+    struct RestoreSystemTheme(Theme);
+    impl Drop for RestoreSystemTheme {
+        fn drop(&mut self) {
+            notify_system_theme(self.0);
+        }
+    }
+
+    let _restore = RestoreSystemTheme(system_theme());
+    notify_system_theme(Theme::Light);
+
+    let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("today"), None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+    doc.initial_build();
+    render(&mut doc);
+
+    // Starts in System mode following the current light system appearance.
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("light"));
+
+    // Open the status & settings menu and verify the Appearance switch is present.
+    tap(&mut doc, "osom-status-trigger");
+    assert!(has(&doc, "osom-appearance"));
+    assert_eq!(attribute(&doc, "osom-theme-system", "aria-pressed").as_deref(), Some("true"));
+    assert_eq!(attribute(&doc, "osom-theme-light", "aria-pressed").as_deref(), Some("false"));
+    assert_eq!(attribute(&doc, "osom-theme-dark", "aria-pressed").as_deref(), Some("false"));
+
+    // In System mode, an automatic OS switch to dark mode updates the shell live.
+    notify_system_theme(Theme::Dark);
+    render(&mut doc);
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("dark"));
+
+    // Selecting Light pins light mode even while the system stays dark.
+    tap(&mut doc, "osom-theme-light");
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("light"));
+    assert_eq!(attribute(&doc, "osom-theme-light", "aria-pressed").as_deref(), Some("true"));
+    assert!(has(&doc, "osom-status-menu"), "switching theme keeps the menu open for immediate preview");
+
+    // Selecting Dark pins dark mode even when the system switches back to light.
+    tap(&mut doc, "osom-theme-dark");
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("dark"));
+    assert_eq!(attribute(&doc, "osom-theme-dark", "aria-pressed").as_deref(), Some("true"));
+    notify_system_theme(Theme::Light);
+    render(&mut doc);
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("dark"));
+
+    // Returning to System immediately picks up the current light system theme,
+    // and continues following subsequent OS changes automatically.
+    tap(&mut doc, "osom-theme-system");
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("light"));
+    notify_system_theme(Theme::Dark);
+    render(&mut doc);
+    assert_eq!(attribute(&doc, "osom-shell", "data-theme").as_deref(), Some("dark"));
+}
+
+/// Paint Osom's main window with the status & settings menu open in light and dark mode
+/// for visual inspection: `cargo test -p osom dark_mode_shot -- --ignored --nocapture`
+#[test]
+#[ignore = "writes screenshots"]
+fn dark_mode_shot() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{render, tap};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root")
+        .join("target/topics-shots");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let (w, h) = (1320u32, 860u32);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("today"), None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        font_ctx: Some(margin_ui::typefaces::fonts()),
+        viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
+        ..Default::default()
+    });
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.ws.set(Some(Workspace {
+            today: "2026-11-30".into(),
+            inbox_title: "Inbox".into(),
+            topics: vec![
+                TopicView {
+                    id: "car".into(),
+                    title: "Car".into(),
+                    next: "WOF · 14 Dec".into(),
+                    icon: Icon::Car,
+                    hue: ui::Hue::Slate,
+                    unread: true,
+                    agenda: vec![Agenda {
+                        title: "Book the contrôle technique".into(),
+                        sort: "2026-12-03".into(),
+                        repeats: true,
+                        deliver_to: "Telegram car group".into(),
+                        primary: true,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                TopicView {
+                    id: "house".into(),
+                    title: "House".into(),
+                    next: "Plumber · Thu".into(),
+                    icon: Icon::Home,
+                    hue: ui::Hue::Clay,
+                    agenda: vec![Agenda {
+                        title: "Hot water cylinder check".into(),
+                        sort: "2026-12-04".into(),
+                        deliver_to: "House notes".into(),
+                        primary: true,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                TopicView {
+                    id: "people".into(),
+                    title: "People".into(),
+                    icon: Icon::Users,
+                    hue: ui::Hue::Plum,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }));
+    });
+    render(&mut doc);
+    tap(&mut doc, "osom-status-trigger");
+
+    let write_png = |doc: &mut DioxusDocument, name: &str| {
+        let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+            |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
+            w,
+            h,
+        );
+        let path = dir.join(name);
+        let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&pixels).unwrap();
+        println!("{}", path.display());
+    };
+
+    tap(&mut doc, "osom-theme-light");
+    render(&mut doc);
+    write_png(&mut doc, "osom-settings-light.png");
+
+    tap(&mut doc, "osom-theme-dark");
+    render(&mut doc);
+    write_png(&mut doc, "osom-settings-dark.png");
+}
