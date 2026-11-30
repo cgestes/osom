@@ -236,8 +236,8 @@ async fn link_groups(space: &Space, agent: &str, data: &mut SpaceData, chats: &C
     let Some(readme) = data.readme.as_ref().filter(|_| !data.requests.is_empty()) else { return Ok(()) };
     let shared = model::shared_chats(&chats.sessions, agent, |key| chats.turns.get(key).map(Vec::as_slice));
     let mut text = readme.text.clone();
-    for (topic, chat) in model::answered_requests(&data.requests, &shared) {
-        if let Some(linked) = model::link_group(&text, &topic, &chat.chat_id, &chat.title) {
+    for (request, chat) in model::answered_requests(&data.requests, &shared) {
+        if let Some(linked) = model::link_group(&text, &request, &chat.chat_id, &chat.title) {
             text = linked;
         }
     }

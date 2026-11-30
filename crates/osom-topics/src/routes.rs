@@ -207,15 +207,17 @@ fn without(readme: &str, drop: impl Fn(&Row) -> bool) -> Option<String> {
     (!splices.is_empty()).then(|| spliced(readme, splices))
 }
 
-/// The README with `topic`'s request row filled in with the group the user
-/// made, or dropped when a row routes that group to the topic already;
-/// `None` when there is no such request (anymore).
-pub fn link_group(readme: &str, topic: &str, chat_id: &str, title: &str) -> Option<String> {
+/// The README with `request`'s row filled in with the group the user made,
+/// or dropped when a row routes that group to the topic already; `None`
+/// when that request is gone. Another request for the same topic keeps its
+/// own row until its own group comes back.
+pub fn link_group(readme: &str, request: &GroupRequest, chat_id: &str, title: &str) -> Option<String> {
     let maps = maps(readme);
-    if rows(&maps).filter_map(|r| r.route()).any(|r| r.channel == chat_id && r.target == topic) {
-        return without(readme, |r| r.request().is_some_and(|q| q.topic == topic));
+    let asked = |r: &Row| r.request().as_ref() == Some(request);
+    if rows(&maps).filter_map(|r| r.route()).any(|r| r.channel == chat_id && r.target == request.topic) {
+        return without(readme, asked);
     }
-    let row = rows(&maps).find(|r| r.request().is_some_and(|q| q.topic == topic))?;
+    let row = rows(&maps).find(|r| asked(r))?;
     let mut splices = vec![row.table.edit_cell(readme, row.index, row.cols.id, chat_id)];
     if let Some(label) = row.cols.label {
         let name = match title.trim() {

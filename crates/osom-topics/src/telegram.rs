@@ -76,14 +76,14 @@ pub fn shared_chats<'t>(sessions: &[Session], agent: &str, turns: impl Fn(&str) 
         .collect()
 }
 
-/// The group each request got: (topic, chat), the chat its bot shared with
-/// its id.
-pub fn answered_requests(requests: &[GroupRequest], shared: &[SharedChat]) -> Vec<(String, SharedChat)> {
+/// The group each request got: (request, chat), the chat its bot shared
+/// with its id.
+pub fn answered_requests(requests: &[GroupRequest], shared: &[SharedChat]) -> Vec<(GroupRequest, SharedChat)> {
     requests
         .iter()
         .filter_map(|req| {
             let chat = shared.iter().find(|s| s.request == req.id && s.bot == req.bot)?;
-            Some((req.topic.clone(), chat.clone()))
+            Some((req.clone(), chat.clone()))
         })
         .collect()
 }

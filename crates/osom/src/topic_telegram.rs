@@ -154,7 +154,7 @@ pub(super) fn TopicTelegram(id: String, title: String, links: Vec<TelegramLink>,
             div { class: "mb-3", Banner { text, tone: Tone::Alert } }
         }
         if linking() {
-            LinkTelegramDialog { id, title, links, onclose: move |()| linking.set(false) }
+            LinkTelegramDialog { id, title, links, requested, onclose: move |()| linking.set(false) }
         }
     }
 }
@@ -162,7 +162,7 @@ pub(super) fn TopicTelegram(id: String, title: String, links: Vec<TelegramLink>,
 /// Link a topic to Telegram: ask the bot for a group, or pick a group the
 /// bot is already in.
 #[component]
-fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramLink>, onclose: EventHandler<()>) -> Element {
+fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramLink>, requested: bool, onclose: EventHandler<()>) -> Element {
     let ui = use_context::<Ui>();
     let busy = use_signal(|| false);
     let notice = use_signal(|| None::<String>);
@@ -213,11 +213,19 @@ fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramLink>, onclo
                         icon: Icon::Plus,
                         text: "Ask the bot for a group",
                         variant: Variant::Primary,
-                        disabled: busy() || dm.is_none(),
+                        // Only one request at a time: a second one would wait
+                        // for a group the user may never choose.
+                        disabled: busy() || dm.is_none() || requested,
                         onclick: ask,
                     }
                 }
-                div { class: "text-faint text-[12px]/[1.45]", "{group_hint(paired, dm.as_ref())}" }
+                div { class: "text-faint text-[12px]/[1.45]",
+                    if requested {
+                        "The bot is already waiting for the group you choose in Telegram. Cancel that request to ask again."
+                    } else {
+                        "{group_hint(paired, dm.as_ref())}"
+                    }
+                }
             }
             h3 { class: "m-0 mt-2 text-faint type-label uppercase", "Groups the bot is in" }
             if groups.is_empty() {

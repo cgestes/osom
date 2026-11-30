@@ -370,21 +370,39 @@ fn a_group_request_waits_in_the_channel_map_until_the_group_is_shared() {
     assert!(md.contains("| Telegram group | requested 2026-11-29T18:02:11Z via telegram.home, request 4821 | `boat/` |"));
     assert_eq!(routes(&md), routes(README), "a request routes nothing yet");
     let request = GroupRequest { topic: "boat".into(), bot: "telegram.home".into(), id: 4821 };
-    assert_eq!(group_requests(&md), [request]);
+    assert_eq!(group_requests(&md), [request.clone()]);
 
-    let linked = link_group(&md, "boat", "-1009000000001", "Boat | crew").unwrap();
+    let linked = link_group(&md, &request, "-1009000000001", "Boat | crew").unwrap();
     assert!(linked.contains("| Telegram · Boat \\| crew | -1009000000001 | `boat/` |"));
     assert!(group_requests(&linked).is_empty());
     let boat = routes(&linked).into_iter().find(|r| r.target == "boat").unwrap();
     assert_eq!((boat.label.as_str(), boat.channel.as_str()), ("Telegram · Boat | crew", "-1009000000001"));
     assert!(boat.telegram() && boat.matches("telegram_home_-1009000000001_14_14_cgestes"), "its forum topics too");
-    assert_eq!(link_group(&linked, "boat", "-1009000000001", "Boat"), None, "answered once");
+    assert_eq!(link_group(&linked, &request, "-1009000000001", "Boat"), None, "answered once");
 
     // The agent routed the group itself: the request just goes.
     let by_agent = add_route(&md, "Boat group", "-1009000000001", "boat");
-    let done = link_group(&by_agent, "boat", "-1009000000001", "Boat").unwrap();
+    let done = link_group(&by_agent, &request, "-1009000000001", "Boat").unwrap();
     assert_eq!(done, format!("{}| Boat group | -1009000000001 | `boat/` |\n", README));
     assert_eq!(cancel_request(&md, "boat").as_deref(), Some(README));
+}
+
+#[test]
+fn each_group_fills_the_row_of_the_request_it_answers() {
+    let first = request_group(README, "boat", 0, "telegram.home", 7);
+    let both = request_group(&first, "boat", 60, "telegram.home", 9);
+    let [seven, nine] = <[GroupRequest; 2]>::try_from(group_requests(&both)).unwrap();
+    assert_eq!((seven.id, nine.id), (7, 9));
+
+    // Request 9's group comes back first: request 7 keeps waiting.
+    let linked = link_group(&both, &nine, "-1009", "Second").unwrap();
+    assert!(linked.contains("| Telegram · Second | -1009 | `boat/` |"));
+    assert_eq!(group_requests(&linked), [seven.clone()]);
+    assert!(linked.contains("via telegram.home, request 7 |"), "request 7's row is untouched");
+
+    // A group already routed to the topic only drops the request it answers.
+    let routed = add_route(&both, "Boat group", "-1009", "boat");
+    assert_eq!(group_requests(&link_group(&routed, &nine, "-1009", "Boat").unwrap()), [seven]);
 }
 
 #[test]
@@ -402,12 +420,13 @@ fn a_topic_links_and_unlinks_chats_in_the_channel_map() {
 
 #[test]
 fn a_map_keeps_its_own_column_order() {
+    let boat = GroupRequest { topic: "boat".into(), bot: "telegram.home".into(), id: 7 };
     let md = "| Channel ID | Folder | Chat |\n|---|---|---|\n| -1001 | `car/` | Car group |\n";
     assert_eq!(routes(md)[0].label, "Car group");
     let asked = request_group(md, "boat", 0, "telegram.home", 7);
     assert!(asked.ends_with("| requested 1970-01-01T00:00:00Z via telegram.home, request 7 | `boat/` | Telegram group |\n"));
     assert_eq!(group_requests(&asked)[0].topic, "boat");
-    let linked = link_group(&asked, "boat", "-1002", "Boat").unwrap();
+    let linked = link_group(&asked, &boat, "-1002", "Boat").unwrap();
     assert!(linked.ends_with("| -1002 | `boat/` | Telegram · Boat |\n"));
 
     // A map with no column to name the chat still holds a request.
@@ -415,13 +434,14 @@ fn a_map_keeps_its_own_column_order() {
     let asked = request_group(bare, "boat", 0, "telegram.home", 7);
     assert_eq!(group_requests(&asked)[0].topic, "boat");
     assert_eq!(routes(&asked).len(), 1, "the request routes nothing");
-    assert!(link_group(&asked, "boat", "-1002", "Boat").unwrap().ends_with("| `boat/` | -1002 |\n"));
+    assert!(link_group(&asked, &boat, "-1002", "Boat").unwrap().ends_with("| `boat/` | -1002 |\n"));
 }
 
 #[test]
 fn edits_keep_the_rest_of_the_map_as_written() {
     let md = "| Chat   | Channel ID | Folder  |\n|--------|------------|---------|\n| Car    | -1001      | `car/`  |\n| Boat   | requested 2026-11-29T18:02:11Z via telegram.home, request 7 | `boat/` |\n";
-    let linked = link_group(md, "boat", "-1002", "Boat").unwrap();
+    let boat = GroupRequest { topic: "boat".into(), bot: "telegram.home".into(), id: 7 };
+    let linked = link_group(md, &boat, "-1002", "Boat").unwrap();
     assert_eq!(linked, md.replace("| Boat   | requested 2026-11-29T18:02:11Z via telegram.home, request 7 |", "| Telegram · Boat | -1002 |"));
     assert_eq!(unlink(md, "car", "-1001").unwrap(), md.replace("| Car    | -1001      | `car/`  |\n", ""));
     let crlf = md.replace('\n', "\r\n");
@@ -458,7 +478,7 @@ fn each_request_takes_the_group_its_bot_shared_with_its_id() {
     let request = |topic: &str, id: i32| GroupRequest { topic: topic.into(), bot: "telegram.home".into(), id };
     let chats = [shared("-1002", 11, "telegram.home"), shared("-1003", 12, "telegram.work"), shared("-1004", 12, "telegram.home")];
     let got = answered_requests(&[request("boat", 12), request("sailing", 11), request("ski", 13)], &chats);
-    let got: Vec<_> = got.iter().map(|(t, c)| (t.as_str(), c.chat_id.as_str())).collect();
+    let got: Vec<_> = got.iter().map(|(r, c)| (r.topic.as_str(), c.chat_id.as_str())).collect();
     assert_eq!(got, [("boat", "-1004"), ("sailing", "-1002")], "another bot's request 12 answers nothing here");
     assert!(request_id(5) == 5 && request_id(0) == 1 && request_id(u64::MAX) > 0);
 }
