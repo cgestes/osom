@@ -599,7 +599,7 @@ mod tests {
         use margin_editor::testing::{has, open, text};
         let mut doc = open(VirtualDom::new(|| {
             let gateway = use_signal(|| None::<Live>);
-            let bot = VerifiedBot { channel: "telegram.osom_bot_1".into(), username: "family_osom_bot".into() };
+            let bot = VerifiedBot { channel: hub::TelegramChannelId::osom_bot(1), username: "family_osom_bot".into() };
             rsx! { div { id: "start-step",
                 StartTap { gateway, space_id: "family", bot, link: "https://t.me/family_osom_bot?start=abc", onconnected: |_| {}, onrenew: |_| {} }
             } }

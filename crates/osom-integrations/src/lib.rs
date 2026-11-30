@@ -103,6 +103,32 @@ impl GoogleService {
         }
     }
 
+    /// What changing it lets the agent do, and its limits, as the apps
+    /// offer it: `None` for a service that stays read-only.
+    pub fn change(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Drive => Some(("Upload files to Drive", "Adds files from this space. It can’t change or delete your other files.")),
+            Self::Gmail => None,
+            Self::Docs => Some(("Create and edit Docs", "Any document this Google account can edit.")),
+            Self::Sheets => Some(("Create and edit Sheets", "Any spreadsheet this Google account can edit.")),
+        }
+    }
+
+    /// The Drive file type of its files, for the services found through
+    /// Drive's file list that have one of their own.
+    pub fn drive_mime(self) -> Option<&'static str> {
+        match self {
+            Self::Docs => Some("application/vnd.google-apps.document"),
+            Self::Sheets => Some("application/vnd.google-apps.spreadsheet"),
+            Self::Drive | Self::Gmail => None,
+        }
+    }
+
+    /// The service whose files have the Drive file type `mime`, if any.
+    pub fn of_drive_mime(mime: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.drive_mime() == Some(mime))
+    }
+
     /// Its Google Cloud API, as (name, service id).
     pub fn api(self) -> (&'static str, &'static str) {
         match self {
@@ -261,7 +287,8 @@ impl ConnectionChoices {
 /// `telegram_<alias>`, its settings under `/channels/telegram/<alias>`.
 /// A bot added through Osom has the alias `osom_bot_<its Telegram id>`.
 /// JSON carries it as the plain string.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct TelegramChannelId(String);
 
 impl TelegramChannelId {
@@ -324,10 +351,29 @@ impl From<TelegramChannelId> for String {
     }
 }
 
+impl TryFrom<String> for TelegramChannelId {
+    type Error = String;
+    fn try_from(channel: String) -> Result<Self, String> {
+        Self::parse(&channel).ok_or_else(|| format!("{channel:?} is not a Telegram channel"))
+    }
+}
+
+impl PartialEq<&str> for TelegramChannelId {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl std::fmt::Display for TelegramChannelId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// A bot whose token Telegram verified. Only the public identity leaves the gateway.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifiedBot {
-    pub channel: String,
+    pub channel: TelegramChannelId,
     pub username: String,
 }
 
@@ -335,9 +381,7 @@ impl VerifiedBot {
     pub fn is_bot_identity(&self, identity: &str) -> bool {
         let identity = identity.trim().trim_start_matches('@');
         self.username.eq_ignore_ascii_case(identity)
-            || TelegramChannelId::parse(&self.channel)
-                .and_then(|c| c.osom_bot_id())
-                .is_some_and(|id| id.to_string() == identity)
+            || self.channel.osom_bot_id().is_some_and(|id| id.to_string() == identity)
     }
 }
 
@@ -347,7 +391,7 @@ impl VerifiedBot {
 #[serde(tag = "stage", rename_all = "snake_case")]
 pub enum TelegramClaim {
     Waiting { link: String, expires_in: u64 },
-    Connected { channel: String, username: String, person: String },
+    Connected { channel: TelegramChannelId, username: String, person: String },
     Expired,
     Failed { message: String },
 }
@@ -364,7 +408,7 @@ pub enum TelegramHealth {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TelegramChannel {
-    pub channel: String,
+    pub channel: TelegramChannelId,
     pub username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<u64>,
@@ -394,7 +438,7 @@ impl TelegramChannel {
         self.username
             .as_ref()
             .map(|name| format!("@{name}"))
-            .unwrap_or_else(|| self.channel.clone())
+            .unwrap_or_else(|| self.channel.to_string())
     }
 }
 
@@ -457,6 +501,11 @@ mod tests {
             assert_eq!(TelegramChannelId::parse(not_a_bot), None, "{not_a_bot}");
         }
         assert_eq!(TelegramChannelId::parse("telegram.osom_bot_12a").unwrap().osom_bot_id(), None);
+
+        // JSON carries the plain string, and refuses anything else.
+        let bot: VerifiedBot = serde_json::from_str(r#"{"channel":"telegram.osom_bot_7","username":"b"}"#).unwrap();
+        assert_eq!((bot.channel.osom_bot_id(), serde_json::to_value(&bot).unwrap()["channel"].as_str()), (Some(7), Some("telegram.osom_bot_7")));
+        assert!(serde_json::from_str::<VerifiedBot>(r#"{"channel":"slack.main","username":"b"}"#).is_err());
     }
 
     #[test]
@@ -484,6 +533,12 @@ mod tests {
         assert_eq!(GoogleService::Gmail.scopes(Access::Write), ["gmail.readonly"]);
         assert_eq!(GoogleService::Drive.level_label(Access::Write), "Read + upload");
         assert_eq!(GoogleService::Docs.level_label(Access::Write), "Read + edit");
+        assert_eq!(GoogleService::of_drive_mime("application/vnd.google-apps.spreadsheet"), Some(GoogleService::Sheets));
+        assert_eq!(GoogleService::of_drive_mime("application/pdf"), None);
+        // Every service that can change something says what.
+        for service in GoogleService::ALL {
+            assert_eq!(service.change().is_some(), service.most() == Access::Write, "{service:?}");
+        }
         let read_sheets = GoogleAccess { sheets: Access::Read, ..Default::default() };
         assert!(read_sheets.within(everything) && !everything.within(read_sheets) && !sheets.within(everything));
         assert_eq!(everything.declined(read_sheets), GoogleAccess { sheets: Access::Off, ..everything });

@@ -1040,7 +1040,7 @@ async fn a_start_link_gives_the_bot_to_the_first_person_who_taps_start() {
     let cfg = f.provider.cfg.lock().unwrap().clone();
     assert_eq!(cfg["peer_groups"]["telegram_osom_bot_12345"]["external_peers"], json!(["4242"]), "allowed by numeric ID");
     assert_eq!(cfg["channels"]["telegram"]["osom_bot_12345"]["bot_token"], TOKEN);
-    assert!(strings(&cfg["agents"]["family"]["channels"]).contains(&channel));
+    assert!(strings(&cfg["agents"]["family"]["channels"]).iter().any(|c| channel == c.as_str()));
     let calls = f.provider.calls.lock().unwrap().clone();
     let greeting = calls.iter().find(|(_, path, _)| path.ends_with("/sendMessage")).expect("the bot says hello");
     assert_eq!(serde_json::from_slice::<Value>(&greeting.2).unwrap()["chat_id"], 4242);

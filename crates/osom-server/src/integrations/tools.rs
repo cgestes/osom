@@ -303,32 +303,20 @@ impl GoogleApi<'_> {
     fn search_files(&self, args: &Value, access: GoogleAccess) -> RequestBuilder {
         let drive = &self.endpoints.drive;
         let mut filters = vec!["trashed = false".to_string()];
+        let drive_on = GoogleService::Drive.level(access) != Access::Off;
         if let Some(q) = args["query"].as_str().filter(|s| !s.is_empty()) {
             let literal = q.replace('\\', "\\\\").replace('\'', "\\'");
-            let field = if access.drive == Access::Off {
-                "name"
-            } else {
-                "fullText"
-            };
+            let field = if drive_on { "fullText" } else { "name" };
             filters.push(format!("{field} contains '{literal}'"));
         }
-        if access.drive == Access::Off {
-            let mut formats = Vec::new();
-            if access.docs != Access::Off {
-                formats.push("mimeType = 'application/vnd.google-apps.document'");
-            }
-            if access.sheets != Access::Off {
-                formats.push("mimeType = 'application/vnd.google-apps.spreadsheet'");
-            }
+        // With Drive, every file but the types switched off; without it,
+        // only the types switched on.
+        let typed = GoogleService::ALL.into_iter().filter_map(|s| Some((s.drive_mime()?, s.level(access) != Access::Off)));
+        if drive_on {
+            filters.extend(typed.filter(|(_, on)| !on).map(|(mime, _)| format!("mimeType != '{mime}'")));
+        } else {
+            let formats: Vec<_> = typed.filter(|(_, on)| *on).map(|(mime, _)| format!("mimeType = '{mime}'")).collect();
             filters.push(format!("({})", formats.join(" or ")));
-        }
-        if access.drive != Access::Off {
-            if access.docs == Access::Off {
-                filters.push("mimeType != 'application/vnd.google-apps.document'".into());
-            }
-            if access.sheets == Access::Off {
-                filters.push("mimeType != 'application/vnd.google-apps.spreadsheet'".into());
-            }
         }
         let mut req = self.http.get(format!("{drive}/files")).query(&[
             ("q", filters.join(" and ")),
@@ -357,11 +345,7 @@ impl GoogleApi<'_> {
             )
             .await?;
         let mime = meta["mimeType"].as_str().unwrap_or("");
-        let permitted = match mime {
-            "application/vnd.google-apps.document" => access.docs != Access::Off,
-            "application/vnd.google-apps.spreadsheet" => access.sheets != Access::Off,
-            _ => true,
-        };
+        let permitted = GoogleService::of_drive_mime(mime).is_none_or(|s| s.level(access) != Access::Off);
         if !permitted {
             return Err("Reading this Google file type is off for this space.".into());
         }

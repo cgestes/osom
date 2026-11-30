@@ -10,9 +10,9 @@ use fields::CopyLine;
 use google::GoogleClientSetup;
 use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
-    telegram_person,
+    TelegramChannelId, telegram_person,
 };
-use hub::GoogleService::{self, Docs, Drive, Sheets};
+use hub::GoogleService;
 use telegram::{BotEntry, TelegramOnboarding};
 
 /// What a finished sign-in asked Google for. An older gateway does not say,
@@ -35,11 +35,6 @@ pub(super) fn summary(a: GoogleAccess) -> String {
 /// includes reading it; Gmail stays read-only.
 #[component]
 pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] disabled: bool) -> Element {
-    const WRITES: [(GoogleService, &str, &str); 3] = [
-        (Drive, "Upload files to Drive", "Adds files from this space. It can’t change or delete your other files."),
-        (Docs, "Create and edit Docs", "Any document this Google account can edit."),
-        (Sheets, "Create and edit Sheets", "Any spreadsheet this Google account can edit."),
-    ];
     let current = access();
     rsx! {
         div { id: "space-google-choices", class: "flex flex-col gap-3",
@@ -63,7 +58,7 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
             }
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Make changes" }
-                for (service, label, hint) in WRITES {
+                for (service, (label, hint)) in GoogleService::ALL.into_iter().filter_map(|s| Some((s, s.change()?))) {
                     CheckOption {
                         key: "{label}",
                         id: format!("space-write-{service:?}"),
@@ -127,9 +122,9 @@ fn PendingGoogle(
 }
 
 enum Action {
-    RemoveBot(String),
+    RemoveBot(TelegramChannelId),
     /// Stop one person (channel, identity) from chatting with a bot.
-    RemovePerson(String, String),
+    RemovePerson(TelegramChannelId, String),
     Start(GoogleAccess, Option<GoogleSetup>),
     /// Confirm the account Google returned, with the access it granted.
     Confirm(String, GoogleAccess),
@@ -143,9 +138,9 @@ fn BotRow(
     bot: TelegramChannel,
     busy: bool,
     ontest: EventHandler<TelegramChannel>,
-    onremove: EventHandler<String>,
+    onremove: EventHandler<TelegramChannelId>,
     onaddperson: EventHandler<()>,
-    onremoveperson: EventHandler<(String, String)>,
+    onremoveperson: EventHandler<(TelegramChannelId, String)>,
 ) -> Element {
     let test_bot = bot.clone();
     let mut confirming = use_signal(|| None::<String>);
@@ -177,7 +172,7 @@ fn BotRow(
                     text: "Test chat", disabled: busy, onclick: move |_| ontest.call(test_bot.clone()) }
             }
             // Only a bot added here can be disconnected here.
-            if hub::TelegramChannelId::parse(&bot.channel).is_some_and(|c| c.is_osom_bot()) {
+            if bot.channel.is_osom_bot() {
                 Button { label: "Disconnect Telegram bot", text: "Disconnect", variant: Variant::Ghost,
                     disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
             }
