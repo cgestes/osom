@@ -105,19 +105,26 @@ pub fn Row(
 
 /// An entry of a side navigation: a mark, a label with an optional hint
 /// under it, then a count or an unread dot. `selected` marks where you are;
-/// `indent` nests it under the entry above. The hint keeps to one line and
-/// is cut at the entry's edge (the renderer draws no ellipsis, so callers
-/// shorten it), and an entry never shrinks below its text: a long list
-/// scrolls rather than stacking entries on top of each other.
+/// `indent` (or `depth`) nests it under the entry above. When `expanded` is
+/// `Some`, a trailing disclosure button toggles its folded state without
+/// activating the entry itself. The hint keeps to one line and is cut at the
+/// entry's edge (the renderer draws no ellipsis, so callers shorten it), and
+/// an entry never shrinks below its text: a long list scrolls rather than
+/// stacking entries on top of each other.
 #[component]
 pub fn NavItem(
     label: String,
+    #[props(default)] id: Option<String>,
     #[props(default)] hint: String,
     #[props(default)] leading: Option<Element>,
     #[props(default)] count: Option<(usize, Tone)>,
     #[props(default)] dot: bool,
     #[props(default)] selected: bool,
     #[props(default)] indent: bool,
+    #[props(default)] depth: usize,
+    #[props(default)] expanded: Option<bool>,
+    #[props(default)] toggle_id: Option<String>,
+    #[props(default)] ontoggle: Option<EventHandler<()>>,
     onclick: EventHandler<()>,
 ) -> Element {
     let state_cls = if selected {
@@ -125,26 +132,66 @@ pub fn NavItem(
     } else {
         "border-transparent bg-transparent hover:bg-pale"
     };
-    let indent_cls = if indent {
-        "pl-6 [&_.ui-tile]:basis-5 [&_.ui-tile]:w-5 [&_.ui-tile]:h-5 [&_.ui-tile]:rounded-[6px] [&_.ui-tile_.i]:w-[13px] [&_.ui-tile_.i]:h-[13px]"
+    let level = if depth > 0 { depth } else { usize::from(indent) };
+    let pad_l = match level {
+        0 => "pl-2",
+        1 => "pl-6",
+        2 => "pl-10",
+        _ => "pl-14",
+    };
+    let tile_cls = if level > 0 {
+        "[&_.ui-tile]:basis-5 [&_.ui-tile]:w-5 [&_.ui-tile]:h-5 [&_.ui-tile]:rounded-[6px] [&_.ui-tile_.i]:w-[13px] [&_.ui-tile_.i]:h-[13px]"
     } else {
         ""
     };
-    rsx! {
-        button {
-            class: "ui-nav box-border flex flex-none items-center justify-start gap-[9px] w-full h-auto min-h-8 m-0 py-[5px] px-2 border border-solid rounded-md text-ink hover:text-ink font-sans text-[13px] leading-[1.3] font-normal text-left cursor-pointer {state_cls} {indent_cls}",
-            aria_current: selected.then_some("page"),
-            onclick: move |_| onclick.call(()),
-            {leading}
-            span { class: "flex flex-col flex-auto min-w-0",
-                "{label}"
-                if !hint.is_empty() {
-                    small { class: "overflow-hidden text-faint font-mono text-[10.5px] leading-[1.3] font-normal whitespace-nowrap", "{hint}" }
+    const NAV_BTN_BASE: &str = "flex items-center justify-start gap-[9px] h-auto m-0 py-[5px] rounded-md text-ink hover:text-ink font-sans text-[13px] leading-[1.3] font-normal text-left cursor-pointer";
+    let body = rsx! {
+        {leading}
+        span { class: "flex flex-col flex-auto min-w-0",
+            "{label}"
+            if !hint.is_empty() {
+                small { class: "overflow-hidden text-faint font-mono text-[10.5px] leading-[1.3] font-normal whitespace-nowrap", "{hint}" }
+            }
+        }
+        if let Some((n, tone)) = count { if n > 0 { Badge { text: n.to_string(), tone } } }
+        if dot { span { class: "flex-none w-[7px] h-[7px] rounded-full bg-accent" } }
+    };
+    match expanded {
+        Some(is_expanded) => {
+            let toggle_label = if is_expanded { format!("Fold {label}") } else { format!("Unfold {label}") };
+            let toggle_hover = if selected { "hover:bg-pale" } else { "hover:bg-surface" };
+            rsx! {
+                div {
+                    class: "ui-nav box-border flex flex-none items-center w-full h-auto min-h-8 m-0 border border-solid rounded-md {state_cls}",
+                    button {
+                        id,
+                        class: "{NAV_BTN_BASE} flex-auto min-w-0 min-h-[30px] pr-1 border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 {pad_l} {tile_cls}",
+                        aria_current: selected.then_some("page"),
+                        onclick: move |_| onclick.call(()),
+                        {body}
+                    }
+                    Button {
+                        id: toggle_id,
+                        label: toggle_label,
+                        icon: if is_expanded { Icon::ChevronDown } else { Icon::ChevronRight },
+                        variant: Variant::Bare,
+                        expanded: Some(is_expanded),
+                        stop: true,
+                        class: "ui-nav-toggle flex items-center justify-center flex-none w-6 h-6 max-sm:w-9 max-sm:h-9 mr-1 p-0 border-0 rounded-sm bg-transparent text-faint cursor-pointer select-none hover:text-accent-deep focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 {toggle_hover}",
+                        onclick: move |_| if let Some(f) = ontoggle { f.call(()) },
+                    }
                 }
             }
-            if let Some((n, tone)) = count { if n > 0 { Badge { text: n.to_string(), tone } } }
-            if dot { span { class: "flex-none w-[7px] h-[7px] rounded-full bg-accent" } }
         }
+        None => rsx! {
+            button {
+                id,
+                class: "ui-nav box-border {NAV_BTN_BASE} flex-none w-full min-h-8 pr-2 border border-solid {state_cls} {pad_l} {tile_cls}",
+                aria_current: selected.then_some("page"),
+                onclick: move |_| onclick.call(()),
+                {body}
+            }
+        },
     }
 }
 
@@ -345,5 +392,42 @@ mod tests {
         let html = dom.get_node(dom.get_element_by_id("qr").unwrap()).unwrap().outer_html();
         assert!(html.contains("aria-label=\"Scan\""), "{html}");
         assert!(html.matches("h1v1h-1z").count() > 100, "a version 3+ code has hundreds of dark modules");
+    }
+
+    #[test]
+    fn a_foldable_nav_item_exposes_separate_entry_and_disclosure_buttons() {
+        fn app() -> Element {
+            rsx! {
+                div { id: "nav",
+                    NavItem {
+                        id: "nav-house".to_string(),
+                        toggle_id: "nav-house-toggle".to_string(),
+                        label: "House",
+                        expanded: Some(true),
+                        ontoggle: move |_| {},
+                        onclick: move |_| {},
+                    }
+                    NavItem {
+                        id: "nav-people".to_string(),
+                        toggle_id: "nav-people-toggle".to_string(),
+                        label: "People",
+                        count: (4, Tone::Neutral),
+                        expanded: Some(false),
+                        ontoggle: move |_| {},
+                        onclick: move |_| {},
+                    }
+                }
+            }
+        }
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), Default::default());
+        doc.initial_build();
+        doc.poll(None);
+        let dom = doc.inner.borrow();
+        let house_toggle = dom.get_node(dom.get_element_by_id("nav-house-toggle").unwrap()).unwrap().outer_html();
+        let people_toggle = dom.get_node(dom.get_element_by_id("nav-people-toggle").unwrap()).unwrap().outer_html();
+        assert!(house_toggle.contains("aria-expanded=\"true\""), "{house_toggle}");
+        assert!(house_toggle.contains("aria-label=\"Fold House\""), "{house_toggle}");
+        assert!(people_toggle.contains("aria-expanded=\"false\""), "{people_toggle}");
+        assert!(people_toggle.contains("aria-label=\"Unfold People\""), "{people_toggle}");
     }
 }

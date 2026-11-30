@@ -33,6 +33,8 @@ pub fn Gallery(children: Element) -> Element {
     let mut dialog_open = use_signal(|| false);
     let token = use_signal(|| "123456:ABC-secret".to_string());
     let mut details_open = use_signal(|| false);
+    let mut house_open = use_signal(|| true);
+    let mut people_open = use_signal(|| false);
     let mut combo_open = use_signal(|| false);
     let mut combo_lang = use_signal(|| "rust".to_string());
     let combo_items = vec![
@@ -130,8 +132,29 @@ pub fn Gallery(children: Element) -> Element {
                     div { class: "flex flex-col gap-0.5 !flex-[0_0_220px] p-2.5 rounded-lg bg-rail",
                         NavItem { label: "Today", leading: icon(Icon::Calendar), count: (4, Tone::Accent), selected: true, onclick: noop }
                         NavItem { label: "Unfiled", leading: icon(Icon::Inbox), count: (3, Tone::Alert), onclick: noop }
-                        NavItem { label: "House", hint: "Plumber · Thu", leading: rsx! { Tile { icon: Icon::Home, hue: Hue::Clay } }, dot: true, onclick: noop }
-                        NavItem { label: "Hot water", hint: "chauffe-eau", indent: true, leading: rsx! { Tile { icon: Icon::Drop, hue: Hue::Clay } }, onclick: noop }
+                        NavItem {
+                            label: "House",
+                            hint: "Plumber · Thu",
+                            leading: rsx! { Tile { icon: Icon::Home, hue: Hue::Clay } },
+                            dot: true,
+                            expanded: Some(house_open()),
+                            ontoggle: move |_| house_open.toggle(),
+                            onclick: noop,
+                        }
+                        if house_open() {
+                            NavItem { label: "Hot water", hint: "chauffe-eau", indent: true, leading: rsx! { Tile { icon: Icon::Drop, hue: Hue::Clay } }, onclick: noop }
+                        }
+                        NavItem {
+                            label: "People",
+                            leading: rsx! { Tile { icon: Icon::Users, hue: Hue::Plum } },
+                            count: (!people_open()).then_some((6, Tone::Neutral)),
+                            expanded: Some(people_open()),
+                            ontoggle: move |_| people_open.toggle(),
+                            onclick: noop,
+                        }
+                        if people_open() {
+                            NavItem { label: "Alex", indent: true, leading: rsx! { Tile { icon: Icon::Person, hue: Hue::Plum } }, onclick: noop }
+                        }
                     }
                     Card {
                         CardTitle { text: "Next up", icon: Icon::Calendar, action: "All 3 →".to_string(), onaction: move |_| {} }

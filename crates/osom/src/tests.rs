@@ -1043,3 +1043,85 @@ fn workspace_flattens_nested_topics_and_deduplicates_primary_agenda() {
     let soon: Vec<_> = upcoming(&w, 7).into_iter().map(|(a, _)| a.title).collect();
     assert_eq!(soon, ["Plumber", "Cylinder check"]);
 }
+
+#[test]
+fn topics_fold_in_the_sidebar_and_unfold_when_navigating_to_a_descendant() {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use margin_editor::testing::{commit_text, has, render, tap, text};
+
+    let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("today"), None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        ui.ws.set(Some(Workspace {
+            topics: vec![
+                TopicView {
+                    id: "car".into(),
+                    title: "Car".into(),
+                    ..Default::default()
+                },
+                TopicView {
+                    id: "house".into(),
+                    title: "House".into(),
+                    children: vec![TopicView {
+                        id: "house/hot-water".into(),
+                        title: "Hot water".into(),
+                        children: vec![TopicView {
+                            id: "house/hot-water/quotes".into(),
+                            title: "Quotes".into(),
+                            unread: true,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }));
+    });
+    render(&mut doc);
+
+    // Leaf topic has no fold toggle; nested parent and child both render and have toggles.
+    assert!(!has(&doc, "osom-topic-fold-car"));
+    assert!(has(&doc, "osom-topic-fold-house"));
+    assert!(has(&doc, "osom-topic-house--hot-water"));
+    assert!(has(&doc, "osom-topic-fold-house--hot-water"));
+    assert!(has(&doc, "osom-topic-house--hot-water--quotes"));
+
+    // Folding the sub-topic hides only its grandchild and keeps the current place on Today.
+    tap(&mut doc, "osom-topic-fold-house--hot-water");
+    assert!(has(&doc, "osom-topic-house--hot-water"));
+    assert!(!has(&doc, "osom-topic-house--hot-water--quotes"));
+    doc.vdom.in_scope(ScopeId::APP, || assert_eq!((consume_context::<Ui>().place)(), Place::Today));
+
+    // Folding the top-level topic hides both descendants and shows the hidden descendant count.
+    tap(&mut doc, "osom-topic-fold-house");
+    assert!(!has(&doc, "osom-topic-house--hot-water"));
+    assert!(!has(&doc, "osom-topic-house--hot-water--quotes"));
+    let house_row = text(&doc, "osom-topic-house");
+    assert!(house_row.contains("2"), "folded parent shows its hidden descendant count: {house_row}");
+
+    // Clicking the folded topic opens it without unfolding its children.
+    tap(&mut doc, "osom-topic-house");
+    doc.vdom.in_scope(ScopeId::APP, || assert_eq!((consume_context::<Ui>().place)(), Place::Topic("house".into())));
+    assert!(!has(&doc, "osom-topic-house--hot-water"));
+
+    // Searching finds folded descendants, and selecting one unfolds its ancestors.
+    tap(&mut doc, "osom-topic-search");
+    commit_text(&mut doc, "quotes");
+    assert!(has(&doc, "osom-topic-house--hot-water--quotes"));
+    tap(&mut doc, "osom-topic-house--hot-water--quotes");
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        assert_eq!((ui.place)(), Place::Topic("house/hot-water/quotes".into()));
+        assert!(!ui.is_topic_folded("house"));
+        assert!(!ui.is_topic_folded("House"));
+        assert!(!ui.is_topic_folded("house/hot-water"));
+    });
+}

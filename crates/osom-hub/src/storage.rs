@@ -3,6 +3,7 @@
 //! `~/.config/margin/` when there is nothing newer), `localStorage` and an
 //! optional `config.json` beside the page in a browser.
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod migration;
@@ -39,8 +40,8 @@ fn site_connection(published: Option<crate::Endpoints>, previous: Option<crate::
     }
 }
 
-/// Persisted shell panel layout (open state and pixel widths).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// Persisted shell panel layout (open state, pixel widths, and folded topics per space).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiLayout {
     #[serde(default = "default_true")]
     pub left_open: bool,
@@ -50,6 +51,8 @@ pub struct UiLayout {
     pub left_width: f64,
     #[serde(default = "default_chat_width")]
     pub chat_width: f64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folded_topics: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn default_true() -> bool {
@@ -71,6 +74,7 @@ impl Default for UiLayout {
             chat_open: true,
             left_width: default_left_width(),
             chat_width: default_chat_width(),
+            folded_topics: BTreeMap::new(),
         }
     }
 }
@@ -79,6 +83,7 @@ impl UiLayout {
     pub fn clamped(mut self) -> Self {
         self.left_width = self.left_width.clamp(170.0, 420.0);
         self.chat_width = self.chat_width.clamp(260.0, 640.0);
+        self.folded_topics.retain(|_, topics| !topics.is_empty());
         self
     }
 }
@@ -296,7 +301,7 @@ mod imp {
         }
 
         pub fn save(&self) -> Result<()> {
-            let text = serde_json::to_string_pretty(&self.clamped()).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string_pretty(&self.clone().clamped()).map_err(|e| e.to_string())?;
             crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
     }
@@ -602,7 +607,7 @@ mod imp {
 
         pub fn save(&self) -> Result<()> {
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
-            let text = serde_json::to_string(&self.clamped()).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string(&self.clone().clamped()).map_err(|e| e.to_string())?;
             s.set_item(LAYOUT_KEY, &text).map_err(js_err)
         }
     }
@@ -866,5 +871,21 @@ mod tests {
             platform_config_dir(home, "osom", false),
             home.join(".config/osom")
         );
+    }
+
+    #[test]
+    fn ui_layout_preserves_folded_topics_and_reads_older_files() {
+        let old: super::UiLayout = serde_json::from_str(r#"{"left_open":true,"chat_open":false,"left_width":240.0,"chat_width":320.0}"#).unwrap();
+        assert!(old.folded_topics.is_empty());
+        assert!(!old.chat_open);
+
+        let mut layout = old;
+        layout.folded_topics.insert("personal".into(), ["people".into(), "house".into()].into_iter().collect());
+        layout.folded_topics.insert("empty".into(), Default::default());
+        let saved = serde_json::to_string(&layout.clamped()).unwrap();
+        let reloaded: super::UiLayout = serde_json::from_str(&saved).unwrap();
+        assert_eq!(reloaded.folded_topics.len(), 1);
+        assert!(reloaded.folded_topics["personal"].contains("people"));
+        assert!(reloaded.folded_topics["personal"].contains("house"));
     }
 }

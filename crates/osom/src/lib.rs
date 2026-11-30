@@ -53,7 +53,7 @@ use margin_core::dates;
 use osom_hub::{self as hub, Ask, ChatEvent, Endpoints, Page};
 use osom_topics as model;
 use osom_topics::calendar;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::time::Duration;
@@ -296,6 +296,8 @@ struct Ui {
     left_width: Signal<f64>,
     /// Desktop width of the right chat panel in logical pixels.
     chat_width: Signal<f64>,
+    /// Folded topic ids per space (lowercased for case-insensitive matching).
+    folded_topics: Signal<BTreeMap<String, BTreeSet<String>>>,
     /// Active panel resize drag, if any.
     dragging: Signal<Option<DragEdge>>,
     /// Whether the titlebar status & settings menu popover is open.
@@ -328,8 +330,65 @@ impl Ui {
                 chat_open: *self.chat_open.peek(),
                 left_width: *self.left_width.peek(),
                 chat_width: *self.chat_width.peek(),
+                folded_topics: self.folded_topics.peek().clone(),
             };
             let _ = layout.save();
+        }
+    }
+
+    fn active_space_key(live: Option<&Live>) -> String {
+        live.map(|l| l.endpoints.space.to_ascii_lowercase()).unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn is_topic_folded(&self, id: &str) -> bool {
+        let space = Self::active_space_key(self.live.read().as_ref());
+        let key = id.to_ascii_lowercase();
+        self.folded_topics.read().get(&space).is_some_and(|set| set.contains(&key))
+    }
+
+    fn update_folded(mut self, edit: impl FnOnce(&mut BTreeSet<String>) -> bool) {
+        let space = Self::active_space_key(self.live.peek().as_ref());
+        let changed = {
+            let mut map = self.folded_topics.write();
+            let entry = map.entry(space.clone()).or_default();
+            let changed = edit(entry);
+            if entry.is_empty() {
+                map.remove(&space);
+            }
+            changed
+        };
+        if changed {
+            self.save_layout();
+        }
+    }
+
+    fn toggle_topic_folded(self, id: &str) {
+        let key = id.to_ascii_lowercase();
+        self.update_folded(|set| {
+            if !set.remove(&key) {
+                set.insert(key);
+            }
+            true
+        });
+    }
+
+    fn unfold_ancestors(self, id: &str) {
+        if !id.contains('/') {
+            return;
+        }
+        self.update_folded(|set| {
+            let mut changed = false;
+            for ancestor in topic_ancestors(id) {
+                changed |= set.remove(&ancestor.to_ascii_lowercase());
+            }
+            changed
+        });
+    }
+
+    fn unfold_current_place(self) {
+        if let Place::Topic(id) = self.place.peek().clone() {
+            self.unfold_ancestors(&id);
         }
     }
 
@@ -372,8 +431,9 @@ impl Ui {
         if *self.column.peek() != Column::Workspace {
             self.column.set(Column::Workspace);
         }
-        if matches!(place, Place::Topic(_)) {
+        if let Place::Topic(ref id) = place {
             self.chat_scope.set(ChatScope::Context);
+            self.unfold_ancestors(id);
         }
         if place == Place::Today
             && *self.place.peek() == Place::Today
@@ -574,6 +634,7 @@ pub fn Shell(start: Start) -> Element {
         chat_open: use_signal(|| initial_layout.chat_open),
         left_width: use_signal(|| initial_layout.left_width),
         chat_width: use_signal(|| initial_layout.chat_width),
+        folded_topics: use_signal(|| initial_layout.folded_topics.clone()),
         dragging: use_signal(|| None),
         status_menu_open: use_signal(|| false),
         chat_scope: use_signal(|| ChatScope::Context),
@@ -590,6 +651,7 @@ pub fn Shell(start: Start) -> Element {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = initial {
             ui.bind_live(live);
+            ui.unfold_current_place();
         }
         // Read the site's gateway before any space discovery can persist a selection.
         #[cfg(target_arch = "wasm32")]
@@ -602,6 +664,7 @@ pub fn Shell(start: Start) -> Element {
                 match loaded {
                     Ok(live) => {
                         ui.bind_live(live);
+                        ui.unfold_current_place();
                         ui.refresh.call(());
                     }
                     Err(error) => ui.error.set(Some(error)),
@@ -974,6 +1037,10 @@ pub(crate) fn ResizeHandle(side: ResizeSide) -> Element {
 
 // ── Sidebar ─────────────────────────────────────────────────────────────────
 
+fn topic_dom_id(prefix: &str, id: &str) -> String {
+    format!("{prefix}-{}", id.replace('/', "--"))
+}
+
 #[component]
 fn Sidebar() -> Element {
     let ui = use_context::<Ui>();
@@ -985,6 +1052,9 @@ fn Sidebar() -> Element {
     });
     let q = query.read().trim().to_lowercase();
     let ws = ui.ws.read();
+    let space_key = Ui::active_space_key(ui.live.read().as_ref());
+    let folded_map = ui.folded_topics.read();
+    let folded_in_space = folded_map.get(&space_key);
     let place = (ui.place)();
     let width_px = (ui.left_width)().round() as i32;
     let hint_chars = (((width_px - 80).max(80)) / 6) as usize;
@@ -992,19 +1062,37 @@ fn Sidebar() -> Element {
         let filed = ui.filed.read();
         w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).count()
     });
-    let row = |t: &TopicView, child: bool| {
+    let row = |t: &TopicView, depth: usize, expanded: Option<bool>| {
         let id = t.id.clone();
+        let toggle_target = t.id.clone();
         let on = place == Place::Topic(id.clone());
+        let folded = expanded == Some(false);
+        let dot = t.unread || (folded && t.has_unread_descendant());
+        let count = folded.then(|| (t.descendant_count(), Tone::Neutral));
         let room = hint_chars
-            .saturating_sub(if child { 2 } else { 0 })
-            .saturating_sub(if t.unread { 3 } else { 0 })
+            .saturating_sub(depth * 2)
+            .saturating_sub(if expanded.is_some() { 4 } else { 0 })
+            .saturating_sub(if count.is_some() { 3 } else { 0 })
+            .saturating_sub(if dot { 3 } else { 0 })
             .max(10);
-        let hint = fit(if child { &t.subtitle } else { &t.next }, room);
+        let hint = fit(if depth > 0 { &t.subtitle } else { &t.next }, room);
         let (icon, hue) = (t.icon, t.hue);
         rsx! {
-            NavItem { key: "{t.id}", label: t.title.clone(), hint, dot: t.unread, selected: on, indent: child,
+            NavItem {
+                key: "{t.id}",
+                id: Some(topic_dom_id("osom-topic", &t.id)),
+                toggle_id: expanded.map(|_| topic_dom_id("osom-topic-fold", &t.id)),
+                label: t.title.clone(),
+                hint,
+                count,
+                dot,
+                selected: on,
+                depth,
+                expanded,
                 leading: rsx! { Tile { icon, hue } },
-                onclick: move |_| ui.go(Place::Topic(id.clone())) }
+                ontoggle: move |_| ui.toggle_topic_folded(&toggle_target),
+                onclick: move |_| ui.go(Place::Topic(id.clone())),
+            }
         }
     };
     rsx! {
@@ -1015,7 +1103,7 @@ fn Sidebar() -> Element {
             SpaceSwitcher {}
             div { class: "flex items-center gap-2 w-full h-8 mb-2 px-2.5 border border-solid border-line rounded-md bg-surface text-faint leading-[22px] [&_input]:h-[22px]",
                 {ui::icon(Icon::Search)}
-                TextField { value: query, placeholder: "Search topics" }
+                TextField { id: "osom-topic-search", value: query, placeholder: "Search topics" }
             }
             NavItem { label: "Today", selected: place == Place::Today, count: (today_count(), Tone::Accent),
                 leading: ui::icon(Icon::Calendar), onclick: move |_| ui.go(Place::Today) }
@@ -1035,13 +1123,12 @@ fn Sidebar() -> Element {
             div { class: "flex flex-col gap-0.5 flex-auto min-h-0 overflow-y-auto",
                 if let Some(w) = ws.as_ref() {
                     if q.is_empty() {
-                        for t in w.topics.iter() {
-                            {row(t, false)}
-                            for c in t.children.iter() { {row(c, true)} }
+                        for item in w.visible_topics(&|id| folded_in_space.is_some_and(|s| s.contains(&id.to_ascii_lowercase()))) {
+                            {row(item.topic, item.depth, item.expanded)}
                         }
                     } else {
                         for t in w.all().filter(|t| [&t.title, &t.subtitle, &t.id].iter().any(|s| s.to_lowercase().contains(&q))) {
-                            {row(t, false)}
+                            {row(t, 0, None)}
                         }
                     }
                 } else if ui.live().is_some_and(|l| l.space.is_none()) || ui.error.read().is_none() {

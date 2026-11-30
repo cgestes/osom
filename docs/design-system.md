@@ -48,7 +48,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Segmented` | Mutually exclusive modes side by side, or levels of one setting (Off · Read · Read + edit) | `Segmented { label, items: Vec<Segment { id: String, label, tip, selected }>, onselect(index) }` |
 | `Disclosure` | A toggle that shows or hides the part below it (Space details, Enter a gateway URL manually). Its chevron points down while open. | `Disclosure { label, expanded, ontoggle, id?, hint?, controls? }` |
 | `Tabs` | Views of one place, with counts | `Tabs { items: Vec<TabItem { label, count }>, selected, onselect(index) }` |
-| `NavItem` | An entry of a side navigation | `NavItem { label, hint?, leading?, count?: (n, Tone), dot?, selected?, indent?, onclick }` |
+| `NavItem` | An entry of a side navigation; with `expanded`, a trailing chevron folds/unfolds its nested entries | `NavItem { label, id?, hint?, leading?, count?: (n, Tone), dot?, selected?, indent?, depth?, expanded?, toggle_id?, ontoggle?, onclick }` |
 
 ### Dialogs
 
