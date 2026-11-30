@@ -96,7 +96,7 @@ people/
 ### 2. Creating Topics & Docs (Telegram + UI Parity)
 Both the desktop UI and the space's agent (from Telegram/Slack or in-app chat) create topics and docs via the same deterministic structure:
 - **Create Topic (`<slug>`):** Creates `<slug>/README.md` with frontmatter (including `title` and optional `channel` binding) and `# <Title>` heading, committing through the space's local replica or agent workspace.
-- **Create Note:** **New note** (topic header) or Today's **New note…** (asks for the topic) opens an unsaved note in the editor with the caret in its empty title (`# `); Enter starts the body. Its first save names it `<topic>/notes/<YYYY-MM-DD>-<HHMM>-<slug>.md` (local time it was started, slug of its first line, `-2`… when taken, compared case-insensitively, in the notes folder's existing spelling) and writes it; later saves go to that file. A note with nothing in it is refused, so an abandoned or empty note never reaches the space. A person's notes go in `people/<name>/notes/`. The agent files notes the same way (`skills/osom-space/SKILL.md`, Notes).
+- **Create Note:** **New note** (topic header) or Today's **New note…** (asks for the topic) opens an unsaved note in the editor with the caret in its empty title (`# `); Enter starts the body. Its first save names it `<topic>/notes/<YYYY-MM-DD>-<HHMM>-<slug>.md` (local time it was started, slug of its first line, `-2`… when taken, compared case-insensitively, in the notes folder's existing spelling) and writes it; later saves go to that file. Until then the note has no path (the editor's `PageSource::new_page`), so nothing is written, its comments included; from then on its comment file and the comment agent name that file. A note with nothing in it is refused, so an abandoned or empty note never reaches the space. A person's notes go in `people/<name>/notes/`. The agent files notes the same way (`skills/osom-space/SKILL.md`, Notes).
 - **Create Doc / Procedure / List / Question:** Writes the Markdown file under the topic folder (or appends to `questions.md` / `log.md`) using the standard conventions so both UI and agent see it immediately on sync.
 - **Telegram-first creation:** Asking the agent in the **space's Telegram group** to create a topic (or linking a new topic Telegram group) creates the topic folder + `README.md` + channel route entry in one commit.
 
@@ -147,7 +147,7 @@ Comment threads for a page live together in one plain Markdown file per page at 
 
 ### 5. Editor Integration Boundary
 - [SPEC.md](../SPEC.md) owns all Markdown editing, selection, formatting, tables, checkboxes, and rendering rules.
-- `topics-and-wiki` hands the editor a `PageSource { space, path, on_navigate }` and `CommentAgent` bound strictly to the active space, and receives `Save` commits back into the space's `Replica`.
+- `topics-and-wiki` hands the editor a `PageSource { path, files, etag, naming }` (a new note has no `path` yet: `naming` gives it one at its first save), a `Host::open_page` callback and a `CommentAgent` bound strictly to the active space, and receives `Save` commits back into the space's `Replica`.
 
 ## Code Style
 
@@ -176,7 +176,7 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
 |---|---|---|
 | Topic & facet parser unit tests | `crates/osom-topics/src/tests.rs` | Folder/sub-topic/people-registry tree, notes (not a sub-topic unless it has a topic's page or a route, never docs, newest first, a person's and a routed page's, any case), note names, titles and first lines, hidden `_osom/` roots, frontmatter title/channel parsing, Questions Bank open/answered split, Procedures + Logs detection, shopping list rollups, space-wide backlink index & wikilink resolution |
 | Markdown comment sidecar unit tests | `crates/margin-core/src/comments.rs` (`#[cfg(test)]`) | Frontmatter `id:` extraction & lazy insertion, `_osom/comments/<page-id>.md` rename immunity, Markdown round-trip (threads, anchors, messages, proposals, multiline text, special characters), anchor re-attach after external edits, legacy `_margin/*.json` fallback read, deterministic deduplication after merge |
-| Notes UI | `crates/osom/src/topic_notes.rs` (`#[cfg(test)]`) | New note opens with the caret in the title, an empty note is refused and leaves nothing, the first save names the file, later saves go to it, the Notes tab lists it first |
+| Notes UI | `crates/osom/src/topic_notes.rs` (`#[cfg(test)]`) | New note opens with the caret in the title, an empty note is refused and leaves nothing, the first save names the file, later saves go to it, a comment on it is saved beside it in a file that names it, the Notes tab lists it first |
 | Link preview & navigation tests | `crates/margin-projection/src/link_preview.rs`, `crates/margin-editor/src/tests.rs` | Relative links, `[[wikilinks]]`, `#heading` jumps, path traversal blocking, clicking `#link-card-open` invokes in-app `on_navigate` callback, backlink counts |
 
 ## Boundaries

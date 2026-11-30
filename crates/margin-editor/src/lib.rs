@@ -30,7 +30,7 @@ pub use margin_note::note::Note;
 pub use reading::MarkdownView;
 pub use platform::open_url;
 pub(crate) use reading::callout_icon;
-pub use notebook::page::{PageFiles, PageSource};
+pub use notebook::page::{Naming, PageFiles, PageSource};
 use ui::Icon;
 
 /// *Field notes*, the sample note: the demo, a new vault's first note, the tests.

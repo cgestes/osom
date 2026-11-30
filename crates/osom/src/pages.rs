@@ -59,13 +59,24 @@ pub(super) fn use_open_page(ui: Ui) -> Callback<String> {
     use_callback(move |path: String| ui.open(Pane::Doc(path)))
 }
 
-/// The editor on an opened page, in Rich view: it saves through `files`
-/// (the space when `None`) unless `options` make it read-only, the comment
-/// agent answers its comments, and its links open pages in the app. The
-/// space tells the window of each save (`hub::Changed::Saved`), and the
-/// window reads the saved page again, so the topic around the pane shows
-/// it: a note's title in the Notes list, a list's ticked items.
+/// The editor on an opened page (`source_editor`), in Rich view: it saves
+/// through `files` (the space when `None`) unless `options` make it
+/// read-only, the comment agent answers its comments, and its links open
+/// pages in the app. The space tells the window of each save
+/// (`hub::Changed::Saved`), and the window reads the saved page again, so
+/// the topic around the pane shows it: a note's title in the Notes list, a
+/// list's ticked items.
 pub(super) fn page_editor(ui: &Ui, page: Page, files: Option<Arc<dyn PageFiles>>, bar: HostBar, open_page: Callback<String>, options: NotebookOptions) -> Element {
+    let files = files.or_else(|| ui.live().and_then(|live| live.space).map(|space| Arc::new(space) as Arc<dyn PageFiles>));
+    let source = files.map(|files| PageSource { path: page.path.clone(), files, etag: page.etag.clone(), naming: None });
+    let key = format!("{}@{}", page.path, page.etag.unwrap_or_default());
+    source_editor(ui, &key, page.text, source, bar, open_page, options)
+}
+
+/// The editor on `source`, a page of the space or a new one (`NewNotePane`),
+/// keyed by `key`: in Rich view, the comment agent answers its comments, and
+/// its links open pages in the app.
+pub(super) fn source_editor(ui: &Ui, key: &str, text: String, source: Option<PageSource>, bar: HostBar, open_page: Callback<String>, options: NotebookOptions) -> Element {
     let pair_hint = if cfg!(target_arch = "wasm32") {
         "Osom is not paired with ZeroClaw: enter a pairing code in the chat panel."
     } else {
@@ -76,11 +87,8 @@ pub(super) fn page_editor(ui: &Ui, page: Page, files: Option<Arc<dyn PageFiles>>
         Some(live) => Comments::Agent(CommentAgent::unavailable(&live.endpoints.comment_agent, pair_hint)),
         None => Comments::Empty,
     };
-    let files = files.or_else(|| ui.live().and_then(|live| live.space).map(|space| Arc::new(space) as Arc<dyn PageFiles>));
-    let source = files.map(|files| PageSource { path: page.path.clone(), files, etag: page.etag.clone() });
-    let key = format!("{}@{}", page.path, page.etag.clone().unwrap_or_default());
     let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, ..options };
-    rsx! { PageEditor { key: "{key}", text: page.text, source, options } }
+    rsx! { PageEditor { key: "{key}", text, source, options } }
 }
 
 /// Where a page's editor sits below the topic's header.
@@ -292,7 +300,7 @@ mod tests {
         hub::block_on(space.sync()).unwrap();
         let read = hub::block_on(space.read(page)).unwrap();
         let watched = Watched { space: space.clone(), reads: Default::default(), writes: Default::default() };
-        let source = PageSource { path: page.into(), files: Arc::new(watched.clone()), etag: read.etag };
+        let source = PageSource { path: page.into(), files: Arc::new(watched.clone()), etag: read.etag, naming: None };
         let options = NotebookOptions {
             comments: Comments::Agent(CommentAgent { alias: e.comment_agent.clone(), chat: Arc::new(e.zeroclaw()) }),
             ..Default::default()

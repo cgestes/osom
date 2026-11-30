@@ -434,7 +434,8 @@ impl Writing {
     /// message's proposal (it never shows as text).
     fn post(self, thread_id: usize, prompt: &str) {
         let agent = self.discussion.agent.peek().clone();
-        let page = self.page.peek().as_ref().map_or_else(|| "note.md".to_string(), |p| p.path.clone());
+        // A note with no path in the space, or none yet, is `note.md`.
+        let page = self.page.peek().as_ref().filter(|p| p.named()).map_or_else(|| "note.md".to_string(), |p| p.path.clone());
         let Some((ask, reply, quote)) = self.with_thread(thread_id, |t| {
             let md = self.contents.peek();
             let range = thread_range(&self.note.peek(), &md, t).unwrap_or(0..0);
@@ -713,21 +714,50 @@ impl Writing {
         });
     }
 
-    /// Show a comment file's threads, each at its text if it is still there.
+    /// Read the page's comment file and show its threads; only then may it
+    /// be written. A page with no path yet has none: its comments wait for
+    /// the first save to name it.
+    pub(crate) async fn read_comment_file(self) {
+        let Some(page) = self.page.peek().clone().filter(PageSource::named) else {
+            return;
+        };
+        let mut state = self.discussion.file;
+        match page.files.read(file::sidecar_path(&page.path)).await {
+            Ok(Some(found)) => match file::Sidecar::parse(&found.text) {
+                Ok(saved) => {
+                    self.load_comment_file(saved);
+                    let mut f = state.write();
+                    f.etag = found.etag;
+                    f.loaded = true;
+                }
+                // Unreadable: say so, and never overwrite it.
+                Err(e) => state.write().error = Some(e),
+            },
+            Ok(None) => state.write().loaded = true,
+            Err(e) => state.write().error = Some(format!("Comments not loaded: {e}")),
+        }
+    }
+
+    /// Show a comment file's threads, each at its text if it is still there,
+    /// beside those already shown (a new page's, from before its first save).
     pub(super) fn load_comment_file(mut self, saved: file::Sidecar) {
-        let mut threads = Vec::new();
         let mut tombstones = Vec::new();
         {
             let md = self.contents.peek();
             let note = self.note.peek();
+            let mut threads = self.discussion.threads.write();
             for t in saved.threads {
                 if t.deleted {
                     tombstones.push(t);
                     continue;
                 }
+                if threads.iter().any(|shown| shown.file.id == t.id) {
+                    continue;
+                }
                 let cursors = t.anchor.resolve(&md).and_then(|r| note.anchor_range_in(&md, r));
+                let id = threads.iter().map(|shown| shown.id).max().unwrap_or(0) + 1;
                 threads.push(CommentThread {
-                    id: threads.len() + 1,
+                    id,
                     cursors,
                     seen: t.messages.iter().any(|m| m.ai).then(|| t.anchor.exact.clone()),
                     saved: t
@@ -740,35 +770,16 @@ impl Writing {
                 });
             }
         }
-        self.discussion.threads.set(threads);
-        self.discussion.file.write().tombstones = tombstones;
+        self.discussion.file.write().tombstones.extend(tombstones);
     }
 }
 
 /// Read the page's comment file once, when the notebook edits a page.
 pub fn use_comment_file(writing: Writing) {
     use_hook(move || {
-        let Some(page) = writing.page.peek().clone() else {
-            return;
-        };
-        let mut state = writing.discussion.file;
-        spawn(async move {
-            let PageSource { files, path, .. } = page;
-            match files.read(file::sidecar_path(&path)).await {
-                Ok(Some(found)) => match file::Sidecar::parse(&found.text) {
-                    Ok(saved) => {
-                        writing.load_comment_file(saved);
-                        let mut f = state.write();
-                        f.etag = found.etag;
-                        f.loaded = true;
-                    }
-                    // Unreadable: say so, and never overwrite it.
-                    Err(e) => state.write().error = Some(e),
-                },
-                Ok(None) => state.write().loaded = true,
-                Err(e) => state.write().error = Some(format!("Comments not loaded: {e}")),
-            }
-        });
+        if writing.page.peek().is_some() {
+            spawn(writing.read_comment_file());
+        }
     });
 }
 
