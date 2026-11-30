@@ -185,7 +185,7 @@ impl NoteDraft {
         Self {
             space,
             topic: topic.into(),
-            stamp: dates::local_datetime(dates::now(), hub::local_tz_offset_secs()),
+            stamp: { let now = dates::now(); dates::local_datetime(now, hub::local_tz_offset_secs(now)) },
             draft: format!("{topic}/{}/new-note.md", model::NOTES_FOLDER),
             named: Arc::default(),
         }

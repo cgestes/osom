@@ -457,25 +457,24 @@ mod imp {
         }
     }
 
-    /// This device's local UTC offset in seconds (cached once per process).
-    pub fn local_tz_offset_secs() -> i64 {
-        use std::sync::OnceLock;
-        static OFFSET: OnceLock<i64> = OnceLock::new();
-        *OFFSET.get_or_init(|| {
-            #[cfg(unix)]
-            {
-                // SAFETY: `time` and `localtime_r` only write to the values passed in.
-                unsafe {
-                    let now = libc::time(std::ptr::null_mut());
-                    let mut tm: libc::tm = std::mem::zeroed();
-                    if libc::localtime_r(&now, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
-                }
+    /// This device's UTC offset in seconds at the Unix time `at`, daylight
+    /// saving included, from the C library: an iPhone app can't run `date`.
+    /// Asked each time, so a clock change while the app runs counts.
+    pub fn local_tz_offset_secs(at: i64) -> i64 {
+        #[cfg(unix)]
+        {
+            // SAFETY: `localtime_r` only writes to the `tm` passed in.
+            unsafe {
+                let time = at as libc::time_t;
+                let mut tm: libc::tm = std::mem::zeroed();
+                if libc::localtime_r(&time, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
             }
-            #[cfg(not(unix))]
-            {
-                0
-            }
-        })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = at;
+            0
+        }
     }
 }
 
@@ -668,9 +667,10 @@ mod imp {
         }
     }
 
-    /// This browser's local UTC offset in seconds east of UTC.
-    pub fn local_tz_offset_secs() -> i64 {
-        let mins_west = js_sys::Date::new_0().get_timezone_offset();
+    /// This browser's UTC offset in seconds east of UTC at the Unix time
+    /// `at`, daylight saving included.
+    pub fn local_tz_offset_secs(at: i64) -> i64 {
+        let mins_west = js_sys::Date::new(&JsValue::from_f64(at as f64 * 1000.0)).get_timezone_offset();
         -(mins_west.round() as i64) * 60
     }
 
@@ -791,6 +791,29 @@ pub(crate) mod known {
     }
 }
 pub use imp::{local_tz_offset_secs, token};
+
+#[cfg(all(test, unix))]
+mod local_time_tests {
+    /// The offset in effect at each instant, daylight saving included: not
+    /// UTC (an iPhone once got 0), and not the offset of the moment the app
+    /// started.
+    #[test]
+    fn the_local_offset_follows_daylight_saving() {
+        unsafe extern "C" {
+            fn tzset();
+        }
+        // SAFETY: no other test of this crate reads or writes `TZ`, and
+        // `tzset` only rereads it.
+        unsafe {
+            std::env::set_var("TZ", "CET-1CEST,M3.5.0,M10.5.0/3");
+            tzset();
+        }
+        let winter = 1_767_225_600; // 2026-01-01 00:00 UTC
+        let summer = 1_782_864_000; // 2026-07-01 00:00 UTC
+        assert_eq!(super::local_tz_offset_secs(winter), 3600);
+        assert_eq!(super::local_tz_offset_secs(summer), 7200);
+    }
+}
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
