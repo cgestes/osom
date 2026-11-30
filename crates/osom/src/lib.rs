@@ -966,11 +966,6 @@ pub fn Shell(start: Start) -> Element {
             class: if left_closed { "left-closed" },
             class: if chat_closed { "chat-closed" },
             class: if is_dragging { "select-none cursor-col-resize" },
-            onpointerdown: move |_| {
-                if *ui.status_menu_open.peek() {
-                    ui.status_menu_open.set(false);
-                }
-            },
             onpointermove: move |e| {
                 if let Some(edge) = *ui.dragging.peek() {
                     let x = e.client_coordinates().x;
@@ -1005,11 +1000,6 @@ pub fn Shell(start: Start) -> Element {
                 if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.connection_modal.peek() {
                     e.prevent_default();
                     ui.close_connection();
-                    return;
-                }
-                if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.status_menu_open.peek() {
-                    e.prevent_default();
-                    ui.status_menu_open.set(false);
                     return;
                 }
                 let primary = mods.intersects(Modifiers::META | Modifiers::CONTROL) && !mods.alt() && !mods.shift();
@@ -1060,7 +1050,7 @@ pub fn Shell(start: Start) -> Element {
 
 #[component]
 fn Titlebar() -> Element {
-    let mut ui = use_context::<Ui>();
+    let ui = use_context::<Ui>();
     let mut column = ui.column;
     let left_open = (ui.left_open)();
     let chat_open = (ui.chat_open)();
@@ -1119,12 +1109,7 @@ fn Titlebar() -> Element {
             div { class: "osom-desktop-only flex items-center gap-2 min-w-0",
                 span {
                     class: "flex items-center",
-                    onpointerdown: move |e| {
-                        e.stop_propagation();
-                        if *ui.status_menu_open.peek() {
-                            ui.status_menu_open.set(false);
-                        }
-                    },
+                    onpointerdown: move |e| e.stop_propagation(),
                     ondoubleclick: move |e| e.stop_propagation(),
                     Button {
                         id: "osom-toggle-sidebar",
@@ -1155,12 +1140,7 @@ fn Titlebar() -> Element {
                 StatusMenu {}
                 span {
                     class: "osom-desktop-only flex items-center",
-                    onpointerdown: move |e| {
-                        e.stop_propagation();
-                        if *ui.status_menu_open.peek() {
-                            ui.status_menu_open.set(false);
-                        }
-                    },
+                    onpointerdown: move |e| e.stop_propagation(),
                     Button {
                         id: "osom-toggle-chat",
                         label: if chat_open { "Hide chat" } else { "Show chat" },
@@ -2152,6 +2132,34 @@ mod tests {
         assert!(x >= 0.0 && x + w <= 390.0, "menu at {x} wide {w}");
         tap(&mut doc, "topic-telegram-test--1009000000001");
         assert!(has(&doc, "topic-telegram-tested--1009000000001"), "a tap reaches the menu's buttons");
+    }
+
+    #[test]
+    fn the_status_menu_hangs_on_screen_and_closes_itself() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{bounds, has, press, render, tap};
+
+        let viewport = Viewport { window_size: (390, 844), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        offline(&mut doc);
+        render(&mut doc);
+
+        tap(&mut doc, "osom-status-trigger");
+        let [x, y, w, _] = bounds(&doc, "osom-status-menu");
+        let [_, trigger_y, _, trigger_h] = bounds(&doc, "osom-status-trigger");
+        assert!(x >= 0.0 && x + w <= 390.0 && y >= trigger_y + trigger_h, "menu at {x},{y} wide {w}");
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(!has(&doc, "osom-status-menu"), "Escape closes it");
+
+        tap(&mut doc, "osom-status-trigger");
+        tap(&mut doc, "osom-show-chat");
+        assert!(!has(&doc, "osom-status-menu"), "a press outside closes it");
+        tap(&mut doc, "osom-status-trigger");
+        tap(&mut doc, "osom-status-trigger");
+        assert!(!has(&doc, "osom-status-menu"), "and so does its button");
     }
 
     #[test]

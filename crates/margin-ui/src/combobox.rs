@@ -1,6 +1,7 @@
 //! Searchable combobox built from Margin's `Popover`, `MenuItem` and `Icon`
 //! primitives, without browser JS dependencies so it runs natively on Blitz
 //! as well as Dioxus Web.
+use super::anchor::{DomHandle, capture_handle};
 use super::{Icon, MenuItem, Popover, icon};
 use crate::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,17 +20,9 @@ const MIN_LIST_HEIGHT: f64 = 60.0;
 #[cfg(not(target_arch = "wasm32"))]
 const SEARCH_CHROME_HEIGHT: f64 = 42.0;
 #[cfg(not(target_arch = "wasm32"))]
-const VIEWPORT_PAD: f64 = 8.0;
-#[cfg(not(target_arch = "wasm32"))]
 const TRIGGER_GAP: f64 = 4.0;
 const ROW_HEIGHT: f64 = 26.0;
 const ROW_STEP: f64 = 27.0;
-
-/// A mounted element: Blitz's node natively, Dioxus' handle in a browser.
-#[cfg(not(target_arch = "wasm32"))]
-type DomHandle = NodeHandle;
-#[cfg(target_arch = "wasm32")]
-type DomHandle = std::rc::Rc<MountedData>;
 
 /// Where a list scrolled to `current`, `height` tall, must scroll so that
 /// option `idx` shows; `None` when it already does.
@@ -54,37 +47,17 @@ struct PopoverPlacement {
     list_style: String,
 }
 
+/// Under the trigger, its right edge on the trigger's, or over it when
+/// only there is room; the list as tall as the room left allows.
 #[cfg(not(target_arch = "wasm32"))]
 fn compute_placement(trigger: &DomHandle) -> Option<PopoverPlacement> {
-    let doc = trigger.doc();
-    let rect = doc.get_client_bounding_rect(trigger.node_id())?;
-    let (vw_u, vh_u) = doc.viewport().logical_size();
-    let vw = f64::from(vw_u);
-    let vh = f64::from(vh_u);
-    if vw <= 0.0 || vh <= 0.0 {
-        return None;
-    }
-    let left = (rect.x + rect.width - MENU_WIDTH).clamp(
-        VIEWPORT_PAD,
-        (vw - MENU_WIDTH - VIEWPORT_PAD).max(VIEWPORT_PAD),
-    );
-    let below_top = rect.y + rect.height + TRIGGER_GAP;
-    let below_space = (vh - below_top - VIEWPORT_PAD).max(0.0);
-    let above_space = (rect.y - TRIGGER_GAP - VIEWPORT_PAD).max(0.0);
-    let desired_h = SEARCH_CHROME_HEIGHT + MAX_LIST_HEIGHT;
-
-    let (menu_style, max_list_h) = if below_space >= desired_h || below_space >= above_space {
-        let top = below_top.clamp(VIEWPORT_PAD, (vh - VIEWPORT_PAD).max(VIEWPORT_PAD));
-        let max_h = (below_space - SEARCH_CHROME_HEIGHT).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
-        (format!("left:{left:.1}px; top:{top:.1}px;"), max_h)
-    } else {
-        let bottom = (vh - (rect.y - TRIGGER_GAP))
-            .clamp(VIEWPORT_PAD, (vh - VIEWPORT_PAD).max(VIEWPORT_PAD));
-        let max_h = (above_space - SEARCH_CHROME_HEIGHT).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
-        (format!("left:{left:.1}px; bottom:{bottom:.1}px;"), max_h)
-    };
+    use super::anchor::{Align, measure_trigger, place};
+    let (rect, viewport) = measure_trigger(trigger)?;
+    let desired = (MENU_WIDTH, SEARCH_CHROME_HEIGHT + MAX_LIST_HEIGHT);
+    let placement = place(rect, desired, viewport, Align::End, TRIGGER_GAP);
+    let max_list_h = (placement.max_height - SEARCH_CHROME_HEIGHT).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
     Some(PopoverPlacement {
-        menu_style,
+        menu_style: placement.style(),
         list_style: format!("max-height:{max_list_h:.0}px;"),
     })
 }
@@ -145,16 +118,6 @@ fn scroll_option_into_view(list_handle: Signal<Option<DomHandle>>, idx: usize) {
             let _ = list.scroll(to, dioxus::html::ScrollBehavior::Instant).await;
         }
     });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn capture_handle(e: &MountedEvent) -> Option<DomHandle> {
-    e.downcast::<NodeHandle>().cloned()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn capture_handle(e: &MountedEvent) -> Option<DomHandle> {
-    Some(e.data())
 }
 
 /// Focus the element that just mounted.

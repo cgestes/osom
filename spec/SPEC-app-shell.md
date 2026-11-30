@@ -24,7 +24,7 @@ The Cargo workspace already cleanly separates `crates/osom`, `crates/osom-hub`, 
 ## Tech Stack
 
 - **Desktop runtime:** Rust (edition 2024), Dioxus Native (`blitz-dom` / `parley`), `margin-runtime` (window launch, `worker`, `restart`, macOS integration), `clap` for CLI subcommands.
-- **Design system:** `crates/margin-ui` (`Button`, `Chip`, `Segmented`, `Tabs`, `NavItem`, `Popover`, `Menu`, `TextField`, `Composer`, `Checkbox`, `CheckItem`, `Card`, `Row`, `Message`, `MarkdownView`, `Icon`, `Tile`, `Badge`, `Banner`, `DateBox`, `SourceGlyph`), styled exclusively via `crates/margin-ui/assets/{theme,ui,table}.css` + layout-only `crates/osom/src/osom.css`.
+- **Design system:** `crates/margin-ui` (`Button`, `Chip`, `Segmented`, `Tabs`, `NavItem`, `Popover`, `MenuButton`, `Menu`, `TextField`, `Composer`, `Checkbox`, `CheckItem`, `Card`, `Row`, `Message`, `MarkdownView`, `Icon`, `Tile`, `Badge`, `Banner`, `DateBox`, `SourceGlyph`), styled exclusively via `crates/margin-ui/assets/{theme,ui,table}.css` + layout-only `crates/osom/src/osom.css`.
 
 ## Commands
 

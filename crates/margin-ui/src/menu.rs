@@ -3,8 +3,9 @@ use super::{Button, Icon, Variant};
 use crate::prelude::*;
 
 /// A floating surface (a menu, a picker). The caller positions it with
-/// `class`/`style`. `keep_focus` stops a press from taking focus away from
-/// the text being edited; `contain` keeps it from reaching the page below.
+/// `class`/`style`, or `MenuButton` hangs it from the control that opens it.
+/// `keep_focus` stops a press from taking focus away from the text being
+/// edited; `contain` keeps it from reaching the page below.
 #[component]
 pub fn Popover(
     #[props(default)] id: Option<String>,

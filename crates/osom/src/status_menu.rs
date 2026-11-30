@@ -3,7 +3,7 @@
 //! dialog on both native (macOS/iOS) and web.
 use super::*;
 use crate::connection_settings::gateway_display_host;
-use margin_ui::{MenuItem, MenuSeparator, Popover};
+use margin_ui::{Align, MenuButton, MenuItem, MenuSeparator};
 
 /// Derived health dots and labels for the trigger pill and status menu rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,125 +80,119 @@ pub(super) fn StatusMenu() -> Element {
     };
 
     rsx! {
-        div { class: "relative flex-none",
-            button {
-                id: "osom-status-trigger",
-                class: "flex items-center gap-1.5 h-7 m-0 px-2 border border-solid rounded-md type-hint whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 {trigger_cls}",
-                aria_label: "Status and settings: {view.summary}",
-                aria_haspopup: "menu",
-                aria_expanded: if open { "true" } else { "false" },
-                title: "Status, refresh, and settings",
-                onpointerdown: move |e| e.stop_propagation(),
-                onclick: move |_| {
-                    if open {
-                        close.call(());
-                    } else {
-                        ui.status_menu_open.set(true);
-                    }
-                },
-                span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.trigger_dot}" }
-                span { class: "font-medium", "{view.summary}" }
-                span { class: "flex items-center text-faint [&>svg]:w-3 [&>svg]:h-3", {Icon::ChevronDown.svg("")} }
-            }
-
-            if open {
-                Popover {
-                    id: "osom-status-menu".to_string(),
-                    class: "absolute top-[calc(100%+6px)] right-0 z-[20] w-[272px] p-1.5 gap-0.5 text-ink font-sans text-control".to_string(),
-                    role: "menu".to_string(),
-                    label: "Status and settings".to_string(),
-                    keep_focus: false,
-                    div { class: "flex flex-col gap-1.5 px-2 py-1.5",
-                        if let Some(l) = live.as_ref() {
-                            {
-                                // The space and its agent, then the gateway that serves them.
-                                let host = gateway_display_host(&l.endpoints.zeroclaw);
-                                let gateway_name = host.split('.').next().unwrap_or(&host).to_owned();
-                                let space_title = ui.active_space_title();
-                                let space_name = if l.endpoints.space.is_empty() {
-                                    "No space".to_string()
-                                } else if space_title.is_empty() {
-                                    l.endpoints.space.clone()
-                                } else {
-                                    space_title
-                                };
-                                rsx! {
-                                    div { id: "osom-status-space", class: "flex flex-col gap-0.5",
-                                        div { class: "flex items-center justify-between gap-2",
-                                            div { class: "flex items-center gap-2 min-w-0",
-                                                span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.space_dot}" }
-                                                span { class: "font-medium text-ink truncate", "{space_name}" }
-                                            }
-                                            span { class: "flex-none font-mono text-label text-faint", "{view.space_state}" }
-                                        }
-                                        if !l.endpoints.agent.is_empty() {
-                                            div { class: "pl-[15px] font-mono text-label text-faint truncate",
-                                                "Space · @{l.endpoints.agent}"
-                                                if let Some(model) = ui.model_of(&l.endpoints.agent) { " · {model}" }
-                                            }
-                                        }
+        MenuButton {
+            open: ui.status_menu_open,
+            id: "osom-status-menu",
+            width: 272.0,
+            align: Align::End,
+            class: "p-1.5 gap-0.5 text-ink font-sans text-control",
+            role: "menu",
+            label: "Status and settings",
+            trigger: rsx! {
+                button {
+                    id: "osom-status-trigger",
+                    class: "flex items-center gap-1.5 h-7 m-0 px-2 border border-solid rounded-md type-hint whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 {trigger_cls}",
+                    aria_label: "Status and settings: {view.summary}",
+                    aria_haspopup: "menu",
+                    aria_expanded: if open { "true" } else { "false" },
+                    title: "Status, refresh, and settings",
+                    // Not a drag of the window by its title bar.
+                    onpointerdown: move |e| e.stop_propagation(),
+                    onclick: move |_| ui.status_menu_open.toggle(),
+                    span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.trigger_dot}" }
+                    span { class: "font-medium", "{view.summary}" }
+                    span { class: "flex items-center text-faint [&>svg]:w-3 [&>svg]:h-3", {Icon::ChevronDown.svg("")} }
+                }
+            },
+            div { class: "flex flex-col gap-1.5 px-2 py-1.5",
+                if let Some(l) = live.as_ref() {
+                    {
+                        // The space and its agent, then the gateway that serves them.
+                        let host = gateway_display_host(&l.endpoints.zeroclaw);
+                        let gateway_name = host.split('.').next().unwrap_or(&host).to_owned();
+                        let space_title = ui.active_space_title();
+                        let space_name = if l.endpoints.space.is_empty() {
+                            "No space".to_string()
+                        } else if space_title.is_empty() {
+                            l.endpoints.space.clone()
+                        } else {
+                            space_title
+                        };
+                        rsx! {
+                            div { id: "osom-status-space", class: "flex flex-col gap-0.5",
+                                div { class: "flex items-center justify-between gap-2",
+                                    div { class: "flex items-center gap-2 min-w-0",
+                                        span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.space_dot}" }
+                                        span { class: "font-medium text-ink truncate", "{space_name}" }
                                     }
-                                    div { id: "osom-status-gateway", class: "flex flex-col gap-0.5",
-                                        div { class: "flex items-center justify-between gap-2",
-                                            div { class: "flex items-center gap-2 min-w-0",
-                                                span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
-                                                span { class: "font-medium text-ink truncate", "{gateway_name}" }
-                                            }
-                                            span { class: "flex-none font-mono text-label text-faint",
-                                                if paired { "Paired" } else { "Unpaired" }
-                                            }
-                                        }
-                                        div { class: "pl-[15px] font-mono text-label text-faint truncate", "Gateway · {host}" }
+                                    span { class: "flex-none font-mono text-label text-faint", "{view.space_state}" }
+                                }
+                                if !l.endpoints.agent.is_empty() {
+                                    div { class: "pl-[15px] font-mono text-label text-faint truncate",
+                                        "Space · @{l.endpoints.agent}"
+                                        if let Some(model) = ui.model_of(&l.endpoints.agent) { " · {model}" }
                                     }
                                 }
                             }
-                        } else {
-                            div { class: "text-muted text-small", "Not connected to a ZeroClaw gateway yet." }
+                            div { id: "osom-status-gateway", class: "flex flex-col gap-0.5",
+                                div { class: "flex items-center justify-between gap-2",
+                                    div { class: "flex items-center gap-2 min-w-0",
+                                        span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
+                                        span { class: "font-medium text-ink truncate", "{gateway_name}" }
+                                    }
+                                    span { class: "flex-none font-mono text-label text-faint",
+                                        if paired { "Paired" } else { "Unpaired" }
+                                    }
+                                }
+                                div { class: "pl-[15px] font-mono text-label text-faint truncate", "Gateway · {host}" }
+                            }
                         }
                     }
-                    MenuSeparator {}
-                    MenuItem {
-                        id: "osom-menu-refresh".to_string(),
-                        label: "Refresh now".to_string(),
-                        icon: Icon::Refresh,
-                        disabled: live.is_none(),
-                        onclick: move |_| {
-                            ui.refresh.call(());
-                            ui.refresh_spaces();
-                            ui.refresh_agent_model();
-                            close.call(());
-                        },
-                    }
-                    MenuItem {
-                        id: "osom-menu-spaces".to_string(),
-                        label: "Manage spaces…".to_string(),
-                        icon: Icon::Folder,
-                        onclick: move |_| {
-                            close.call(());
-                            ui.open_spaces();
-                        },
-                    }
-                    MenuItem {
-                        id: "osom-menu-settings".to_string(),
-                        label: "Connection…".to_string(),
-                        icon: Icon::Sliders,
-                        onclick: move |_| {
-                            close.call(());
-                            ui.open_connection();
-                        },
-                    }
-                    if live.is_some() && !paired {
-                        MenuSeparator {}
-                        MenuItem {
-                            id: "osom-menu-pair".to_string(),
-                            label: "Pair this device…".to_string(),
-                            icon: Icon::Spark,
-                            onclick: move |_| {
-                                close.call(());
-                                ui.open_connection();
-                            },
-                        }
-                    }
+                } else {
+                    div { class: "text-muted text-small", "Not connected to a ZeroClaw gateway yet." }
+                }
+            }
+            MenuSeparator {}
+            MenuItem {
+                id: "osom-menu-refresh".to_string(),
+                label: "Refresh now".to_string(),
+                icon: Icon::Refresh,
+                disabled: live.is_none(),
+                onclick: move |_| {
+                    ui.refresh.call(());
+                    ui.refresh_spaces();
+                    ui.refresh_agent_model();
+                    close.call(());
+                },
+            }
+            MenuItem {
+                id: "osom-menu-spaces".to_string(),
+                label: "Manage spaces…".to_string(),
+                icon: Icon::Folder,
+                onclick: move |_| {
+                    close.call(());
+                    ui.open_spaces();
+                },
+            }
+            MenuItem {
+                id: "osom-menu-settings".to_string(),
+                label: "Connection…".to_string(),
+                icon: Icon::Sliders,
+                onclick: move |_| {
+                    close.call(());
+                    ui.open_connection();
+                },
+            }
+            if live.is_some() && !paired {
+                MenuSeparator {}
+                MenuItem {
+                    id: "osom-menu-pair".to_string(),
+                    label: "Pair this device…".to_string(),
+                    icon: Icon::Spark,
+                    onclick: move |_| {
+                        close.call(());
+                        ui.open_connection();
+                    },
                 }
             }
         }

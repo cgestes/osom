@@ -35,6 +35,7 @@ pub fn Gallery(children: Element) -> Element {
     let token = use_signal(|| "123456:ABC-secret".to_string());
     let mut details_open = use_signal(|| false);
     let mut combo_open = use_signal(|| false);
+    let mut menu_open = use_signal(|| false);
     let mut combo_lang = use_signal(|| "rust".to_string());
     let combo_items = vec![
         ComboboxItem { value: String::new(), label: "Plain text".into(), hint: None, keywords: vec!["plain".into()], id: None },
@@ -299,6 +300,24 @@ pub fn Gallery(children: Element) -> Element {
                             combo_open.set(false);
                         },
                     }
+                }
+                div { class: ROW,
+                    MenuButton {
+                        open: menu_open,
+                        id: "g-menu-button",
+                        width: 260.0,
+                        label: "Telegram chats",
+                        trigger: rsx! {
+                            Button { label: "Telegram chats", text: "Telegram", icon: Icon::Telegram, hint: "2", variant: Variant::Ghost,
+                                selected: Some(menu_open()), expanded: Some(menu_open()), onclick: move |_| menu_open.toggle() }
+                        },
+                        MenuSection { label: "Telegram chats" }
+                        MenuItem { label: "Open Car group", icon: Icon::Open, onclick: move |_| menu_open.set(false) }
+                        MenuItem { label: "Send a test", icon: Icon::Send, onclick: move |_| menu_open.set(false) }
+                        MenuSeparator {}
+                        MenuItem { label: "Link Telegram…", icon: Icon::Plus, onclick: move |_| menu_open.set(false) }
+                    }
+                    span { class: "text-muted", "A menu button: its popover hangs under it, or over it near the window's bottom, and stays on screen." }
                 }
                 div { class: ROW,
                     Toolbar { label: "Dock", look: ToolbarLook::Dock,
