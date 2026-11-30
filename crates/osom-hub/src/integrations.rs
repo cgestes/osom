@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Deserialize)]
+struct ConnectedBot {
+    username: String,
+    channel: Option<String>,
+}
+
 impl ZeroClaw {
     pub async fn space_connections(&self, id: &str) -> Result<Connections> {
         self.get(&format!("/api/spaces/{}/connections", encode(id)))
@@ -35,21 +41,33 @@ impl ZeroClaw {
     }
 
     pub async fn connect_telegram(&self, id: &str, token: &str, identity: &str) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Bot {
-            username: String,
-        }
+        Ok(self.save_telegram(id, token, identity).await?.username)
+    }
+
+    async fn save_telegram(&self, id: &str, token: &str, identity: &str) -> Result<ConnectedBot> {
         let path = format!("/api/spaces/{}/connections/telegram", encode(id));
-        let bot: Bot = self
-            .send_json(
-                Method::POST,
-                &path,
-                &json!({ "token": token, "identity": identity }),
-                "Telegram",
-                None,
-            )
-            .await?;
-        Ok(bot.username)
+        self.send_json(
+            Method::POST,
+            &path,
+            &json!({ "token":token, "identity":identity }),
+            "Telegram",
+            None,
+        )
+        .await
+    }
+
+    pub async fn connect_verified_telegram(
+        &self,
+        id: &str,
+        token: &str,
+        identity: &str,
+        verified: &VerifiedBot,
+    ) -> Result<VerifiedBot> {
+        let bot = self.save_telegram(id, token, identity).await?;
+        Ok(VerifiedBot {
+            channel: bot.channel.unwrap_or_else(|| verified.channel.clone()),
+            username: bot.username,
+        })
     }
 
     pub async fn google_sign_in(&self, id: &str) -> Result<Option<GoogleSignIn>> {
@@ -65,6 +83,55 @@ impl ZeroClaw {
             .await
     }
 
+    /// The callback is served outside the optional /_zeroclaw API prefix.
+    pub fn google_callback_url(&self) -> String {
+        let base = resolve_url(&self.base);
+        let gateway = base.trim_end_matches('/');
+        format!(
+            "{}/_osom/google/callback",
+            gateway.strip_suffix("/_zeroclaw").unwrap_or(gateway)
+        )
+    }
+
+    pub async fn start_google_for_gateway(
+        &self,
+        id: &str,
+        access: GoogleAccess,
+        client_json: Option<String>,
+    ) -> Result<()> {
+        let callback = self.google_callback_url();
+        let Some(client) = client_json else {
+            return self
+                .connection_action(
+                    id,
+                    "google/start",
+                    json!({"access": access, "callback_url": callback}),
+                )
+                .await;
+        };
+        let url = reqwest::Url::parse(&callback).map_err(|_| "Invalid gateway address.")?;
+        if !(url.scheme() == "https"
+            || (url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
+        {
+            return Err(
+                "Connect to the gateway over HTTPS before sending a Google Web client.".into(),
+            );
+        }
+        if client.len() > 6144 {
+            return Err("Choose a Google Web client JSON file of up to 6 KiB.".into());
+        }
+        let endpoint = resolve_url(&format!(
+            "{}/api/spaces/{}/connections/google/start",
+            self.base,
+            encode(id)
+        ));
+        let body =
+            json!({"access": access, "callback_url": callback, "client_json": client}).to_string();
+        ok(post_client_json(&endpoint, self.token()?, &body).await?)?;
+        Ok(())
+    }
+
     pub async fn confirm_google(&self, id: &str, ticket: &str) -> Result<()> {
         self.connection_action(id, "google/confirm", json!({"ticket":ticket}))
             .await
@@ -78,5 +145,79 @@ impl ZeroClaw {
     pub async fn disconnect_telegram(&self, id: &str, channel: &str) -> Result<()> {
         self.connection_action(id, "telegram/disconnect", json!({ "channel": channel }))
             .await
+    }
+}
+
+/// A redirect must never forward a space's OAuth client secret to another recipient.
+#[cfg(not(target_arch = "wasm32"))]
+async fn post_client_json(endpoint: &str, token: &str, body: &str) -> Result<Reply> {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    request(
+        &http,
+        Method::POST,
+        endpoint.into(),
+        vec![
+            ("Authorization".into(), format!("Bearer {token}")),
+            ("Content-Type".into(), "application/json".into()),
+        ],
+        Some(body.into()),
+    )
+    .await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn post_client_json(endpoint: &str, token: &str, body: &str) -> Result<Reply> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{Headers, RequestInit, RequestRedirect, Response};
+    let error = |_| "Could not send the Google client directly to this gateway.".to_string();
+    let options = RequestInit::new();
+    options.set_method("POST");
+    options.set_redirect(RequestRedirect::Error);
+    options.set_body(&body.into());
+    let headers = Headers::new().map_err(error)?;
+    headers
+        .set("Content-Type", "application/json")
+        .map_err(error)?;
+    headers
+        .set("Authorization", &format!("Bearer {token}"))
+        .map_err(error)?;
+    options.set_headers_headers(&headers);
+    let window = web_sys::window().ok_or("The browser is unavailable.")?;
+    let response: Response = JsFuture::from(window.fetch_with_str_and_init(endpoint, &options))
+        .await
+        .map_err(error)?
+        .dyn_into()
+        .map_err(error)?;
+    let text = JsFuture::from(response.text().map_err(error)?)
+        .await
+        .map_err(error)?;
+    Ok(Reply {
+        status: response.status(),
+        body: text.as_string().unwrap_or_default(),
+    })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn google_client_uses_the_gateway_callback_and_requires_secure_transport() {
+        let gateway = ZeroClaw::new("https://example.test:8444/notes/_zeroclaw", None);
+        assert_eq!(
+            gateway.google_callback_url(),
+            "https://example.test:8444/notes/_osom/google/callback"
+        );
+        let insecure = ZeroClaw::new("http://gateway.example.test", None);
+        let error = insecure
+            .start_google_for_gateway("family", GoogleAccess::default(), Some("fixture".into()))
+            .await
+            .unwrap_err();
+        assert!(error.contains("HTTPS"));
     }
 }

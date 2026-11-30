@@ -1,14 +1,21 @@
 //! External accounts belong to a space. The creation form and account editor use the same choices.
 mod details;
+mod fields;
+mod google;
 mod telegram;
 
 use super::*;
 use details::SpaceDetails;
+use fields::{CopyLine, SecretInput};
+use google::GoogleClientSetup;
+use hub::{
+    Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
+};
 use telegram::{BotEntry, TelegramOnboarding};
-use hub::{Access, GoogleAccess, GoogleSignIn, SpaceInfo};
 
 const SETTINGS_FIELD: &str = "relative min-w-0 h-9 max-sm:h-11 px-2.5 flex items-center rounded-md border border-solid border-line-strong bg-surface focus-within:border-accent focus-within:outline-2 focus-within:outline-accent";
-const DISCLOSURE_BUTTON: &str = "w-full justify-start [&[aria-expanded=false]_.tool-icon]:-rotate-90";
+const DISCLOSURE_BUTTON: &str =
+    "w-full justify-start [&[aria-expanded=false]_.tool-icon]:-rotate-90";
 
 #[derive(Clone, Copy, Debug)]
 enum Service {
@@ -162,9 +169,70 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
 
 enum Action {
     RemoveBot(String),
-    Start(GoogleAccess),
+    Start(GoogleAccess, Option<GoogleSetup>),
     Confirm(String),
     Disconnect,
+}
+
+#[component]
+fn BotRow(
+    bot: TelegramChannel,
+    busy: bool,
+    ontest: EventHandler<TelegramChannel>,
+    onremove: EventHandler<String>,
+) -> Element {
+    let test_bot = bot.clone();
+    rsx! {
+        div { class: "flex flex-wrap items-center gap-1.5",
+            if let Some(name) = &bot.username {
+                {
+                    let url = format!("https://t.me/{name}");
+                    rsx! { Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
+                        class: "max-w-full [&>.tool-caption]:min-w-0 [&>.tool-caption]:truncate",
+                        variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) } }
+                }
+            } else {
+                span { class: "min-w-0 type-ui text-ink break-all", "Gateway channel · {bot.channel}" }
+                if let Some(id) = bot.bot_id {
+                    span { class: PAGE_META, "Bot ID {id}" }
+                }
+            }
+            if bot.unconfirmed {
+                Badge { text: "Assigned · status unavailable", tone: Tone::Warn }
+            } else if !bot.enabled {
+                Badge { text: "Disabled on gateway", tone: Tone::Warn }
+            } else {
+                Button { label: format!("Test {}", bot.display_name()),
+                    text: "Test chat", disabled: busy, onclick: move |_| ontest.call(test_bot.clone()) }
+            }
+            if bot.channel.starts_with("telegram.osom_bot_") {
+                Button { label: "Disconnect Telegram bot", text: "Disconnect", variant: Variant::Ghost,
+                    disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
+            }
+        }
+    }
+}
+
+#[component]
+fn GatewayGmailRow(gmail: GatewayGmail) -> Element {
+    let (account, status, tone) = match gmail {
+        GatewayGmail::Connected { email } => (Some(email), "Connected through ZeroClaw", Tone::Ok),
+        GatewayGmail::Configured { email } => (
+            email,
+            "Configured in ZeroClaw · account unverified",
+            Tone::Warn,
+        ),
+        GatewayGmail::Unknown => (None, "Couldn’t check this agent’s Gmail access", Tone::Warn),
+    };
+    rsx! {
+        div { id: "space-gateway-gmail", class: "flex flex-col gap-1",
+            div { class: "flex flex-wrap items-center gap-1.5 type-ui text-ink",
+                {Gmail.icon().svg("w-4 h-4 flex-none text-muted")} "Gmail"
+                if let Some(email) = account { span { class: "min-w-0 break-all", "{email}" } }
+            }
+            div { class: "min-w-0 [&>span]:whitespace-normal", Badge { text: status, tone } }
+        }
+    }
 }
 
 #[component]
@@ -183,7 +251,9 @@ pub(super) fn SpaceSettings(
         let live = ui.live();
         let id = resource_id.clone();
         async move {
-            if !enabled { return Err("Restore this space to manage its connections.".into()); }
+            if !enabled {
+                return Err("Restore this space to manage its connections.".into());
+            }
             live.ok_or("Connect to the gateway to manage integrations.")?
                 .zc
                 .space_connections(&id)
@@ -191,6 +261,8 @@ pub(super) fn SpaceSettings(
         }
     });
     let mut access = use_signal(GoogleAccess::default);
+    let mut client_json = use_signal(String::new);
+    let mut add_google_account = use_signal(|| false);
     let mut wizard = use_signal(|| start_bot.then_some(BotEntry::New));
     let mut initialized = use_signal(|| false);
     use_effect(move || {
@@ -229,11 +301,21 @@ pub(super) fn SpaceSettings(
                     .disconnect_telegram(&id, &channel)
                     .await
                     .map(|_| "Bot disconnected.".into()),
-                Action::Start(permissions) => live
-                    .zc
-                    .start_google(&id, permissions)
-                    .await
-                    .map(|_| String::new()),
+                Action::Start(permissions, setup) => {
+                    let client = (setup == Some(GoogleSetup::NeedsWebClient))
+                        .then(|| client_json.peek().trim().to_owned());
+                    let result = if setup.is_some() {
+                        live.zc
+                            .start_google_for_gateway(&id, permissions, client)
+                            .await
+                    } else {
+                        live.zc.start_google(&id, permissions).await
+                    };
+                    result.map(|_| {
+                        client_json.set(String::new());
+                        String::new()
+                    })
+                }
                 Action::Confirm(ticket) => live
                     .zc
                     .confirm_google(&id, &ticket)
@@ -308,33 +390,9 @@ pub(super) fn SpaceSettings(
                             p { class: "m-0 type-ui text-muted", "Chat with this space’s agent in Telegram." }
                         }
                         for bot in data.telegram {
-                            div {
-                                key: "{bot.channel}",
-                                class: "flex flex-wrap items-center gap-1.5",
-                                if let Some(name) = bot.username {
-                                    {
-                                        let verified = hub::VerifiedBot { username: name.clone(), channel: bot.channel.clone() };
-                                        let url = format!("https://t.me/{name}");
-                                        rsx! {
-                                            Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
-                                                class: "max-w-full [&>.tool-caption]:min-w-0 [&>.tool-caption]:truncate",
-                                                variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) }
-                                            Button { label: format!("Test @{name}"), text: "Test chat", variant: Variant::Default,
-                                                disabled: busy(), onclick: move |_| wizard.set(Some(BotEntry::Test(verified.clone()))) }
-                                        }
-                                    }
-                                } else {
-                                    span { class: "min-w-0 font-mono text-muted break-all", "{bot.channel}" }
-                                }
-                                if bot.channel.starts_with("telegram.osom_bot_") {
-                                    Button {
-                                        label: "Disconnect Telegram bot",
-                                        text: "Disconnect",
-                                        variant: Variant::Ghost,
-                                        disabled: busy(),
-                                        onclick: move |_| action.call(Action::RemoveBot(bot.channel.clone())),
-                                    }
-                                }
+                            BotRow { key: "{bot.channel}", bot, busy: busy(),
+                                ontest: move |bot| wizard.set(Some(BotEntry::Test(bot))),
+                                onremove: move |channel| action.call(Action::RemoveBot(channel)),
                             }
                         }
                     }
@@ -353,67 +411,85 @@ pub(super) fn SpaceSettings(
                                 tone: Tone::Warn,
                             }
                         }
-                        if let Some(account) = &data.google && account.access != access() {
-                            div { class: PAGE_META, "Current access · {summary(account.access)}" }
+                        if let Some(gmail) = &data.gateway_gmail {
+                            GatewayGmailRow { gmail: gmail.clone() }
                         }
-                        p { class: "m-0 type-ui text-muted", "Read includes search. Edit access lets the agent create and update documents and spreadsheets." }
-                        GooglePermissions { access }
-                        if !data.google_available {
-                            div { class: "pt-2 text-[12px] text-muted",
-                                "Google sign-in needs a Web OAuth client on this gateway and MCP enabled in ZeroClaw."
+                        if let Some(account) = &data.google {
+                            div { class: PAGE_META,
+                                if data.google_detached { "Saved permissions" } else { "Current access" }
+                                " · {summary(account.access)}"
                             }
                         }
-                        if let Some(sign_in) = data.sign_in {
-                            match sign_in {
-                                GoogleSignIn::Waiting { url, access: requested } if requested == access() => rsx! {
-                                    PendingGoogle { space: space.id.clone(), url, reload: move |_| status.restart() }
-                                },
-                                GoogleSignIn::Checking => rsx! {
-                                    PendingGoogle { space: space.id.clone(), reload: move |_| status.restart() }
-                                },
-                                GoogleSignIn::Ready { account, ticket } if account.access == access() => {
-                                    rsx! {
-                                        div { class: "pt-2 flex flex-col gap-2",
-                                            div { class: PAGE_META, "{summary(account.access)}" }
-                                            Button {
-                                                label: format!("Connect {}", account.email),
-                                                text: format!("Connect {}", account.email),
-                                                class: "h-auto min-h-8 max-w-full py-1.5 [&>.tool-caption]:min-w-0 [&>.tool-caption]:whitespace-normal [&>.tool-caption]:break-all",
-                                                variant: Variant::Primary,
-                                                disabled: busy(),
-                                                onclick: move |_| action.call(Action::Confirm(ticket.clone())),
+                        if data.gateway_gmail.is_some() && (data.google_available || data.google.is_some()) {
+                            div { class: "type-control text-ink", "Permissions for Osom sign-in" }
+                        }
+                        if data.gateway_gmail.is_some() && data.google_setup == Some(GoogleSetup::NeedsWebClient) && !add_google_account() && data.sign_in.is_none() {
+                            div { Button { label: "Connect another Google account", text: "Connect another Google account", onclick: move |_| add_google_account.set(true) } }
+                        }
+                        if data.gateway_gmail.is_none() || data.google_available || data.google.is_some() || data.google_detached || data.sign_in.is_some() || add_google_account() {
+                            p { class: "m-0 type-ui text-muted", "Read includes search. Edit access lets the agent create and update documents and spreadsheets." }
+                            GooglePermissions { access }
+                            if !data.google_available && data.sign_in.as_ref().is_none_or(|flow| match flow {
+                                GoogleSignIn::Waiting { access: pending, .. } => *pending != access(),
+                                GoogleSignIn::Ready { account, .. } => account.access != access(),
+                                GoogleSignIn::Checking => false,
+                                GoogleSignIn::Failed { .. } => true,
+                            }) {
+                                GoogleClientSetup { setup: data.google_setup, client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
+                                    busy: busy(), onretry: move |_| status.restart() }
+                            }
+                            if let Some(sign_in) = data.sign_in {
+                                match sign_in {
+                                    GoogleSignIn::Waiting { url, access: requested } if requested == access() => rsx! {
+                                        PendingGoogle { space: space.id.clone(), url, reload: move |_| status.restart() }
+                                    },
+                                    GoogleSignIn::Checking => rsx! {
+                                        PendingGoogle { space: space.id.clone(), reload: move |_| status.restart() }
+                                    },
+                                    GoogleSignIn::Ready { account, ticket } if account.access == access() => {
+                                        rsx! {
+                                            div { class: "pt-2 flex flex-col gap-2",
+                                                div { class: PAGE_META, "{summary(account.access)}" }
+                                                Button {
+                                                    label: format!("Connect {}", account.email),
+                                                    text: format!("Connect {}", account.email),
+                                                    class: "h-auto min-h-8 max-w-full py-1.5 [&>.tool-caption]:min-w-0 [&>.tool-caption]:whitespace-normal [&>.tool-caption]:break-all",
+                                                    variant: Variant::Primary,
+                                                    disabled: busy(),
+                                                    onclick: move |_| action.call(Action::Confirm(ticket.clone())),
+                                                }
                                             }
                                         }
                                     }
+                                    GoogleSignIn::Failed { message } => rsx! {
+                                        Banner { text: message, tone: Tone::Warn }
+                                    },
+                                    _ => rsx! {
+                                        div { class: PAGE_META, "Start sign-in again to use the selected permissions." }
+                                    },
                                 }
-                                GoogleSignIn::Failed { message } => rsx! {
-                                    Banner { text: message, tone: Tone::Warn }
-                                },
-                                _ => rsx! {
-                                    div { class: PAGE_META, "Start sign-in again to use the selected permissions." }
-                                },
                             }
-                        }
-                        div { class: "flex flex-wrap items-center gap-2",
-                            Button {
-                                label:
-                                if data.google.is_some() {
-                                    "Change Google access"
-                                } else {
-                                    "Set up Google sign-in"
-                                },
-                                text: if data.google.is_some() { "Change access" } else { "Set up Google sign-in" },
-                                variant: Variant::Default,
-                                disabled: busy() || !access().any() || !data.google_available,
-                                onclick: move |_| action.call(Action::Start(access())),
-                            }
-                            if data.google.is_some() || data.google_detached {
+                            div { class: "flex flex-wrap items-center gap-2",
                                 Button {
-                                    label: "Disconnect Google",
-                                    text: "Disconnect",
-                                    variant: Variant::Ghost,
-                                    disabled: busy(),
-                                    onclick: move |_| action.call(Action::Disconnect),
+                                    label:
+                                    if data.google.is_some() {
+                                        "Change Google access"
+                                    } else {
+                                        "Set up Google sign-in"
+                                    },
+                                    text: if data.google.is_some() { "Change access" } else { "Set up Google sign-in" },
+                                    variant: Variant::Default,
+                                    disabled: busy() || !access().any() || !(data.google_available || (data.google_setup == Some(GoogleSetup::NeedsWebClient) && !client_json.read().trim().is_empty())),
+                                    onclick: move |_| action.call(Action::Start(access(), data.google_setup)),
+                                }
+                                if data.google.is_some() || data.google_detached {
+                                    Button {
+                                        label: "Disconnect Google",
+                                        text: "Disconnect",
+                                        variant: Variant::Ghost,
+                                        disabled: busy(),
+                                        onclick: move |_| action.call(Action::Disconnect),
+                                    }
                                 }
                             }
                         }

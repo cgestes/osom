@@ -90,6 +90,46 @@ pub enum TelegramHealth {
 pub struct TelegramChannel {
     pub channel: String,
     pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<u64>,
+    /// Older gateways only returned enabled channels.
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+    /// Only the agent binding was visible. The gateway could not confirm the channel itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unconfirmed: bool,
+}
+
+impl TelegramChannel {
+    pub fn display_name(&self) -> String {
+        self.username
+            .as_ref()
+            .map(|name| format!("@{name}"))
+            .unwrap_or_else(|| self.channel.clone())
+    }
+}
+
+fn enabled() -> bool {
+    true
+}
+
+/// Gmail supplied by ZeroClaw's existing Google Workspace tool.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum GatewayGmail {
+    Connected { email: String },
+    Configured { email: Option<String> },
+    Unknown,
+}
+
+/// What this gateway needs to start consent for the selected space.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoogleSetup {
+    Ready,
+    NeedsWebClient,
+    InvalidGatewayClient,
+    McpDisabled,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,8 +137,12 @@ pub struct Connections {
     pub telegram: Vec<TelegramChannel>,
     pub choices: ConnectionChoices,
     pub google_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_setup: Option<GoogleSetup>,
     #[serde(default)]
     pub google_detached: bool,
     pub google: Option<GoogleAccount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_gmail: Option<GatewayGmail>,
     pub sign_in: Option<GoogleSignIn>,
 }

@@ -44,11 +44,16 @@ pub(super) fn scopes(access: GoogleAccess) -> Vec<String> {
         .collect()
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ClientConfig {
     pub client_id: String,
     pub client_secret: String,
     redirect_uris: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Download {
+    web: ClientConfig,
 }
 
 fn setup_error() -> ApiError {
@@ -59,10 +64,6 @@ fn setup_error() -> ApiError {
 }
 
 pub(super) fn client_config(store: &ConfigStore) -> ApiResult<ClientConfig> {
-    #[derive(Deserialize)]
-    struct Download {
-        web: ClientConfig,
-    }
     let file = store
         .get()
         .google_client_file
@@ -76,27 +77,36 @@ pub(super) fn client_config(store: &ConfigStore) -> ApiResult<ClientConfig> {
     let client = serde_json::from_slice::<Download>(&data)
         .map_err(|_| setup_error())?
         .web;
-    if client.client_id.is_empty() || client.client_secret.is_empty() || client.redirect().is_none()
-    {
+    if !client.valid() {
         return Err(setup_error());
     }
     Ok(client)
 }
 impl ClientConfig {
-    fn redirect(&self) -> Option<&str> {
+    fn valid(&self) -> bool {
+        !self.client_id.trim().is_empty()
+            && !self.client_secret.trim().is_empty()
+            && self.redirect(None).is_some()
+    }
+
+    fn redirect(&self, requested: Option<&str>) -> Option<&str> {
         self.redirect_uris
             .iter()
             .find(|raw| {
-                Url::parse(raw).is_ok_and(|u| {
-                    (u.scheme() == "https"
-                        || (u.scheme() == "http"
-                            && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))))
-                        && u.username().is_empty()
-                        && u.password().is_none()
-                        && u.query().is_none()
-                        && u.fragment().is_none()
-                        && u.path().ends_with(CALLBACK)
-                })
+                requested.is_none_or(|r| r == raw.as_str())
+                    && Url::parse(raw).is_ok_and(|u| {
+                        (u.scheme() == "https"
+                            || (u.scheme() == "http"
+                                && matches!(
+                                    u.host_str(),
+                                    Some("127.0.0.1" | "localhost" | "[::1]")
+                                )))
+                            && u.username().is_empty()
+                            && u.password().is_none()
+                            && u.query().is_none()
+                            && u.fragment().is_none()
+                            && u.path().ends_with(CALLBACK)
+                    })
             })
             .map(String::as_str)
     }
@@ -110,6 +120,18 @@ pub(super) struct Grant {
     pub account: GoogleAccount,
     pub refresh_token: String,
     pub client_id: String,
+    /// Present only when the user supplied a client for this space during consent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) space_client: Option<ClientConfig>,
+}
+
+impl Grant {
+    pub(super) fn client(&self, store: &ConfigStore) -> ApiResult<ClientConfig> {
+        match &self.space_client {
+            Some(client) => Ok(client.clone()),
+            None => client_config(store),
+        }
+    }
 }
 
 fn grant_path(store: &ConfigStore, id: &str) -> ApiResult<PathBuf> {
@@ -185,10 +207,17 @@ pub(super) struct Flow {
     stage: Stage,
 }
 enum Stage {
-    Waiting { url: String, verifier: String },
+    Waiting { url: String, consent: Consent },
     Exchanging,
     Ready(Grant),
     Failed(&'static str),
+}
+
+struct Consent {
+    verifier: String,
+    redirect: String,
+    client: ClientConfig,
+    save_client_in_space: bool,
 }
 pub(super) fn pending(
     service: &Integrations,
@@ -232,12 +261,31 @@ pub(super) async fn sign_in(
     )))
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum SignInRequest {
+    WithGateway {
+        access: GoogleAccess,
+        callback_url: String,
+        client_json: Option<String>,
+    },
+    Permissions(GoogleAccess),
+}
+
 pub(super) async fn start(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Extension(device): Extension<Token>,
-    Json(access): Json<GoogleAccess>,
+    Json(request): Json<SignInRequest>,
 ) -> ApiResult<Json<Value>> {
+    let (access, callback_url, supplied) = match request {
+        SignInRequest::WithGateway {
+            access,
+            callback_url,
+            client_json,
+        } => (access, Some(callback_url), client_json),
+        SignInRequest::Permissions(access) => (access, None, None),
+    };
     if !access.any() {
         return Err(fail(
             StatusCode::BAD_REQUEST,
@@ -252,14 +300,44 @@ pub(super) async fn start(
             "Enable MCP in ZeroClaw to connect a space agent to Google.",
         ));
     }
-    let client = client_config(&state.config)?;
+    let saved = read_grant(&state.config, &id)?.filter(|grant| grant.agent == agent);
+    let uploaded = supplied.is_some();
+    let has_gateway_client = state.config.get().google_client_file.is_some();
+    let space_client = match supplied {
+        Some(raw) => {
+            if has_gateway_client {
+                return Err(fail(
+                    StatusCode::CONFLICT,
+                    "This gateway already specifies the OAuth client for sign-in. Check its Google setup and try again.",
+                ));
+            }
+            let client = serde_json::from_str::<Download>(&raw).ok().map(|d| d.web)
+                .filter(ClientConfig::valid).ok_or_else(|| fail(StatusCode::BAD_REQUEST,
+                    "Choose the downloaded JSON for a Google Web application with an Osom redirect URI."))?;
+            Some(client)
+        }
+        None if has_gateway_client => None,
+        None => saved.and_then(|grant| grant.space_client),
+    };
+    let save_client_in_space = space_client.is_some();
+    let mut client = match space_client {
+        Some(c) => c,
+        None => client_config(&state.config)?,
+    };
+    let redirect = client.redirect(callback_url.as_deref()).or_else(|| if uploaded { None } else { client.redirect(None) }).ok_or_else(|| fail(StatusCode::BAD_REQUEST,
+        "The Web client does not list the redirect URI for this gateway. Add the URI shown in Osom to the client in Google Cloud, then download its JSON again."))?.to_owned();
+    if uploaded {
+        // Older apps use the registered default on subsequent sign-ins.
+        client.redirect_uris.retain(|uri| uri != &redirect);
+        client.redirect_uris.insert(0, redirect.clone());
+    }
     let nonce = random();
     let verifier = random();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("Google URL");
     url.query_pairs_mut().extend_pairs([
         ("client_id", client.client_id.as_str()),
-        ("redirect_uri", client.redirect().unwrap()),
+        ("redirect_uri", &redirect),
         ("response_type", "code"),
         ("access_type", "offline"),
         ("prompt", "consent select_account"),
@@ -279,7 +357,12 @@ pub(super) async fn start(
             access,
             stage: Stage::Waiting {
                 url: url.into(),
-                verifier,
+                consent: Consent {
+                    verifier,
+                    redirect,
+                    client,
+                    save_client_in_space,
+                },
             },
         },
     );
@@ -312,7 +395,7 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
         )
             .into_response()
     }
-    let (key, agent, access, verifier) = {
+    let (key, agent, access, consent) = {
         let mut flows = state.integrations.flows.lock().expect("OAuth flows");
         let Some((id, f)) = flows.iter_mut().find(|(_, f)| {
             f.state == q.state
@@ -324,14 +407,14 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
                 "This sign-in link has expired or was already used. Return to Osom to start again.",
             );
         };
-        let Stage::Waiting { verifier, .. } = std::mem::replace(&mut f.stage, Stage::Exchanging)
+        let Stage::Waiting { consent, .. } = std::mem::replace(&mut f.stage, Stage::Exchanging)
         else {
             unreachable!()
         };
-        (id.clone(), f.agent.clone(), f.access, verifier)
+        (id.clone(), f.agent.clone(), f.access, consent)
     };
     let result = match (q.error, q.code) {
-        (None, Some(code)) => exchange(&state, &key.0, &agent, access, &verifier, &code).await,
+        (None, Some(code)) => exchange(&state, &key.0, &agent, access, consent, &code).await,
         _ => Err("Sign-in was canceled. You can start again in Osom."),
     };
     let mut flows = state.integrations.flows.lock().expect("OAuth flows");
@@ -364,11 +447,10 @@ async fn exchange(
     id: &str,
     agent: &str,
     access: GoogleAccess,
-    verifier: &str,
+    consent: Consent,
     code: &str,
 ) -> Result<Grant, &'static str> {
-    let client = client_config(&state.config)
-        .map_err(|_| "Google setup changed. Return to Osom and start again.")?;
+    let client = consent.client;
     let err = "Google could not complete sign-in. Return to Osom and try again.";
     let oauth: Value = state
         .integrations
@@ -376,10 +458,10 @@ async fn exchange(
         .post(&state.integrations.google_token)
         .form(&[
             ("code", code),
-            ("code_verifier", verifier),
+            ("code_verifier", &consent.verifier),
             ("client_id", &client.client_id),
             ("client_secret", &client.client_secret),
-            ("redirect_uri", client.redirect().unwrap()),
+            ("redirect_uri", &consent.redirect),
             ("grant_type", "authorization_code"),
         ])
         .send()
@@ -433,7 +515,8 @@ async fn exchange(
             access,
         },
         refresh_token: refresh.into(),
-        client_id: client.client_id,
+        client_id: client.client_id.clone(),
+        space_client: consent.save_client_in_space.then_some(client),
     })
 }
 

@@ -1,6 +1,6 @@
 //! Telegram setup stays inside the space editor while BotFather opens in Telegram.
 use super::*;
-use hub::{TelegramHealth, VerifiedBot};
+use hub::{TelegramChannel, TelegramHealth, VerifiedBot};
 
 const BOTFATHER_CREATE: &str = "https://t.me/BotFather?text=%2Fnewbot";
 const BOTFATHER_EXISTING: &str = "https://t.me/BotFather?text=%2Fmybots";
@@ -11,7 +11,7 @@ const GUIDE_TEXT: &str = "m-0 text-muted type-ui leading-relaxed";
 #[derive(Clone, PartialEq)]
 pub(super) enum BotEntry {
     New,
-    Test(VerifiedBot),
+    Test(TelegramChannel),
 }
 
 #[derive(Clone, PartialEq)]
@@ -19,7 +19,7 @@ enum Step {
     Create,
     Token { existing: bool },
     Access(VerifiedBot),
-    Test(VerifiedBot),
+    Test(TelegramChannel),
 }
 
 impl Step {
@@ -81,44 +81,6 @@ fn suggested_username(id: &str) -> String {
 }
 
 #[component]
-fn CopyLine(label: String, value: String) -> Element {
-    let mut copied = use_signal(|| None::<bool>);
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut handle = use_signal(|| None::<ui::ScrollHandle>);
-    let copy_value = value.clone();
-    rsx! {
-        div {
-            class: "ui-row min-w-0 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-0 border-t border-solid border-line",
-            onmounted: move |_e| {
-                #[cfg(not(target_arch = "wasm32"))]
-                handle.set(ui::capture_scroll(&_e));
-            },
-            div { class: "min-w-0 flex-1 flex flex-col gap-1",
-                div { class: "type-hint text-muted", "{label}" }
-                code { class: "font-mono text-[13px] leading-snug font-semibold text-ink break-all select-text", "{value}" }
-            }
-            Button {
-                label: format!("Copy {label}"), icon: if copied() == Some(true) { Icon::Check } else { Icon::Copy },
-                text: if copied() == Some(true) { "Copied" } else { "Copy" }, class: "min-w-[4.5rem]",
-                variant: Variant::Ghost,
-                onclick: move |_| {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    copied.set(Some(handle.peek().as_ref().is_some_and(|h| ui::copy_native_clipboard(h, copy_value.clone()))));
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        let written = hub::copy_to_clipboard_confirmed(&copy_value);
-                        spawn(async move { copied.set(Some(written.await)); });
-                    }
-                },
-            }
-            if copied() == Some(false) {
-                div { role: "status", class: "w-full type-hint text-muted", "Select the text to copy it manually." }
-            }
-        }
-    }
-}
-
-#[component]
 fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
     let mut opened = use_signal(|| false);
     let name = format!(
@@ -147,7 +109,7 @@ fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
 
 #[component]
 fn BotToken(
-    mut token: Signal<String>,
+    token: Signal<String>,
     busy: bool,
     #[props(default)] show_existing: bool,
     onverify: EventHandler<()>,
@@ -164,14 +126,7 @@ fn BotToken(
         div { class: "flex flex-col gap-1.5",
             label { r#for: "space-bot-token", class: "type-control text-ink", "Bot token" }
             div { class: SETTINGS_FIELD,
-                input {
-                    id: "space-bot-token", r#type: "password", autocomplete: "off", spellcheck: "false",
-                    class: "min-w-0 w-full border-0 outline-none bg-transparent text-transparent caret-ink",
-                    disabled: busy, value: "{token}",
-                    oninput: move |e| token.set(e.value()),
-                    onkeydown: move |e| if e.key() == Key::Named(NamedKey::Enter) { e.prevent_default(); onverify.call(()); },
-                }
-                if !token.read().is_empty() { span { aria_hidden: "true", class: "absolute left-3 pointer-events-none text-ink", "••••••••" } }
+                SecretInput { id: "space-bot-token", value: token, busy, onenter: onverify }
             }
             div { class: "type-hint text-muted", "Include the colon in the middle of the token." }
         }
@@ -194,7 +149,7 @@ fn BotToken(
 fn health_message(status: TelegramHealth) -> &'static str {
     match status {
         TelegramHealth::Listening => {
-            "The gateway is listening. Send the test message from the Telegram account you authorized."
+            "The gateway is listening. Check that you started the bot from the Telegram account you authorized."
         }
         TelegramHealth::Inactive => {
             "The gateway reports this channel is inactive. Check that the channel and its space agent are enabled."
@@ -213,7 +168,7 @@ fn health_message(status: TelegramHealth) -> &'static str {
 fn TestChat(
     gateway: Signal<Option<Live>>,
     space_id: String,
-    bot: VerifiedBot,
+    bot: TelegramChannel,
     sender: String,
     onfinish: EventHandler<()>,
 ) -> Element {
@@ -226,18 +181,23 @@ fn TestChat(
         }
         username => format!("@{username}"),
     };
-    let url = format!("https://t.me/{}", bot.username);
     rsx! {
-        p { class: GUIDE_TEXT, "@{bot.username} is connected. Open its private chat from {account}." }
-        div { class: "flex",
-            Button { label: format!("Open @{} in Telegram", bot.username), text: "Open bot in Telegram", icon: Icon::Open,
-                variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&url) }
+        if let Some(name) = &bot.username {
+            p { class: GUIDE_TEXT, "@{name} is connected. Open its private chat from {account}." }
+            {
+                let url = format!("https://t.me/{name}");
+                rsx! { div { class: "flex",
+                    Button { label: format!("Open @{name} in Telegram"), text: "Open bot in Telegram", icon: Icon::Open,
+                        variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&url) }
+                } }
+            }
+        } else {
+            p { class: GUIDE_TEXT, "On {account}, open the existing Telegram chat for the gateway channel {bot.channel}." }
         }
         Rows {
-            CopyLine { label: "Tap Start or send this command", value: "/start" }
-            CopyLine { label: "Then send this message", value: "Reply with the word pong." }
+            CopyLine { label: "Tap Start, or send this command in an existing chat", value: "/start" }
         }
-        p { class: "m-0 text-xs leading-relaxed text-muted", "Look for a reply containing “pong” from this space’s agent." }
+        p { class: "m-0 text-xs leading-relaxed text-muted", "When your space’s agent replies, return to Osom." }
         div { class: STEP_FOOTER,
             Button { label: "Check Telegram gateway", text: if checking() { "Checking…" } else { "No reply? Check gateway" },
                 variant: Variant::Ghost, disabled: checking(), onclick: move |_| {
@@ -310,17 +270,22 @@ pub(super) fn TelegramOnboarding(
         spawn(async move {
             let next = match stage {
                 Step::Token { .. } => live.zc.verify_telegram(&id, &raw).await.map(Step::Access),
-                Step::Access(bot) => {
-                    live.zc
-                        .connect_telegram(&id, &raw, &identity)
-                        .await
-                        .map(|username| {
-                            token.set(String::new());
-                            peer.set(identity.clone());
-                            onconnected.call(());
-                            Step::Test(VerifiedBot { username, ..bot })
+                Step::Access(bot) => live
+                    .zc
+                    .connect_verified_telegram(&id, &raw, &identity, &bot)
+                    .await
+                    .map(|connected| {
+                        token.set(String::new());
+                        peer.set(identity.clone());
+                        onconnected.call(());
+                        Step::Test(TelegramChannel {
+                            channel: connected.channel,
+                            username: Some(connected.username),
+                            bot_id: None,
+                            enabled: true,
+                            unconfirmed: false,
                         })
-                }
+                    }),
                 _ => unreachable!(),
             };
             match next {
@@ -385,10 +350,10 @@ pub(super) fn TelegramOnboarding(
             }),
         ),
         Step::Test(bot) => {
-            let name = bot.username.clone();
+            let name = bot.display_name();
             (
                 rsx! { TestChat { gateway, space_id: space.id, bot, sender: peer(),
-                onfinish: move |_| onclose.call(Some(format!("You confirmed a reply from @{name}."))) } },
+                onfinish: move |_| onclose.call(Some(format!("You confirmed a reply from {name}."))) } },
                 None,
             )
         }
@@ -469,6 +434,76 @@ mod tests {
             Some("false")
         );
         assert!(!text(&doc, TOKEN_INSTRUCTIONS_ID).contains("/mybots"));
+    }
+
+    #[test]
+    fn pasted_token_mask_follows_the_native_caret_and_selection() {
+        use blitz_traits::shell::Viewport;
+        use margin_editor::testing::{
+            assert_focus, bounds, commit_text, id, open, render, select, tap, text, value,
+        };
+        const INPUT: &str = "space-bot-token";
+        const MASK: &str = "space-bot-token-mask";
+        const SAMPLE: &str = "1234567890:Example-Wide_and_Narrow_1234567890123456";
+        let mut doc = open(VirtualDom::new(|| {
+            let token = use_signal(String::new);
+            rsx! {
+                style { {ui::CSS} }
+                div { class: SETTINGS_FIELD, SecretInput { id: "space-bot-token", value: token, busy: false } }
+            }
+        }));
+        tap(&mut doc, INPUT);
+        commit_text(&mut doc, SAMPLE);
+        assert_eq!(text(&doc, MASK), "•".repeat(SAMPLE.len()));
+        assert_eq!(value(&doc, INPUT), SAMPLE);
+        assert_focus(&doc, INPUT, [SAMPLE.len(); 2]);
+        let dom = doc.inner.borrow();
+        let input = dom
+            .get_node(id(&doc, INPUT))
+            .unwrap()
+            .element_data()
+            .unwrap()
+            .text_input_data()
+            .unwrap();
+        let scale = input.editor.try_layout().unwrap().scale() as f64;
+        let caret = input.editor.cursor_geometry(1.5).unwrap().x0 / scale;
+        let [field_x, ..] = bounds(&doc, INPUT);
+        let [mask_x, _, mask_width, _] = bounds(&doc, MASK);
+        assert!(
+            (mask_x + mask_width - field_x - caret).abs() <= 2.0,
+            "mask ends at {} but caret is at {}",
+            mask_x + mask_width,
+            field_x + caret
+        );
+        drop(dom);
+        select(&doc, INPUT, [2, 8]);
+        commit_text(&mut doc, "00");
+        let expected = format!("{}00{}", &SAMPLE[..2], &SAMPLE[8..]);
+        assert_eq!(value(&doc, INPUT), expected);
+        assert_eq!(text(&doc, MASK), "•".repeat(expected.len()));
+        assert_focus(&doc, INPUT, [4; 2]);
+
+        doc.inner.borrow_mut().set_viewport(Viewport {
+            window_size: (280, 240),
+            ..Default::default()
+        });
+        render(&mut doc);
+        select(&doc, INPUT, [0, expected.len()]);
+        let long = SAMPLE.repeat(2);
+        commit_text(&mut doc, &long);
+        assert_eq!(value(&doc, INPUT), long);
+        let inner = doc.inner.borrow();
+        let field = inner
+            .get_node(id(&doc, INPUT))
+            .unwrap()
+            .element_data()
+            .unwrap()
+            .text_input_data()
+            .unwrap();
+        assert!(field.scroll_offset > 0.0);
+        let [mask_x, _, _, _] = bounds(&doc, MASK);
+        let [input_x, _, _, _] = bounds(&doc, INPUT);
+        assert!((input_x - mask_x - f64::from(field.scroll_offset)).abs() <= 1.0);
     }
 
     #[test]

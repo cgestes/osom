@@ -140,9 +140,11 @@ Choose **Add bot** in the space editor. Selecting Telegram when you create a spa
 | 1. Create | Telegram → **@BotFather** | Send `/newbot`. When prompted, send a display name, such as `Family assistant`, then a unique username ending in `bot`, such as `family_osom_bot`. | BotFather sends a message containing the bot token. For an existing bot, choose **Use an existing bot**, send `/mybots`, select it, and open **API Token**. |
 | 2. Verify | Osom | Select **I have a bot token**, paste the token, and choose **Verify bot**. | Osom displays the bot’s verified @username. |
 | 3. Allow your account | Osom | Enter your personal Telegram @username from **Settings → Edit Profile**, or your numeric Telegram user ID. Choose **Connect bot**. | Osom opens the chat test for that bot. |
-| 4. Test | Telegram → **your bot** | Tap **Start** or send `/start`, then send `Reply with the word pong.` | Look for a reply containing `pong`. Return to Osom and choose **I received a reply**. If it stays silent, **No reply? Check gateway** checks the listener. |
+| 4. Test | Telegram → **your bot** | Tap **Start**, or send `/start` in an existing chat. | When the space’s agent replies, return to Osom and choose **I received a reply**. If it stays silent, **No reply? Check gateway** checks the listener. |
 
-You can repeat the chat test from **Spaces → Edit → Test chat**. Each bot connects to one space. To authorize another person, repeat setup with the same token and their Telegram identity. [Telegram’s BotFather guide](https://core.telegram.org/bots/features#botfather)
+You can repeat the chat test from **Spaces → Edit → Test chat**. The editor lists bots already assigned to the space’s agent in ZeroClaw. If the gateway only knows the channel name, such as `telegram.telegram`, open that bot’s existing chat in Telegram. Pasting its BotFather token lets Osom identify the existing bot, authorize your Telegram account on that channel, and display the bot’s @username. A replacement token for the same bot keeps its channel and existing users. [Telegram’s BotFather guide](https://core.telegram.org/bots/features#botfather)
+
+Under **Google Workspace**, a space that already uses Gmail through ZeroClaw shows its existing connection. When Osom starts ZeroClaw and the agent’s tool permissions allow it, Osom asks Gmail for the signed-in address. For a separately managed daemon or an unavailable mailbox, the editor shows the configured address when available and labels it **account unverified**. The Google sign-in controls manage accounts connected through Osom.
 
 Run the gateway and native onboarding tests locally, including during a gateway migration.
 
@@ -151,21 +153,21 @@ cargo test --locked -p osom-server --lib telegram
 cargo test --locked -p osom --lib telegram_onboarding
 ```
 
-**Google.** Select the services, choose **Set up Google sign-in**, then **Continue with Google**. Return to Osom and confirm the displayed email and permissions. Open a new chat with the space’s agent to see its tools. You can change access or disconnect from this screen at any time. Disconnecting removes this space’s credentials on the gateway.
+**Google.** Open **Spaces → Edit → Google Workspace** in the space that should have access. Select its services and permissions. If the gateway has no shared Web client, open **Google Cloud clients**, create a **Web application** OAuth client in your project, and register the exact **Authorized redirect URI** shown in Osom. Download the client JSON, then choose the file in the web app or paste its contents in either app. Select **Set up Google sign-in**, then **Continue with Google**, and confirm the displayed account in Osom. The gateway saves a space-supplied client with that space’s private grant after confirmation. Signing in to Family this way leaves Cedric’s existing Gmail account in place. Open a new chat with the space’s agent to use its tools.
 
 ### Gateway setup for Google
 
 1. In a Google Cloud project, enable the Google Drive API and whichever of the Gmail, Google Docs, and Google Sheets APIs you will use. Configure the OAuth consent screen and add the intended accounts as test users if the app is in testing.
-2. Create an OAuth client of type **Web application**. Register the exact gateway callback URL that the sign-in browser can reach, for example `https://notes.example.com/_osom/google/callback`. For development on the gateway machine, `http://localhost:8445/_osom/google/callback` also works. Osom uses the first matching callback in the downloaded client file.
+2. Create an OAuth client of type **Web application**. Register the exact gateway callback URL that the sign-in browser can reach, for example `https://notes.example.com/_osom/google/callback`. Include the port when the gateway uses one. For development on the gateway machine, `http://localhost:8445/_osom/google/callback` also works.
 3. Download the client JSON to an owner-readable file outside your repositories. Set its path at the top of `~/.zeroclaw/osom/server.toml`, before any section headers.
 
    ```toml
    google_client_file = "/absolute/path/to/google-client.json"
    ```
 
-4. Enable MCP in ZeroClaw and give each connected space its own agent. With an older gateway, apply the [ZeroClaw configuration patch](scripts/patches/zeroclaw-config-array-test.patch) to the fork before building it. The patch lets Osom preserve multi-item channel and tool lists while updating them. From the Osom checkout, run `git -C /path/to/zeroclaw apply "$PWD/scripts/patches/zeroclaw-config-array-test.patch"` once on an unpatched fork, then build it using `scripts/osom-server-zeroclaw.sh --zeroclaw-src /path/to/zeroclaw`.
+4. Enable MCP in ZeroClaw and give each connected space its own agent. The source build helper applies the bundled [configuration list fix](scripts/patches/zeroclaw-config-array-test.patch) and [Telegram identity and reconnect support](scripts/patches/zeroclaw-telegram-bot-id.patch) to the selected ZeroClaw checkout as needed. When using `--zeroclaw-bin`, supply a binary built with both fixes.
 
-The Google client serves all spaces on that gateway. Each space signs in separately and gets its own tool permissions. The gateway keeps refresh tokens in an owner-only directory beside the settings file, such as `server.toml.connections-private/`. [Google’s OAuth web-server setup](https://developers.google.com/identity/protocols/oauth2/web-server)
+Setting `google_client_file` makes one OAuth client available for new sign-ins in all spaces. Each space still authorizes its own account and permissions. The gateway keeps confirmed grants in an owner-only directory beside its settings, such as `server.toml.connections-private/`. Disconnecting removes that space’s grant and any client saved with it. [Google’s OAuth web-server setup](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 ## Export Apple Notes
 

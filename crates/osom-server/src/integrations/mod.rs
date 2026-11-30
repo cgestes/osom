@@ -1,4 +1,5 @@
 //! Space-owned integrations. Only the owning agent receives a channel or tool bundle.
+mod gateway_gmail;
 mod google;
 mod telegram;
 mod tools;
@@ -11,7 +12,7 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use osom_integrations::Connections;
+use osom_integrations::{Connections, GoogleSetup};
 use serde_json::{Value, json};
 
 use crate::AppState;
@@ -28,6 +29,7 @@ pub struct Integrations {
     flows: Arc<Mutex<PendingSignIns>>,
     changes: Arc<tokio::sync::Mutex<()>>,
     telegram_api: String,
+    gws: std::path::PathBuf,
     google_token: String,
     google_userinfo: String,
     google_apis: tools::Endpoints,
@@ -44,6 +46,7 @@ impl Default for Integrations {
             flows: Default::default(),
             changes: Default::default(),
             telegram_api: "https://api.telegram.org".into(),
+            gws: "gws".into(),
             google_apis: Default::default(),
             google_token: "https://oauth2.googleapis.com/token".into(),
             google_userinfo: "https://www.googleapis.com/oauth2/v2/userinfo".into(),
@@ -109,7 +112,7 @@ fn owner<'a>(config: &'a ServerConfig, id: &str) -> ApiResult<&'a SpaceConfig> {
 }
 
 // Always ask ZeroClaw with the device's own bearer. Upstream error bodies can contain
-// patch values, including credentials. Only the HTTP status comes back to the app.
+// patch values, including credentials. Only known error categories reach the app.
 async fn gateway(
     state: &AppState,
     token: &Token,
@@ -138,7 +141,7 @@ async fn gateway(
             method,
             path,
             &headers,
-            body.map(|v| v.to_string().into_bytes()),
+            body.as_ref().map(|v| v.to_string().into_bytes()),
             Duration::from_secs(20),
         )
         .await
@@ -149,12 +152,33 @@ async fn gateway(
             )
         })?;
     if !status.is_success() {
-        return Err(fail(
-            status,
-            format!(
-                "ZeroClaw refused the configuration request ({status}). Refresh and try again."
-            ),
-        ));
+        let error: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let op = error["op_index"]
+            .as_u64()
+            .and_then(|index| body.as_ref()?.get(index as usize));
+        let message = match (path, error["code"].as_str()) {
+            ("/api/channels/bind", Some("validation_failed")) => {
+                "ZeroClaw could not authorize this Telegram identity. Check the channel’s peer group and blocked users."
+            }
+            (_, Some("config_changed_externally")) => {
+                "The ZeroClaw configuration changed. Reopen the space to load its current connections."
+            }
+            ("/api/config", Some("validation_failed"))
+                if op.is_some_and(|op| op["op"] == "test") =>
+            {
+                "ZeroClaw could not confirm the current configuration list. Refresh the space. If this persists, rebuild ZeroClaw with the Osom build script for multi-item lists."
+            }
+            ("/api/config", Some("dangling_reference" | "path_not_found")) => {
+                "A channel, agent or tool in this connection is missing from ZeroClaw. Check its gateway configuration."
+            }
+            _ if status == StatusCode::FORBIDDEN => {
+                "This paired device does not have permission to manage these connections in ZeroClaw."
+            }
+            _ => {
+                "ZeroClaw could not complete the connection request. Check the gateway’s configuration and logs."
+            }
+        };
+        return Err(fail(status, message));
     }
     serde_json::from_slice(&bytes).map_err(|_| {
         fail(
@@ -287,32 +311,53 @@ async fn status(
     Extension(token): Extension<Token>,
 ) -> ApiResult<Json<Connections>> {
     let (agent, cfg) = config_for(&state, &id, &token).await?;
+    let (registry, gateway_gmail) = tokio::join!(
+        gateway(&state, &token, Method::GET, "/api/channels", None),
+        gateway_gmail::discover(&state, &token, &cfg, &agent),
+    );
     let config = state.config.get();
     let space = owner(&config, &id)?;
-    let telegram = strings(&cfg["agents"][&agent]["channels"])
-        .into_iter()
-        .filter(|channel| {
-            channel
-                .strip_prefix("telegram.")
-                .is_some_and(|a| cfg["channels"]["telegram"][a]["enabled"] == true)
-        })
-        .map(|channel| osom_integrations::TelegramChannel {
-            username: space.telegram_usernames.get(&channel).cloned(),
-            channel,
-        })
-        .collect();
+    if space.agent != agent {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "The space agent changed. Refresh its connections.",
+        ));
+    }
+    let telegram = telegram::inventory(
+        &cfg,
+        &agent,
+        &registry.unwrap_or_default(),
+        &space.telegram_usernames,
+    );
     let saved = google::read_grant(&state.config, &id)?;
-    let client = google::client_config(&state.config).ok();
+    let current_grant = saved.as_ref().filter(|g| g.agent == agent);
+    let gateway_client = google::client_config(&state.config).ok();
+    let client = current_grant
+        .and_then(|g| g.space_client.as_ref())
+        .or(gateway_client.as_ref());
+    let google_setup = if cfg["mcp"]["enabled"] == false {
+        GoogleSetup::McpDisabled
+    } else if gateway_client.is_some() {
+        GoogleSetup::Ready
+    } else if config.google_client_file.is_some() {
+        GoogleSetup::InvalidGatewayClient
+    } else if client.is_some() {
+        GoogleSetup::Ready
+    } else {
+        GoogleSetup::NeedsWebClient
+    };
     Ok(Json(Connections {
         choices: space.connections,
         telegram,
-        google_available: client.is_some() && cfg["mcp"]["enabled"] != false,
+        google_available: google_setup == GoogleSetup::Ready,
+        google_setup: Some(google_setup),
         google_detached: saved.as_ref().is_some_and(|g| {
             g.agent != agent
                 || client.as_ref().is_none_or(|c| c.client_id != g.client_id)
                 || !has_mcp_bundle(&cfg, &agent, &g.binding)
         }),
         google: saved.filter(|g| g.agent == agent).map(|g| g.account),
+        gateway_gmail,
         sign_in: google::pending(&state.integrations, &id, &agent, &token),
     }))
 }

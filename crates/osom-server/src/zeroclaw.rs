@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,6 +47,8 @@ pub enum TokenCheck {
 pub struct ZeroClaw {
     base: String,
     client: HttpClient,
+    /// Set while the supervisor owns a daemon started with this server's environment.
+    supervised_pid: Arc<AtomicU32>,
     /// Tokens ZeroClaw accepted, with when. `""` stands for "no token" when
     /// ZeroClaw doesn't require pairing.
     accepted: Arc<Mutex<HashMap<String, Instant>>>,
@@ -56,12 +59,22 @@ impl ZeroClaw {
         Self {
             base: url.trim_end_matches('/').to_string(),
             client: http_client(),
+            supervised_pid: Default::default(),
             accepted: Arc::default(),
         }
     }
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    pub(crate) fn supervise_pid(&self, pid: Option<u32>) {
+        self.supervised_pid
+            .store(pid.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    pub(crate) fn supervised_pid(&self) -> Option<u32> {
+        std::num::NonZeroU32::new(self.supervised_pid.load(Ordering::Relaxed)).map(|p| p.get())
     }
 
     pub fn client(&self) -> &HttpClient {

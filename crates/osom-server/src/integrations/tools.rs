@@ -1,6 +1,6 @@
 //! A stdio MCP server started by ZeroClaw for one space. Read the grant again on
 //! each request so permission changes and disconnects also apply to open chats.
-use super::google::{Grant, client_config, read_grant};
+use super::google::{Grant, read_grant};
 use super::*;
 use crate::config::{ConfigStore, ResolvedSpace, Workspaces};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -526,7 +526,9 @@ async fn bearer(
     grant: &Grant,
     cache: &mut Option<CachedToken>,
 ) -> Result<String, String> {
-    let client = client_config(store).map_err(|_| "The gateway needs its Google OAuth client.")?;
+    let client = grant
+        .client(store)
+        .map_err(|_| "The gateway needs its Google OAuth client.")?;
     if grant.client_id != client.client_id {
         return Err("The Google client changed. Reconnect this space.".into());
     }

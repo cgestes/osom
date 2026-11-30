@@ -126,7 +126,12 @@ enum ChildEnd {
 }
 
 /// Start ZeroClaw and wait until it exits or `stop` turns true.
-async fn run_child(binary: &Path, dir: &Path, stop: &mut watch::Receiver<bool>) -> ChildEnd {
+async fn run_child(
+    binary: &Path,
+    dir: &Path,
+    zc: &ZeroClaw,
+    stop: &mut watch::Receiver<bool>,
+) -> ChildEnd {
     let mut child = match spawn(binary, dir) {
         Ok(child) => child,
         Err(e) => {
@@ -140,8 +145,9 @@ async fn run_child(binary: &Path, dir: &Path, stop: &mut watch::Receiver<bool>) 
         dir.display(),
         child.id().unwrap_or_default()
     );
+    zc.supervise_pid(child.id());
     let started = Instant::now();
-    tokio::select! {
+    let end = tokio::select! {
         status = child.wait() => {
             let status = status.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
             eprintln!("osom-server: ZeroClaw exited ({status})");
@@ -151,7 +157,9 @@ async fn run_child(binary: &Path, dir: &Path, stop: &mut watch::Receiver<bool>) 
             stop_child(&mut child).await;
             ChildEnd::Stopped
         }
-    }
+    };
+    zc.supervise_pid(None);
+    end
 }
 
 /// Restart backoff: doubling up to a minute, ten minutes after a crash loop.
@@ -224,7 +232,7 @@ pub async fn run(cfg: ZeroClawConfig, zc: ZeroClaw, mut stop: watch::Receiver<bo
             });
             Duration::from_secs(10)
         } else if let Some(binary) = find_binary(&cfg) {
-            match run_child(&binary, &dir, &mut stop).await {
+            match run_child(&binary, &dir, &zc, &mut stop).await {
                 ChildEnd::Stopped => return,
                 ChildEnd::NotStarted => Duration::from_secs(60),
                 ChildEnd::Exited(ran) => restarts.after_exit(ran, &dir),

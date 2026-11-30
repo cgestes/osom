@@ -22,7 +22,8 @@
 # ZeroClaw is a release build of a checkout of the fork's main:
 # --zeroclaw-src, else $ZEROCLAW_SRC, else ~/src/osom/zeroclaw. Set
 # ZEROCLAW_SRC in your shell profile on a machine whose checkout is
-# elsewhere. --zeroclaw-bin (or $ZEROCLAW_BIN) skips the build.
+# elsewhere. The build applies the two bundled connection patches to that checkout
+# when needed. --zeroclaw-bin (or $ZEROCLAW_BIN) uses an already patched binary.
 #
 # Our ZeroClaw plugins, in the checkout's plugins/ (slack-home), are built
 # for wasm32-wasip2 and installed, or updated with their settings kept.
@@ -188,6 +189,23 @@ if [[ -z "$BIN" ]]; then
     echo "or --zeroclaw-bin to use a zeroclaw binary." >&2
     exit 1
   }
+  # Older fork revisions need these API fixes. Apply only clean patches and
+  # recognize fixes already present, including an earlier build from this checkout.
+  patches=()
+  for patch in "$ROOT"/scripts/patches/zeroclaw-{config-array-test,telegram-bot-id}.patch; do
+    if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null; then
+      continue
+    fi
+    patches+=("$patch")
+  done
+  if (( ${#patches[@]} )); then
+    git -C "$SRC" apply --check "${patches[@]}" || {
+      echo "Check the Osom connection patches against this ZeroClaw revision before building." >&2
+      exit 1
+    }
+    echo "Applying the Osom connection patches to $SRC"
+    git -C "$SRC" apply "${patches[@]}"
+  fi
   echo "Building ZeroClaw in $SRC (release; $(IFS=,; echo "${FEATURES[*]}")) ..."
   (cd "$SRC" && cargo build --locked --release --bin zeroclaw \
     --features "$(IFS=,; echo "${FEATURES[*]}")")

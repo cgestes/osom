@@ -474,7 +474,9 @@ pub(crate) fn ok(r: Reply) -> Result<Reply> {
     if (200..300).contains(&r.status) {
         Ok(r)
     } else {
-        let detail: String = r.body.chars().take(240).collect();
+        let json: Option<Value> = serde_json::from_str(&r.body).ok();
+        let message = json.as_ref().and_then(|v| v["error"].as_str()).unwrap_or(&r.body);
+        let detail: String = message.chars().take(240).collect();
         Err(format!("HTTP {}: {}", r.status, detail.trim()))
     }
 }
@@ -601,7 +603,7 @@ pub struct ZeroClaw {
     http: reqwest::Client,
 }
 
-pub use osom_integrations::{Access, ConnectionChoices, Connections, GoogleAccess, GoogleAccount, GoogleSignIn, VerifiedBot, TelegramHealth};
+pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail, GoogleAccess, GoogleAccount, GoogleSetup, GoogleSignIn, TelegramChannel, VerifiedBot, TelegramHealth};
 mod integrations;
 
 impl ZeroClaw {

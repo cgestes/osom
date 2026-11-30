@@ -1,3 +1,5 @@
+mod reconnect;
+
 use super::*;
 use crate::config::{ConfigStore, ServerConfig, SpaceConfig, Workspaces};
 use axum::body::{Body, to_bytes};
@@ -30,6 +32,7 @@ type RecordedCall = (String, String, Vec<u8>);
 struct Mock {
     config_file: std::path::PathBuf,
     cfg: Arc<Mutex<Value>>,
+    telegram_rows: Arc<Mutex<Vec<Value>>>,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     next_error: Arc<Mutex<Option<(String, StatusCode)>>>,
 }
@@ -68,15 +71,32 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             ];
             if m.cfg.lock().unwrap()["channels"]["telegram"]["osom_bot_12345"]["enabled"] == true {
                 channels.push(
-                    json!({"name":"telegram.osom_bot_12345","enabled":true,"status":"active"}),
+                    json!({"name":"telegram.osom_bot_12345","enabled":true,"status":"active","telegram_bot_id":12345}),
                 );
             }
+            channels.extend(m.telegram_rows.lock().unwrap().iter().cloned());
             json!({"channels":channels})
+        }
+        "/api/channels/bind" => {
+            let bind: Value = serde_json::from_slice(&bytes).unwrap();
+            let alias = bind["alias"].as_str().unwrap();
+            let agent = bind["space_bot"]["agent"].as_str().unwrap();
+            let channel = format!("telegram.{alias}");
+            let mut cfg = m.cfg.lock().unwrap();
+            assert_eq!(bind["space_bot"]["token"], TOKEN);
+            assert!(strings(&cfg["agents"][agent]["channels"]).contains(&channel));
+            let group = &mut cfg["peer_groups"][format!("telegram_{alias}")];
+            let peers = group["external_peers"].as_array_mut().unwrap();
+            if !peers.contains(&bind["identity"]) {
+                peers.push(bind["identity"].clone());
+            }
+            json!({"channel":channel,"saved":true})
         }
         "/gmail/abc" => {
             json!({"payload":{"headers":[{"name":"Subject","value":"Plans"}],"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":"PGI-aGk8L2I-"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}})
         }
-        "/api/status" => json!({}),
+        "/api/status" => json!({"health":{"pid":std::process::id()}}),
+        "/api/tools" => json!({"tools":[{"name":"google_workspace"}]}),
         "/api/config" if method == Method::GET => m.cfg.lock().unwrap().clone(),
         "/api/config/map-key" => json!({"created":true}),
         "/api/config" => {
@@ -163,6 +183,7 @@ async fn fixture() -> Fixture {
         "channels":{"telegram":{}},"peer_groups":{},"mcp":{"enabled":true,"servers":[]},"mcp_bundles":{"local":{"servers":["calendar"]}}}),
         )),
         calls: Default::default(),
+        telegram_rows: Default::default(),
         next_error: Default::default(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -222,6 +243,7 @@ async fn fixture() -> Fixture {
         workspaces: Arc::new(Workspaces::new(tmp.path().into())),
         integrations: Integrations {
             telegram_api: base.clone(),
+            gws: tmp.path().join("gws"),
             google_token: format!("{base}/token"),
             google_userinfo: format!("{base}/user"),
             google_apis: tools::Endpoints {
@@ -240,6 +262,129 @@ async fn fixture() -> Fixture {
         state,
         provider: m,
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn migrated_connections_show_only_the_assigned_bot_and_gmail_account() {
+    use osom_integrations::GatewayGmail;
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture().await;
+    let daemon = f.state.zeroclaw.as_ref().unwrap();
+    daemon.supervise_pid(Some(std::process::id()));
+    {
+        // Match the migrated agent pair. Their gateway tool registry used to fall
+        // back to a default listing, so deliberately return the tool for both.
+        let mut cfg = f.provider.cfg.lock().unwrap();
+        cfg["agents"]["family"]["risk_profile"] = json!("balanced");
+        cfg["agents"]["family"]["channels"] = json!(["telegram.telegram", "slack.main"]);
+        cfg["agents"]["other"]["risk_profile"] = json!("family");
+        cfg["agents"]["other"]["channels"] = json!(["telegram.second"]);
+        cfg["risk_profiles"] = json!({"balanced":{"allowed_tools":[]},"family":{"excluded_tools":["google_workspace","shell"]}});
+        cfg["channels"]["telegram"] =
+            json!({"telegram":{"enabled":true},"second":{"enabled":false}});
+        cfg["google_workspace"] = json!({"enabled":true});
+    }
+    let gws = &f.state.integrations.gws;
+    std::fs::write(gws, r#"#!/bin/sh
+test "$#" = 5 && test "$1 $2 $3 $4" = 'gmail users getProfile --params' && test "$5" = '{"userId":"me","fields":"emailAddress"}' || exit 1
+echo '{"emailAddress":"ced@example.test","other":"private-fixture-value"}'
+"#).unwrap();
+    std::fs::set_permissions(gws, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let found = f.status("family", "device-a").await;
+    assert_eq!(found.telegram.len(), 1);
+    assert_eq!(found.telegram[0].channel, "telegram.telegram");
+    assert!(found.telegram[0].enabled && found.telegram[0].username.is_none());
+    assert_eq!(
+        found.gateway_gmail,
+        Some(GatewayGmail::Connected {
+            email: "ced@example.test".into()
+        })
+    );
+    assert!(found.google.is_none() && found.choices.empty());
+    assert!(
+        !serde_json::to_string(&found)
+            .unwrap()
+            .contains("private-fixture-value")
+    );
+    let other = f.status("other", "device-a").await;
+    assert!(other.gateway_gmail.is_none());
+    assert_eq!(other.telegram.len(), 1);
+    assert_eq!(other.telegram[0].channel, "telegram.second");
+    assert!(!other.telegram[0].enabled);
+    assert!(
+        !f.provider
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, path, _)| path == "/api/tools?agent=other")
+    );
+
+    f.provider.cfg.lock().unwrap()["google_workspace"]["allowed_operations"] = json!([
+        {"service":"gmail","resource":"users","sub_resource":"messages","methods":["list"]}
+    ]);
+    assert_eq!(
+        f.status("family", "device-a").await.gateway_gmail,
+        Some(GatewayGmail::Configured { email: None })
+    );
+    f.provider.cfg.lock().unwrap()["google_workspace"]["allowed_operations"] = json!([]);
+    daemon.supervise_pid(None);
+    assert_eq!(
+        f.status("family", "device-a").await.gateway_gmail,
+        Some(GatewayGmail::Configured { email: None })
+    );
+    f.provider.cfg.lock().unwrap()["google_workspace"]["default_account"] =
+        json!("named@example.test");
+    assert_eq!(
+        f.status("family", "device-a").await.gateway_gmail,
+        Some(GatewayGmail::Configured {
+            email: Some("named@example.test".into())
+        })
+    );
+    f.provider.cfg.lock().unwrap()["google_workspace"]["default_account"] = Value::Null;
+    daemon.supervise_pid(Some(std::process::id() + 1));
+    assert_eq!(
+        f.status("family", "device-a").await.gateway_gmail,
+        Some(GatewayGmail::Configured { email: None })
+    );
+    daemon.supervise_pid(Some(std::process::id()));
+    std::fs::remove_file(gws).unwrap();
+    let unconfirmed = f.status("family", "device-a").await;
+    assert_eq!(
+        unconfirmed.gateway_gmail,
+        Some(GatewayGmail::Configured { email: None })
+    );
+    *f.provider.next_error.lock().unwrap() =
+        Some(("/api/tools".into(), StatusCode::SERVICE_UNAVAILABLE));
+    let partial = f.status("family", "device-a").await;
+    assert_eq!(partial.gateway_gmail, Some(GatewayGmail::Unknown));
+    assert_eq!(partial.telegram, found.telegram);
+    f.provider.cfg.lock().unwrap()["google_workspace"]["allowed_services"] = json!(["drive"]);
+    assert!(f.status("family", "device-a").await.gateway_gmail.is_none());
+}
+
+#[test]
+fn telegram_registry_ownership_and_legacy_routing_are_space_scoped() {
+    let mut cfg = json!({"agents":{"default":{"enabled":true},"other":{"enabled":true}}});
+    let registry = json!({"channels":[
+        {"name":"telegram.older","enabled":true,"owning_agent":null},
+        {"name":"telegram.other","enabled":true,"owning_agent":"other"},
+        {"name":"telegram.disabled","enabled":false,"owning_agent":null}
+    ]});
+    let channels = |cfg: &Value, agent| {
+        telegram::inventory(cfg, agent, &registry, &Default::default())
+            .into_iter()
+            .map(|b| b.channel)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(channels(&cfg, "default"), ["telegram.older"]);
+    assert_eq!(channels(&cfg, "other"), ["telegram.other"]);
+    cfg["agents"]["other"]["channels"] = json!(["telegram.other"]);
+    assert!(channels(&cfg, "default").is_empty());
+    cfg["agents"]["default"]["channels"] = json!(["telegram.other"]);
+    assert!(channels(&cfg, "default").is_empty());
+    assert!(channels(&cfg, "other").is_empty());
 }
 
 impl Fixture {
