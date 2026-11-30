@@ -4,7 +4,7 @@
 //! (`osom_topics::routes`). A new group goes through the agent's bot
 //! (`osom_topics::telegram`), and `live::link_groups` finishes it.
 use super::*;
-use margin_ui::{MenuItem, MenuSection, MenuSeparator, Popover};
+use margin_ui::{Align, MenuButton, MenuItem, MenuSection, MenuSeparator};
 use std::future::Future;
 
 /// A message for the agent in a topic's chat. The chat panel sends it once
@@ -141,132 +141,97 @@ pub(super) fn TopicTelegram(id: String, title: String, links: Vec<TelegramLink>,
             });
         }
     });
-    // The focus left the menu, and has not come back to it yet.
-    let mut leaving = use_signal(|| false);
     let count = (!links.is_empty()).then(|| links.len().to_string()).or_else(|| requested.then(|| "waiting".to_string()));
     rsx! {
-        div {
-            class: "relative flex-none",
-            onkeydown: move |e| {
-                if e.key() == Key::Named(NamedKey::Escape) && *open.peek() {
-                    e.stop_propagation();
-                    open.set(false);
+        MenuButton {
+            open,
+            id: "topic-telegram-menu",
+            width: 340.0,
+            align: Align::End,
+            class: "p-1.5",
+            role: "dialog",
+            label: "Telegram chats",
+            trigger: rsx! {
+                Button {
+                    id: "topic-telegram",
+                    label: "Telegram chats",
+                    text: "Telegram",
+                    icon: Icon::Telegram,
+                    hint: count,
+                    tip: telegram_tip(links.len(), requested),
+                    variant: Variant::Ghost,
+                    // A phone shows the glyph and the count.
+                    class: "max-sm:[&_.tool-caption]:hidden max-sm:[&_.ui-btn-hint]:pl-0",
+                    selected: Some(open()),
+                    expanded: Some(open()),
+                    controls: "topic-telegram-menu",
+                    onclick: move |_| open.toggle(),
                 }
             },
-            Button {
-                id: "topic-telegram",
-                label: "Telegram chats",
-                text: "Telegram",
-                icon: Icon::Telegram,
-                hint: count,
-                tip: telegram_tip(links.len(), requested),
-                variant: Variant::Ghost,
-                // A phone shows the glyph and the count.
-                class: "max-sm:[&_.tool-caption]:hidden max-sm:[&_.ui-btn-hint]:pl-0",
-                selected: Some(open()),
-                expanded: Some(open()),
-                controls: "topic-telegram-menu",
-                // Pressing it leaves the focus in the open menu, which it closes.
-                keep_focus: true,
-                onclick: move |_| {
-                    let shown = *open.peek();
-                    open.set(!shown);
-                },
-            }
-            if open() {
-                // The menu takes the focus, so Escape reaches it wherever the
-                // focus was, and keeps it through clicks on its buttons (Blitz
-                // drops the focus on a click that lands on no field). The focus
-                // leaving it closes it: a press anywhere else, or Tab past its
-                // last button. (A fixed backdrop would sit above it on a phone,
-                // where the page is a stacking context.)
-                div {
-                    tabindex: "-1",
-                    class: "absolute top-[calc(100%+6px)] right-0 z-[20] outline-none",
-                    onmounted: move |e| margin_ui::focus_mounted(&e),
-                    onclick: move |e| e.prevent_default(),
-                    onfocusin: move |_| leaving.set(false),
-                    onfocusout: move |_| {
-                        leaving.set(true);
-                        // Moving to one of its buttons brings the focus back in at once.
-                        spawn(async move {
-                            if *leaving.peek() {
-                                open.set(false);
-                            }
-                        });
-                    },
-                    Popover {
-                        id: "topic-telegram-menu",
-                        class: "w-[340px] max-w-[calc(100vw-32px)] p-1.5",
-                        role: "dialog",
-                        label: "Telegram chats",
-                        MenuSection { label: "Telegram chats" }
-                        div { class: "flex flex-col px-2 pb-1",
-                            Rows {
-                                for link in links.iter() {
-                                    TelegramChatRow {
-                                        key: "{link.chat_id}",
-                                        link: link.clone(),
-                                        testing: testing().is_some(),
-                                        sending: testing().as_deref() == Some(link.chat_id.as_str()),
-                                        tested: tested.read().get(&link.chat_id).cloned(),
-                                        busy: busy(),
-                                        ontest: move |chat| test.call(chat),
-                                        onunlink: {
-                                            let id = id.clone();
-                                            move |chat: String| {
-                                                let id = id.clone();
-                                                change_readme(ui, busy, notice, move |text| model::unlink(text, &id, &chat), || {});
-                                            }
-                                        },
-                                    }
+            MenuSection { label: "Telegram chats" }
+            div { class: "flex flex-col px-2 pb-1",
+                Rows {
+                    for link in links.iter() {
+                        TelegramChatRow {
+                            key: "{link.chat_id}",
+                            link: link.clone(),
+                            testing: testing().is_some(),
+                            sending: testing().as_deref() == Some(link.chat_id.as_str()),
+                            tested: tested.read().get(&link.chat_id).cloned(),
+                            busy: busy(),
+                            ontest: move |chat| test.call(chat),
+                            onunlink: {
+                                let id = id.clone();
+                                move |chat: String| {
+                                    let id = id.clone();
+                                    change_readme(ui, busy, notice, move |text| model::unlink(text, &id, &chat), || {});
                                 }
-                                if requested {
-                                    Row { title: "Waiting for the group you choose in Telegram",
-                                        snippet: "The bot sent you a button in Telegram.".to_string(),
-                                        div { class: "flex mt-1",
-                                            Button {
-                                                id: "topic-telegram-cancel",
-                                                label: "Cancel the group request",
-                                                text: "Cancel",
-                                                variant: Variant::Ghost,
-                                                disabled: busy(),
-                                                onclick: {
-                                                    let id = id.clone();
-                                                    move |_| {
-                                                        let id = id.clone();
-                                                        change_readme(ui, busy, notice, move |text| model::cancel_request(text, &id), || {});
-                                                    }
-                                                },
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if links.is_empty() && !requested {
-                                div { class: "py-1.5 text-faint text-small", "No Telegram chat yet. A linked chat's conversations are filed under this topic." }
-                            }
-                            if let Some(text) = notice.read().clone() {
-                                div { class: "mt-1.5", Banner { text, tone: Tone::Alert } }
-                            }
-                        }
-                        MenuSeparator {}
-                        MenuItem {
-                            id: "topic-telegram-link",
-                            label: "Link Telegram…",
-                            icon: Icon::Plus,
-                            disabled: busy(),
-                            onclick: move |_| {
-                                open.set(false);
-                                linking.set(true);
                             },
                         }
                     }
+                    if requested {
+                        Row { title: "Waiting for the group you choose in Telegram",
+                            snippet: "The bot sent you a button in Telegram.".to_string(),
+                            div { class: "flex mt-1",
+                                Button {
+                                    id: "topic-telegram-cancel",
+                                    label: "Cancel the group request",
+                                    text: "Cancel",
+                                    variant: Variant::Ghost,
+                                    disabled: busy(),
+                                    onclick: {
+                                        let id = id.clone();
+                                        move |_| {
+                                            let id = id.clone();
+                                            change_readme(ui, busy, notice, move |text| model::cancel_request(text, &id), || {});
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
+                }
+                if links.is_empty() && !requested {
+                    div { class: "py-1.5 text-faint text-small", "No Telegram chat yet. A linked chat's conversations are filed under this topic." }
+                }
+                if let Some(text) = notice.read().clone() {
+                    div { class: "mt-1.5", Banner { text, tone: Tone::Alert } }
                 }
             }
-            if linking() {
-                LinkTelegramDialog { id, title, links, requested, onclose: move |()| linking.set(false) }
+            MenuSeparator {}
+            MenuItem {
+                id: "topic-telegram-link",
+                label: "Link Telegram…",
+                icon: Icon::Plus,
+                disabled: busy(),
+                onclick: move |_| {
+                    open.set(false);
+                    linking.set(true);
+                },
             }
+        }
+        if linking() {
+            LinkTelegramDialog { id, title, links, requested, onclose: move |()| linking.set(false) }
         }
     }
 }

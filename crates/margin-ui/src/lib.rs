@@ -19,6 +19,7 @@ pub mod prelude {
     pub use dioxus_native::prelude::*;
 }
 
+mod anchor;
 mod button;
 mod combobox;
 mod content;
@@ -36,6 +37,7 @@ pub mod testing;
 pub mod typefaces;
 mod wizard;
 
+pub use anchor::{Align, MenuButton};
 pub use button::{Button, Chip, Disclosure, Segment, Segmented, TabItem, Tabs, Variant};
 pub use combobox::{Combobox, ComboboxItem, focus_mounted};
 pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, QrCode, Rows, SubItem, Tag, Tile, TileSize};
