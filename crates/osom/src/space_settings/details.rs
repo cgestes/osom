@@ -109,7 +109,7 @@ pub(super) fn SpaceDetails(
         section { class: "min-w-0 py-2",
             Button {
                 id: "space-details-toggle", label: "Space details", text: "Space details", icon: Icon::ChevronDown, hint: if space.enabled { "Name and archive" } else { "Archived" },
-                class: "w-full min-h-11 justify-start [&_.ui-btn-hint]:font-sans [&[aria-expanded=false]_.tool-icon]:-rotate-90",
+                class: "{DISCLOSURE_BUTTON} min-h-11 [&_.ui-btn-hint]:font-sans",
                 expanded: Some(expanded()), variant: Variant::Ghost,
                 onclick: move |_| { expanded.toggle(); confirming.set(false); },
             }

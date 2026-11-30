@@ -57,6 +57,8 @@ pub fn Button(
     #[props(default)] tip: Option<String>,
     #[props(default)] selected: Option<bool>,
     #[props(default)] expanded: Option<bool>,
+    /// ID of the element this button controls.
+    #[props(default)] controls: Option<String>,
     #[props(default)] disabled: bool,
     #[props(default)] stop: bool,
     /// A short text mark before the caption when there is no icon (`H1`, `↑`).
@@ -87,6 +89,7 @@ pub fn Button(
             class: if selected == Some(true) { "selected" },
             class: if danger { "danger hover:border-transparent hover:bg-alert-wash hover:text-alert focus-visible:border-transparent focus-visible:bg-alert-wash focus-visible:text-alert" },
             aria_expanded: expanded.map(|s| if s { "true" } else { "false" }),
+            aria_controls: controls,
             aria_pressed: (!option).then_some(selected).flatten().map(|s| if s { "true" } else { "false" }),
             aria_selected: option.then(|| if selected == Some(true) { "true" } else { "false" }),
             tabindex: (focusable == Some(false)).then_some("-1"),

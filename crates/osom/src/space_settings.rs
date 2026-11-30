@@ -8,6 +8,7 @@ use telegram::{BotEntry, TelegramOnboarding};
 use hub::{Access, GoogleAccess, GoogleSignIn, SpaceInfo};
 
 const SETTINGS_FIELD: &str = "relative min-w-0 h-9 max-sm:h-11 px-2.5 flex items-center rounded-md border border-solid border-line-strong bg-surface focus-within:border-accent focus-within:outline-2 focus-within:outline-accent";
+const DISCLOSURE_BUTTON: &str = "w-full justify-start [&[aria-expanded=false]_.tool-icon]:-rotate-90";
 
 #[derive(Clone, Copy, Debug)]
 enum Service {
@@ -258,7 +259,7 @@ pub(super) fn SpaceSettings(
     let data = status.read().clone();
     if let Some(entry) = wizard() {
         return rsx! { TelegramOnboarding {
-            space: space.clone(), entry, busy,
+            space: space.clone(), entry, busy, gateway: ui.live,
             onconnected: move |_| status.restart(),
             onclose: move |message: Option<String>| {
                 wizard.set(None);
@@ -290,7 +291,7 @@ pub(super) fn SpaceSettings(
                         div { class: "flex flex-wrap gap-2",
                             Button { label: "Retry connections", text: "Retry connections", onclick: move |_| status.restart() }
                             Button { id: "space-add-bot", label: "Add Telegram bot", text: "Add bot", icon: Icon::Telegram,
-                                onclick: move |_| wizard.set(Some(BotEntry::New)) }
+                                disabled: busy(), onclick: move |_| wizard.set(Some(BotEntry::New)) }
                         }
                     }
                 },
