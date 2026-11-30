@@ -109,7 +109,7 @@ pub(super) fn NewTopicDialog() -> Element {
         .unwrap_or_else(|| "Top level".into());
 
     rsx! {
-        Modal {
+        Dialog {
             id: "new-topic-dialog",
             label: "New topic",
             crumb: ui.active_space_title(),
@@ -117,7 +117,7 @@ pub(super) fn NewTopicDialog() -> Element {
             meta: "A folder in the space, with a README the agent keeps up to date.",
             onclose: close,
             footer: rsx! {
-                span { class: "min-w-0 truncate text-faint font-mono text-[11.5px]",
+                span { class: "min-w-0 truncate text-faint font-mono text-small",
                     {id.as_ref().map(|id| format!("{id}/README.md")).unwrap_or_default()}
                 }
                 div { class: "flex items-center gap-2",
@@ -135,14 +135,12 @@ pub(super) fn NewTopicDialog() -> Element {
             if let Some(text) = notice.read().clone() {
                 Banner { text, tone: Tone::Alert }
             }
-            div { class: "h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
-                TextField {
-                    id: "new-topic-title",
-                    value: title,
-                    placeholder: "Name (e.g. Car, Wedding, Garden)",
-                    onenter: on_create,
-                    onescape: close,
-                }
+            Field {
+                id: "new-topic-title",
+                value: title,
+                placeholder: "Name (e.g. Car, Wedding, Garden)",
+                onenter: on_create,
+                onescape: close,
             }
             div { class: "flex items-center gap-2",
                 span { class: "text-faint", "Inside" }
@@ -161,13 +159,11 @@ pub(super) fn NewTopicDialog() -> Element {
                     trigger_id: "new-topic-parent",
                 }
             }
-            div { class: "min-h-[52px] px-2.5 py-1.5 border border-solid border-line rounded-md bg-surface flex",
-                TextField {
-                    value: about,
-                    multiline: true,
-                    placeholder: "What it's about (optional): the first lines of its README",
-                    onescape: close,
-                }
+            Field {
+                value: about,
+                multiline: true,
+                placeholder: "What it's about (optional): the first lines of its README",
+                onescape: close,
             }
             div { class: "flex flex-col gap-0.5 pt-1",
                 CheckItem {
@@ -179,7 +175,7 @@ pub(super) fn NewTopicDialog() -> Element {
                         }
                     },
                 }
-                div { class: "pl-[25px] text-faint text-[12px]/[1.45]", "{group_hint(paired, ui.telegram_dm().as_ref())}" }
+                div { class: "pl-[25px] text-faint text-small/[1.45]", "{group_hint(paired, ui.telegram_dm().as_ref())}" }
             }
         }
     }

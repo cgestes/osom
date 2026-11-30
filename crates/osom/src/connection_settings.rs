@@ -205,40 +205,23 @@ pub(super) fn ConnectionDialog() -> Element {
     };
     let onclose = use_callback(move |()| ui.close_connection());
     rsx! {
-        div {
-            id: "osom-connection-backdrop",
-            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center p-4 bg-[#0f0e0c6b]",
-            onclick: move |_| ui.close_connection(),
-            onkeydown: move |e| {
-                if e.key() == Key::Named(NamedKey::Escape) {
-                    e.stop_propagation();
-                    ui.close_connection();
+        Dialog {
+            id: "osom-connection-dialog",
+            label: "Connection settings",
+            title: "Connection",
+            meta: subtitle,
+            width: "max-w-[480px]",
+            onclose,
+            action: rsx! {
+                Button {
+                    id: "osom-connection-close".to_string(),
+                    label: "Close",
+                    text: "Close",
+                    variant: Variant::Ghost,
+                    onclick: move |_| ui.close_connection(),
                 }
             },
-            div {
-                id: "osom-connection-dialog",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Connection settings",
-                class: "w-full max-w-[480px] max-h-[85vh] flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "flex-none flex items-start justify-between gap-3 px-4 py-3 border-0 border-b border-solid border-line bg-surface",
-                    div { class: "min-w-0",
-                        h1 { class: "m-0 text-ink font-display text-[17px]/[1.25] font-semibold", "Connection" }
-                        div { class: "mt-0.5 text-faint text-[11.5px]", "{subtitle}" }
-                    }
-                    Button {
-                        id: "osom-connection-close".to_string(),
-                        label: "Close",
-                        text: "Close",
-                        variant: Variant::Ghost,
-                        onclick: move |_| ui.close_connection(),
-                    }
-                }
-                div { class: "flex-auto min-h-0 overflow-y-auto p-4",
-                    ConnectionBody { onclose }
-                }
-            }
+            ConnectionBody { onclose }
         }
     }
 }
@@ -255,7 +238,7 @@ pub(super) fn ConnectionOnboarding() -> Element {
             class: "w-full max-w-[480px] mx-auto my-6 border border-solid border-line rounded-lg bg-surface p-5 shadow-pop",
             div { class: "mb-4",
                 div { class: CRUMB, "Osom · First-time setup" }
-                h1 { class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal", "Connect to a gateway" }
+                h1 { class: "m-0 text-ink type-title", "Connect to a gateway" }
                 div { class: PAGE_META,
                     "Pick an Osom gateway on your tailnet or enter its URL, then pair this device. Spaces and agents load automatically from the server."
                 }
@@ -502,15 +485,15 @@ fn CurrentGatewayCard(
                 div { class: "flex items-start justify-between gap-2",
                     div { class: "min-w-0",
                         div { class: "flex items-center gap-1.5 flex-wrap",
-                            span { class: "font-semibold text-[13.5px] text-ink", "{name}" }
+                            span { class: "font-semibold text-body text-ink", "{name}" }
                             if cfg!(target_arch = "wasm32") && active_url.starts_with('/') {
                                 Badge { text: "Same origin".to_string(), tone: Tone::Neutral }
                             }
                         }
-                        div { class: "mt-0.5 font-mono text-[11px] text-faint break-all", "{url_text}" }
+                        div { class: "mt-0.5 font-mono text-mono text-faint break-all", "{url_text}" }
                     }
                     if let Some(ms) = verified_info.and_then(|v| v.latency_ms) {
-                        span { class: "flex-none font-mono text-[11px] text-faint", "{ms} ms" }
+                        span { class: "flex-none font-mono text-mono text-faint", "{ms} ms" }
                     }
                 }
                 if configured {
@@ -537,13 +520,13 @@ fn CurrentGatewayCard(
                 }
                 match verify {
                     VerifyState::Ok(info) => rsx! {
-                        div { class: "text-[11.5px] text-ok",
+                        div { class: "text-small text-ok",
                             "Reachable · {info.name}"
                             if let Some(ms) = info.latency_ms { " ({ms} ms)" }
                         }
                     },
                     VerifyState::Err(why) => rsx! {
-                        div { role: "alert", class: "text-[11.5px] text-alert", "{why}" }
+                        div { role: "alert", class: "text-small text-alert", "{why}" }
                     },
                     _ => rsx! {},
                 }
@@ -606,10 +589,10 @@ fn InlinePairingCard(
             id: "osom-inline-pairing",
             class: "p-3 border border-solid border-accent-soft rounded-lg bg-wash flex flex-col gap-2",
             span { class: "text-accent-deep type-label uppercase", "Pair {device_noun}" }
-            p { class: "m-0 text-muted text-[12px]",
+            p { class: "m-0 text-muted text-small",
                 "Run this on your ZeroClaw host to generate a one-time pairing code:"
             }
-            div { class: "flex items-center justify-between gap-2 px-2.5 py-1.5 border border-solid border-line rounded-md bg-surface font-mono text-[11px] text-ink",
+            div { class: "flex items-center justify-between gap-2 px-2.5 py-1.5 border border-solid border-line rounded-md bg-surface font-mono text-mono text-ink",
                 span { class: "truncate", "{PAIR_COMMAND}" }
                 Button {
                     id: "osom-pair-copy-cmd".to_string(),
@@ -625,13 +608,13 @@ fn InlinePairingCard(
                 }
             }
             div { class: "flex items-center gap-2",
-                div { class: "flex-auto flex h-[30px] px-[9px] overflow-hidden border border-solid border-line-strong rounded-md bg-surface font-mono text-[12.5px]/[30px] focus-within:border-accent",
-                    TextField {
-                        id: "osom-pair-code".to_string(),
-                        value: code,
-                        placeholder: "Pairing code",
-                        onenter: submit,
-                    }
+                Field {
+                    id: "osom-pair-code".to_string(),
+                    value: code,
+                    placeholder: "Pairing code",
+                    mono: true,
+                    class: "flex-auto",
+                    onenter: submit,
                 }
                 Button {
                     id: "osom-pair-submit".to_string(),
@@ -643,7 +626,7 @@ fn InlinePairingCard(
                 }
             }
             if let Some(why) = error.read().as_ref() {
-                div { role: "alert", class: "text-alert text-[11.5px]", "{why}" }
+                div { role: "alert", class: "text-alert text-small", "{why}" }
             }
         }
     }
@@ -682,7 +665,7 @@ fn TailscaleSection(
             }
 
             if cfg!(target_arch = "wasm32") && !paired {
-                div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-muted text-[12px]",
+                div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-muted text-small",
                     "Pair this browser above to discover other Osom gateways on your tailnet."
                 }
             } else {
@@ -695,7 +678,7 @@ fn TailscaleSection(
                             tone: if cfg!(target_arch = "wasm32") { Tone::Neutral } else { Tone::Warn },
                         }
                     } else if rows.is_empty() {
-                        div { class: "p-3 border border-dashed border-line-strong rounded-lg text-faint text-[12px]",
+                        div { class: "p-3 border border-dashed border-line-strong rounded-lg text-faint text-small",
                             if cfg!(target_arch = "wasm32") {
                                 "No other Osom gateways answered on this tailnet."
                             } else if cfg!(target_os = "ios") {
@@ -719,13 +702,13 @@ fn TailscaleSection(
                             }
                         }
                         if searching {
-                            div { class: "px-3 py-2 text-faint text-[11.5px]",
+                            div { class: "px-3 py-2 text-faint text-small",
                                 "Checking remaining online peers on Tailscale…"
                             }
                         }
                     }
                 } else if searching {
-                    div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-faint text-[12px]",
+                    div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-faint text-small",
                         "Scanning Tailscale peers and services…"
                     }
                 }
@@ -753,7 +736,7 @@ fn GatewayRow(
                         class: "inline-block w-[7px] h-[7px] flex-none rounded-full",
                         class: if gw.paired { "bg-ok" } else { "bg-line-strong" },
                     }
-                    span { class: "font-semibold text-[12.5px] text-ink truncate", "{gw.name}" }
+                    span { class: "font-semibold text-control text-ink truncate", "{gw.name}" }
                     if is_active {
                         Badge { text: "Active".to_string(), tone: Tone::Ok }
                     } else if gw.paired {
@@ -765,7 +748,7 @@ fn GatewayRow(
                         Badge { text: k.to_string(), tone: Tone::Accent }
                     }
                 }
-                div { class: "mt-0.5 flex items-center gap-1.5 flex-wrap text-[11px] text-faint",
+                div { class: "mt-0.5 flex items-center gap-1.5 flex-wrap text-mono text-faint",
                     span { class: "font-mono break-all", "{gw.url}" }
                     if let Some(ref os) = gw.os { span { "· {os}" } }
                     if let Some(ms) = gw.latency_ms { span { "· {ms} ms" } }
@@ -807,10 +790,10 @@ fn gateway_row_action(
     onselect: EventHandler<String>,
 ) -> Element {
     if is_active && active_paired {
-        return rsx! { span { class: "text-accent font-semibold text-[12px] px-1.5", "✓" } };
+        return rsx! { span { class: "text-accent font-semibold text-small px-1.5", "✓" } };
     }
     if is_active {
-        return rsx! { span { class: "text-faint text-[11px] px-1", "Selected" } };
+        return rsx! { span { class: "text-faint text-mono px-1", "Selected" } };
     }
     rsx! {
         Button {
@@ -857,21 +840,20 @@ fn ManualGatewaySection(
             if open() {
                 div { class: "flex flex-col gap-2",
                     label { r#for: "osom-gateway-url", class: "text-ink type-label", "Gateway URL" }
-                    div { class: "flex h-[30px] px-[9px] overflow-hidden whitespace-nowrap border border-solid border-line-strong rounded-md bg-surface font-mono text-[12px]/[30px] focus-within:border-accent",
-                        TextField {
-                            id: "osom-gateway-url".to_string(),
-                            value: gateway,
-                            placeholder: if cfg!(target_arch = "wasm32") { "/_zeroclaw or https://osom.tailnet.ts.net" } else { "https://osom.tailnet.ts.net" },
-                            onenter: onsave,
-                            onescape: onclose,
-                        }
+                    Field {
+                        id: "osom-gateway-url".to_string(),
+                        value: gateway,
+                        placeholder: if cfg!(target_arch = "wasm32") { "/_zeroclaw or https://osom.tailnet.ts.net" } else { "https://osom.tailnet.ts.net" },
+                        mono: true,
+                        onenter: onsave,
+                        onescape: onclose,
                     }
                     if let Some(why) = error.read().as_ref() {
-                        div { id: "osom-settings-error", role: "alert", class: "text-alert text-[11.5px]", "{why}" }
+                        div { id: "osom-settings-error", role: "alert", class: "text-alert text-small", "{why}" }
                     }
                     {gateway_recovery(ui, &initial, &gateway.read(), onclose, error)}
                     if cfg!(target_arch = "wasm32") {
-                        div { class: "text-faint text-[11px]",
+                        div { class: "text-faint text-mono",
                             "Cross-origin gateways require CORS. Prefer Open ↗ above to switch between tailnet servers cleanly."
                         }
                     }
@@ -922,15 +904,17 @@ fn gateway_recovery(
     if let Ok(Some((earlier, own))) = next.gateway_recovery_conflict() {
         let (earlier, own) = (earlier.display().to_string(), own.display().to_string());
         return rsx! {
-            div { class: "flex flex-col gap-1.5 p-2.5 border border-solid border-warn-line rounded-md bg-warn-wash text-warn-ink text-[11.5px]",
-                p { class: "m-0 break-all", "Older data exists for this host, but {url} already has its own offline copy. Osom keeps both rather than choose. Earlier copy: {earlier}. This URL's copy: {own}." }
+            Banner {
+                text: format!("Older data exists for this host, but {url} already has its own offline copy. Osom keeps both rather than choose. Earlier copy: {earlier}. This URL's copy: {own}."),
+                tone: Tone::Warn,
             }
         };
     }
     rsx! {
-        div { class: "flex flex-col gap-1.5 p-2.5 border border-solid border-warn-line rounded-md bg-warn-wash text-warn-ink text-[11.5px]",
-            p { class: "m-0 break-all", "Older data exists for this host. Recover its pairing and queued edits only if {url} is the original gateway URL." }
-            div { class: "flex",
+        Banner {
+            text: format!("Older data exists for this host. Recover its pairing and queued edits only if {url} is the original gateway URL."),
+            tone: Tone::Warn,
+            actions: rsx! {
                 Button {
                     id: "osom-recover-gateway".to_string(),
                     label: "Recover for this URL",
@@ -942,7 +926,7 @@ fn gateway_recovery(
                         Err(why) => error.set(Some(why)),
                     },
                 }
-            }
+            },
         }
     }
 }

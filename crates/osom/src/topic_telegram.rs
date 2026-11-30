@@ -105,21 +105,22 @@ pub(super) fn TopicTelegram(id: String, title: String, links: Vec<TelegramLink>,
         div { id: "topic-telegram", class: "flex flex-wrap items-center gap-2 mb-3",
             ChannelGlyph { channel: Channel::Telegram }
             for link in links.iter() {
-                span { key: "{link.chat_id}", class: "inline-flex items-center gap-1 pl-2.5 pr-0.5 h-7 border border-solid border-line rounded-full bg-surface",
-                    span { title: "{link.chat_id}", "{link.label}" }
-                    Button {
-                        label: format!("Unlink {}", link.label),
-                        text: "Unlink",
-                        variant: Variant::Ghost,
-                        disabled: busy(),
-                        onclick: {
-                            let (id, chat) = (id.clone(), link.chat_id.clone());
-                            move |_| {
-                                let (id, chat) = (id.clone(), chat.clone());
-                                change_readme(ui, busy, notice, move |text| model::unlink(text, &id, &chat), || {});
-                            }
-                        },
-                    }
+                Tag { key: "{link.chat_id}", label: link.label.clone(), tip: link.chat_id.clone(),
+                    action: rsx! {
+                        Button {
+                            label: format!("Unlink {}", link.label),
+                            text: "Unlink",
+                            variant: Variant::Ghost,
+                            disabled: busy(),
+                            onclick: {
+                                let (id, chat) = (id.clone(), link.chat_id.clone());
+                                move |_| {
+                                    let (id, chat) = (id.clone(), chat.clone());
+                                    change_readme(ui, busy, notice, move |text| model::unlink(text, &id, &chat), || {});
+                                }
+                            },
+                        }
+                    },
                 }
             }
             if requested {
@@ -190,7 +191,7 @@ fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramLink>, reque
         }
     };
     rsx! {
-        Modal {
+        Dialog {
             id: "link-telegram-dialog",
             label: "Link to Telegram",
             crumb: title.clone(),
@@ -219,7 +220,7 @@ fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramLink>, reque
                         onclick: ask,
                     }
                 }
-                div { class: "text-faint text-[12px]/[1.45]",
+                div { class: "text-faint text-small/[1.45]",
                     if requested {
                         "The bot is already waiting for the group you choose in Telegram. Cancel that request to ask again."
                     } else {

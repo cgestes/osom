@@ -54,7 +54,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
             Tile { icon: t.icon, hue: t.hue, size: TileSize::Large }
             div { class: "flex-auto min-w-0",
                 h1 { class: PAGE_H1, "{t.title}" }
-                div { class: PAGE_META, "{meta} · vault " span { class: "font-mono text-[10.5px] leading-[normal] font-normal text-faint", "{t.vault_path}" } }
+                div { class: PAGE_META, "{meta} · vault " span { class: "font-mono text-label leading-[normal] font-normal text-faint", "{t.vault_path}" } }
             }
         }
         div { class: "my-4", Tabs { items, selected, onselect: move |i: usize| ui.set_tab(keys[i]) } }
@@ -83,7 +83,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
             Tab::Lists => rsx! { div { class: TWO_COL, for (i, l) in t.lists.iter().enumerate() { ChecklistCard { list: l.clone(), topic: t.id.clone(), index: i, procedure: false } } } },
             Tab::Code => rsx! {
                 for s in t.code.iter() {
-                    Card { CardTitle { text: s.file.clone(), icon: Icon::Code } pre { class: "m-0 py-3 px-3.5 overflow-x-auto border border-solid border-line rounded-md bg-wash text-ink font-mono text-[12px]/[1.55] font-normal whitespace-pre", "{s.code}" } }
+                    Card { CardTitle { text: s.file.clone(), icon: Icon::Code } pre { class: "m-0 py-3 px-3.5 overflow-x-auto border border-solid border-line rounded-md bg-wash text-ink font-mono text-small/[1.55] font-normal whitespace-pre", "{s.code}" } }
                 }
             },
         },
@@ -104,8 +104,8 @@ pub(super) fn Overview(topic: TopicView) -> Element {
                 if !t.brief.is_empty() {
                     Card {
                         CardTitle { text: "Brief", icon: Icon::Spark }
-                        p { class: "m-0 text-ink font-display text-[20px]/[1.32] font-normal", "{t.brief}" }
-                        div { class: "flex items-center gap-1.5 mt-2.5 text-faint text-[11.5px] [&_.i]:w-[13px] [&_.i]:h-[13px]", {ui::icon(Icon::Spark)} "Kept up to date by the agent · {t.brief_by}" }
+                        p { class: "m-0 text-ink font-display text-title/[1.32] font-normal", "{t.brief}" }
+                        div { class: "flex items-center gap-1.5 mt-2.5 text-faint text-small [&_.i]:w-[13px] [&_.i]:h-[13px]", {ui::icon(Icon::Spark)} "Kept up to date by the agent · {t.brief_by}" }
                     }
                 }
                 if let Some(path) = t.overview_path.clone() {
@@ -141,7 +141,7 @@ pub(super) fn Overview(topic: TopicView) -> Element {
                 if !t.facts.is_empty() {
                     Card {
                         CardTitle { text: "Known facts", icon: Icon::Pin, note: format!("memory · topic:{}", t.id) }
-                        div { class: "flex flex-col gap-1.5 font-mono text-[12px] leading-[normal] font-normal", for (k, v) in t.facts.iter() { div { class: "flex gap-2.5", span { class: "flex-[0_0_84px] text-faint", "{k}" } "{v}" } } }
+                        div { class: "flex flex-col gap-1.5 font-mono text-small leading-[normal] font-normal", for (k, v) in t.facts.iter() { div { class: "flex gap-2.5", span { class: "flex-[0_0_84px] text-faint", "{k}" } "{v}" } } }
                     }
                 }
                 if !open_q.is_empty() {
@@ -201,7 +201,7 @@ pub(super) fn ThreadItem(thread: ThreadRow, topic_title: Option<String>) -> Elem
             },
             onclick: move |_| if inline { expanded.toggle() } else { ui.open(Pane::Thread(key.clone(), title.clone())) },
             if expanded() {
-                div { class: "flex flex-col gap-1.5 mt-2 mb-0.5 py-2 px-3 border-0 border-l-2 border-solid border-l-line text-[12.5px] font-normal [&_b]:mr-1 [&_b]:font-semibold", for (who, text) in th.turns.iter() { div { b { "{who} " } "{text}" } } }
+                div { class: "flex flex-col gap-1.5 mt-2 mb-0.5 py-2 px-3 border-0 border-l-2 border-solid border-l-line text-control font-normal [&_b]:mr-1 [&_b]:font-semibold", for (who, text) in th.turns.iter() { div { b { "{who} " } "{text}" } } }
             }
         }
     }
@@ -303,7 +303,7 @@ pub(super) fn ChecklistCard(list: Checklist, topic: String, index: usize, proced
     let note = if list.shopping { format!("{} · rolls up into Today › Shopping", list.meta) } else { list.meta.clone() };
     rsx! {
         Card {
-            h4 { class: "m-0 mb-0.5 font-display text-[22px]/[1.15] font-normal", "{list.title}" }
+            h4 { class: "m-0 mb-0.5 font-display text-title/[1.15] font-normal", "{list.title}" }
             div { class: "mb-2.5 text-faint type-mono-ui", "{note}" }
             for (j, (text, done)) in list.items.iter().enumerate() {
                 CheckItem { text: text.clone(), checked: *done,

@@ -15,7 +15,6 @@ mod live;
 mod view;
 mod chat;
 mod connection_settings;
-mod modal;
 mod new_topic;
 mod topic_telegram;
 mod pages;
@@ -32,7 +31,6 @@ use chat::*;
 use connection_settings::ConnectionDialog;
 #[cfg(not(target_arch = "wasm32"))]
 use connection_settings::ConnectionOnboarding;
-use modal::*;
 use new_topic::*;
 use topic_telegram::*;
 use pages::*;
@@ -42,8 +40,9 @@ use today::*;
 use topic::*;
 use margin_ui as ui;
 use margin_ui::{
-    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, Chip, Combobox, ComboboxItem, Composer, DateBox, Message,
-    MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, TextField, Tile, TileSize, Tone, Variant,
+    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame,
+    Field, Message, MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
+    Tone, Variant,
 };
 use margin_runtime::worker::{ApprovalReply, batch, turn_with_approval};
 use margin_editor::{Comments, Host, HostAction, HostBar, MarkdownView, NotebookOptions, View};
@@ -60,9 +59,9 @@ use tokio::sync::watch;
 
 // ── Shared layout classes ───────────────────────────────────────────────────
 const SHELL_CSS: &str = include_str!("osom.css");
-const CRUMB: &str = "min-h-4 mb-1 text-faint text-[11.5px]";
-const PAGE_H1: &str = "m-0 text-ink font-display text-[34px]/[1.1] font-normal";
-const PAGE_META: &str = "mt-[3px] text-faint text-[12px]";
+const CRUMB: &str = "min-h-4 mb-1 text-faint text-small";
+const PAGE_H1: &str = "m-0 text-ink font-display text-display/[1.1] font-normal";
+const PAGE_META: &str = "mt-[3px] text-faint text-small";
 const EMPTY: &str = "py-7 px-4 border border-dashed border-line-strong rounded-lg text-faint text-center";
 const EMPTY_SMALL: &str = "p-3 border border-dashed border-line-strong rounded-lg text-faint text-center";
 const TWO_COL: &str = "flex flex-wrap items-start gap-3.5 [&>.ui-card]:flex-none [&>.ui-card]:w-[calc(50%-7px)] max-[1080px]:[&>.ui-card]:w-full";
@@ -767,15 +766,15 @@ fn OpenInApp() -> Element {
     let Some(url) = ui.app_link.read().clone() else { return rsx! {} };
     let always = url.clone();
     rsx! {
-        div { id: "osom-open-in-app", class: "ui-banner flex flex-wrap items-center gap-2 py-2.5 px-3 border border-solid rounded-md font-sans text-[12.5px] leading-[1.45] font-normal border-info-wash bg-info-wash text-info",
-            span { class: "flex-auto min-w-0", "This link also opens in the Osom app." }
-            Button { id: "osom-open-in-app-once", label: "Open this link in the Osom app", text: "Open in Osom", variant: Variant::Primary,
-                onclick: move |_| { ui.app_link.set(None); link::open_in_app(&url, false) } }
-            Button { id: "osom-open-in-app-always", label: "Open links in the Osom app on this device from now on", text: "Always on this device",
-                onclick: move |_| { ui.app_link.set(None); link::open_in_app(&always, true) } }
-            Button { id: "osom-open-in-app-dismiss", label: "Stay in the browser", text: "Not now", variant: Variant::Ghost,
-                onclick: move |_| ui.app_link.set(None) }
-        }
+        Banner { id: "osom-open-in-app", text: "This link also opens in the Osom app.", tone: Tone::Info,
+            actions: rsx! {
+                Button { id: "osom-open-in-app-once", label: "Open this link in the Osom app", text: "Open in Osom", variant: Variant::Primary,
+                    onclick: move |_| { ui.app_link.set(None); link::open_in_app(&url, false) } }
+                Button { id: "osom-open-in-app-always", label: "Open links in the Osom app on this device from now on", text: "Always on this device",
+                    onclick: move |_| { ui.app_link.set(None); link::open_in_app(&always, true) } }
+                Button { id: "osom-open-in-app-dismiss", label: "Stay in the browser", text: "Not now", variant: Variant::Ghost,
+                    onclick: move |_| ui.app_link.set(None) }
+            } }
     }
 }
 
@@ -955,7 +954,7 @@ pub fn Shell(start: Start) -> Element {
         style { "{SHELL_CSS}" }
         div {
             id: "osom-shell",
-            class: "show-{shown} flex flex-col w-full h-screen overflow-hidden font-sans text-[13px]/[1.45] font-normal text-ink bg-page",
+            class: "show-{shown} flex flex-col w-full h-screen overflow-hidden font-sans text-body/[1.45] font-normal text-ink bg-page",
             class: if left_closed { "left-closed" },
             class: if chat_closed { "chat-closed" },
             class: if is_dragging { "select-none cursor-col-resize" },
@@ -1128,7 +1127,7 @@ fn Titlebar() -> Element {
                         onclick: move |_| ui.toggle_left(),
                     }
                 }
-                div { class: "flex items-center gap-1.5 min-w-0 text-[12.5px] truncate",
+                div { class: "flex items-center gap-1.5 min-w-0 text-control truncate",
                     if !space_title.is_empty() {
                         span { class: "text-muted font-medium truncate", "{space_title}" }
                         span { class: "text-faint", "/" }
@@ -1136,7 +1135,7 @@ fn Titlebar() -> Element {
                     span { class: "text-ink font-medium truncate", "{place_title}" }
                     if let Some(sub) = doc_crumb {
                         span { class: "text-faint", "›" }
-                        span { class: "text-muted font-mono text-[11.5px] truncate", "{sub}" }
+                        span { class: "text-muted font-mono text-small truncate", "{sub}" }
                     }
                 }
             }

@@ -104,7 +104,7 @@ pub(super) fn StatusMenu() -> Element {
             if open {
                 Popover {
                     id: "osom-status-menu".to_string(),
-                    class: "absolute top-[calc(100%+6px)] right-0 z-[20] w-[272px] p-1.5 gap-0.5 text-ink font-sans text-[12.5px]".to_string(),
+                    class: "absolute top-[calc(100%+6px)] right-0 z-[20] w-[272px] p-1.5 gap-0.5 text-ink font-sans text-control".to_string(),
                     role: "menu".to_string(),
                     label: "Status and settings".to_string(),
                     keep_focus: false,
@@ -121,7 +121,7 @@ pub(super) fn StatusMenu() -> Element {
                                         }
                                     }
                                 }
-                                span { class: "flex-none font-mono text-[10.5px] text-faint", "{view.space_state}" }
+                                span { class: "flex-none font-mono text-label text-faint", "{view.space_state}" }
                             }
                             div { class: "flex flex-col gap-0.5",
                                 div { class: "flex items-center justify-between gap-2",
@@ -129,17 +129,17 @@ pub(super) fn StatusMenu() -> Element {
                                         span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
                                         span { class: "font-medium text-ink truncate", "ZeroClaw" }
                                     }
-                                    span { class: "flex-none font-mono text-[10.5px] text-faint",
+                                    span { class: "flex-none font-mono text-label text-faint",
                                         if paired { "Paired" } else { "Unpaired" }
                                     }
                                 }
-                                div { class: "pl-[15px] font-mono text-[10.5px] text-faint truncate",
+                                div { class: "pl-[15px] font-mono text-label text-faint truncate",
                                     "{gateway_display_host(&l.endpoints.zeroclaw)}"
                                     if let Some(model) = ui.model_of(&l.endpoints.agent) { " · {model}" }
                                 }
                             }
                         } else {
-                            div { class: "text-muted text-[12px]", "Not connected to a ZeroClaw gateway yet." }
+                            div { class: "text-muted text-small", "Not connected to a ZeroClaw gateway yet." }
                         }
                     }
                     MenuSeparator {}

@@ -284,7 +284,7 @@ fn ToolStrip(index: usize, tools: Vec<model::ToolUse>, expanded: Signal<Option<u
             div { class: "flex flex-wrap items-center gap-1.5",
                 button {
                     id: format!("osom-chat-tools-{index}"),
-                    class: "flex items-center gap-1 h-[22px] m-0 px-2 border border-solid border-line rounded-full bg-rail text-muted font-mono text-[10.5px] cursor-pointer hover:border-line-strong hover:text-ink",
+                    class: "flex items-center gap-1 h-[22px] m-0 px-2 border border-solid border-line rounded-full bg-rail text-muted font-mono text-label cursor-pointer hover:border-line-strong hover:text-ink",
                     aria_expanded: if is_open { "true" } else { "false" },
                     onclick: move |_| expanded.set((!is_open).then_some(index)),
                     "{summary_label}"
@@ -297,7 +297,7 @@ fn ToolStrip(index: usize, tools: Vec<model::ToolUse>, expanded: Signal<Option<u
                         rsx! {
                             button {
                                 key: "{path}",
-                                class: "flex items-center gap-1 h-[22px] m-0 px-2 border border-solid border-line rounded-full bg-surface text-accent font-mono text-[10.5px] cursor-pointer hover:border-accent hover:bg-pale [&_.i]:w-3 [&_.i]:h-3",
+                                class: "flex items-center gap-1 h-[22px] m-0 px-2 border border-solid border-line rounded-full bg-surface text-accent font-mono text-label cursor-pointer hover:border-accent hover:bg-pale [&_.i]:w-3 [&_.i]:h-3",
                                 title: "Open {path}",
                                 onclick: move |_| ui.open(Pane::Doc(open_path.clone())),
                                 {ui::icon(Icon::File)}
@@ -310,7 +310,7 @@ fn ToolStrip(index: usize, tools: Vec<model::ToolUse>, expanded: Signal<Option<u
             if is_open {
                 div {
                     id: format!("osom-chat-tools-detail-{index}"),
-                    class: "flex flex-col gap-1 py-1.5 px-2.5 border border-solid border-line rounded-md bg-rail font-mono text-[11px] text-muted",
+                    class: "flex flex-col gap-1 py-1.5 px-2.5 border border-solid border-line rounded-md bg-rail font-mono text-mono text-muted",
                     for (j, tool) in tools.iter().enumerate() {
                         {
                             let doc = tool.path.as_deref().and_then(clickable_doc_path);
@@ -353,13 +353,13 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
         div { class: "flex-none pt-3.5 px-4 pb-2.5 border-0 border-b border-solid border-line",
             div { class: "flex items-center gap-[7px] font-semibold",
                 {ui::icon(Icon::Chat)} "Chat · {name}"
-                span { class: "flex items-center gap-[5px] ml-auto text-faint font-mono text-[10.5px] leading-[normal] font-normal",
+                span { class: "flex items-center gap-[5px] ml-auto text-faint font-mono text-label leading-[normal] font-normal",
                     b { class: "w-1.5 h-1.5 rounded-[3px] {live_dot}" }
                     if busy { "streaming" } else { "idle" }
                 }
             }
             div { class: "mt-1.5 flex items-center justify-between gap-2",
-                div { class: "min-w-0 text-faint font-mono text-[10.5px] leading-[normal] font-normal truncate",
+                div { class: "min-w-0 text-faint font-mono text-label leading-[normal] font-normal truncate",
                     "{subtitle}"
                 }
                 if has_topic {
@@ -495,13 +495,13 @@ pub(super) fn ChatPanel() -> Element {
                     },
                     onscroll: move |_| update_stick(),
                     onwheel: move |_| update_stick(),
-                    div { class: "flex items-center gap-[7px] py-[7px] px-2.5 border border-dashed border-line-strong rounded-md text-muted text-[11.5px] [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent",
+                    div { class: "flex items-center gap-[7px] py-[7px] px-2.5 border border-dashed border-line-strong rounded-md text-muted text-small [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent",
                         {ui::icon(Icon::Spark)} "Context — {context}"
                     }
                     if chat.loading {
                         div { class: "py-6 text-faint", "Loading the conversation…" }
                     } else if items.is_empty() && !busy() {
-                        div { class: "py-4 text-faint text-[12px] text-center", "No messages yet. Ask {agent_author} below or pick a quick prompt." }
+                        div { class: "py-4 text-faint text-small text-center", "No messages yet. Ask {agent_author} below or pick a quick prompt." }
                     }
                     for (divider, local_at, i, l) in items {
                         {
@@ -511,7 +511,7 @@ pub(super) fn ChatPanel() -> Element {
                             rsx! {
                                 Fragment { key: "{i}",
                                     if let Some(day_label) = divider {
-                                        div { class: "flex items-center gap-2 my-0.5 text-faint font-mono text-[10px] uppercase tracking-[0.06em]",
+                                        div { class: "flex items-center gap-2 my-0.5 text-faint font-mono text-label uppercase tracking-[0.06em]",
                                             span { class: "flex-1 h-[1px] bg-line" }
                                             span { "{day_label}" }
                                             span { class: "flex-1 h-[1px] bg-line" }
@@ -641,9 +641,9 @@ pub(super) fn Pairing() -> Element {
     });
     let device = if cfg!(target_arch = "wasm32") { "this browser" } else { "this device" };
     rsx! {
-        div { class: "flex flex-col gap-2 m-3 p-3 border border-solid border-line rounded-lg bg-wash text-[12.5px]",
+        div { class: "flex flex-col gap-2 m-3 p-3 border border-solid border-line rounded-lg bg-wash text-control",
             p { class: "m-0 text-muted", "Pair {device} with ZeroClaw to read the agent’s conversations and chat. On the server run " code { "zeroclaw gateway get-paircode --new" } "." }
-            div { class: "flex h-[30px] px-[9px] border border-solid border-line-strong rounded-md bg-surface font-mono text-[13px]/[30px] font-normal", TextField { value: code, placeholder: "Pairing code", onenter: pair } }
+            Field { value: code, placeholder: "Pairing code", mono: true, onenter: pair }
             Button { label: "Pair", variant: Variant::Primary, onclick: move |_| pair(()) }
         }
     }

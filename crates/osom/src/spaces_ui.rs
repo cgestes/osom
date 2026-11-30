@@ -40,7 +40,7 @@ pub(super) fn SpaceSwitcher() -> Element {
             if open() {
                 div { class: "mt-1 p-1 border border-solid border-line rounded-md bg-surface flex flex-col gap-0.5",
                     if active_spaces.is_empty() {
-                        div { class: "px-2 py-1.5 text-faint text-[11.5px]", "No spaces discovered yet." }
+                        div { class: "px-2 py-1.5 text-faint text-small", "No spaces discovered yet." }
                     }
                     for s in active_spaces {
                         {
@@ -97,7 +97,7 @@ pub(super) fn SpaceDialogHeader(
         header { class: "flex-none flex items-start justify-between gap-3 px-4 sm:px-5 py-4 border-0 border-b border-solid border-line bg-surface max-sm:[&_.ui-btn]:min-h-10",
             div { class: "min-w-0",
                 div { class: "{CRUMB} truncate", title: "{crumb}", "{crumb}" }
-                h1 { id: "space-dialog-title", tabindex: "-1", class: "m-0 text-ink font-display text-[22px]/[1.2] font-normal break-words focus:outline-none",
+                h1 { id: "space-dialog-title", tabindex: "-1", class: "m-0 text-ink type-title break-words focus:outline-none",
                     onmounted: move |e| { spawn(async move { let _ = e.set_focus(true).await; }); },
                     "{title}"
                 }
@@ -298,7 +298,7 @@ pub(super) fn SpacesDialog() -> Element {
         }
     };
     rsx! {
-        ModalFrame {
+        DialogFrame {
             id: "spaces-dialog", label: if configure.read().is_some() { "Edit space" } else { "Manage spaces" },
             labelledby: "space-dialog-title", inset: "p-2 sm:p-5",
             sizing: "max-w-[740px] max-h-full sm:max-h-[88vh]", onclose: close, onescape: back,
@@ -361,13 +361,13 @@ pub(super) fn SpacesDialog() -> Element {
                 div { class: "flex flex-col gap-2.5",
                     if is_import {
                         div { class: "flex items-center gap-2",
-                            div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
-                                TextField {
-                                    value: git_url_input,
-                                    placeholder: "Git repository URL (git@github.com:org/repo.git or https://…)",
-                                    onenter: on_create,
-                                    onescape: close,
-                                }
+                            Field {
+                                value: git_url_input,
+                                placeholder: "Git repository URL (git@github.com:org/repo.git or https://…)",
+                                mono: true,
+                                class: "flex-auto",
+                                onenter: on_create,
+                                onescape: close,
                             }
                             Button {
                                 label: if busy() { "Importing…" } else { "Import space" },
@@ -378,27 +378,24 @@ pub(super) fn SpacesDialog() -> Element {
                                 onclick: move |_| on_create.call(()),
                             }
                         }
-                        div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                            TextField {
-                                value: title_input,
-                                placeholder: if suggested_repo.is_empty() {
-                                    "Space name (optional)".to_string()
-                                } else {
-                                    format!("Space name (optional, defaults to {suggested_repo})")
-                                },
-                                onenter: on_create,
-                                onescape: close,
-                            }
+                        Field {
+                            value: title_input,
+                            placeholder: if suggested_repo.is_empty() {
+                                "Space name (optional)".to_string()
+                            } else {
+                                format!("Space name (optional, defaults to {suggested_repo})")
+                            },
+                            onenter: on_create,
+                            onescape: close,
                         }
                     } else {
                         div { class: "flex items-center gap-2",
-                            div { class: "flex-auto h-8 px-2.5 border border-solid border-line-strong rounded-md bg-surface flex items-center",
-                                TextField {
-                                    value: title_input,
-                                    placeholder: "Space name (e.g. Family, Climbing, Project A)",
-                                    onenter: on_create,
-                                    onescape: close,
-                                }
+                            Field {
+                                value: title_input,
+                                placeholder: "Space name (e.g. Family, Climbing, Project A)",
+                                class: "flex-auto",
+                                onenter: on_create,
+                                onescape: close,
                             }
                             Button {
                                 label: if busy() { "Creating…" } else { "Create space" },
@@ -410,7 +407,7 @@ pub(super) fn SpacesDialog() -> Element {
                             }
                         }
                     }
-                    div { class: "flex items-center justify-between text-[11.5px] text-faint font-mono",
+                    div { class: "flex items-center justify-between text-small text-faint font-mono",
                         span {
                             if effective_id.is_empty() {
                                 if is_import {
@@ -451,19 +448,11 @@ pub(super) fn SpacesDialog() -> Element {
                     }
                     if show_advanced() {
                         div { class: if is_import { "grid grid-cols-2 gap-2 pt-1" } else { "grid grid-cols-3 gap-2 pt-1" },
-                            div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_id, placeholder: "Custom slug id (optional)", onescape: close }
-                            }
-                            div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_agent, placeholder: "Agent alias (default: id, _ for -)", onescape: close }
-                            }
-                            div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                TextField { value: custom_review, placeholder: "Review agent (default: scribe_<id>)", onescape: close }
-                            }
+                            Field { value: custom_id, placeholder: "Custom slug id (optional)", onescape: close }
+                            Field { value: custom_agent, placeholder: "Agent alias (default: id, _ for -)", onescape: close }
+                            Field { value: custom_review, placeholder: "Review agent (default: scribe_<id>)", onescape: close }
                             if is_import {
-                                div { class: "h-8 px-2.5 border border-solid border-line rounded-md bg-surface flex items-center",
-                                    TextField { value: git_branch, placeholder: "Branch (default: repo default)", onescape: close }
-                                }
+                                Field { value: git_branch, placeholder: "Branch (default: repo default)", onescape: close }
                             }
                         }
                     }
@@ -493,10 +482,10 @@ pub(super) fn SpacesDialog() -> Element {
                                         div { class: "min-w-0 flex-auto",
                                             div { class: "flex items-center gap-2",
                                                 Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
-                                                strong { class: "min-w-0 text-[13.5px] break-words", "{title}" }
+                                                strong { class: "min-w-0 text-body break-words", "{title}" }
                                                 if is_current { Badge { text: "Current", tone: Tone::Accent } }
                                             }
-                                            div { class: "mt-0.5 text-[11.5px] text-faint font-mono", "{meta}" }
+                                            div { class: "mt-0.5 text-small text-faint font-mono", "{meta}" }
                                         }
                                         div { class: "flex items-center gap-1",
                                             if !is_current {
@@ -527,7 +516,7 @@ pub(super) fn SpacesDialog() -> Element {
                                     div { key: "{id}", class: "ui-row py-2 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
                                         div { class: "min-w-0 flex flex-wrap items-baseline gap-x-2",
                                             span { class: "min-w-0 font-medium text-muted break-words", "{title}" }
-                                            span { class: "min-w-0 text-[11.5px] text-faint font-mono break-all", "{id}" }
+                                            span { class: "min-w-0 text-small text-faint font-mono break-all", "{id}" }
                                         }
                                         if paired {
                                             Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,

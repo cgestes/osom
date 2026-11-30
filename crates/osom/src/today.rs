@@ -173,14 +173,14 @@ pub(super) fn Inbox() -> Element {
             h1 { class: PAGE_H1, "{w.inbox_title}" }
             div { class: PAGE_META, "{w.inbox_note}" }
         } }
-        div { class: "flex flex-col gap-3.5 [&_.ui-row-title]:text-[15px]",
+        div { class: "flex flex-col gap-3.5 [&_.ui-row-title]:text-heading",
             for item in w.inbox.iter() {
                 Card { key: "{item.key}",
                     Row { title: item.text.clone(), trailing: item.when.clone(),
                         leading: rsx! { ChannelGlyph { channel: channel(item.source) } },
                         sub: rsx! { SubItem { text: format!("{} · {}", item.source.name(), item.place) } },
                         if let Some(to) = filed.get(&item.key) {
-                            div { class: "mt-2 text-accent text-[12px]", if to == "none" { "Dismissed — not a topic." } else { "Filed to {w.find(to).map(|t| t.title.clone()).unwrap_or_default()} ✓" } }
+                            div { class: "mt-2 text-accent text-small", if to == "none" { "Dismissed — not a topic." } else { "Filed to {w.find(to).map(|t| t.title.clone()).unwrap_or_default()} ✓" } }
                         } else if !item.suggestions.is_empty() {
                             div { class: "flex flex-wrap gap-1.5 mt-2",
                                 for (k, (id, score)) in item.suggestions.iter().enumerate() {
