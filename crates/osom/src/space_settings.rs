@@ -237,7 +237,8 @@ fn BotRow(
                 Button { label: format!("Test {}", bot.display_name()),
                     text: "Test chat", disabled: busy, onclick: move |_| ontest.call(test_bot.clone()) }
             }
-            if bot.channel.starts_with("telegram.osom_bot_") {
+            // Only a bot added here can be disconnected here.
+            if hub::TelegramChannelId::parse(&bot.channel).is_some_and(|c| c.osom_bot_id().is_some()) {
                 Button { label: "Disconnect Telegram bot", text: "Disconnect", variant: Variant::Ghost,
                     disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
             }

@@ -165,6 +165,76 @@ impl ConnectionChoices {
     }
 }
 
+/// A ZeroClaw Telegram channel: `telegram.<alias>`, as an agent's
+/// `channels` list names it. Its people are in the peer group
+/// `telegram_<alias>`, its settings under `/channels/telegram/<alias>`.
+/// A bot added through Osom has the alias `osom_bot_<its Telegram id>`.
+/// JSON carries it as the plain string.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TelegramChannelId(String);
+
+impl TelegramChannelId {
+    const PREFIX: &str = "telegram.";
+    const OSOM_BOT: &str = "osom_bot_";
+
+    /// `None` for another kind of channel, or `telegram.` with no alias.
+    pub fn parse(channel: &str) -> Option<Self> {
+        let alias = channel.strip_prefix(Self::PREFIX)?;
+        (!alias.is_empty()).then(|| Self(channel.to_owned()))
+    }
+
+    pub fn from_alias(alias: &str) -> Self {
+        Self(format!("{}{alias}", Self::PREFIX))
+    }
+
+    /// The channel of a bot added through Osom.
+    pub fn osom_bot(bot_id: u64) -> Self {
+        Self::from_alias(&format!("{}{bot_id}", Self::OSOM_BOT))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn alias(&self) -> &str {
+        &self.0[Self::PREFIX.len()..]
+    }
+
+    /// The Telegram id of a bot added through Osom.
+    pub fn osom_bot_id(&self) -> Option<u64> {
+        let id = self.alias().strip_prefix(Self::OSOM_BOT)?;
+        id.bytes().all(|b| b.is_ascii_digit()).then(|| id.parse().ok()).flatten()
+    }
+
+    /// The peer group that lists who may chat with the bot.
+    pub fn peer_group(&self) -> String {
+        format!("telegram_{}", self.alias())
+    }
+
+    /// Where ZeroClaw's config keeps this bot's settings.
+    pub fn settings_path(&self) -> String {
+        format!("/channels/telegram/{}", self.alias())
+    }
+}
+
+impl std::fmt::Display for TelegramChannelId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<TelegramChannelId> for String {
+    fn from(id: TelegramChannelId) -> String {
+        id.0
+    }
+}
+
+impl PartialEq<str> for TelegramChannelId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
 /// A bot whose token Telegram verified. Only the public identity leaves the gateway.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifiedBot {
@@ -176,7 +246,9 @@ impl VerifiedBot {
     pub fn is_bot_identity(&self, identity: &str) -> bool {
         let identity = identity.trim().trim_start_matches('@');
         self.username.eq_ignore_ascii_case(identity)
-            || self.channel.strip_prefix("telegram.osom_bot_") == Some(identity)
+            || TelegramChannelId::parse(&self.channel)
+                .and_then(|c| c.osom_bot_id())
+                .is_some_and(|id| id.to_string() == identity)
     }
 }
 
@@ -277,6 +349,24 @@ pub struct Connections {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_telegram_channel_id_names_its_alias_peer_group_and_settings() {
+        let osom = super::TelegramChannelId::osom_bot(4821);
+        assert_eq!(osom.as_str(), "telegram.osom_bot_4821");
+        assert_eq!((osom.alias(), osom.osom_bot_id()), ("osom_bot_4821", Some(4821)));
+        assert_eq!(osom.peer_group(), "telegram_osom_bot_4821");
+        assert_eq!(osom.settings_path(), "/channels/telegram/osom_bot_4821");
+        assert_eq!(super::TelegramChannelId::parse("telegram.osom_bot_4821"), Some(osom));
+
+        let home = super::TelegramChannelId::parse("telegram.home").unwrap();
+        assert_eq!((home.alias(), home.osom_bot_id()), ("home", None));
+        assert_eq!(super::TelegramChannelId::from_alias("home"), home);
+        for not_a_bot in ["slack.main", "telegram.", "telegram", "telegramhome"] {
+            assert_eq!(super::TelegramChannelId::parse(not_a_bot), None, "{not_a_bot}");
+        }
+        assert_eq!(super::TelegramChannelId::parse("telegram.osom_bot_12a").unwrap().osom_bot_id(), None);
+    }
+
     use super::*;
 
     #[test]

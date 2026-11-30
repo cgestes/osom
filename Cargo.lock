@@ -5652,6 +5652,7 @@ name = "osom-topics"
 version = "0.1.0"
 dependencies = [
  "margin-core",
+ "osom-integrations",
  "pulldown-cmark",
  "serde",
  "serde_json",
