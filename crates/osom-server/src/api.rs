@@ -32,6 +32,10 @@ use crate::committer;
 use crate::config::{ResolvedSpace, ServerConfig, SpaceConfig, is_safe_relative};
 use crate::zeroclaw::TokenCheck;
 
+/// A space id or an agent's alias: the integrations check them too.
+pub(crate) use osom_integrations::names::is_valid_id;
+use osom_integrations::names::{self, NameError, SpaceNames};
+
 /// Largest commit body: a handful of documents and attachments.
 pub const COMMIT_BODY_CEILING_BYTES: usize = 32 * 1024 * 1024;
 
@@ -266,52 +270,6 @@ async fn open_space(state: &AppState, id: &str) -> ApiResult<Space> {
     Ok(blocking(move || committer::open(&resolved, &bus)).await?)
 }
 
-/// Space ids and agent aliases are lowercase slugs (1..=64 chars of
-/// `[a-z0-9_-]`, starting with a letter or digit): safe as config keys, URL
-/// segments and folder names.
-pub(crate) fn is_valid_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    (1..=64).contains(&bytes.len())
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes
-            .iter()
-            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-}
-
-/// ZeroClaw's rule for a new alias (`validate_alias_key`): 1-63 lowercase
-/// letters, digits and single underscores, starting and ending with a letter
-/// or digit. No hyphens: `PATCH /api/config` refuses to create them.
-fn is_zeroclaw_alias(alias: &str) -> bool {
-    let b = alias.as_bytes();
-    (1..=63).contains(&b.len())
-        && b[0].is_ascii_alphanumeric()
-        && b[b.len() - 1].is_ascii_alphanumeric()
-        && !alias.contains("__")
-        && b.iter()
-            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-}
-
-/// The agent alias a space id gives by default: `family-home` →
-/// `family_home`. `osom_hub::default_agent_alias` is the same rule for the
-/// UI's preview; keep the two in step.
-pub fn alias_for(id: &str) -> String {
-    let mut out = String::new();
-    for c in id.chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    fit_alias(out)
-}
-
-/// `alias` cut to ZeroClaw's 63-character limit, with no trailing `_`.
-fn fit_alias(mut alias: String) -> String {
-    alias.truncate(63);
-    alias.trim_end_matches('_').to_string()
-}
-
 /// `dir` without `.` components, to compare folders.
 fn plain(dir: &std::path::Path) -> std::path::PathBuf {
     dir.components()
@@ -319,29 +277,34 @@ fn plain(dir: &std::path::Path) -> std::path::PathBuf {
         .collect()
 }
 
-/// A new agent must suit ZeroClaw's alias rule.
-fn check_new_alias(alias: &str, field: &str) -> ApiResult<()> {
-    if is_zeroclaw_alias(alias) {
-        return Ok(());
-    }
-    Err(fail(
-        StatusCode::BAD_REQUEST,
-        format!(
-            "{field} '{alias}' would be a new ZeroClaw agent, and ZeroClaw aliases use \
-             lowercase letters, digits and single underscores: try '{}'",
-            alias_for(alias)
-        ),
-    ))
-}
-
-fn validate_agent_alias(alias: &str, field: &str) -> ApiResult<()> {
-    if !is_valid_id(alias) || alias == "default" {
-        return Err(fail(
+/// Agent `alias` as a space's `field` (`agent`, `review_agent`): an id, not
+/// `default`, and for an agent ZeroClaw doesn't have yet (`new`), an alias
+/// ZeroClaw accepts.
+fn check_agent(alias: &str, field: &str, new: bool) -> ApiResult<()> {
+    match names::check_agent(alias, new) {
+        Ok(()) => Ok(()),
+        Err(NameError::NotAnAlias) => Err(fail(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "{field} '{alias}' would be a new ZeroClaw agent, and ZeroClaw aliases use \
+                 lowercase letters, digits and single underscores: try '{}'",
+                names::agent_alias(alias)
+            ),
+        )),
+        Err(NameError::Invalid | NameError::Reserved) => Err(fail(
             StatusCode::BAD_REQUEST,
             format!("invalid {field} alias '{alias}'"),
-        ));
+        )),
     }
-    Ok(())
+}
+
+/// The names of the spaces in `config`, archived ones too.
+fn space_names(config: &ServerConfig) -> impl Iterator<Item = SpaceNames<'_>> {
+    config.spaces.iter().map(|(id, s)| SpaceNames {
+        id,
+        agent: &s.agent,
+        review_agent: &s.review_agent,
+    })
 }
 
 fn space_info(id: &str, space: &SpaceConfig, head: Option<String>) -> SpaceInfo {
@@ -480,7 +443,7 @@ async fn remove_dir(dir: std::path::PathBuf) {
 
 async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> ApiResult {
     let id = body.id.trim().to_string();
-    if !is_valid_id(&id) || id == "default" {
+    if names::check_id(&id).is_err() {
         return Err(fail(
             StatusCode::BAD_REQUEST,
             "invalid space id: use 1-64 lowercase letters, digits, '-' or '_'",
@@ -492,14 +455,14 @@ async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> 
             .map(str::to_string)
     };
     let title = trimmed(body.title.as_deref()).unwrap_or_else(|| id.clone());
-    let agent = trimmed(body.agent.as_deref()).unwrap_or_else(|| alias_for(&id));
-    validate_agent_alias(&agent, "agent")?;
+    let agent = trimmed(body.agent.as_deref()).unwrap_or_else(|| names::agent_alias(&id));
+    check_agent(&agent, "agent", false)?;
     let review_agent = match body.review_agent.as_deref() {
         Some(raw) => raw.trim().to_string(),
-        None => fit_alias(format!("scribe_{}", alias_for(&id))),
+        None => names::review_alias(&id),
     };
     if !review_agent.is_empty() {
-        validate_agent_alias(&review_agent, "review_agent")?;
+        check_agent(&review_agent, "review_agent", false)?;
     }
     let path = trimmed(body.path.as_deref()).unwrap_or_else(|| ".".into());
     if !is_safe_relative(&path) {
@@ -521,7 +484,7 @@ async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> 
             .map_err(|e| fail(StatusCode::BAD_REQUEST, e.to_string()))?;
     }
     let config = state.config.get();
-    if config.spaces.contains_key(&id) {
+    if names::space_with_id(&id, space_names(&config)).is_some() {
         return Err(fail(
             StatusCode::CONFLICT,
             format!("space '{id}' already exists"),
@@ -540,17 +503,29 @@ async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> 
             format!("space '{other}' already lives in that folder: give another agent or path"),
         ));
     }
+    // A review agent reads one space: never one another space has.
+    if !review_agent.is_empty()
+        && let Some(other) = names::space_with_agent(&review_agent, space_names(&config))
+    {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            format!(
+                "review_agent '{review_agent}' is an agent of space '{}': give another review agent",
+                other.id
+            ),
+        ));
+    }
 
     // Agents ZeroClaw doesn't know yet. The review agent works in the owner's
     // workspace, so it can read the space.
     let donor = workspaces.first_enabled_agent();
     let mut ops = Vec::new();
     if workspaces.agent(&agent).is_none() {
-        check_new_alias(&agent, "agent")?;
+        check_agent(&agent, "agent", true)?;
         ops.extend(new_agent_ops(&agent, donor.as_ref(), None));
     }
     if !review_agent.is_empty() && workspaces.agent(&review_agent).is_none() {
-        check_new_alias(&review_agent, "review_agent")?;
+        check_agent(&review_agent, "review_agent", true)?;
         ops.extend(new_agent_ops(
             &review_agent,
             donor.as_ref(),
@@ -666,7 +641,7 @@ pub async fn handle_update(
     if let Some(review_agent) = &body.review_agent {
         let trimmed = review_agent.trim();
         if !trimmed.is_empty() {
-            validate_agent_alias(trimmed, "review_agent")?;
+            check_agent(trimmed, "review_agent", false)?;
         }
     }
     let space = state
@@ -918,33 +893,6 @@ mod tests {
         );
         assert_eq!(content_type("x.JSON"), "application/json");
         assert_eq!(content_type("Makefile"), "application/octet-stream");
-    }
-
-    #[test]
-    fn new_agents_follow_zeroclaws_alias_rule() {
-        let long = "a".repeat(64);
-        assert_eq!(alias_for(&long).len(), 63, "cut to ZeroClaw's limit");
-        assert!(is_zeroclaw_alias(&fit_alias(format!(
-            "scribe_{}",
-            alias_for(&long)
-        ))));
-        assert_eq!(alias_for("family-home"), "family_home");
-        assert_eq!(alias_for("climbing"), "climbing");
-        assert_eq!(alias_for("a--b_"), "a_b");
-        for ok in ["luc", "scribe_family_home", "a1", "x"] {
-            assert!(is_zeroclaw_alias(ok), "{ok}");
-        }
-        for bad in [
-            "scribe-family",
-            "_x",
-            "x_",
-            "a__b",
-            "Upper",
-            "",
-            &"a".repeat(64),
-        ] {
-            assert!(!is_zeroclaw_alias(bad), "{bad}");
-        }
     }
 
     #[test]

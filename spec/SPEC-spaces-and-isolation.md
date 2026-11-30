@@ -105,7 +105,7 @@ All routes require `Authorization: Bearer <device-token>`. Paths are relative to
 | Method & Route | Purpose |
 |---|---|
 | `GET /api/spaces?include_archived=false` | List spaces visible to this device: `[{ id, agent, review_agent?, title, enabled, head, error? }]` |
-| `POST /api/spaces` | Create a new isolated space (`id`, `title?`, `agent?`, `review_agent?`, `path?`), scaffold its git repo + isolated agent(s), and publish live config (`201 Created`) |
+| `POST /api/spaces` | Create a new isolated space (`id`, `title?`, `agent?`, `review_agent?`, `path?`), scaffold its git repo + isolated agent(s), and publish live config (`201 Created`). The names follow `osom_integrations::names`: `409` for an id another space has, a folder another space lives in, or a review agent another space has |
 | `PATCH /api/spaces/{s}` | Update `title`, `review_agent`, or `enabled` (archive/restore) on a declared space |
 | `DELETE /api/spaces/{s}` | Archive (disable) a space without deleting its git repository on disk |
 | `GET /api/spaces/{s}/tree` | Full file listing at HEAD: `{ head, files: [{ path, blob, size }] }` |

@@ -177,10 +177,17 @@ fn slugify_space_id_produces_valid_slugs() {
 }
 
 #[test]
-fn default_agent_aliases_have_no_hyphens() {
-    assert_eq!(default_agent_alias("family-home"), "family_home");
-    assert_eq!(default_agent_alias("climbing"), "climbing");
-    assert_eq!(default_review_alias("family-home"), "scribe_family_home");
+fn a_refusal_is_the_servers_error_as_written() {
+    let refused = |status, body: &str| ok(Reply { status, body: body.into() }).err().unwrap();
+    assert_eq!(
+        refused(400, r#"{"error":"Google didn't answer: try again in a minute"}"#),
+        "Google didn't answer: try again in a minute",
+        "osom-server words its errors for people"
+    );
+    assert_eq!(refused(409, r#"{"error":" space 'family' already exists "}"#), "space 'family' already exists");
+    assert_eq!(refused(502, "Bad gateway"), "HTTP 502: Bad gateway", "a body that is not the server's keeps its status");
+    assert_eq!(refused(500, r#"{"error":""}"#), r#"HTTP 500: {"error":""}"#);
+    assert!(ok(Reply { status: 204, body: String::new() }).is_ok());
 }
 
 #[test]

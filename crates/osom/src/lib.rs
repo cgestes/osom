@@ -674,8 +674,8 @@ impl Ui {
                 self.refresh.call(());
             }
             SpaceResolution::Switch(first) => {
-                let close_and_go = !*self.spaces_modal.peek();
-                self.switch_space_inner(first, close_and_go);
+                let close = !*self.spaces_modal.peek();
+                self.switch_space_inner(first, close);
             }
             SpaceResolution::Clear => self.clear_active_space(),
         }
@@ -743,16 +743,20 @@ impl Ui {
         }
     }
 
-    fn switch_space_inner(mut self, target: hub::SpaceInfo, close_and_go: bool) {
+    /// Bind the window to space `target`, at its Today: the topic or page
+    /// shown before belongs to the space before. `close` closes the Spaces
+    /// dialog; without it the dialog stays over the window (the new-space
+    /// wizard's next step, the list after archiving the space shown).
+    fn switch_space_inner(mut self, target: hub::SpaceInfo, close: bool) {
         let Some(current) = self.live() else { return };
         let next_endpoints = current.endpoints.with_space(&target);
         match Live::new(next_endpoints.clone()) {
             Ok(next_live) => {
                 let _ = next_endpoints.save_space();
-                if close_and_go {
+                if close {
                     self.close_spaces();
                 }
-                self.apply_live(next_live, close_and_go);
+                self.apply_live(next_live, true);
             }
             Err(e) => self.error.set(Some(e)),
         }
@@ -2013,6 +2017,49 @@ mod tests {
         doc.vdom.in_scope(ScopeId::APP, || {
             let error = consume_context::<Ui>().link_error.peek().clone().unwrap_or_default();
             assert!(error.contains("“elsewhere”"), "{error}");
+        });
+    }
+
+    #[test]
+    fn a_space_switched_to_behind_the_spaces_dialog_opens_at_its_today() {
+        use margin_editor::testing::{open, render};
+        use std::process::Command;
+
+        // Isolate the device settings from other tests and the user's profile.
+        if std::env::var_os("OSOM_TEST_SWITCH").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::a_space_switched_to_behind_the_spaces_dialog_opens_at_its_today"])
+                .env("OSOM_TEST_SWITCH", "1")
+                .env("OSOM_CONFIG", dir.path().join("config.json"))
+                .env("HOME", dir.path())
+                .env_remove("ZEROCLAW_TOKEN")
+                .env_remove("OSOM_ZEROCLAW_URL")
+                .env_remove("MARGIN_ZEROCLAW_URL")
+                .env_remove("OSOM_SPACE")
+                .env_remove("MARGIN_SPACE")
+                .output().unwrap();
+            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+
+        Endpoints::new("personal", "https://spaces.invalid", "").save().unwrap();
+        let start = Start::new(None, None, None);
+        let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start }));
+        // A topic of `personal` is open when the new-space wizard creates
+        // `family`, which the window shows while the wizard goes on.
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            ui.go(Place::Topic("car".into()));
+            ui.open_spaces();
+            ui.switch_space_inner(hub::SpaceInfo { id: "family".into(), enabled: true, ..Default::default() }, false);
+        });
+        render(&mut doc);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            assert_eq!(ui.live().map(|l| l.endpoints.space).as_deref(), Some("family"));
+            assert_eq!(*ui.place.peek(), Place::Today, "`car` is a topic of the space before");
+            assert!(*ui.spaces_modal.peek(), "the wizard stays open on its next step");
         });
     }
 

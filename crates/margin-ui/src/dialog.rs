@@ -48,10 +48,59 @@ pub fn DialogFrame(
     }
 }
 
-/// A dialog with a header, a body that scrolls, and a footer. The header has
-/// the title, an optional `crumb` above it, an optional `meta` line below it
-/// and an optional `action` at its end (a Close button). Without `footer`
-/// the body runs to the bottom.
+/// The header of a dialog's panel, the one look of every dialog and guided
+/// task: an optional `crumb` above the title (where it is), the title in
+/// `type-title`, an optional `meta` line under it (what the dialog or step
+/// is for), an `action` at its end (Close, Cancel), and the `children`
+/// across its bottom (a guided task's `Steps`). `title_id` names the title
+/// for the panel's `aria-labelledby`. With `focus` the title takes the
+/// focus when it mounts, after the panel took it, so Escape reaches the
+/// handlers around it; key the header to focus each new step's title.
+#[component]
+pub fn DialogHeader(
+    title: String,
+    #[props(default)] crumb: String,
+    #[props(default)] meta: String,
+    #[props(default)] title_id: Option<String>,
+    #[props(default)] focus: bool,
+    #[props(default)] action: Option<Element>,
+    #[props(default)] children: Element,
+) -> Element {
+    rsx! {
+        header { class: "flex-none flex flex-col gap-3 px-4 sm:px-5 py-4 border-0 border-b border-solid border-line bg-surface",
+            div { class: "flex items-start justify-between gap-3",
+                div { class: "min-w-0",
+                    if !crumb.is_empty() {
+                        div { class: "mb-1 text-faint type-hint truncate", title: "{crumb}", "{crumb}" }
+                    }
+                    h1 { id: title_id, tabindex: focus.then_some("-1"),
+                        class: "m-0 text-ink type-title break-words focus:outline-none",
+                        onmounted: move |e| {
+                            if focus {
+                                spawn(async move {
+                                    let _ = e.set_focus(true).await;
+                                });
+                            }
+                        },
+                        "{title}"
+                    }
+                    if !meta.is_empty() {
+                        p { class: "m-0 mt-1 text-muted type-ui", "{meta}" }
+                    }
+                }
+                if let Some(action) = action {
+                    div { class: "flex-none flex items-center gap-1", {action} }
+                }
+            }
+            {children}
+        }
+    }
+}
+
+/// A dialog with a [`DialogHeader`], a body that scrolls, and a footer.
+/// The header has the title, an optional `crumb` above it, an optional
+/// `meta` line below it and an optional `action` at its end (a Close
+/// button). Without `footer` the body runs to the bottom.
 #[component]
 pub fn Dialog(
     id: &'static str,
@@ -67,20 +116,7 @@ pub fn Dialog(
 ) -> Element {
     rsx! {
         DialogFrame { id, label, sizing: format!("{width} max-h-[85vh]"), onclose,
-            div { class: "flex-none flex items-start justify-between gap-3 px-5 py-4 border-0 border-b border-solid border-line bg-surface",
-                div { class: "min-w-0",
-                    if !crumb.is_empty() {
-                        div { class: "mb-1 text-faint type-hint", "{crumb}" }
-                    }
-                    h1 { class: "m-0 text-ink type-title", "{title}" }
-                    if !meta.is_empty() {
-                        div { class: "mt-1 text-faint type-hint", "{meta}" }
-                    }
-                }
-                if let Some(action) = action {
-                    div { class: "flex-none", {action} }
-                }
-            }
+            DialogHeader { title, crumb, meta, action }
             div { class: "flex-auto min-h-0 overflow-y-auto p-5 flex flex-col gap-3", {children} }
             if let Some(footer) = footer {
                 div { class: "flex-none flex items-center justify-between gap-3 px-5 py-3 border-0 border-t border-solid border-line bg-surface", {footer} }

@@ -4,8 +4,9 @@
 //! gateway creates it, then the optional Telegram bot and Google account,
 //! and a summary of what is done and what is left for Space settings.
 use super::*;
-use crate::space_settings::{ConnectGoogle, ConnectTelegram, summary};
-use hub::{CreateSpaceRequest, SpaceInfo, default_agent_alias, default_review_alias, repo_name_from_git_url, slugify_space_id};
+use crate::space_settings::{BotEntry, ConnectGoogle, TelegramOnboarding, summary};
+use hub::names::{self, NameError};
+use hub::{CreateSpaceRequest, SpaceInfo, repo_name_from_git_url, slugify_space_id};
 use ui::{Choice, StepItem, StepState, Steps, Wizard};
 
 /// The Spaces dialog's panel while the wizard runs: one height for every
@@ -87,13 +88,53 @@ struct Draft {
     review: String,
 }
 
-/// The gateway's rule for a space id or an agent (`osom_server::api::is_valid_id`):
-/// 1 to 64 lowercase letters, digits, `-` and `_`, starting with a letter or a digit.
-fn valid_id(id: &str) -> bool {
-    let b = id.as_bytes();
-    (1..=64).contains(&b.len())
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+/// The wizard's fields, one signal each, for the `Field`s that edit them.
+#[derive(Clone, Copy)]
+struct Fields {
+    import: Signal<bool>,
+    git_url: Signal<String>,
+    branch: Signal<String>,
+    title: Signal<String>,
+    id: Signal<String>,
+    agent: Signal<String>,
+    review: Signal<String>,
+}
+
+impl Fields {
+    fn new() -> Self {
+        Self {
+            import: Signal::new(false),
+            git_url: Signal::new(String::new()),
+            branch: Signal::new(String::new()),
+            title: Signal::new(String::new()),
+            id: Signal::new(String::new()),
+            agent: Signal::new(String::new()),
+            review: Signal::new(String::new()),
+        }
+    }
+
+    /// The draft, with the start read by `choice` and each text by `text`.
+    fn draft(self, choice: impl Fn(Signal<bool>) -> bool, text: impl Fn(Signal<String>) -> String) -> Draft {
+        Draft {
+            import: choice(self.import),
+            git_url: text(self.git_url),
+            branch: text(self.branch),
+            title: text(self.title),
+            id: text(self.id),
+            agent: text(self.agent),
+            review: text(self.review),
+        }
+    }
+
+    /// The draft now, for a handler: changes to it don't render again.
+    fn peek(self) -> Draft {
+        self.draft(|s| *s.peek(), |s| s.peek().clone())
+    }
+
+    /// The draft, rendering again as it changes.
+    fn get(self) -> Draft {
+        self.draft(|s| s(), |s| s())
+    }
 }
 
 fn given(value: &str) -> Option<String> {
@@ -115,16 +156,18 @@ impl Draft {
         given(&self.id).unwrap_or_else(|| slugify_space_id(&self.title()))
     }
 
+    /// The agent the gateway gives the space unless one is chosen.
     fn agent(&self) -> String {
-        given(&self.agent).unwrap_or_else(|| default_agent_alias(&self.id()))
+        given(&self.agent).unwrap_or_else(|| names::agent_alias(&self.id()))
     }
 
     fn review(&self) -> String {
-        given(&self.review).unwrap_or_else(|| default_review_alias(&self.id()))
+        given(&self.review).unwrap_or_else(|| names::review_alias(&self.id()))
     }
 
     /// Why Next can't leave `step` yet. `spaces` are the gateway's spaces,
-    /// archived ones included.
+    /// archived ones included. The names follow the gateway's rules
+    /// (`names`), which it checks again when it creates the space.
     fn problem(&self, step: Step, spaces: &[SpaceInfo]) -> Option<String> {
         match step {
             Step::Repository => {
@@ -145,30 +188,39 @@ impl Draft {
                 if id.is_empty() {
                     return Some("Use letters or digits in the name, or choose an id below.".into());
                 }
-                if !valid_id(&id) {
-                    return Some("An id uses lowercase letters, digits, - and _, and starts with a letter or a digit.".into());
+                match names::check_id(&id) {
+                    Ok(()) => {}
+                    Err(NameError::Reserved) => return Some("“default” is reserved. Choose another id.".into()),
+                    Err(_) => {
+                        return Some("An id uses lowercase letters, digits, - and _, and starts with a letter or a digit.".into());
+                    }
                 }
-                if id == "default" {
-                    return Some("“default” is reserved. Choose another id.".into());
-                }
-                // A Mac's disk ignores case, the gateway's does not.
-                if let Some(other) = spaces.iter().find(|s| s.id.eq_ignore_ascii_case(&id)) {
+                let known = |found: Option<names::SpaceNames>| found.and_then(|n| spaces.iter().find(|s| s.id == n.id));
+                if let Some(other) = known(names::space_with_id(&id, spaces.iter().map(SpaceInfo::names))) {
                     return Some(if other.enabled {
                         format!("{} already uses the id {id}. Choose another name or id.", other.display_title())
                     } else {
                         format!("The archived space {} uses the id {id}. Restore it from Archived spaces, or choose another name or id.", other.display_title())
                     });
                 }
-                let agent = self.agent();
-                if !valid_id(&agent) || agent == "default" {
-                    return Some("An agent’s name uses lowercase letters, digits and _.".into());
-                }
-                if let Some(other) = spaces.iter().find(|s| !s.agent.is_empty() && s.agent.eq_ignore_ascii_case(&agent)) {
-                    return Some(format!("@{agent} already keeps {}. Choose another id or agent.", other.display_title()));
-                }
-                let review = self.review();
-                if !review.is_empty() && !valid_id(&review) {
-                    return Some("A review agent’s name uses lowercase letters, digits and _.".into());
+                // The gateway creates both agents for this space alone: an
+                // agent of another space would work in its folder, or read it.
+                for (who, alias, instead) in [("An agent", self.agent(), "id or agent"), ("A review agent", self.review(), "review agent")] {
+                    match names::check_agent(&alias, true) {
+                        Ok(()) => {}
+                        Err(NameError::Reserved) => return Some(format!("“default” is ZeroClaw’s own agent. Choose another {instead}.")),
+                        Err(_) => {
+                            let like = names::agent_alias(&alias);
+                            return Some(if names::check_agent(&like, true).is_ok() {
+                                format!("{who}’s name uses lowercase letters, digits and single underscores, like @{like}.")
+                            } else {
+                                format!("{who}’s name uses lowercase letters, digits and single underscores.")
+                            });
+                        }
+                    }
+                    if let Some(other) = known(names::space_with_agent(&alias, spaces.iter().map(SpaceInfo::names))) {
+                        return Some(format!("@{alias} already belongs to {}. Choose another {instead}.", other.display_title()));
+                    }
                 }
                 None
             }
@@ -185,7 +237,6 @@ impl Draft {
             path: None,
             git_url: self.import.then(|| given(&self.git_url)).flatten(),
             branch: self.import.then(|| given(&self.branch)).flatten(),
-            ..Default::default()
         }
     }
 }
@@ -233,13 +284,8 @@ pub(super) fn NewSpace(
     ondone: EventHandler<SpaceInfo>,
 ) -> Element {
     let mut step = use_signal(|| Step::Start);
-    let mut import = use_signal(|| false);
-    let git_url = use_signal(String::new);
-    let branch = use_signal(String::new);
-    let title = use_signal(String::new);
-    let custom_id = use_signal(String::new);
-    let custom_agent = use_signal(String::new);
-    let custom_review = use_signal(String::new);
+    let fields = use_hook(Fields::new);
+    let Fields { mut import, git_url, branch, title, id: custom_id, agent: custom_agent, review: custom_review } = fields;
     let mut own_ids = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut created = use_signal(|| None::<SpaceInfo>);
@@ -248,24 +294,7 @@ pub(super) fn NewSpace(
     let mut google_account = use_signal(|| None::<String>);
     let mut bot_setup = use_signal(|| false);
 
-    let read = move || Draft {
-        import: *import.peek(),
-        git_url: git_url.peek().clone(),
-        branch: branch.peek().clone(),
-        title: title.peek().clone(),
-        id: custom_id.peek().clone(),
-        agent: custom_agent.peek().clone(),
-        review: custom_review.peek().clone(),
-    };
-    let draft = Draft {
-        import: import(),
-        git_url: git_url(),
-        branch: branch(),
-        title: title(),
-        id: custom_id(),
-        agent: custom_agent(),
-        review: custom_review(),
-    };
+    let draft = fields.get();
     let paired = gateway.read().as_ref().is_some_and(Live::paired);
     let current = step();
     let steps = Step::all(draft.import);
@@ -280,7 +309,7 @@ pub(super) fn NewSpace(
         if *busy.peek() || created.peek().is_some() {
             return;
         }
-        let draft = read();
+        let draft = fields.peek();
         if draft.problem(Step::Name, &spaces.peek()).is_some() {
             go.call(Step::Name);
             return;
@@ -309,7 +338,7 @@ pub(super) fn NewSpace(
         if *busy.peek() {
             return;
         }
-        let draft = read();
+        let draft = fields.peek();
         let here = *step.peek();
         if draft.problem(here, &spaces.peek()).is_some() {
             return;
@@ -382,7 +411,7 @@ pub(super) fn NewSpace(
                 div { class: "flex-none px-4 sm:px-5 py-3 border-0 border-b border-solid border-line bg-surface",
                     Steps { label: "New space steps", items }
                 }
-                ConnectTelegram { gateway, space, busy,
+                TelegramOnboarding { gateway, space, busy, entry: BotEntry::New,
                     onconnected: move |_| telegram.set(Outcome::Connected),
                     onclose: move |_| {
                         bot_setup.set(false);
@@ -630,7 +659,7 @@ pub(super) fn NewSpace(
     rsx! {
         div { id: "new-space", tabindex: "-1", class: "min-h-0 flex-auto flex flex-col outline-none",
             onkeydown: move |e| if e.key() == Key::Named(NamedKey::Escape) { e.stop_propagation(); escape.call(()); },
-            Wizard { id: "new-space-wizard", title_id: "space-dialog-title".to_string(),
+            Wizard { id: "new-space-wizard", title_id: SPACE_DIALOG_TITLE.to_string(),
                 crumb: format!("New space · Step {} of {}", at + 1, steps.len()),
                 title: heading, intro, steps: items, action,
                 onback: can_go_back.then_some(back), back_disabled: busy(),
@@ -996,9 +1025,28 @@ mod tests {
         assert!(problem(&named("FAMILY"), Step::Name).unwrap().contains("archived space"), "ids compare without case");
         assert_eq!(problem(&named("Climbing"), Step::Name), None);
         let shared_agent = Draft { title: "Office".into(), agent: "work".into(), ..Default::default() };
-        assert!(problem(&shared_agent, Step::Name).unwrap().contains("@work already keeps WORK"));
+        assert!(problem(&shared_agent, Step::Name).unwrap().contains("@work already belongs to WORK"));
         let bad_id = Draft { title: "Office".into(), id: "Office!".into(), ..Default::default() };
         assert!(problem(&bad_id, Step::Name).unwrap().contains("lowercase"));
         assert!(problem(&Draft { id: "default".into(), ..named("x") }, Step::Name).unwrap().contains("reserved"));
+    }
+
+    #[test]
+    fn next_waits_for_agents_the_gateway_would_create() {
+        let work = SpaceInfo { review_agent: Some("scribe_work".into()), ..space("work", "work", true) };
+        let spaces = [work, space("home", "luc", false)];
+        let problem = |agent: &str, review: &str| {
+            Draft { title: "Garden".into(), agent: agent.into(), review: review.into(), ..Default::default() }.problem(Step::Name, &spaces)
+        };
+        assert_eq!(problem("", ""), None, "@garden and @scribe_garden");
+        assert_eq!(problem("gardener", "scribe_gardener"), None);
+        let refused = |agent, review| problem(agent, review).unwrap_or_default();
+        assert!(refused("my-agent", "").contains("like @my_agent"), "ZeroClaw makes no agent with a hyphen");
+        assert!(refused("My__Agent", "").contains("like @my_agent"));
+        assert!(refused("", "scribe-garden").contains("like @scribe_garden"));
+        assert!(refused("", "default").contains("ZeroClaw’s own agent"));
+        assert!(refused("", "scribe_work").contains("@scribe_work already belongs to WORK"), "a review agent reads one space");
+        assert!(refused("", "luc").contains("@luc already belongs to HOME"), "archived spaces keep their agents");
+        assert!(refused("scribe_work", "").contains("already belongs to WORK"));
     }
 }

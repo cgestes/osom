@@ -8,8 +8,11 @@ const TOKEN_INSTRUCTIONS_ID: &str = "telegram-token-instructions";
 const STEP_FOOTER: &str = "flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-line pt-3";
 const GUIDE_TEXT: &str = "m-0 text-muted type-ui leading-relaxed";
 
+/// Where the Telegram bot guide starts.
 #[derive(Clone, PartialEq)]
-pub(super) enum BotEntry {
+pub(crate) enum BotEntry {
+    /// A space with no bot yet: from BotFather to the first Start (Space
+    /// settings' Add bot, the new-space wizard).
     New,
     /// Let someone else chat with a bot the space has: its token again,
     /// then their username.
@@ -344,8 +347,9 @@ fn TestChat(
     }
 }
 
+/// The Telegram bot guide for `space`, in four steps from `entry`.
 #[component]
-pub(super) fn TelegramOnboarding(
+pub(crate) fn TelegramOnboarding(
     gateway: Signal<Option<Live>>,
     space: SpaceInfo,
     mut busy: Signal<bool>,
@@ -555,10 +559,12 @@ pub(super) fn TelegramOnboarding(
         div {
             id: "telegram-onboarding", class: "min-h-0 flex flex-col",
             onkeydown: move |e| if e.key() == Key::Named(NamedKey::Escape) { e.stop_propagation(); back.call(()); },
-            SpaceDialogHeader { key: "{index}", crumb, title,
-                Button { label: if index == 3 { "Back to space settings" } else { "Cancel bot setup" },
-                    text: if index == 3 { "Back to space" } else { "Cancel" }, variant: Variant::Ghost,
-                    disabled: busy(), onclick: move |_| onclose.call(None) }
+            ui::DialogHeader { key: "{index}", crumb, title, title_id: SPACE_DIALOG_TITLE.to_string(), focus: true,
+                action: rsx! {
+                    Button { label: if index == 3 { "Back to space settings" } else { "Cancel bot setup" },
+                        text: if index == 3 { "Back to space" } else { "Cancel" }, variant: Variant::Ghost,
+                        disabled: busy(), onclick: move |_| onclose.call(None) }
+                },
             }
             div { class: SPACE_DIALOG_BODY,
                 Card { class: "min-h-0 flex flex-col overflow-hidden !p-0",

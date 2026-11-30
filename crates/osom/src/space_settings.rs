@@ -7,7 +7,7 @@ mod people;
 mod telegram;
 
 use super::*;
-pub(crate) use connect::{ConnectGoogle, ConnectTelegram};
+pub(crate) use connect::ConnectGoogle;
 use details::SpaceDetails;
 use fields::CopyLine;
 use google::GoogleClientSetup;
@@ -16,7 +16,7 @@ use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
 };
 use people::BotPeople;
-use telegram::{BotEntry, TelegramOnboarding};
+pub(crate) use telegram::{BotEntry, TelegramOnboarding};
 
 #[derive(Clone, Copy, Debug)]
 enum Service {
@@ -451,14 +451,17 @@ pub(super) fn SpaceSettings(
         } };
     }
     rsx! {
-        SpaceDialogHeader { crumb: "Edit space", title: space.display_title().to_owned(),
-            Button {
-                label: "Back to spaces",
-                icon: Icon::Back,
-                text: "Spaces",
-                variant: Variant::Ghost,
-                disabled: busy(), onclick: move |_| onback.call(None),
-            }
+        ui::DialogHeader { crumb: "Edit space", title: space.display_title().to_owned(),
+            title_id: SPACE_DIALOG_TITLE.to_string(), focus: true,
+            action: rsx! {
+                Button {
+                    label: "Back to spaces",
+                    icon: Icon::Back,
+                    text: "Spaces",
+                    variant: Variant::Ghost,
+                    disabled: busy(), onclick: move |_| onback.call(None),
+                }
+            },
         }
         div { class: SPACE_DIALOG_BODY,
             if let Some((text, tone)) = notice() {

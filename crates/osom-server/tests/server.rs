@@ -451,6 +451,28 @@ async fn a_new_space_gets_its_agents_from_zeroclaw_with_the_clients_token() {
         "nothing was created"
     );
 
+    // A review agent reads one space: not one another space has, as its
+    // agent or its review agent.
+    for review in ["luc", "scribe_climbing"] {
+        let (s, _, b) = call(
+            &f.app,
+            with_token(
+                "/api/spaces",
+                "POST",
+                Some(json!({ "id": "garden", "review_agent": review })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{}", String::from_utf8_lossy(&b));
+        assert!(
+            json_of(&b)["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("give another review agent")),
+            "{}",
+            String::from_utf8_lossy(&b)
+        );
+    }
+
     // Invalid ids, the reserved alias, paths out of the workspace, new
     // agents ZeroClaw can't create; duplicates.
     for payload in [
@@ -459,6 +481,8 @@ async fn a_new_space_gets_its_agents_from_zeroclaw_with_the_clients_token() {
         json!({ "id": "default" }),
         json!({ "id": "ok", "path": "../escape" }),
         json!({ "id": "ok", "review_agent": "scribe-ok" }),
+        json!({ "id": "ok", "agent": "my-agent" }),
+        json!({ "id": "ok", "review_agent": "default" }),
     ] {
         let (s, _, _) = call(
             &f.app,

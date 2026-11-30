@@ -9,6 +9,5 @@ impl ZeroClaw {
         let path = format!("/api/spaces/{}/connections/telegram/chats", encode(id));
         self.send_json(Method::POST, &path, &json!({ "chats": chats }), "Telegram groups", None)
             .await
-            .map_err(without_status)
     }
 }
