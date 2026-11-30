@@ -102,10 +102,9 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
     .await;
     let files = files?;
     let readme = pages.remove("README.md");
-    let mut topics = model::topics(&files);
     let map = readme.as_ref().map_or("", |p| p.text.as_str());
     let (routes, requests) = (model::routes(map), model::group_requests(map));
-    model::promote_routed_pages(&mut topics, &routes);
+    let mut topics = model::topics(&files, &routes);
     let wanted: Vec<String> = model::all(&topics)
         .into_iter()
         .flat_map(|t| t.files.iter().chain(t.notes.iter().take(NOTES_READ)).cloned())
@@ -460,14 +459,15 @@ fn note_rows(t: &Topic, pages: &HashMap<String, Page>, today: &str) -> Vec<NoteR
         .iter()
         .map(|path| {
             let name = model::note_name(path);
-            let text = pages.get(path).map(|p| p.text.clone()).unwrap_or_default();
-            let (title, snippet) = model::note_summary(&text);
+            let text = pages.get(path).map_or("", |p| p.text.as_str());
+            let (title, snippet) = model::note_summary(text);
+            let title = if title.is_empty() { name.title() } else { title };
             NoteRow {
+                search: format!("{title}\n{snippet}\n{text}").to_lowercase().into(),
                 path: path.clone(),
-                title: if title.is_empty() { name.title() } else { title },
+                title,
                 snippet,
                 when: name.when(today),
-                text,
             }
         })
         .collect()
@@ -481,12 +481,7 @@ fn first_line(md: &str, n: usize) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or_default()
         .trim_start_matches(['#', '-', '*', '>', ' ']);
-    let text = model::plain(line);
-    if text.chars().count() > n {
-        format!("{}…", text.chars().take(n).collect::<String>().trim_end())
-    } else {
-        text
-    }
+    model::shorten(model::plain(line), n)
 }
 
 fn thread_row(th: &model::Thread, now: i64, turns: Option<&Vec<ChatLine>>) -> ThreadRow {
@@ -576,7 +571,7 @@ fn telegram_groups(d: &SpaceData, chats: &Chats, agent: &str, now: i64) -> Vec<T
         .map(|g| {
             let routed: Vec<&model::Route> = d.routes.iter().filter(|r| r.channel == g.chat_id).collect();
             TelegramGroupRow {
-                label: routed.first().map_or_else(|| "Telegram group".into(), |r| r.label.clone()),
+                label: routed.first().map_or_else(|| model::UNNAMED_GROUP.into(), |r| r.label.clone()),
                 snippet: chats.turns.get(&g.key).and_then(|t| t.last()).map(|t| first_line(&t.text, 120)).unwrap_or_default(),
                 when: dates::parse_time(&g.last_activity).map(|t| calendar::ago(now, t)).unwrap_or_default(),
                 topics: routed.iter().map(|r| r.target.clone()).collect(),

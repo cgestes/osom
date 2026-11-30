@@ -462,19 +462,7 @@ mod imp {
         use std::sync::OnceLock;
         static OFFSET: OnceLock<i64> = OnceLock::new();
         *OFFSET.get_or_init(|| {
-            #[cfg(all(unix, not(target_os = "ios")))]
-            {
-                std::process::Command::new("date")
-                    .arg("+%z")
-                    .output()
-                    .ok()
-                    .and_then(|o| o.status.success().then_some(o.stdout))
-                    .and_then(|b| String::from_utf8(b).ok())
-                    .and_then(|s| margin_core::dates::parse_tz_offset(&s))
-                    .unwrap_or(0)
-            }
-            // An iPhone app can't run `date`: ask the C library.
-            #[cfg(target_os = "ios")]
+            #[cfg(unix)]
             {
                 // SAFETY: `time` and `localtime_r` only write to the values passed in.
                 unsafe {

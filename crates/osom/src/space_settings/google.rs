@@ -40,20 +40,12 @@ pub(super) fn GooglePermissions(
     /// Sign in again with this access.
     onsignin: EventHandler<GoogleAccess>,
 ) -> Element {
-    let mut checking = use_signal(|| false);
-    let mut failed = use_signal(|| None::<String>);
+    let checking = use_signal(|| false);
+    let failed = use_signal(|| None::<String>);
     let check = use_callback(move |()| {
         let Some(live) = gateway.peek().clone() else { return };
         let id = space_id.clone();
-        checking.set(true);
-        failed.set(None);
-        spawn(async move {
-            match live.zc.check_google(&id).await {
-                Ok(_) => onchecked.call(()),
-                Err(e) => failed.set(Some(e)),
-            }
-            checking.set(false);
-        });
+        act(checking, failed, async move { live.zc.check_google(&id).await.map(|_| ()) }, move || onchecked.call(()));
     });
     let unknown = account.scopes.is_none() && !paused;
     use_effect(move || {

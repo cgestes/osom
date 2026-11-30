@@ -33,7 +33,8 @@ tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
 security-framework = "3"
 security-framework-sys = "2"
 
-[target.'cfg(target_os = "ios")'.dependencies]
+# The local time zone's offset, from the C library.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]

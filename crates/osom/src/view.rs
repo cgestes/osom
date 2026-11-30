@@ -73,8 +73,10 @@ pub struct NoteRow {
     pub snippet: String,
     /// When it was written: `30 Nov · 14:32`.
     pub when: String,
-    /// Its Markdown, to search; empty when it was not read.
-    pub text: String,
+    /// What a search looks in, lowercased once: its title, the line under
+    /// it and its Markdown (when it was read). Shared, as rows are cloned
+    /// with their topic.
+    pub search: std::sync::Arc<str>,
 }
 
 /// A procedure or a list: Markdown tasks.

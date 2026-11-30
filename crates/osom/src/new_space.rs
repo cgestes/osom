@@ -5,7 +5,7 @@
 //! and a summary of what is done and what is left for Space settings.
 use super::*;
 use crate::space_settings::{ConnectGoogle, ConnectTelegram, summary};
-use hub::{CreateSpaceRequest, SpaceInfo, default_agent_alias, repo_name_from_git_url, slugify_space_id};
+use hub::{CreateSpaceRequest, SpaceInfo, default_agent_alias, default_review_alias, repo_name_from_git_url, slugify_space_id};
 use ui::{Choice, StepItem, StepState, Steps, Wizard};
 
 /// The Spaces dialog's panel while the wizard runs: one height for every
@@ -49,6 +49,20 @@ impl Step {
     /// Whether the step comes once the gateway has the space.
     fn after_create(self) -> bool {
         matches!(self, Self::Telegram | Self::Google | Self::Done)
+    }
+
+    /// The step after this one.
+    fn next(self, import: bool) -> Option<Step> {
+        let steps = Self::all(import);
+        steps.get(steps.iter().position(|s| *s == self)? + 1).copied()
+    }
+
+    /// The step before this one. The gateway has the space once it's
+    /// created: there is no going back before that.
+    fn back(self, import: bool) -> Option<Step> {
+        let steps = Self::all(import);
+        let before = *steps.get(steps.iter().position(|s| *s == self)?.checked_sub(1)?)?;
+        (before.after_create() == self.after_create()).then_some(before)
     }
 }
 
@@ -105,13 +119,8 @@ impl Draft {
         given(&self.agent).unwrap_or_else(|| default_agent_alias(&self.id()))
     }
 
-    /// The review agent `osom-server` gives a new space: `scribe_<agent>`.
     fn review(&self) -> String {
-        given(&self.review).unwrap_or_else(|| {
-            let mut alias = format!("scribe_{}", default_agent_alias(&self.id()));
-            alias.truncate(63);
-            alias.trim_end_matches('_').to_owned()
-        })
+        given(&self.review).unwrap_or_else(|| default_review_alias(&self.id()))
     }
 
     /// Why Next can't leave `step` yet. `spaces` are the gateway's spaces,
@@ -169,7 +178,6 @@ impl Draft {
 
     fn request(&self) -> CreateSpaceRequest {
         CreateSpaceRequest {
-            connections: Default::default(),
             id: self.id(),
             title: given(&self.title()),
             agent: given(&self.agent),
@@ -177,6 +185,7 @@ impl Draft {
             path: None,
             git_url: self.import.then(|| given(&self.git_url)).flatten(),
             branch: self.import.then(|| given(&self.branch)).flatten(),
+            ..Default::default()
         }
     }
 }
@@ -308,9 +317,8 @@ pub(super) fn NewSpace(
         match here {
             Step::Create => create.call(()),
             _ => {
-                let steps = Step::all(draft.import);
-                if let Some(to) = steps.iter().position(|s| *s == here).and_then(|i| steps.get(i + 1)) {
-                    go.call(*to);
+                if let Some(to) = here.next(draft.import) {
+                    go.call(to);
                 }
             }
         }
@@ -319,12 +327,8 @@ pub(super) fn NewSpace(
         if *busy.peek() {
             return;
         }
-        let here = *step.peek();
-        let steps = Step::all(*import.peek());
-        let Some(i) = steps.iter().position(|s| *s == here).filter(|i| *i > 0) else { return };
-        let to = steps[i - 1];
-        // The gateway has the space: there is no going back before it.
-        if here.after_create() == to.after_create() {
+        let to = step.peek().back(*import.peek());
+        if let Some(to) = to {
             go.call(to);
         }
     });
@@ -601,7 +605,7 @@ pub(super) fn NewSpace(
             format!("{name} is ready"),
             "Here is what is set up. Anything left waits in Space settings.".into(),
             match space.clone() {
-                Some(space) => rsx! { Summary { gateway, space, telegram: telegram(), google: google(), google_account: google_account(), onsettings } },
+                Some(space) => rsx! { Summary { gateway, space, telegram: telegram(), google_account: google_account(), onsettings } },
                 None => rsx! {},
             },
             match space.clone() {
@@ -622,7 +626,7 @@ pub(super) fn NewSpace(
     } else {
         rsx! {}
     };
-    let can_go_back = at > 0 && current.after_create() == steps[at - 1].after_create();
+    let can_go_back = current.back(draft.import).is_some();
     rsx! {
         div { id: "new-space", tabindex: "-1", class: "min-h-0 flex-auto flex flex-col outline-none",
             onkeydown: move |e| if e.key() == Key::Named(NamedKey::Escape) { e.stop_propagation(); escape.call(()); },
@@ -644,7 +648,7 @@ fn Summary(
     gateway: Signal<Option<Live>>,
     space: SpaceInfo,
     telegram: Outcome,
-    google: Outcome,
+    /// The Google account connected in the wizard, if one was.
     google_account: Option<String>,
     onsettings: EventHandler<SpaceInfo>,
 ) -> Element {
@@ -661,7 +665,7 @@ fn Summary(
         ),
         _ => (
             (telegram == Outcome::Connected).then(|| "Connected".to_string()),
-            google_account.filter(|_| google == Outcome::Connected),
+            google_account,
         ),
     };
     let left = bot.is_none() || account.is_none();

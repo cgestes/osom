@@ -4,7 +4,7 @@
 //! The note's first line is its title, and the line under it shows in the
 //! list. A `notes/` folder is never a sub-topic, and notes are not docs.
 use crate::calendar;
-use crate::page::plain;
+use crate::page::{plain, shorten};
 use crate::space::{SpaceFile, basename, slug};
 
 /// The folder of a topic that holds its notes: `car/notes/`.
@@ -155,13 +155,6 @@ fn line_text(line: &str) -> String {
     plain(l)
 }
 
-fn cut(text: String, n: usize) -> String {
-    if text.chars().count() <= n {
-        return text;
-    }
-    format!("{}…", text.chars().take(n).collect::<String>().trim_end())
-}
-
 /// A note's title and the line under it, as plain text: the list shows
 /// them. The title is the first line (its heading marks dropped); a note
 /// with nothing in it has an empty title.
@@ -169,7 +162,7 @@ pub fn note_summary(md: &str) -> (String, String) {
     let mut texts = lines(md).map(line_text).filter(|t| !t.is_empty());
     let title = texts.next().unwrap_or_default();
     let snippet = texts.next().unwrap_or_default();
-    (title, cut(snippet, SNIPPET_CHARS))
+    (title, shorten(snippet, SNIPPET_CHARS))
 }
 
 /// Whether a note has nothing in it but an empty heading: it is not saved.

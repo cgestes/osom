@@ -308,7 +308,7 @@ fn TestChat(
         if let Some(name) = &bot.username {
             p { class: GUIDE_TEXT, "@{name} is connected. Open its private chat from {account}." }
             {
-                let url = format!("https://t.me/{name}");
+                let url = model::bot_link(name);
                 rsx! { div { class: "flex",
                     Button { label: format!("Open @{name} in Telegram"), text: "Open bot in Telegram", icon: Icon::Open,
                         variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&url) }
@@ -507,7 +507,7 @@ pub(super) fn TelegramOnboarding(
             )
         }
         Step::Connected { username, person } => {
-            let url = format!("https://t.me/{username}");
+            let url = model::bot_link(&username);
             let title = space.display_title().to_owned();
             (
                 rsx! {

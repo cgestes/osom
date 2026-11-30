@@ -16,7 +16,7 @@ fn files(names: &[&str]) -> Vec<SpaceFile> {
 }
 
 fn space() -> Vec<Topic> {
-    let mut t = topics(&files(&[
+    let t = topics(&files(&[
         "README.md",
         "reminders.md",
         "Library/Std/Thing.md",
@@ -33,8 +33,7 @@ fn space() -> Vec<Topic> {
         "wedding/README.md",
         "wedding/questions.md",
         "house/hot-water/notes.md",
-    ]));
-    promote_routed_pages(&mut t, &routes(README));
+    ]), &routes(README));
     t
 }
 
@@ -193,6 +192,13 @@ fn session_keys_parse_to_their_origin() {
         Origin::Telegram { chat: "-1009000000001".into(), topic: None },
         "the bot id in the alias Osom gives its bots is not the chat"
     );
+    let named = |key: &str, channel: &str| Session { session_key: key.into(), channel_id: Some(channel.into()), ..Default::default() }.origin();
+    assert_eq!(
+        named("telegram_team_2_-1009000000001_14_14_cgestes", "telegram.team_2"),
+        Origin::Telegram { chat: "-1009000000001".into(), topic: Some("14".into()) },
+        "an alias with a number in it, read past the channel ZeroClaw names"
+    );
+    assert_eq!(named("telegram_1000000001_cgestes", "telegram"), Origin::Telegram { chat: "1000000001".into(), topic: None });
     assert_eq!(
         origin("telegram_osom_bot_8123456789_1000000001_1000000001"),
         Origin::Telegram { chat: "1000000001".into(), topic: None },
@@ -579,7 +585,7 @@ fn a_telegram_session_opens_at_its_chat_in_telegram() {
 #[test]
 fn a_topics_notes_are_its_own_newest_first_and_never_a_sub_topic() {
     let readme = "| Chat | Channel ID | Folder |\n|---|---|---|\n| Telegram boiler | -1009 | `house/boiler.md` |\n";
-    let mut t = topics(&files(&[
+    let t = topics(&files(&[
         "car/README.md",
         "car/log.md",
         "car/notes/2026-11-29-0900-tyres.md",
@@ -598,8 +604,7 @@ fn a_topics_notes_are_its_own_newest_first_and_never_a_sub_topic() {
         "house/boiler/notes/2026-11-30-0900-pressure.md",
         "notes/README.md",
         "notes/notes/2026-11-30-1200-a-note.md",
-    ]));
-    promote_routed_pages(&mut t, &routes(readme));
+    ]), &routes(readme));
     let car = find(&t, "car").unwrap();
     assert_eq!(
         car.notes,

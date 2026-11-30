@@ -86,6 +86,14 @@ pub fn plain(s: &str) -> String {
     inline(s).text
 }
 
+/// `text` cut to at most `n` characters, with `…` when it was longer.
+pub fn shorten(text: String, n: usize) -> String {
+    if text.chars().count() <= n {
+        return text;
+    }
+    format!("{}…", text.chars().take(n).collect::<String>().trim_end())
+}
+
 /// Task items of a page: (text, checked). The text is the item's first line
 /// as the notebook shows it, without the Markdown's marks.
 pub fn tasks(md: &str) -> Vec<(String, bool)> {

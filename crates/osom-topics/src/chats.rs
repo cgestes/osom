@@ -109,24 +109,32 @@ pub fn origin(key: &str) -> Origin {
 
 /// A Telegram key's parts after `telegram`: the bot's alias, the chat, and
 /// in a forum topic its id twice (ZeroClaw's reply target `<chat>:<topic>`,
-/// then the thread), then the sender. A group whose sessions are shared
-/// (`per_user_session = false`) has no sender, so there a lone number after
-/// the chat could be a topic or a sender: it is taken for neither.
+/// then the thread), then the sender. Without the session's channel the
+/// alias is guessed: the chat is the first number, past the bot id in the
+/// alias Osom gives its bots (`osom_bot_<bot id>`).
 fn telegram_origin(parts: Vec<&str>) -> Origin {
     let number = |p: &&str| p.parse::<i64>().is_ok();
-    // Osom names the bots it adds `osom_bot_<bot id>`: that number is no chat.
     let skip = match parts.as_slice() {
         ["osom", "bot", id, _, ..] if number(id) => 3,
         _ => 0,
     };
-    let Some(at) = parts.iter().skip(skip).position(|p| number(p)).map(|i| i + skip) else {
+    let at = parts.iter().skip(skip).position(|p| number(p)).map_or(parts.len(), |i| i + skip);
+    telegram_chat(&parts[at..])
+}
+
+/// A Telegram key's parts from the chat on. A group whose sessions are
+/// shared (`per_user_session = false`) has no sender, so there a lone
+/// number after the chat could be a topic or a sender: it is taken for
+/// neither.
+fn telegram_chat(parts: &[&str]) -> Origin {
+    let Some(chat) = parts.first().filter(|p| p.parse::<i64>().is_ok()) else {
         return Origin::Telegram { chat: String::new(), topic: None };
     };
-    let topic = match &parts[at + 1..] {
+    let topic = match &parts[1..] {
         [a, b, _, ..] if a == b && a.bytes().all(|c| c.is_ascii_digit()) => Some(a.to_string()),
         _ => None,
     };
-    Origin::Telegram { chat: parts[at].into(), topic }
+    Origin::Telegram { chat: chat.to_string(), topic }
 }
 
 impl Session {
@@ -138,8 +146,17 @@ impl Session {
         }
     }
 
+    /// Where its messages come from. A Telegram session whose channel
+    /// ZeroClaw names (`telegram.home`) is read past exactly that alias,
+    /// when a chat follows it.
     pub fn origin(&self) -> Origin {
-        origin(self.key())
+        let key = self.key();
+        let alias = self.channel_id.as_deref().filter(|c| *c == "telegram" || c.starts_with("telegram."));
+        let rest = alias.and_then(|c| key.strip_prefix(&format!("{}_", c.replace('.', "_"))));
+        match rest.map(|rest| telegram_chat(&rest.split('_').collect::<Vec<_>>())) {
+            Some(Origin::Telegram { chat, topic }) if !chat.is_empty() => Origin::Telegram { chat, topic },
+            _ => origin(key),
+        }
     }
 }
 

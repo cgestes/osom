@@ -105,7 +105,7 @@ pub(super) fn TopicNotes(notes: Vec<NoteRow>) -> Element {
     let q = query.read().trim().to_lowercase();
     let shown: Vec<&NoteRow> = notes
         .iter()
-        .filter(|n| q.is_empty() || [&n.title, &n.snippet, &n.text].iter().any(|s| s.to_lowercase().contains(&q)))
+        .filter(|n| q.is_empty() || n.search.contains(&q))
         .collect();
     rsx! {
         if notes.len() > SEARCH_FROM {

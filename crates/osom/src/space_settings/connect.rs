@@ -53,11 +53,7 @@ pub(crate) fn ConnectGoogle(
     use_effect(move || {
         let Some(Ok(data)) = status.read().as_ref().cloned() else { return };
         if !*initialized.peek() {
-            let pending = match &data.sign_in {
-                Some(GoogleSignIn::Waiting { access, .. }) => Some(*access),
-                Some(GoogleSignIn::Ready { requested, account, .. }) => Some(asked(*requested, account.access)),
-                _ => None,
-            };
+            let pending = data.sign_in.as_ref().and_then(sign_in_access);
             if let Some(pending) = pending.or(data.choices.google.any().then_some(data.choices.google)) {
                 access.set(pending);
             }
@@ -70,34 +66,21 @@ pub(crate) fn ConnectGoogle(
             onconnected.call(account.email);
         }
     });
-    let mut notice = use_signal(|| None::<String>);
+    let notice = use_signal(|| None::<String>);
     let act = use_callback(move |step: Google| {
         if *busy.peek() {
             return;
         }
         let Some(live) = gateway.peek().clone() else { return };
         let id = id.clone();
-        busy.set(true);
-        notice.set(None);
-        spawn(async move {
-            let result = match step {
-                Google::Start(permissions, setup) => {
-                    let client = (setup == Some(GoogleSetup::NeedsWebClient))
-                        .then(|| client_json.peek().trim().to_owned());
-                    if setup.is_some() {
-                        live.zc.start_google_for_gateway(&id, permissions, client).await
-                    } else {
-                        live.zc.start_google(&id, permissions).await
-                    }
-                }
+        let client = client_json.peek().clone();
+        let job = async move {
+            match step {
+                Google::Start(permissions, setup) => start_google(&live, &id, permissions, setup, client).await,
                 Google::Confirm(ticket, granted) => live.zc.confirm_google(&id, &ticket).await.map(|_| access.set(granted)),
-            };
-            busy.set(false);
-            match result {
-                Ok(()) => status.restart(),
-                Err(e) => notice.set(Some(e)),
             }
-        });
+        };
+        act(busy, notice, job, move || status.restart());
     });
     let data = status.read().clone();
     let content = match data {
@@ -112,12 +95,7 @@ pub(crate) fn ConnectGoogle(
         },
         Some(Ok(data)) => {
             let chosen = access();
-            let flow_matches = data.sign_in.as_ref().is_some_and(|flow| match flow {
-                GoogleSignIn::Waiting { access: pending, .. } => *pending == chosen,
-                GoogleSignIn::Ready { requested, account, .. } => asked(*requested, account.access) == chosen,
-                GoogleSignIn::Checking => true,
-                GoogleSignIn::Failed { .. } => false,
-            });
+            let flow_matches = data.sign_in.as_ref().is_some_and(|flow| sign_in_for(flow, chosen));
             let can_start = chosen.any()
                 && (data.google_available
                     || (data.google_setup == Some(GoogleSetup::NeedsWebClient) && !client_json.read().trim().is_empty()));
@@ -141,16 +119,9 @@ pub(crate) fn ConnectGoogle(
                         let granted = account.access;
                         if granted != requested {
                             rsx! {
-                                Banner { id: "space-google-partial", tone: Tone::Warn,
-                                    text: format!("Google didn't allow {}. {} can still be connected with {}.",
-                                        summary(requested.declined(granted)), account.email, summary(granted)),
-                                    actions: rsx! {
-                                        Button { label: "Connect with these permissions", text: "Connect with these", variant: Variant::Primary,
-                                            disabled: busy(), onclick: move |_| act.call(Google::Confirm(ticket.clone(), granted)) }
-                                        Button { label: "Ask Google again", disabled: busy(),
-                                            onclick: move |_| act.call(Google::Start(requested, setup)) }
-                                    },
-                                }
+                                GooglePartial { email: account.email, requested, granted, busy: busy(),
+                                    onkeep: move |_| act.call(Google::Confirm(ticket.clone(), granted)),
+                                    onagain: move |_| act.call(Google::Start(requested, setup)) }
                             }
                         } else {
                             rsx! {

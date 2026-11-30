@@ -180,6 +180,7 @@ fn slugify_space_id_produces_valid_slugs() {
 fn default_agent_aliases_have_no_hyphens() {
     assert_eq!(default_agent_alias("family-home"), "family_home");
     assert_eq!(default_agent_alias("climbing"), "climbing");
+    assert_eq!(default_review_alias("family-home"), "scribe_family_home");
 }
 
 #[test]

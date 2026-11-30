@@ -282,6 +282,15 @@ pub fn default_agent_alias(space_id: &str) -> String {
     out.trim_end_matches('_').to_string()
 }
 
+/// The review agent `osom-server` gives a new space by default:
+/// `scribe_<its agent>`, kept within ZeroClaw's 63 characters. Same rule as
+/// `osom_server::api`'s `fit_alias(scribe_ + alias_for)`; keep the two in step.
+pub fn default_review_alias(space_id: &str) -> String {
+    let mut alias = format!("scribe_{}", default_agent_alias(space_id));
+    alias.truncate(63);
+    alias.trim_end_matches('_').to_string()
+}
+
 /// Metadata for one isolated space returned by `GET /api/spaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpaceInfo {
@@ -512,6 +521,15 @@ pub(crate) fn ok(r: Reply) -> Result<Reply> {
         let message = json.as_ref().and_then(|v| v["error"].as_str()).unwrap_or(&r.body);
         let detail: String = message.chars().take(240).collect();
         Err(format!("HTTP {}: {}", r.status, detail.trim()))
+    }
+}
+
+/// An error from `ok` as the server said it, without the `HTTP <status>: `
+/// put first: for a message shown to the user.
+pub(crate) fn without_status(error: String) -> String {
+    match error.split_once(": ") {
+        Some((status, why)) if status.starts_with("HTTP ") => why.to_owned(),
+        _ => error,
     }
 }
 

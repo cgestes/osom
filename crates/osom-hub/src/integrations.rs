@@ -225,10 +225,7 @@ impl ZeroClaw {
         let sent: Sent = self
             .send_json(Method::POST, &path, &json!({ "chat_id": chat_id, "topic": topic }), "Telegram test", None)
             .await
-            .map_err(|e| match e.split_once(": ") {
-                Some((status, why)) if status.starts_with("HTTP ") => why.to_owned(),
-                _ => e,
-            })?;
+            .map_err(without_status)?;
         Ok(sent.bot)
     }
 }

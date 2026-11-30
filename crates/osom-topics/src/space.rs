@@ -4,6 +4,7 @@ use crate::notes::{is_note, newest_first, notes_owner};
 use crate::routes::Route;
 use margin_core::heading::{h1, split_heading};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// One entry of SilverBullet's `GET /.fs` listing.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -256,8 +257,10 @@ pub fn topic_readme(title: &str, about: &str) -> String {
     }
 }
 
-/// Build the topic tree from the space listing.
-pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
+/// Build the topic tree from the space listing: its folders, the pages of
+/// its registries, the pages `routes` (the channel map) route to, and each
+/// topic's notes.
+pub fn topics(files: &[SpaceFile], routes: &[Route]) -> Vec<Topic> {
     let mut roots: Vec<Topic> = Vec::new();
     let mut notes: Vec<(&str, &str)> = Vec::new();
     for file in files {
@@ -289,14 +292,19 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
             folder.files.push(file.name.clone());
         }
     }
-    // After every page, so a person's notes find the person's page.
+    promote_routed_pages(&mut roots, routes);
+    // Last, so a person's or a routed page's notes find its page.
+    let mut by_owner: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (owner, path) in notes {
-        if find_mut_ignoring_case(&mut roots, owner).is_none() {
-            let parts: Vec<&str> = owner.split('/').collect();
-            folder_at(&mut roots, &parts, "");
-        }
-        if let Some(topic) = find_mut_ignoring_case(&mut roots, owner) {
-            topic.notes.push(path.to_string());
+        by_owner.entry(owner).or_default().push(path.to_string());
+    }
+    for (owner, paths) in by_owner {
+        match find_mut_ignoring_case(&mut roots, owner) {
+            Some(topic) => topic.notes.extend(paths),
+            None => {
+                let parts: Vec<&str> = owner.split('/').collect();
+                folder_at(&mut roots, &parts, "").notes.extend(paths);
+            }
         }
     }
     sort(&mut roots);
@@ -333,7 +341,7 @@ fn sort(list: &mut [Topic]) {
 }
 
 /// A route target that is a page becomes a topic of its own.
-pub fn promote_routed_pages(topics: &mut [Topic], routes: &[Route]) {
+fn promote_routed_pages(topics: &mut [Topic], routes: &[Route]) {
     for route in routes {
         let Some((folder, _)) = route.target.rsplit_once('/') else {
             continue;
@@ -343,14 +351,7 @@ pub fn promote_routed_pages(topics: &mut [Topic], routes: &[Route]) {
             && let Some(i) = parent.files.iter().position(|f| *f == page)
         {
             let file = parent.files.remove(i);
-            let mut topic = Topic::page(&file);
-            // Its notes made a folder of the same name, holding only them.
-            let notes_only = |t: &Topic| t.id.eq_ignore_ascii_case(&topic.id) && t.files.is_empty() && t.children.is_empty();
-            if let Some(j) = parent.children.iter().position(notes_only) {
-                topic.notes = parent.children.remove(j).notes;
-            }
-            parent.children.push(topic);
-            parent.children.sort_by(|a, b| a.id.cmp(&b.id));
+            parent.children.push(Topic::page(&file));
         }
     }
 }

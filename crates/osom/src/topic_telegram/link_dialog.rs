@@ -13,9 +13,6 @@ use osom_hub::TelegramChat;
 /// dialog opens with them. Each opening asks again.
 pub(super) static NAMES: GlobalSignal<HashMap<String, TelegramChat>> = Signal::global(HashMap::new);
 
-/// The label Osom writes in the channel map for a group it knows no name of.
-const UNNAMED: &str = "Telegram group";
-
 /// A group the dialog lists, as one topic sees it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct GroupChoice {
@@ -37,21 +34,13 @@ pub(super) struct GroupChoice {
 
 impl GroupChoice {
     fn title(&self) -> &str {
-        self.name.as_deref().unwrap_or(UNNAMED)
+        self.name.as_deref().unwrap_or(model::UNNAMED_GROUP)
     }
 
     /// What linking it writes in the channel map's Chat column.
     fn label(&self) -> String {
-        self.name.as_ref().map_or_else(|| UNNAMED.into(), |n| format!("Telegram · {n}"))
+        model::group_label(self.name.as_deref().unwrap_or_default())
     }
-}
-
-/// A group's name in a channel map label: `Telegram · Car` is `Car`, and
-/// the label Osom writes when it knows no name says nothing.
-fn label_name(label: &str) -> Option<String> {
-    let label = label.trim();
-    let name = label.strip_prefix("Telegram · ").unwrap_or(label).trim();
-    (!name.is_empty() && name != UNNAMED).then(|| name.to_string())
 }
 
 fn is_group(chat_id: &str) -> bool {
@@ -84,17 +73,20 @@ pub(super) fn group_choices(
         };
         let (_, name, topics) = &mut routed[i];
         if name.is_none() {
-            *name = label_name(&link.label);
+            *name = model::group_label_name(&link.label);
         }
         if !topics.iter().any(|t| t == target) {
             topics.push(target.to_string());
         }
     }
     let mut out: Vec<GroupChoice> = Vec::new();
-    let mut add = |chat: &str, label: &str, topics: &[String], talked: Option<&TelegramGroupRow>| {
+    // `label` and `topics` are what the bot's sessions add to the links:
+    // the channel map's rows for folders that aren't topics.
+    let mut add = |chat: &str, label: &str, topics: &[String]| {
         if !is_group(chat) || out.iter().any(|c| c.chat_id == chat) {
             return;
         }
+        let talked = ws.telegram_groups.iter().find(|g| g.chat_id == chat);
         let route = routed.iter().find(|(c, ..)| c == chat);
         let mut targets: Vec<String> = route.map(|(_, _, t)| t.clone()).unwrap_or_default();
         for t in topics {
@@ -108,7 +100,7 @@ pub(super) fn group_choices(
             name: looked
                 .and_then(|c| c.title.clone())
                 .or_else(|| route.and_then(|(_, name, _)| name.clone()))
-                .or_else(|| label_name(label)),
+                .or_else(|| model::group_label_name(label)),
             here: targets.iter().any(|t| t == topic),
             elsewhere: targets.iter().filter(|t| *t != topic).map(|t| titles.get(t.as_str()).copied().unwrap_or(t.as_str()).to_string()).collect(),
             when: talked.map(|g| g.when.clone()).unwrap_or_default(),
@@ -116,15 +108,14 @@ pub(super) fn group_choices(
             left: looked.is_some_and(|c| c.left),
         });
     };
-    let talked = |chat: &str| ws.telegram_groups.iter().find(|g| g.chat_id == chat);
     for link in links {
-        add(&link.chat_id, &link.label, &[], talked(&link.chat_id));
+        add(&link.chat_id, "", &[]);
     }
     for g in &ws.telegram_groups {
-        add(&g.chat_id, &g.label, &g.topics, Some(g));
+        add(&g.chat_id, &g.label, &g.topics);
     }
     for (chat, ..) in &routed {
-        add(chat, "", &[], None);
+        add(chat, "", &[]);
     }
     out.retain(|c| !c.left || c.here || !c.elsewhere.is_empty());
     out.sort_by_key(|c| (!c.here, c.left));
@@ -141,15 +132,6 @@ fn ask_hint(paired: bool, dm: bool, requested: bool) -> &'static str {
         "Message the agent's Telegram bot once, so it can send you a button for a new group."
     } else {
         "Pair Osom with ZeroClaw to ask its bot for a group."
-    }
-}
-
-/// Why the names couldn't be looked up, without the HTTP status the hub
-/// puts first.
-fn reason(error: &str) -> &str {
-    match error.split_once(": ") {
-        Some((status, rest)) if status.starts_with("HTTP ") => rest,
-        _ => error,
     }
 }
 
@@ -212,7 +194,7 @@ pub(super) fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramL
         }
     });
     let empty = choices.is_empty();
-    let unnamed = unnamed().map(|e| format!("Group names unavailable: {}", reason(&e)));
+    let unnamed = unnamed().map(|e| format!("Group names unavailable: {e}"));
     rsx! {
         Dialog {
             id: "link-telegram-dialog",

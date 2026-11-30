@@ -191,10 +191,29 @@ pub fn add_route(readme: &str, label: &str, channel: &str, topic: &str) -> Strin
     out
 }
 
+/// The Chat label Osom writes for a Telegram group it knows no name of.
+pub const UNNAMED_GROUP: &str = "Telegram group";
+
+/// The Chat label Osom writes for the Telegram group named `title`.
+pub fn group_label(title: &str) -> String {
+    match title.trim() {
+        "" => UNNAMED_GROUP.to_string(),
+        title => format!("Telegram · {title}"),
+    }
+}
+
+/// The group's name in a Chat label: `Telegram · Car` is `Car`, and the
+/// label for a group with no name says nothing. The inverse of `group_label`.
+pub fn group_label_name(label: &str) -> Option<String> {
+    let label = label.trim();
+    let name = label.strip_prefix("Telegram · ").unwrap_or(label).trim();
+    (!name.is_empty() && name != UNNAMED_GROUP).then(|| name.to_string())
+}
+
 /// The README with a request row for `topic`'s Telegram group, asked of
 /// `bot` at `at` (Unix seconds) as request `id`.
 pub fn request_group(readme: &str, topic: &str, at: i64, bot: &str, id: i32) -> String {
-    add_route(readme, "Telegram group", &format!("{REQUESTED}{} via {bot}, request {id}", dates::rfc3339(at)), topic)
+    add_route(readme, UNNAMED_GROUP, &format!("{REQUESTED}{} via {bot}, request {id}", dates::rfc3339(at)), topic)
 }
 
 /// The README without the rows `drop` picks; `None` when it picks none.
@@ -220,11 +239,7 @@ pub fn link_group(readme: &str, request: &GroupRequest, chat_id: &str, title: &s
     let row = rows(&maps).find(|r| asked(r))?;
     let mut splices = vec![row.table.edit_cell(readme, row.index, row.cols.id, chat_id)];
     if let Some(label) = row.cols.label {
-        let name = match title.trim() {
-            "" => "Telegram group".to_string(),
-            title => format!("Telegram · {title}"),
-        };
-        splices.push(row.table.edit_cell(readme, row.index, label, &name));
+        splices.push(row.table.edit_cell(readme, row.index, label, &group_label(title)));
     }
     Some(spliced(readme, splices))
 }

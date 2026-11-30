@@ -77,6 +77,51 @@ fn asked(requested: GoogleAccess, granted: GoogleAccess) -> GoogleAccess {
     if requested.any() { requested } else { granted }
 }
 
+/// The access a sign-in under way asks Google for: on Google's consent
+/// screen now, or as a finished sign-in asked it.
+fn sign_in_access(flow: &GoogleSignIn) -> Option<GoogleAccess> {
+    match flow {
+        GoogleSignIn::Waiting { access, .. } => Some(*access),
+        GoogleSignIn::Ready { requested, account, .. } => Some(asked(*requested, account.access)),
+        GoogleSignIn::Checking | GoogleSignIn::Failed { .. } => None,
+    }
+}
+
+/// Whether the sign-in under way is for `access`. One being checked is;
+/// one that failed is not.
+fn sign_in_for(flow: &GoogleSignIn, access: GoogleAccess) -> bool {
+    matches!(flow, GoogleSignIn::Checking) || sign_in_access(flow) == Some(access)
+}
+
+/// Start Google sign-in for space `id` with `permissions`: through the
+/// gateway's client, or the space's own (`client_json`) when `setup` asks
+/// for one.
+async fn start_google(live: &Live, id: &str, permissions: GoogleAccess, setup: Option<GoogleSetup>, client_json: String) -> Result<(), String> {
+    let client = (setup == Some(GoogleSetup::NeedsWebClient)).then(|| client_json.trim().to_owned());
+    if setup.is_some() {
+        live.zc.start_google_for_gateway(id, permissions, client).await
+    } else {
+        live.zc.start_google(id, permissions).await
+    }
+}
+
+/// Google granted `email` less than `requested`, since people can untick
+/// permissions on its own screen: connect with what it `granted`, or ask
+/// again.
+#[component]
+fn GooglePartial(email: String, requested: GoogleAccess, granted: GoogleAccess, busy: bool, onkeep: EventHandler<()>, onagain: EventHandler<()>) -> Element {
+    rsx! {
+        Banner { id: "space-google-partial", tone: Tone::Warn,
+            text: format!("Google didn't allow {}. {email} can still be connected with {}.", summary(requested.declined(granted)), summary(granted)),
+            actions: rsx! {
+                Button { id: "space-google-keep-granted", label: "Connect with these permissions", text: "Connect with these",
+                    variant: Variant::Primary, disabled: busy, onclick: move |_| onkeep.call(()) }
+                Button { label: "Ask Google again", disabled: busy, onclick: move |_| onagain.call(()) }
+            },
+        }
+    }
+}
+
 pub(super) fn summary(a: GoogleAccess) -> String {
     [Drive, Gmail, Docs, Sheets]
         .into_iter()
@@ -225,7 +270,7 @@ fn BotRow(
         div { class: "flex flex-wrap items-center gap-1.5",
             if let Some(name) = &bot.username {
                 {
-                    let url = format!("https://t.me/{name}");
+                    let url = model::bot_link(name);
                     rsx! { Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
                         class: "max-w-full [&>.tool-caption]:min-w-0 [&>.tool-caption]:truncate",
                         variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) } }
@@ -312,11 +357,7 @@ pub(super) fn SpaceSettings(
         if !*initialized.peek()
             && let Some(Ok(data)) = status.read().as_ref()
         {
-            let pending = match &data.sign_in {
-                Some(GoogleSignIn::Waiting { access, .. }) => Some(*access),
-                Some(GoogleSignIn::Ready { requested, account, .. }) => Some(asked(*requested, account.access)),
-                _ => None,
-            };
+            let pending = data.sign_in.as_ref().and_then(sign_in_access);
             access.set(
                 pending
                     .or_else(|| data.google.as_ref().map(|a| a.access))
@@ -362,16 +403,8 @@ pub(super) fn SpaceSettings(
                         }
                     }),
                 Action::Start(permissions, setup) => {
-                    let client = (setup == Some(GoogleSetup::NeedsWebClient))
-                        .then(|| client_json.peek().trim().to_owned());
-                    let result = if setup.is_some() {
-                        live.zc
-                            .start_google_for_gateway(&id, permissions, client)
-                            .await
-                    } else {
-                        live.zc.start_google(&id, permissions).await
-                    };
-                    result.map(|_| {
+                    let client = client_json.peek().clone();
+                    start_google(&live, &id, permissions, setup, client).await.map(|()| {
                         client_json.set(String::new());
                         String::new()
                     })
@@ -502,12 +535,7 @@ pub(super) fn SpaceSettings(
                         }
                         if data.gateway_gmail.is_none() || data.google_available || data.google.is_some() || data.google_detached || data.sign_in.is_some() || add_google_account() {
                             GoogleChoices { access, disabled: busy() }
-                            if !data.google_available && data.sign_in.as_ref().is_none_or(|flow| match flow {
-                                GoogleSignIn::Waiting { access: pending, .. } => *pending != access(),
-                                GoogleSignIn::Ready { requested, account, .. } => asked(*requested, account.access) != access(),
-                                GoogleSignIn::Checking => false,
-                                GoogleSignIn::Failed { .. } => true,
-                            }) {
+                            if !data.google_available && !data.sign_in.as_ref().is_some_and(|flow| sign_in_for(flow, access())) {
                                 GoogleClientSetup { setup: data.google_setup, access: access(), client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
                                     busy: busy(), onretry: move |_| status.restart(), onescape: move |_| onback.call(None) }
                             }
@@ -521,24 +549,12 @@ pub(super) fn SpaceSettings(
                                     },
                                     GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() && account.access != asked(requested, account.access) => {
                                         let requested = asked(requested, account.access);
-                                        // Google lets people untick permissions on its own screen.
                                         let granted = account.access;
+                                        let setup = data.google_setup;
                                         rsx! {
-                                            Banner {
-                                                id: "space-google-partial",
-                                                text: format!(
-                                                    "Google didn't allow {}. {} can still be connected with {}.",
-                                                    summary(requested.declined(granted)), account.email, summary(granted)
-                                                ),
-                                                tone: Tone::Warn,
-                                                actions: rsx! {
-                                                    Button { id: "space-google-keep-granted", label: "Connect with these permissions",
-                                                        text: "Connect with these", variant: Variant::Primary, disabled: busy(),
-                                                        onclick: move |_| action.call(Action::Confirm(ticket.clone(), granted)) }
-                                                    Button { label: "Ask Google again", disabled: busy(),
-                                                        onclick: move |_| action.call(Action::Start(requested, data.google_setup)) }
-                                                },
-                                            }
+                                            GooglePartial { email: account.email, requested, granted, busy: busy(),
+                                                onkeep: move |_| action.call(Action::Confirm(ticket.clone(), granted)),
+                                                onagain: move |_| action.call(Action::Start(requested, setup)) }
                                         }
                                     }
                                     GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() => {
