@@ -77,6 +77,7 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | `scripts/release-osom.sh <tag>` | Builds `Osom.app` and `osom-web` and publishes them to a GitHub Release via `gh` (also automated on `osom-v*` tags in `.github/workflows/release-osom.yml`). |
 | `margin ui` | The design system's gallery: every component in every state, and Markdown as the editor crate draws it. `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`. [Design system](docs/design-system.md) |
 | `cargo test -p osom topics_shots -- --ignored` | Paints each view to `target/topics-shots`. Add `MARGIN_TOPICS_LIVE=1` for the live space. |
+| `cargo test -p osom new_space_shots -- --ignored` | Paints each step of the new-space dialog, on a Mac window and a phone, to `target/topics-shots/new-space-*.png`, against a stand-in gateway. |
 
 To put Osom on your phone, you need an Apple Development profile for `dev.margin.osom` that includes the phone. `xcrun devicectl list devices` shows the identifiers `scripts/install-osom-ios.sh` takes.
 
@@ -124,7 +125,7 @@ Build with `--features embed-web` to put `osom-web` inside the binary. Run `scri
 
 ## Connect a space to Telegram and Google
 
-Open **Spaces → New space**. Under **Connections**, tick **Telegram bot** and the Google access the space’s agent needs. The same choices are available when importing a Git repository. Each starts off. **Search and read** covers Drive files, Gmail, Docs and Sheets. **Make changes** is separate: upload files to Drive, or create and edit Docs or Sheets. Ticking one also ticks reading that service. After **Create space**, a checklist shows what is left. **Set up Google** and **Set up bot** each open the space’s settings and come back, and **Open space** leaves the rest for later. For an existing space, open **Spaces → Edit** beside its name. This window holds its connections. Expand **Space details** to rename it, change its review agent, or archive it. To restore one, choose **Edit** in the archived list.
+Open **Spaces → New space…** to create a space. A guided dialog makes one decision per step, with the steps along its top. **Start** says what a space has (its own folder, agents and connections) and asks whether to **Start empty** or **Import from Git**. An import then asks for the **Repository address** and an optional branch. **Name** shows the space ID, agent and review agent the name gives; **Choose the id and agents yourself** changes them. **Create** lists what the gateway will set up, and **Create space** (or **Import space**) creates it. **Next** waits until a step is complete: an address Git can clone, a name whose id no other space uses, archived ones included. The two connections come next, both optional, and **Later** skips either. On **Telegram**, **Set up bot** opens the bot guide below inside the dialog. On **Google**, tick what the agent may use, then **Sign in with Google**. **Search and read** covers Drive files, Gmail, Docs and Sheets. **Make changes** is separate: upload files to Drive, or create and edit Docs or Sheets. Ticking one also ticks reading that service. **Finish later** goes straight to the last step, which lists what is done and what is left: **Space settings** opens the space’s settings to finish it, and **Open Family** (for a space named Family) opens the space. For an existing space, open **Spaces → Edit** beside its name. This window holds its connections. Expand **Space details** to rename it, change its review agent, or archive it. To restore one, choose **Edit** in the archived list.
 
 | Service | Available access |
 | --- | --- |
@@ -135,7 +136,7 @@ Open **Spaces → New space**. Under **Connections**, tick **Telegram bot** and 
 
 ### Add and test a Telegram bot
 
-Choose **Add bot** in the space editor, or **Set up bot** in the checklist after creating a space with Telegram ticked. The examples below use a space named Family.
+Choose **Add bot** in the space editor, or **Set up bot** on the Telegram step of a new space. The examples below use a space named Family.
 
 | Step | Where | What to do | What to look for |
 | --- | --- | --- | --- |
@@ -155,9 +156,10 @@ Run the gateway and native onboarding tests locally, including during a gateway 
 cargo test --locked -p osom-server --lib telegram
 cargo test --locked -p osom-server --lib start_link
 cargo test --locked -p osom --lib telegram_onboarding
+cargo test --locked -p osom --lib new_space
 ```
 
-**Google.** Open **Spaces → Edit → Google Workspace** in the space that should have access. Select its services and permissions. If the gateway has no shared Web client, open **Google Cloud clients**, create a **Web application** OAuth client in your project, and register the exact **Authorized redirect URI** shown in Osom. Download the client JSON, then choose the file in the web app or paste its contents in either app. Select **Set up Google sign-in**, then **Continue with Google**, and confirm the displayed account in Osom. The gateway saves a space-supplied client with that space’s private grant after confirmation. Signing in to Family this way leaves Cedric’s existing Gmail account in place. If you untick some permissions on Google’s screen, Osom lists what Google declined: **Connect with these** keeps the rest, **Ask Google again** starts over. Open a new chat with the space’s agent to use its tools. Later, removing access only needs **Save access** and applies to the agent’s next request. Adding access goes through **Change access** and Google again.
+**Google.** Open **Spaces → Edit → Google Workspace** in the space that should have access, or use the Google step of a new space, where the sign-in button is **Sign in with Google**. Select its services and permissions. If the gateway has no shared Web client, open **Google Cloud clients**, create a **Web application** OAuth client in your project, and register the exact **Authorized redirect URI** shown in Osom. Download the client JSON, then choose the file in the web app or paste its contents in either app. Select **Set up Google sign-in**, then **Continue with Google**, and confirm the displayed account in Osom. The gateway saves a space-supplied client with that space’s private grant after confirmation. Signing in to Family this way leaves Cedric’s existing Gmail account in place. If you untick some permissions on Google’s screen, Osom lists what Google declined: **Connect with these** keeps the rest, **Ask Google again** starts over. Open a new chat with the space’s agent to use its tools. Later, removing access only needs **Save access** and applies to the agent’s next request. Adding access goes through **Change access** and Google again.
 
 ### Gateway setup for Google
 
@@ -173,7 +175,7 @@ cargo test --locked -p osom --lib telegram_onboarding
    | `documents.readonly` / `documents` | read Docs / create and edit them |
    | `spreadsheets.readonly` / `spreadsheets` | read Sheets / create and edit them |
 
-   Each scope's full name starts with `https://www.googleapis.com/auth/`. While the audience is in **Testing**, Google ends each sign-in after 7 days. **Publish app** under **Audience** keeps it; Google then warns at sign-in that it has not verified the app, which you pass with **Advanced**. When the gateway has no client, Space settings walks through these steps with links and copyable values for the services ticked there.
+   Each scope's full name starts with `https://www.googleapis.com/auth/`. While the audience is in **Testing**, Google ends each sign-in after 7 days. **Publish app** under **Audience** keeps it; Google then warns at sign-in that it has not verified the app, which you pass with **Advanced**. When the gateway has no client, Space settings and a new space's Google step walk through these steps with links and copyable values for the services ticked there.
 2. Create an OAuth client of type **Web application**. Register the exact gateway callback URL that the sign-in browser can reach, for example `https://notes.example.com/_osom/google/callback`. Include the port when the gateway uses one. For development on the gateway machine, `http://localhost:8445/_osom/google/callback` also works.
 3. Download the client JSON to an owner-readable file outside your repositories. Set its path at the top of `~/.zeroclaw/osom/server.toml`, before any section headers.
 

@@ -27,6 +27,7 @@ pub fn Gallery(children: Element) -> Element {
     let filled = use_signal(|| "Front-left sensor failing".to_string());
     let mut tab = use_signal(|| 1usize);
     let mut segment = use_signal(|| 1usize);
+    let mut choice = use_signal(|| 0usize);
     let mut checked = use_signal(|| true);
     let url = use_signal(|| "https://osom.tailnet.ts.net".to_string());
     let about = use_signal(String::new);
@@ -214,6 +215,39 @@ pub fn Gallery(children: Element) -> Element {
                     }
                 }
             })}
+            {section("Guided tasks", rsx! {
+                div { class: GRID,
+                    Steps { label: "New space steps", items: vec![
+                        StepItem::new("Start", StepState::Done),
+                        StepItem::new("Name", StepState::Done),
+                        StepItem::new("Create", StepState::Done),
+                        StepItem::new("Telegram", StepState::Skipped),
+                        StepItem::new("Google", StepState::Current),
+                        StepItem::new("Done", StepState::Todo),
+                    ] }
+                    div { role: "radiogroup", aria_label: "How the space starts", class: "flex flex-col gap-2",
+                        Choice { label: "Start empty", icon: Icon::Folder, selected: choice() == 0, hint: "A new folder with a README.".to_string(), onclick: move |_| choice.set(0) }
+                        Choice { label: "Import from Git", icon: Icon::ArrowDown, selected: choice() == 1, hint: "Clone a repository of Markdown notes.".to_string(), onclick: move |_| choice.set(1) }
+                    }
+                }
+                div { class: "flex flex-col h-[340px] max-w-[520px] border border-solid border-line rounded-lg bg-page overflow-hidden",
+                    Wizard { id: "gallery-wizard", crumb: "New space · Step 2 of 6", title: "Name the space",
+                        intro: "The name shows in the space switcher. You can change it later.",
+                        steps: vec![
+                            StepItem::new("Start", StepState::Done),
+                            StepItem::new("Name", StepState::Current),
+                            StepItem::new("Create", StepState::Todo),
+                            StepItem::new("Telegram", StepState::Todo),
+                            StepItem::new("Google", StepState::Todo),
+                            StepItem::new("Done", StepState::Todo),
+                        ],
+                        action: rsx! { Button { label: "Cancel", variant: Variant::Ghost, onclick: noop } },
+                        onback: move |_| {},
+                        actions: rsx! { Button { label: "Next", icon: Icon::Arrow, text: "Next".to_string(), variant: Variant::Primary, class: "flex-row-reverse", onclick: noop } },
+                        Field { value: text, placeholder: "Family, Climbing, Project A" }
+                    }
+                }
+            })}
             {section("Menus, popovers, toolbars", rsx! {
                 div { class: "flex flex-wrap items-start gap-4 [&>*]:flex-[0_1_220px] [&>*]:min-w-0",
                     Menu { label: "Column menu",
@@ -301,7 +335,7 @@ mod tests {
         use blitz_dom::Document;
         use blitz_traits::shell::Viewport;
         use dioxus_native::DioxusDocument;
-        let (w, h) = (1180u32, 2200u32);
+        let (w, h) = (1180u32, 2600u32);
         let config = dioxus_native::DocumentConfig {
             font_ctx: Some(crate::typefaces::fonts()),
             viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),

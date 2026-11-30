@@ -30,6 +30,7 @@ mod menu;
 mod message;
 mod scroll;
 pub mod typefaces;
+mod wizard;
 
 pub use button::{Button, Chip, Disclosure, Segment, Segmented, TabItem, Tabs, Variant};
 pub use combobox::{Combobox, ComboboxItem, focus_mounted};
@@ -40,6 +41,7 @@ pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle};
 pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, read_native_clipboard, scroll_to_bottom};
+pub use wizard::{Choice, StepItem, StepState, Steps, Wizard};
 
 /// Tokens, component styles, and compiled Tailwind v4 utilities, for every window.
 /// Rebuild with `./scripts/build-css` after changing CSS or Tailwind classes.

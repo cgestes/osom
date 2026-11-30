@@ -15,6 +15,7 @@ mod live;
 mod view;
 mod chat;
 mod connection_settings;
+mod new_space;
 mod new_topic;
 mod topic_telegram;
 mod pages;
@@ -1461,10 +1462,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_space_shows_its_connections_and_editing_a_service_includes_reading_it() {
+    fn new_space_opens_the_wizard_in_the_spaces_dialog_and_cancel_returns_to_the_list() {
         use blitz_traits::shell::Viewport;
         use dioxus_native::{DioxusDocument, DocumentConfig};
-        use margin_editor::testing::{attribute, has, render, tap};
+        use margin_editor::testing::{has, press, render, tap, text};
 
         let start = Start::new(Some("spaces"), None, None);
         let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
@@ -1474,21 +1475,23 @@ mod tests {
             ..Default::default()
         });
         doc.initial_build();
+        offline(&mut doc);
         render(&mut doc);
-        let checked = |doc: &DioxusDocument, id: &str| attribute(doc, id, "aria-checked").as_deref() == Some("true");
-        assert!(has(&doc, "space-connections") && !has(&doc, "space-connection-options"), "no disclosure to open first");
-        for service in ["Drive", "Gmail", "Docs", "Sheets"] {
-            assert!(!checked(&doc, &format!("space-read-{service}")), "{service} starts off");
-        }
-        tap(&mut doc, "space-write-Docs");
-        assert!(checked(&doc, "space-write-Docs") && checked(&doc, "space-read-Docs"), "editing Docs includes reading them");
-        tap(&mut doc, "space-read-Docs");
-        assert!(!checked(&doc, "space-write-Docs") && !checked(&doc, "space-read-Docs"));
-        tap(&mut doc, "space-read-Sheets");
-        assert!(checked(&doc, "space-read-Sheets") && !checked(&doc, "space-write-Sheets") && !checked(&doc, "space-read-Drive"));
-        assert!(!has(&doc, "space-write-Gmail"), "Gmail stays read-only");
-        tap(&mut doc, "space-add-telegram");
-        assert!(checked(&doc, "space-add-telegram"));
+        assert!(!has(&doc, "space-connections"), "the list no longer holds a creation form");
+        tap(&mut doc, "space-new");
+        assert!(has(&doc, "new-space-wizard"));
+        let wizard = text(&doc, "new-space-wizard");
+        assert!(wizard.contains("Step 1 of 6") && wizard.contains("What a space has"), "{wizard}");
+        assert!(wizard.contains("Pair this device"), "creating needs pairing, and the wizard says so first");
+        tap(&mut doc, "new-space-cancel");
+        assert!(has(&doc, "space-new") && !has(&doc, "new-space-wizard"));
+
+        // Escape leaves the wizard for the list, and then closes the dialog.
+        tap(&mut doc, "space-new");
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(has(&doc, "spaces-dialog") && !has(&doc, "new-space-wizard"));
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(!has(&doc, "spaces-dialog"));
     }
 
     #[test]
@@ -1619,17 +1622,12 @@ mod tests {
         );
         drop(dom);
 
-        // Switching the Create card to "From Git" reveals the Git import controls.
-        margin_editor::testing::tap(&mut doc, "space-mode-git");
-        let dom = doc.inner.borrow();
-        let dialog_text = dom
-            .query_selector("#spaces-dialog")
-            .unwrap()
-            .and_then(|id| dom.get_node(id))
-            .map(|n| n.text_content())
-            .unwrap_or_default();
-        assert!(dialog_text.contains("Import a space from Git"), "{dialog_text}");
-        assert!(dialog_text.contains("Import space"), "{dialog_text}");
+        // Importing from Git in the new-space wizard adds its repository step.
+        margin_editor::testing::tap(&mut doc, "space-new");
+        margin_editor::testing::tap(&mut doc, "new-space-git");
+        margin_editor::testing::tap(&mut doc, "new-space-next");
+        let dialog_text = margin_editor::testing::text(&doc, "spaces-dialog");
+        assert!(dialog_text.contains("Choose the repository") && dialog_text.contains("Step 2 of 7"), "{dialog_text}");
     }
 
     #[test]

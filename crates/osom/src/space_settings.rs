@@ -1,10 +1,12 @@
-//! External accounts belong to a space. The creation form and account editor use the same choices.
+//! External accounts belong to a space. The new-space wizard and the account editor use the same choices.
+mod connect;
 mod details;
 mod fields;
 mod google;
 mod telegram;
 
 use super::*;
+pub(crate) use connect::{ConnectGoogle, ConnectTelegram};
 use details::SpaceDetails;
 use fields::CopyLine;
 use google::GoogleClientSetup;
