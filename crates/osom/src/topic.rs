@@ -57,13 +57,14 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
                 h1 { class: PAGE_H1, "{t.title}" }
                 div { class: PAGE_META, "{meta} · vault " span { class: "font-mono text-label leading-[normal] font-normal text-faint", "{t.vault_path}" } }
             }
+            NewNoteButton { topic: t.id.clone() }
+            // Last: its menu hangs from the window's right edge.
             TopicTelegram {
                 id: t.id.clone(),
                 title: t.title.clone(),
                 links: t.telegram.clone(),
                 requested: t.telegram_requested,
             }
-            NewNoteButton { topic: t.id.clone() }
         }
         div { id: "topic-tabs", class: "my-4", Tabs { items, selected, onselect: move |i: usize| ui.set_tab(keys[i]) } }
         // A doc or a conversation replaces the tab's content; the header and

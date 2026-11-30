@@ -2069,7 +2069,7 @@ mod tests {
     fn a_topic_lists_its_telegram_chats_and_links_a_group_the_bot_is_in() {
         use blitz_traits::shell::Viewport;
         use dioxus_native::{DioxusDocument, DocumentConfig};
-        use margin_editor::testing::{attribute, bounds, has, press, render, tap, text};
+        use margin_editor::testing::{attribute, bounds, click_at, has, press, render, tap, text};
 
         let workspace = || Workspace {
             topics: vec![TopicView {
@@ -2138,7 +2138,8 @@ mod tests {
         // A press outside closes the menu, and so does its button.
         tap(&mut doc, "topic-telegram");
         assert!(has(&doc, "topic-telegram-menu"));
-        tap(&mut doc, "topic-tabs");
+        // The tabs' start: the menu hangs over their middle.
+        click_at(&mut doc, "topic-tabs", Some((20.0, 17.0)));
         assert!(!has(&doc, "topic-telegram-menu"));
         tap(&mut doc, "topic-telegram");
         tap(&mut doc, "topic-telegram");
