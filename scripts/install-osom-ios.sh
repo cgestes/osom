@@ -25,8 +25,15 @@ target="${CARGO_TARGET_DIR:-$root/target}"
 out="$target/osom-iphone"
 mkdir -p "$out"
 stage="$(mktemp -d "$out/build.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+hints=""
+trap '[[ -z "$hints" ]] || kill "$hints" 2>/dev/null; rm -rf "$stage"' EXIT
 app="$stage/Osom.app"
+
+# The tailnet hosts the phone is given come from a small host program
+# (osom-discovery's osom-tailnet-hints). Build it while the app builds.
+(cd "$root" && cargo build --locked --quiet --package osom-discovery --bin osom-tailnet-hints) \
+  > "$stage/hints.log" 2>&1 &
+hints=$!
 
 if [[ -z "$device" ]]; then
   xcrun devicectl list devices --json-output "$stage/devices.json" >/dev/null
@@ -124,8 +131,12 @@ PY
 # iOS cannot run the Tailscale CLI. Give the phone the tailnet as this Mac
 # sees it, read by the same code as the Mac app's, so it can check Osom's
 # discovery endpoint itself, even before pairing.
-(cd "$root" && cargo run --locked --quiet --package osom-discovery --bin osom-tailnet-hints) \
-  > "$app/tailnet-hosts.json"
+if ! wait "$hints"; then
+  cat "$stage/hints.log" >&2
+  exit 1
+fi
+hints=""
+"$target/debug/osom-tailnet-hints" > "$app/tailnet-hosts.json"
 
 codesign --force --sign "$identity" --entitlements "$stage/entitlements.plist" \
   --generate-entitlement-der "$app"
