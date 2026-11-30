@@ -5,7 +5,7 @@ use super::*;
 use crate::config::{ConfigStore, ResolvedSpace, Workspaces};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
-use osom_integrations::{Access, GoogleAccess};
+use osom_integrations::{Access, GoogleAccess, GoogleService};
 use reqwest::{Client, RequestBuilder, Url};
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -62,19 +62,23 @@ const TOOLS: &[Tool] = &[
 ];
 
 impl Tool {
-    fn allowed(self, a: GoogleAccess) -> bool {
+    /// The access the tool needs: any one of these services at this level.
+    fn needs(self) -> &'static [(GoogleService, Access)] {
+        use Access::{Read, Write};
+        use GoogleService::{Docs, Drive, Gmail, Sheets};
         match self {
-            Search => [a.drive, a.docs, a.sheets]
-                .iter()
-                .any(|v| *v != Access::Off),
-            File => a.drive != Access::Off,
-            Upload => a.drive == Access::Write,
-            Messages | Message => a.gmail,
-            Doc => a.docs != Access::Off,
-            CreateDoc | EditDoc => a.docs == Access::Write,
-            Sheet => a.sheets != Access::Off,
-            CreateSheet | WriteCells => a.sheets == Access::Write,
+            Search => &[(Drive, Read), (Docs, Read), (Sheets, Read)],
+            File => &[(Drive, Read)],
+            Upload => &[(Drive, Write)],
+            Messages | Message => &[(Gmail, Read)],
+            Doc => &[(Docs, Read)],
+            CreateDoc | EditDoc => &[(Docs, Write)],
+            Sheet => &[(Sheets, Read)],
+            CreateSheet | WriteCells => &[(Sheets, Write)],
         }
+    }
+    fn allowed(self, a: GoogleAccess) -> bool {
+        self.needs().iter().any(|(service, level)| service.level(a) >= *level)
     }
     fn spec(
         self,
@@ -299,32 +303,20 @@ impl GoogleApi<'_> {
     fn search_files(&self, args: &Value, access: GoogleAccess) -> RequestBuilder {
         let drive = &self.endpoints.drive;
         let mut filters = vec!["trashed = false".to_string()];
+        let drive_on = GoogleService::Drive.level(access) != Access::Off;
         if let Some(q) = args["query"].as_str().filter(|s| !s.is_empty()) {
             let literal = q.replace('\\', "\\\\").replace('\'', "\\'");
-            let field = if access.drive == Access::Off {
-                "name"
-            } else {
-                "fullText"
-            };
+            let field = if drive_on { "fullText" } else { "name" };
             filters.push(format!("{field} contains '{literal}'"));
         }
-        if access.drive == Access::Off {
-            let mut formats = Vec::new();
-            if access.docs != Access::Off {
-                formats.push("mimeType = 'application/vnd.google-apps.document'");
-            }
-            if access.sheets != Access::Off {
-                formats.push("mimeType = 'application/vnd.google-apps.spreadsheet'");
-            }
+        // With Drive, every file but the types switched off; without it,
+        // only the types switched on.
+        let typed = GoogleService::ALL.into_iter().filter_map(|s| Some((s.drive_mime()?, s.level(access) != Access::Off)));
+        if drive_on {
+            filters.extend(typed.filter(|(_, on)| !on).map(|(mime, _)| format!("mimeType != '{mime}'")));
+        } else {
+            let formats: Vec<_> = typed.filter(|(_, on)| *on).map(|(mime, _)| format!("mimeType = '{mime}'")).collect();
             filters.push(format!("({})", formats.join(" or ")));
-        }
-        if access.drive != Access::Off {
-            if access.docs == Access::Off {
-                filters.push("mimeType != 'application/vnd.google-apps.document'".into());
-            }
-            if access.sheets == Access::Off {
-                filters.push("mimeType != 'application/vnd.google-apps.spreadsheet'".into());
-            }
         }
         let mut req = self.http.get(format!("{drive}/files")).query(&[
             ("q", filters.join(" and ")),
@@ -353,27 +345,15 @@ impl GoogleApi<'_> {
             )
             .await?;
         let mime = meta["mimeType"].as_str().unwrap_or("");
-        let permitted = match mime {
-            "application/vnd.google-apps.document" => access.docs != Access::Off,
-            "application/vnd.google-apps.spreadsheet" => access.sheets != Access::Off,
-            _ => true,
-        };
-        if !permitted {
+        let service = GoogleService::of_drive_mime(mime);
+        if service.is_some_and(|s| s.level(access) == Access::Off) {
             return Err("Reading this Google file type is off for this space.".into());
         }
-        let req = match mime {
-            "application/vnd.google-apps.document" => self
-                .http
-                .get(format!("{base}/export"))
-                .query(&[("mimeType", "text/plain")]),
-            "application/vnd.google-apps.spreadsheet" => self
-                .http
-                .get(format!("{base}/export"))
-                .query(&[("mimeType", "text/csv")]),
-            _ => self
-                .http
-                .get(base)
-                .query(&[("alt", "media"), ("supportsAllDrives", "true")]),
+        // Google's own documents are exported as text; other files are read as they are.
+        let req = match service {
+            Some(GoogleService::Docs) => self.http.get(format!("{base}/export")).query(&[("mimeType", "text/plain")]),
+            Some(GoogleService::Sheets) => self.http.get(format!("{base}/export")).query(&[("mimeType", "text/csv")]),
+            _ => self.http.get(base).query(&[("alt", "media"), ("supportsAllDrives", "true")]),
         };
         let data = self.bytes(req).await?;
         Ok(match String::from_utf8(data) {

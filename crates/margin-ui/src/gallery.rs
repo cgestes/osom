@@ -21,8 +21,9 @@ pub fn section(title: &str, children: Element) -> Element {
 /// The gallery window. Children are sections the host adds for what it
 /// builds from these components (`section`): they go before the icons.
 #[component]
-pub fn Gallery(children: Element) -> Element {
+pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Element {
     let noop = move |_| {};
+    let mut dark = use_signal(move || initial_dark);
     let text = use_signal(String::new);
     let filled = use_signal(|| "Front-left sensor failing".to_string());
     let mut tab = use_signal(|| 1usize);
@@ -34,6 +35,8 @@ pub fn Gallery(children: Element) -> Element {
     let mut dialog_open = use_signal(|| false);
     let token = use_signal(|| "123456:ABC-secret".to_string());
     let mut details_open = use_signal(|| false);
+    let mut house_open = use_signal(|| true);
+    let mut people_open = use_signal(|| false);
     let mut combo_open = use_signal(|| false);
     let mut menu_open = use_signal(|| false);
     let mut combo_lang = use_signal(|| "rust".to_string());
@@ -52,11 +55,21 @@ pub fn Gallery(children: Element) -> Element {
         .enumerate()
         .map(|(i, l)| Segment { id: ["g-rich", "g-live", "g-source"][i].into(), label: l, tip: None, selected: i == segment() })
         .collect::<Vec<_>>();
+    let theme_segments = vec![
+        Segment { id: "g-theme-light".into(), label: "Light", tip: None, selected: !dark() },
+        Segment { id: "g-theme-dark".into(), label: "Dark", tip: None, selected: dark() },
+    ];
+    let theme_attr = if dark() { "dark" } else { "light" };
     rsx! {
         style { "{CSS}" }
         typefaces::FontFaces {}
-        main { class: "flex flex-col gap-6 px-8 pt-6 pb-12 bg-page text-ink type-ui leading-[1.45]",
-            h1 { class: "m-0 type-h1", "Margin design system" }
+        main {
+            "data-theme": theme_attr,
+            class: "flex flex-col gap-6 min-h-screen px-8 pt-6 pb-12 bg-page text-ink type-ui leading-[1.45]",
+            div { class: "flex items-center justify-between gap-4 flex-wrap",
+                h1 { class: "m-0 type-h1", "Margin design system" }
+                Segmented { label: "Theme", items: theme_segments, onselect: move |i| dark.set(i == 1) }
+            }
             p { class: "m-0 text-muted", "Tokens from assets/theme.css and Tailwind v4 utilities compiled into margin_ui::CSS. Features compose these components; they add layout only." }
             {section("Buttons", rsx! {
                 div { class: ROW,
@@ -134,8 +147,29 @@ pub fn Gallery(children: Element) -> Element {
                     div { class: "flex flex-col gap-0.5 !flex-[0_0_220px] p-2.5 rounded-lg bg-rail",
                         NavItem { label: "Today", leading: icon(Icon::Calendar), count: (4, Tone::Accent), selected: true, onclick: noop }
                         NavItem { label: "Unfiled", leading: icon(Icon::Inbox), count: (3, Tone::Alert), onclick: noop }
-                        NavItem { label: "House", hint: "Plumber · Thu", leading: rsx! { Tile { icon: Icon::Home, hue: Hue::Clay } }, dot: true, onclick: noop }
-                        NavItem { label: "Hot water", hint: "chauffe-eau", indent: true, leading: rsx! { Tile { icon: Icon::Drop, hue: Hue::Clay } }, onclick: noop }
+                        NavItem {
+                            label: "House",
+                            hint: "Plumber · Thu",
+                            leading: rsx! { Tile { icon: Icon::Home, hue: Hue::Clay } },
+                            dot: true,
+                            expanded: Some(house_open()),
+                            ontoggle: move |_| house_open.toggle(),
+                            onclick: noop,
+                        }
+                        if house_open() {
+                            NavItem { label: "Hot water", hint: "chauffe-eau", indent: true, leading: rsx! { Tile { icon: Icon::Drop, hue: Hue::Clay } }, onclick: noop }
+                        }
+                        NavItem {
+                            label: "People",
+                            leading: rsx! { Tile { icon: Icon::Users, hue: Hue::Plum } },
+                            count: (!people_open()).then_some((6, Tone::Neutral)),
+                            expanded: Some(people_open()),
+                            ontoggle: move |_| people_open.toggle(),
+                            onclick: noop,
+                        }
+                        if people_open() {
+                            NavItem { label: "Alex", indent: true, leading: rsx! { Tile { icon: Icon::Person, hue: Hue::Plum } }, onclick: noop }
+                        }
                     }
                     Card {
                         CardTitle { text: "Next up", icon: Icon::Calendar, action: "All 3 →".to_string(), onaction: move |_| {} }
@@ -363,12 +397,7 @@ pub fn Gallery(children: Element) -> Element {
 mod tests {
     use super::*;
 
-    /// Paint the gallery to `target/ui-gallery.png`: this crate's components,
-    /// without the sections a host adds (`margin ui` shows those too).
-    /// `cargo test -p margin-ui ui_gallery_shot -- --ignored`
-    #[test]
-    #[ignore = "writes a screenshot"]
-    fn ui_gallery_shot() {
+    fn render_gallery(initial_dark: bool, filename: &str) {
         use blitz_dom::Document;
         use blitz_traits::shell::Viewport;
         use dioxus_native::DioxusDocument;
@@ -377,13 +406,36 @@ mod tests {
             viewport: Some(Viewport { window_size: (1180, 2600), ..Default::default() }),
             ..Default::default()
         };
-        let mut doc = DioxusDocument::new(VirtualDom::new(|| rsx! { Gallery {} }), config);
+        let mut doc = DioxusDocument::new(
+            VirtualDom::new_with_props(
+                |dark: bool| rsx! { Gallery { initial_dark: dark } },
+                initial_dark,
+            ),
+            config,
+        );
         doc.initial_build();
         for _ in 0..6 {
             doc.poll(None);
             doc.inner.borrow_mut().resolve(0.0);
         }
         let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/<name> sits two levels below the workspace").join("target");
-        crate::testing::write_png(&doc, target.join("ui-gallery.png"));
+        crate::testing::write_png(&doc, target.join(filename));
+    }
+
+    /// Paint the gallery to `target/ui-gallery.png`: this crate's components,
+    /// without the sections a host adds (`margin ui` shows those too).
+    /// `cargo test -p margin-ui ui_gallery_shot -- --ignored`
+    #[test]
+    #[ignore = "writes a screenshot"]
+    fn ui_gallery_shot() {
+        render_gallery(false, "ui-gallery.png");
+    }
+
+    /// Paint the gallery in dark mode to `target/ui-gallery-dark.png`.
+    /// `cargo test -p margin-ui ui_gallery_dark_shot -- --ignored`
+    #[test]
+    #[ignore = "writes a screenshot"]
+    fn ui_gallery_dark_shot() {
+        render_gallery(true, "ui-gallery-dark.png");
     }
 }

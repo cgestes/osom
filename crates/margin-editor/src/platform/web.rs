@@ -1081,11 +1081,6 @@ pub fn apple_keys() -> bool {
     window().navigator().platform().is_ok_and(|p| p.starts_with("Mac") || p.starts_with("iP"))
 }
 
-/// Open a link in a new tab.
-pub fn open_url(url: &str) {
-    let _ = window().open_with_url_and_target(url, "_blank");
-}
-
 /// The browser tab, for its title.
 #[derive(Clone, PartialEq)]
 pub struct Window;

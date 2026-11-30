@@ -82,3 +82,15 @@ void margin_install_links(void) {
     NSApplication.sharedApplication.delegate = links;
 #endif
 }
+
+#if !TARGET_OS_IPHONE
+bool margin_macos_system_is_dark(void) {
+    // Only query AppKit on the main thread once NSApp exists (headless tests have neither).
+    if (!NSThread.isMainThread || !NSApp) return false;
+    NSAppearance *appearance = NSApp.effectiveAppearance;
+    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+    ]];
+    return [match isEqualToString:NSAppearanceNameDarkAqua];
+}
+#endif

@@ -42,6 +42,7 @@ tokio = { version = "1", default-features = false, features = ["process"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-channel = "0.3"
+gloo-timers = { version = "0.4", features = ["futures"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -50,6 +51,7 @@ web-sys = { version = "0.3", features = [
     "ErrorEvent",
     "Headers",
     "Location",
+    "Navigator",
     "MessageEvent",
     "RequestInit",
     "RequestRedirect",
@@ -59,6 +61,6 @@ web-sys = { version = "0.3", features = [
     "Window",
 ] }
 
-# The native tests run on `#[tokio::test]`.
+# `#[tokio::test]` in the native tests.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread"] }

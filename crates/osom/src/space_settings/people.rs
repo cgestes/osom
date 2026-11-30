@@ -17,10 +17,10 @@ pub(super) fn BotPeople(
     busy: bool,
     onaddperson: EventHandler<()>,
     /// (channel, identity, the name shown)
-    onremoveperson: EventHandler<(String, String, String)>,
+    onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     /// (channel, the token pasted when the gateway can't read it): ask
     /// Telegram what the bot's people are called.
-    onlookup: EventHandler<(String, Option<String>)>,
+    onlookup: EventHandler<(TelegramChannelId, Option<String>)>,
 ) -> Element {
     let mut confirming = use_signal(|| None::<(String, String)>);
     let mut asking = use_signal(|| false);
@@ -121,7 +121,7 @@ mod tests {
 
     fn bot() -> TelegramChannel {
         TelegramChannel {
-            channel: "telegram.osom_bot_1".into(),
+            channel: TelegramChannelId::osom_bot(1),
             username: Some("family_osom_bot".into()),
             bot_id: None,
             enabled: true,
@@ -140,7 +140,7 @@ mod tests {
         let mut doc = open(VirtualDom::new(|| {
             let bot = TelegramChannel { token_readable: true, ..bot() };
             rsx! { BotPeople { bot, busy: false, onaddperson: |_| {}, onremoveperson: |_| {},
-                onlookup: |l| *LOOKED_UP.lock().unwrap() = Some(l) } }
+                onlookup: |(c, t): (TelegramChannelId, Option<String>)| *LOOKED_UP.lock().unwrap() = Some((c.into(), t)) } }
         }));
         tap(&mut doc, "telegram-show-names");
         assert_eq!(LOOKED_UP.lock().unwrap().take(), Some(("telegram.osom_bot_1".into(), None)), "no token to paste");
@@ -155,8 +155,8 @@ mod tests {
         static LOOKED_UP: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
         let mut doc = open(VirtualDom::new(|| {
             rsx! { BotPeople { bot: bot(), busy: false, onaddperson: |_| {},
-                onremoveperson: |p| *REMOVED.lock().unwrap() = Some(p),
-                onlookup: |l| *LOOKED_UP.lock().unwrap() = Some(l) } }
+                onremoveperson: |(c, p, n): (TelegramChannelId, String, String)| *REMOVED.lock().unwrap() = Some((c.into(), p, n)),
+                onlookup: |(c, t): (TelegramChannelId, Option<String>)| *LOOKED_UP.lock().unwrap() = Some((c.into(), t)) } }
         }));
         let shown = text(&doc, "telegram-people-telegram.osom_bot_1");
         assert!(shown.contains("Zoë Kim (@zoe_k)") && shown.contains("ID 4242"), "{shown}");

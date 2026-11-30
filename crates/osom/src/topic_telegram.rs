@@ -268,7 +268,7 @@ fn TelegramChatRow(
                         icon: Icon::Open,
                         tip: url.clone(),
                         variant: Variant::Ghost,
-                        onclick: move |_| margin_editor::open_url(&url),
+                        onclick: move |_| margin_runtime::open_url(&url),
                     }
                 }
                 Button {

@@ -55,8 +55,8 @@
 .ledger .ledger-label { font: var(--font-table-label); }
 .ledger .ledger-number { font: var(--font-table-number); font-variant-numeric: tabular-nums; }
 .ledger:hover .ledger-data, .ledger:focus-within .ledger-data, .ledger.engaged .ledger-data { --cell-guide: var(--line); }
-.ledger .ledger-data.is-editing { --cell-paper: #f6f6fb; }
-.ledger .ledger-head.is-editing { --cell-paper: #efeefd; }
+.ledger .ledger-data.is-editing { --cell-paper: var(--cell-edit); }
+.ledger .ledger-head.is-editing { --cell-paper: var(--cell-head-edit); }
 .ledger .ledger-data.col-menu-target,
 .ledger .row-menu-target .ledger-data { --cell-paper: var(--wash); }
 .ledger .ledger-head.col-menu-target { --cell-paper: var(--pale); }

@@ -19,10 +19,13 @@ futures-channel = "0.3"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dioxus-native.workspace = true
 blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
+webbrowser = "1.2"
 
 # Browser: the page is the window.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["web"] }
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "CssStyleDeclaration", "MediaQueryList", "MediaQueryListEvent", "EventTarget"] }
 
 # Apple windows deliver platform editing commands into the renderer's event loop.
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
@@ -33,7 +36,6 @@ dioxus-devtools = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7
 blitz-traits = "=0.3.0-beta.4"
 parley = { version = "=0.12.0", default-features = false }
 dioxus-asset-resolver = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["native"] }
-webbrowser = "1.2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIPasteboard"] }

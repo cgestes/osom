@@ -305,7 +305,7 @@ single hue, used only on its icon tile.
    identity check.
 3. **Smart filing and agent upkeep.** LLM fallback, few-shot from manual filing, regenerated
    topics skill, brief upkeep, groceries roll-up in Today.
-4. **Live docs and phone.** Loro sync of vault docs through the hub (README build-order step 3),
+4. **Live docs and phone.** Loro sync of vault docs through the hub (Margin's build order, step 3: [crates/margin/README.md](../crates/margin/README.md#build-order)),
    web build served by the hub.
 
 **Spikes, before step 2:**

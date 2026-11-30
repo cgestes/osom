@@ -1,4 +1,7 @@
 //! Let the local dev launchers use the same settings migration and token store as the app.
+//!
+//! `dev_gateway GATEWAY` prints where the dev profile keeps its token for
+//! GATEWAY. `dev_gateway --seed GATEWAY` stores the pairing read from stdin.
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 fn main() -> Result<(), String> {
     use osom_hub::{Endpoints, token};
@@ -9,13 +12,6 @@ fn main() -> Result<(), String> {
         .ok_or("Set OSOM_CONFIG to the dev profile")?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [gateway] => {
-            let endpoints = Endpoints::load()?;
-            if !endpoints.uses_gateway(gateway) {
-                return Err("The configured gateway differs from the dev proxy's gateway".into());
-            }
-            println!("{}", token::location(&endpoints.account()?));
-        }
         [flag, gateway] if flag == "--seed" => {
             let mut pairing = String::new();
             std::io::stdin()
@@ -31,7 +27,14 @@ fn main() -> Result<(), String> {
             endpoints.save()?;
             token::store(&endpoints.account()?, &pairing)?;
         }
-        _ => return Err("Expected [--seed] GATEWAY".into()),
+        [gateway] => {
+            let endpoints = Endpoints::load()?;
+            if !endpoints.uses_gateway(gateway) {
+                return Err("The configured gateway differs from the dev proxy's gateway".into());
+            }
+            println!("{}", token::location(&endpoints.account()?));
+        }
+        _ => return Err("Expected GATEWAY or --seed GATEWAY".into()),
     }
     Ok(())
 }

@@ -153,6 +153,11 @@ extern "C" fn margin_edit_key(input: &Input, key: u8) {
     input.proxy.wake_up();
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn margin_ios_theme_changed(dark: bool) {
+    crate::theme::notify_system_theme(crate::theme::Theme::from_dark(dark));
+}
+
 /// Where the focused field's caret is, as far as revealing it goes. The line
 /// is measured inside the field, so scrolling by hand does not change it.
 #[derive(PartialEq)]

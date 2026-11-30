@@ -1,6 +1,6 @@
 # Margin design system
 
-Margin's windows (the notebook, its comments, the Topics window) are built from one set of components in `crates/margin-ui/src/`, styled with Tailwind v4 utilities (`crates/margin-ui/assets/tailwind.in.css`) and Margin's tokens (`crates/margin-ui/assets/theme.css`) compiled by `./scripts/build-css` into `crates/margin-ui/assets/tailwind.css` and embedded via `margin_ui::CSS`. `margin ui` (or `margin --gallery`) opens a window with every component in every state; `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints the components to `target/ui-gallery.png`.
+Margin's windows (the notebook, its comments, the Topics window) are built from one set of components in `crates/margin-ui/src/`, styled with Tailwind v4 utilities (`crates/margin-ui/assets/tailwind.in.css`) and Margin's tokens (`crates/margin-ui/assets/theme.css`) compiled by `./scripts/build-css` into `crates/margin-ui/assets/tailwind.css` and embedded via `margin_ui::CSS`. `margin ui` (or `margin --gallery`) opens a window with every component in every state (including a **Light / Dark** theme toggle); `cargo test -p margin-ui ui_gallery_shot -- --ignored` paints light mode to `target/ui-gallery.png`, and `ui_gallery_dark_shot` paints dark mode to `target/ui-gallery-dark.png`.
 
 `margin-ui` uses no other workspace crate. It has the styles of read-only Markdown (`.ui-md`) but does not read Markdown: `MarkdownView` is in `crates/margin-editor/src/reading.rs`. The gallery takes extra sections as children, and the apps that open it (`margin ui`, `margin-web`'s `?gallery`) add a Markdown section.
 
@@ -15,10 +15,12 @@ These follow the product principles in `crates/margin-editor/SPEC.md` §1.
 
 ## Tokens (`crates/margin-ui/assets/theme.css`)
 
+Setting `data-theme="dark"` on a root or shell element switches every colour and shadow token below to Margin's warm charcoal dark palette (`tailwind.in.css` maps `@theme inline` colour and shadow utilities to the CSS custom properties in `theme.css`).
+
 | Group | Tokens | Use |
 | --- | --- | --- |
-| Surfaces | `--page`, `--rail`, `--surface`, `--wash`, `--pale` | Window background, side rails, cards and fields, quiet fills, the accent's pale fill (hover, your messages) |
-| Ink | `--ink`, `--muted`, `--faint`, `--on-accent` | Text, secondary text, hints and metadata, text on a filled accent |
+| Surfaces | `--page`, `--rail`, `--surface`, `--wash`, `--pale`, `--qr-surface` | Window background, side rails, cards and fields, quiet fills, the accent's pale fill (hover, your messages); `--qr-surface` stays white behind QR codes in dark mode |
+| Ink | `--ink`, `--muted`, `--faint`, `--on-accent`, `--qr-ink` | Text, secondary text, hints and metadata, text on a filled accent; `--qr-ink` stays dark on `--qr-surface` |
 | Rules | `--line`, `--line-strong` | Borders and separators; hovered or emphasised borders |
 | Accent | `--accent`, `--accent-deep` | Primary actions, links, selection; their hover and pressed state |
 | Status | `--ok`, `--info` / `--info-wash`, `--warn` / `--warn-ink` / `--warn-wash` / `--warn-line`, `--alert` / `--alert-wash` / `--alert-line` | Connected, information, needs attention (comment highlights), errors |
@@ -30,7 +32,7 @@ These follow the product principles in `crates/margin-editor/SPEC.md` §1.
 | Headings | `--font-h1` … `--font-h6` (34 / 24 / 19 / 16.5 / 15 / 13.5, weight 600) with `--track-h1` … `--track-h6` | The editor's title and heading fields **and** every read-only page (`.ui-md`): a page reads the same edited and rendered |
 | Prose | `--font-prose` (Rich and read-only pages, 15.5/26), `--font-prose-mono` (Live, 14/25), `--font-source` (Source, code blocks, 13.5/22), `--text-code` | Body text in each mode |
 | Interface roles | `--font-ui` (menu items, fields, ghost buttons), `--font-control` (buttons), `--font-hint` (hints, status bar), `--font-label` + `--track-label` (uppercase section labels), `--font-mono-ui` (shortcuts, cell addresses, counts), `--font-title` (a dialog's title) | Every control and its text, through `type-ui`, `type-control`, `type-hint`, `type-label`, `type-mono-ui`, `type-title` |
-| Tables | `--font-table`, `--font-table-head`, `--font-table-label`, `--font-table-number`; `--ledger-*` in `table.css` derive from the accent ramp | A light header (`--wash`, `--muted` 600 labels, a `--line-strong` rule), rows divided by `--line`, accent only for focus and selection |
+| Tables | `--font-table`, `--font-table-head`, `--font-table-label`, `--font-table-number`, `--cell-edit`, `--cell-head-edit`; `--ledger-*` in `table.css` derive from the accent ramp | A light header (`--wash`, `--muted` 600 labels, a `--line-strong` rule), rows divided by `--line`, accent only for focus and selection |
 | Elevation | `--shadow-pop` (popovers), `--shadow-menu`, `--shadow-bar` (the floating toolbar), `--shadow-side` (the comments drawer on narrow windows), `--scrim` (`bg-scrim`, behind a dialog) | Anything above the page |
 | Editor | `--toolbar*`, `--selected-text`, `--ink-strong`, `--punct`, `--accent-soft`, `--accent-ring`, `--accent-a08/28` | The format bar, text selection, bold, Markdown punctuation, cell selection, focus rings, resolved comment ink |
 
@@ -48,7 +50,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Segmented` | Mutually exclusive modes side by side, or levels of one setting (Off · Read · Read + edit) | `Segmented { label, items: Vec<Segment { id: String, label, tip, selected }>, onselect(index) }` |
 | `Disclosure` | A toggle that shows or hides the part below it (Space details, Enter a gateway URL manually). Its chevron points down while open. | `Disclosure { label, expanded, ontoggle, id?, hint?, controls? }` |
 | `Tabs` | Views of one place, with counts | `Tabs { items: Vec<TabItem { label, count }>, selected, onselect(index) }` |
-| `NavItem` | An entry of a side navigation | `NavItem { label, hint?, leading?, count?: (n, Tone), dot?, selected?, indent?, onclick }` |
+| `NavItem` | An entry of a side navigation; with `expanded`, a trailing chevron folds/unfolds its nested entries | `NavItem { label, id?, hint?, leading?, count?: (n, Tone), dot?, selected?, indent?, depth?, expanded?, toggle_id?, ontoggle?, onclick }` |
 
 ### Dialogs
 
@@ -130,7 +132,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Tag` | The people who can chat with a space's Telegram bot |
 | `Dialog` / `DialogFrame` / `DialogHeader` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`), with a `DialogHeader` on each of its pages: the list, a space's settings, the Telegram bot guide and, through `Wizard`, the new-space wizard |
 | `Wizard` / `Steps` / `Choice` | The new-space wizard (Spaces → New space…): its steps, and Start empty or Import from Git; `Steps` alone above the Telegram bot guide it opens |
-| `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, Google permissions per service |
+| `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, Google permissions per service, Osom appearance (System · Light · Dark), Gallery theme (Light · Dark) |
 | `Disclosure` | Manual gateway URL, space details, Telegram token instructions, a new space's own id and agents |
 | `Tabs` | Topic page |
 | `NavItem` | Topics sidebar (Today, Inbox, topics, sub-topics) |

@@ -85,11 +85,6 @@ pub fn apple_keys() -> bool {
     cfg!(target_vendor = "apple")
 }
 
-/// Open a link in the system browser.
-pub fn open_url(url: &str) {
-    let _ = webbrowser::open(url);
-}
-
 /// The app's window, for its title. Absent when a test hosts the document.
 #[derive(Clone)]
 pub struct Window(std::sync::Arc<dyn dioxus_native::winit::window::Window>);

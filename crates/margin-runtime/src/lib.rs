@@ -1,7 +1,8 @@
 //! What an app runs around its interface: the window it opens (`launch`),
 //! blocking work and agent turns off the UI thread (`worker`), the restart
 //! into a newer build (`restart`), where a native text field draws its
-//! text (`field`), and the links the system opens the app with (`opened`).
+//! text (`field`), the links the system opens the app with (`opened`),
+//! and the links the app opens in a browser (`open_url`).
 //! Nothing here knows the notebook.
 use margin_ui::prelude::*;
 
@@ -19,6 +20,7 @@ mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
 pub mod opened;
+pub mod theme;
 pub mod worker;
 
 /// In a browser, restarting into a newer build is the reload button.
@@ -63,6 +65,17 @@ pub fn toggle_zoom() {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(window) = try_consume_context::<std::sync::Arc<dyn dioxus_native::winit::window::Window>>() {
         window.set_maximized(!window.is_maximized());
+    }
+}
+
+/// Open a link outside the app: in the system browser, or in a browser a
+/// new tab.
+pub fn open_url(url: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = webbrowser::open(url);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window() {
+        let _ = window.open_with_url_and_target(url, "_blank");
     }
 }
 

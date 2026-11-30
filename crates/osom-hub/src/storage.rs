@@ -3,6 +3,7 @@
 //! `~/.config/margin/` when there is nothing newer), `localStorage` and an
 //! optional `config.json` beside the page in a browser.
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod migration;
@@ -39,8 +40,18 @@ fn site_connection(published: Option<crate::Endpoints>, previous: Option<crate::
     }
 }
 
-/// Persisted shell panel layout (open state and pixel widths).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// The user's appearance choice: follow the OS/browser, or pin light or dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Persisted shell panel layout (open state, pixel widths, folded topics per space, and theme).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiLayout {
     #[serde(default = "default_true")]
     pub left_open: bool,
@@ -50,6 +61,10 @@ pub struct UiLayout {
     pub left_width: f64,
     #[serde(default = "default_chat_width")]
     pub chat_width: f64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folded_topics: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    pub theme: ThemePreference,
 }
 
 fn default_true() -> bool {
@@ -71,6 +86,8 @@ impl Default for UiLayout {
             chat_open: true,
             left_width: default_left_width(),
             chat_width: default_chat_width(),
+            folded_topics: BTreeMap::new(),
+            theme: ThemePreference::System,
         }
     }
 }
@@ -79,6 +96,7 @@ impl UiLayout {
     pub fn clamped(mut self) -> Self {
         self.left_width = self.left_width.clamp(170.0, 420.0);
         self.chat_width = self.chat_width.clamp(260.0, 640.0);
+        self.folded_topics.retain(|_, topics| !topics.is_empty());
         self
     }
 }
@@ -296,7 +314,7 @@ mod imp {
         }
 
         pub fn save(&self) -> Result<()> {
-            let text = serde_json::to_string_pretty(&self.clamped()).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string_pretty(&self.clone().clamped()).map_err(|e| e.to_string())?;
             crate::spaces::write_atomic(&Self::path(), (text + "\n").as_bytes())
         }
     }
@@ -555,12 +573,32 @@ mod imp {
             if !response.status().is_success() {
                 return None;
             }
-            let mut site: Self = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
+            let bytes = response.bytes().await.ok()?;
+            let mut site: Self = serde_json::from_slice(&bytes).ok()?;
             if site.zeroclaw.is_empty() {
                 site.zeroclaw = Self::web_defaults().zeroclaw;
             }
             site.zeroclaw = gateway_url(&site.zeroclaw, true).ok()?.into();
-            Some(tidy(site))
+            let site = tidy(site);
+            // `scripts/dev-osom --web` signs its pages in with the dev
+            // profile's device token, once per page load: an Unpair in the
+            // page holds until it reloads. A release build never reads it.
+            #[cfg(debug_assertions)]
+            {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static SEEDED: AtomicBool = AtomicBool::new(false);
+                #[derive(serde::Deserialize)]
+                struct Dev {
+                    dev_token: Option<String>,
+                }
+                if let Ok(Dev { dev_token: Some(dev) }) = serde_json::from_slice(&bytes)
+                    && let Ok(account) = site.account()
+                    && !SEEDED.swap(true, Ordering::Relaxed)
+                {
+                    let _ = token::store(&account, &dev);
+                }
+            }
+            Some(site)
         }
 
         pub fn save(&self) -> Result<()> {
@@ -599,7 +637,7 @@ mod imp {
 
         pub fn save(&self) -> Result<()> {
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
-            let text = serde_json::to_string(&self.clamped()).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string(&self.clone().clamped()).map_err(|e| e.to_string())?;
             s.set_item(LAYOUT_KEY, &text).map_err(js_err)
         }
     }
@@ -623,16 +661,12 @@ mod imp {
             Ok(())
         }
 
-        fn key(account: &str) -> String {
-            format!("osom.v2.token.{}", crate::encode(account))
-        }
-
         pub fn load(account: &str) -> Option<String> {
             let store = storage()?;
             let get = |key: &str| store.get_item(key).ok().flatten()
                 .map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
             let url = reqwest::Url::parse(account).ok()?;
-            get(&key(account))
+            get(&crate::storage::web_token_key(account))
                 .or_else(|| get(&format!("osom.v2.adopted.{}", crate::encode(account))))
                 .or_else(|| {
                     // A relative v1 token was already isolated by the page origin, including its scheme.
@@ -645,13 +679,13 @@ mod imp {
         pub fn store(account: &str, token: &str) -> Result<()> {
             if account.is_empty() { return Err("Missing gateway account.".into()); }
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
-            s.set_item(&key(account), token.trim()).map_err(js_err)
+            s.set_item(&crate::storage::web_token_key(account), token.trim()).map_err(js_err)
         }
 
         pub fn clear(account: &str) -> Result<()> {
             if account.is_empty() { return Ok(()); }
             let Some(s) = storage() else { return Ok(()) };
-            let _ = s.remove_item(&key(account));
+            let _ = s.remove_item(&crate::storage::web_token_key(account));
             let _ = s.remove_item(&format!("osom.v2.adopted.{}", crate::encode(account)));
             if let Ok(url) = reqwest::Url::parse(account)
                 && let Some(origin) = web_sys::window().and_then(|w| w.location().origin().ok())
@@ -792,6 +826,13 @@ pub(crate) mod known {
 }
 pub use imp::{local_tz_offset_secs, token};
 
+/// Where a browser keeps its device token for the gateway `account`
+/// (`Endpoints::account`), in `localStorage`.
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_token_key(account: &str) -> String {
+    format!("osom.v2.token.{}", crate::encode(account))
+}
+
 #[cfg(all(test, unix))]
 mod local_time_tests {
     /// The offset in effect at each instant, daylight saving included: not
@@ -821,6 +862,13 @@ mod tests {
     use std::path::Path;
 
     use crate::Endpoints;
+
+    #[test]
+    fn a_browser_keeps_its_token_under_the_encoded_site_gateway() {
+        // Browsers already hold tokens under this key: it must not change.
+        let site = Endpoints::new("", "http://localhost:8080/_zeroclaw", "").account().unwrap();
+        assert_eq!(super::web_token_key(&site), "osom.v2.token.http%3A%2F%2Flocalhost%3A8080%2F_zeroclaw");
+    }
 
     #[test]
     fn an_installed_iphone_profile_recovers_only_after_confirming_its_original_url() {
@@ -873,5 +921,40 @@ mod tests {
             platform_config_dir(home, "osom", false),
             home.join(".config/osom")
         );
+    }
+
+    #[test]
+    fn ui_layout_preserves_folded_topics_and_reads_older_files() {
+        let old: super::UiLayout = serde_json::from_str(r#"{"left_open":true,"chat_open":false,"left_width":240.0,"chat_width":320.0}"#).unwrap();
+        assert!(old.folded_topics.is_empty());
+        assert!(!old.chat_open);
+
+        let mut layout = old;
+        layout.folded_topics.insert("personal".into(), ["people".into(), "house".into()].into_iter().collect());
+        layout.folded_topics.insert("empty".into(), Default::default());
+        let saved = serde_json::to_string(&layout.clamped()).unwrap();
+        let reloaded: super::UiLayout = serde_json::from_str(&saved).unwrap();
+        assert_eq!(reloaded.folded_topics.len(), 1);
+        assert!(reloaded.folded_topics["personal"].contains("people"));
+        assert!(reloaded.folded_topics["personal"].contains("house"));
+        assert_eq!(reloaded.theme, super::ThemePreference::System);
+    }
+
+    #[test]
+    fn ui_layout_persists_theme_preference_and_defaults_to_system() {
+        let old: super::UiLayout = serde_json::from_str(r#"{"left_open":true}"#).unwrap();
+        assert_eq!(old.theme, super::ThemePreference::System);
+
+        for (pref, expected_json) in [
+            (super::ThemePreference::System, r#""theme":"system""#),
+            (super::ThemePreference::Light, r#""theme":"light""#),
+            (super::ThemePreference::Dark, r#""theme":"dark""#),
+        ] {
+            let layout = super::UiLayout { theme: pref, ..Default::default() };
+            let saved = serde_json::to_string(&layout).unwrap();
+            assert!(saved.contains(expected_json), "expected {expected_json} in {saved}");
+            let reloaded: super::UiLayout = serde_json::from_str(&saved).unwrap();
+            assert_eq!(reloaded.theme, pref);
+        }
     }
 }

@@ -3,7 +3,7 @@ use super::*;
 #[derive(Deserialize)]
 struct ConnectedBot {
     username: String,
-    channel: Option<String>,
+    channel: Option<TelegramChannelId>,
     /// What Telegram calls the person just let in, when it said.
     #[serde(default)]
     name: Option<TelegramName>,
@@ -53,11 +53,11 @@ impl ZeroClaw {
         self.connection_action(id, "telegram/claim/cancel", json!({})).await
     }
 
-    pub async fn telegram_health(&self, id: &str, channel: &str) -> Result<TelegramHealth> {
+    pub async fn telegram_health(&self, id: &str, channel: &TelegramChannelId) -> Result<TelegramHealth> {
         self.get(&format!(
             "/api/spaces/{}/connections/telegram/status?channel={}",
             encode(id),
-            encode(channel)
+            encode(channel.as_str())
         ))
         .await
     }
@@ -109,7 +109,7 @@ impl ZeroClaw {
     pub async fn look_up_telegram_names(
         &self,
         id: &str,
-        channel: &str,
+        channel: &TelegramChannelId,
         token: Option<&str>,
     ) -> Result<std::collections::BTreeMap<String, TelegramName>> {
         let path = format!("/api/spaces/{}/connections/telegram/people/names", encode(id));
@@ -209,12 +209,12 @@ impl ZeroClaw {
     }
 
     /// Stop `person` (a username or numeric ID) from chatting with a bot.
-    pub async fn remove_telegram_person(&self, id: &str, channel: &str, person: &str) -> Result<()> {
+    pub async fn remove_telegram_person(&self, id: &str, channel: &TelegramChannelId, person: &str) -> Result<()> {
         self.connection_action(id, "telegram/people/remove", json!({ "channel": channel, "person": person }))
             .await
     }
 
-    pub async fn disconnect_telegram(&self, id: &str, channel: &str) -> Result<()> {
+    pub async fn disconnect_telegram(&self, id: &str, channel: &TelegramChannelId) -> Result<()> {
         self.connection_action(id, "telegram/disconnect", json!({ "channel": channel }))
             .await
     }

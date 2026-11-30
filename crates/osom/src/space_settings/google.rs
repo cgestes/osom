@@ -1,16 +1,16 @@
 use super::*;
-use hub::{GoogleAccess, GoogleAccount, GoogleService, ScopeState, google_scope_purpose};
+use hub::{GoogleAccess, GoogleAccount, GoogleService, PermissionGroup, ScopeState, google_scope_purpose};
 
 const CLOUD: &str = "https://console.cloud.google.com";
 
-fn service_icon(service: GoogleService) -> Icon {
-    match service {
-        GoogleService::Drive => Icon::Folder,
-        GoogleService::Gmail => Icon::Inbox,
-        GoogleService::Docs => Icon::File,
-        GoogleService::Sheets => Icon::Table,
-        GoogleService::Account => Icon::Person,
-        GoogleService::Other => Icon::Link,
+fn service_icon(group: PermissionGroup) -> Icon {
+    match group {
+        PermissionGroup::Service(GoogleService::Drive) => Icon::Folder,
+        PermissionGroup::Service(GoogleService::Gmail) => Icon::Inbox,
+        PermissionGroup::Service(GoogleService::Docs) => Icon::File,
+        PermissionGroup::Service(GoogleService::Sheets) => Icon::Table,
+        PermissionGroup::Account => Icon::Person,
+        PermissionGroup::Other => Icon::Link,
     }
 }
 
@@ -128,7 +128,7 @@ fn GuideStep(number: usize, title: String, children: Element) -> Element {
 }
 
 fn open_button(label: &'static str, url: String) -> Element {
-    rsx! { div { Button { label, text: label, icon: Icon::Open, onclick: move |_| margin_editor::open_url(&url) } } }
+    rsx! { div { Button { label, text: label, icon: Icon::Open, onclick: move |_| margin_runtime::open_url(&url) } } }
 }
 
 /// Creating the Google Cloud Web client this space signs in with: the
@@ -155,7 +155,7 @@ fn GoogleCloudGuide(access: GoogleAccess, callback: String) -> Element {
                             {
                                 let url = format!("{CLOUD}/apis/library/{id}");
                                 rsx! { Button { key: "{id}", label: format!("Enable the {name}"), text: name, icon: Icon::Open,
-                                    onclick: move |_| margin_editor::open_url(&url) } }
+                                    onclick: move |_| margin_runtime::open_url(&url) } }
                             }
                         }
                     }

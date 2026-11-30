@@ -116,7 +116,7 @@ fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
         div { class: "flex flex-wrap items-center gap-2",
             Button { label: "Open BotFather", text: if opened() { "Reopen BotFather" } else { "Open BotFather" }, icon: Icon::Open,
                 variant: if opened() { Variant::Default } else { Variant::Primary },
-                onclick: move |_| { margin_editor::open_url(BOTFATHER_CREATE); opened.set(true); } }
+                onclick: move |_| { margin_runtime::open_url(BOTFATHER_CREATE); opened.set(true); } }
             Button { label: "Use an existing bot", text: "Use an existing bot", variant: Variant::Ghost,
                 onclick: move |_| onnext.call(true) }
         }
@@ -190,7 +190,7 @@ pub(super) fn BotToken(
                     Rows { CopyLine { label: "Command for BotFather", value: "/mybots" } }
                     div { class: "text-small text-muted", "Send it to BotFather, choose your bot, then open API Token." }
                     div { class: "flex", Button { label: "Open my bots in BotFather", text: "Open BotFather", icon: Icon::Open,
-                        onclick: move |_| margin_editor::open_url(BOTFATHER_EXISTING) } }
+                        onclick: move |_| margin_runtime::open_url(BOTFATHER_EXISTING) } }
                 }
             }
         }
@@ -232,9 +232,6 @@ fn StartTap(
         let id = id.clone();
         async move {
             loop {
-                #[cfg(target_arch = "wasm32")]
-                gloo_timers::future::TimeoutFuture::new(2000).await;
-                #[cfg(not(target_arch = "wasm32"))]
                 hub::pause(std::time::Duration::from_secs(2)).await;
                 let Some(live) = gateway() else { continue };
                 match live.zc.telegram_claim(&id).await {
@@ -260,7 +257,7 @@ fn StartTap(
         p { class: GUIDE_TEXT, "Open @{bot.username} in Telegram and tap Start. Osom connects the account that taps it, so there is no username to type." }
         div { class: "flex",
             Button { id: "telegram-open-start", label: format!("Open @{} in Telegram", bot.username), text: "Open the bot and tap Start", icon: Icon::Open,
-                variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&open) }
+                variant: Variant::Primary, onclick: move |_| margin_runtime::open_url(&open) }
         }
         if !cfg!(target_os = "ios") {
             div { class: "flex items-center gap-3",
@@ -314,7 +311,7 @@ fn TestChat(
                 let url = model::bot_link(name);
                 rsx! { div { class: "flex",
                     Button { label: format!("Open @{name} in Telegram"), text: "Open bot in Telegram", icon: Icon::Open,
-                        variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&url) }
+                        variant: Variant::Primary, onclick: move |_| margin_runtime::open_url(&url) }
                 } }
             }
         } else {
@@ -518,7 +515,7 @@ pub(crate) fn TelegramOnboarding(
                     p { class: GUIDE_TEXT, "{person} can now chat with {title}’s agent. The bot just said hello in Telegram." }
                     div { class: "flex flex-wrap gap-2",
                         Button { label: format!("Open @{username} in Telegram"), text: "Open the chat", icon: Icon::Open,
-                            onclick: move |_| margin_editor::open_url(&url) }
+                            onclick: move |_| margin_runtime::open_url(&url) }
                         Button { id: "telegram-done", label: "Done", variant: Variant::Primary,
                             onclick: move |_| onclose.call(Some(format!("@{username} is connected."))) }
                     }
@@ -609,7 +606,7 @@ mod tests {
     #[test]
     fn the_chat_test_names_who_writes_first() {
         let mut bot = TelegramChannel {
-            channel: "telegram.osom_bot_1".into(),
+            channel: TelegramChannelId::osom_bot(1),
             username: Some("family_osom_bot".into()),
             bot_id: None,
             enabled: true,
@@ -632,7 +629,7 @@ mod tests {
         use margin_editor::testing::{has, open, text};
         let mut doc = open(VirtualDom::new(|| {
             let gateway = use_signal(|| None::<Live>);
-            let bot = VerifiedBot { channel: "telegram.osom_bot_1".into(), username: "family_osom_bot".into() };
+            let bot = VerifiedBot { channel: hub::TelegramChannelId::osom_bot(1), username: "family_osom_bot".into() };
             rsx! { div { id: "start-step",
                 StartTap { gateway, space_id: "family", bot, link: "https://t.me/family_osom_bot?start=abc", onconnected: |_| {}, onrenew: |_| {} }
             } }

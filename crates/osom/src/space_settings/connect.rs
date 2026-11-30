@@ -97,10 +97,10 @@ pub(crate) fn ConnectGoogle(
                 }
                 match data.sign_in.clone().filter(|_| flow_matches) {
                     Some(GoogleSignIn::Waiting { url, .. }) => rsx! {
-                        PendingGoogle { space: space.id.clone(), url, reload: move |_| status.restart() }
+                        PendingGoogle { space: space.id.clone(), url, gateway, reload: move |_| status.restart() }
                     },
                     Some(GoogleSignIn::Checking) => rsx! {
-                        PendingGoogle { space: space.id.clone(), reload: move |_| status.restart() }
+                        PendingGoogle { space: space.id.clone(), gateway, reload: move |_| status.restart() }
                     },
                     Some(GoogleSignIn::Ready { account, ticket, requested }) => {
                         let requested = asked(requested, account.access);

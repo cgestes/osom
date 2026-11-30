@@ -166,7 +166,7 @@ textarea.body-editor {
     position: absolute; right: -4px; z-index: 4;
     display: flex; align-items: center; gap: 3px;
     padding: 0 2px; border-radius: var(--radius-s);
-    background: rgba(243, 242, 239, .9);
+    background: var(--rail);
 }
 .code-tools.menu-open { z-index: 30; }
 .notebook.embedded .code-tools { right: 0; }

@@ -45,7 +45,7 @@ pub(super) async fn test_chat(
     let enabled = bot_api::enabled_channels(&bots)?;
     let ready: Vec<(&TelegramChannel, String)> = bot_api::bot_tokens(&state.config.get().zeroclaw.dir(), &enabled)
         .into_iter()
-        .filter_map(|(channel, token)| Some((bots.iter().find(|bot| bot.channel == channel)?, token)))
+        .filter_map(|(channel, token)| Some((bots.iter().find(|bot| bot.channel.as_str() == channel)?, token)))
         .collect();
     if ready.is_empty() {
         return Err(fail(

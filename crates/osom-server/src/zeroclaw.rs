@@ -348,10 +348,10 @@ pub fn read_token(path: &Path) -> Option<String> {
     (!token.is_empty()).then(|| token.to_string())
 }
 
-/// Save this server's device token, readable only by its owner, with a
-/// `.gitignore` beside it: ZeroClaw's folder is often a git repository that
-/// gets pushed.
-pub fn write_token(path: &Path, token: &str) -> Result<(), String> {
+/// Save a file of this server's own (its device token, its id), readable
+/// only by its owner and listed in a `.gitignore` beside it: ZeroClaw's
+/// folder is often a git repository that gets pushed.
+pub fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -368,7 +368,7 @@ pub fn write_token(path: &Path, token: &str) -> Result<(), String> {
     let mut file = options
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    file.write_all(token.as_bytes())
+    file.write_all(text.as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -463,8 +463,8 @@ mod tests {
     fn the_token_is_kept_out_of_git() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("osom/zeroclaw-token");
-        write_token(&path, "zc_secret").expect("written");
-        write_token(&path, "zc_again").expect("rewritten");
+        write_private(&path, "zc_secret").expect("written");
+        write_private(&path, "zc_again").expect("rewritten");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "zc_again");
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("osom/.gitignore")).expect("ignore"),

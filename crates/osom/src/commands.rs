@@ -38,7 +38,7 @@ fn setup(gateway: &str) -> Result<(), String> {
 
 fn discover() -> Result<(), String> {
     let current = Endpoints::load().map(|e| e.zeroclaw).unwrap_or_default();
-    let found = hub::block_on(hub::discovery::discover_stream(&current, |_| {}));
+    let found = hub::block_on(hub::discovery::discover_stream(&current, None, false, |_| {}));
     if found.gateways.is_empty() {
         if let Some(msg) = found.message {
             return Err(msg);

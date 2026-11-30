@@ -188,6 +188,71 @@ fn param(query: &str, name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+impl Ui {
+    /// Open the waiting link: switch to its space when another is shown,
+    /// then, once the space is read, go where the link points.
+    pub(crate) fn follow_link(mut self) {
+        let Some(link) = self.link.peek().clone() else { return };
+        let Some(live) = self.live() else { return };
+        if live.endpoints.space != link.space() {
+            let target = self.spaces.peek().iter().find(|s| s.enabled && s.id == link.space()).cloned();
+            match target {
+                Some(target) => {
+                    self.switch_space(target);
+                    if self.live.peek().as_ref().is_none_or(|l| l.endpoints.space != link.space()) {
+                        self.link.set(None);
+                    }
+                }
+                // The list of spaces is not read yet.
+                None if self.spaces.peek().is_empty() => {}
+                None => {
+                    self.link.set(None);
+                    self.link_error.set(Some(format!(
+                        "This link is to the space “{}”, which this gateway does not have.",
+                        link.space()
+                    )));
+                }
+            }
+            return;
+        }
+        let Some((place, tab, pane)) = self.ws.peek().as_ref().map(|ws| link.destination(ws)) else {
+            return;
+        };
+        self.link.set(None);
+        self.link_error.set(None);
+        // The page the link opens shows, whatever was open over the window.
+        self.close_spaces();
+        self.close_connection();
+        self.status_menu_open.set(false);
+        self.new_topic_modal.set(false);
+        self.go(place);
+        self.tab.set(tab);
+        if pane != Pane::Tab {
+            self.open(pane);
+        }
+    }
+}
+
+/// In a browser opened by a link: open it in the Osom app instead, once or
+/// from now on (`link::open_in_app`).
+#[component]
+pub(super) fn OpenInApp() -> Element {
+    let mut ui = use_context::<Ui>();
+    let Some(url) = ui.app_link.read().clone() else { return rsx! {} };
+    let always = url.clone();
+    rsx! {
+        Banner { id: "osom-open-in-app", text: "This link also opens in the Osom app.", tone: Tone::Info,
+            actions: rsx! {
+                Button { id: "osom-open-in-app-once", label: "Open this link in the Osom app", text: "Open in Osom", variant: Variant::Primary,
+                    onclick: move |_| { ui.app_link.set(None); link::open_in_app(&url, false) } }
+                Button { id: "osom-open-in-app-always", label: "Open links in the Osom app on this device from now on", text: "Always on this device",
+                    onclick: move |_| { ui.app_link.set(None); link::open_in_app(&always, true) } }
+                Button { id: "osom-open-in-app-dismiss", label: "Stay in the browser", text: "Not now", variant: Variant::Ghost,
+                    onclick: move |_| ui.app_link.set(None) }
+            } }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

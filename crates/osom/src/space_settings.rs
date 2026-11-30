@@ -14,62 +14,11 @@ use google::GoogleClientSetup;
 use google::GooglePermissions;
 use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
+    TelegramChannelId,
 };
+use hub::GoogleService;
 use people::BotPeople;
 pub(crate) use telegram::{BotEntry, TelegramOnboarding};
-
-#[derive(Clone, Copy, Debug)]
-enum Service {
-    Drive,
-    Gmail,
-    Docs,
-    Sheets,
-}
-use Service::*;
-
-impl Service {
-    fn label(self) -> &'static str {
-        match self {
-            Drive => "Google Drive",
-            Gmail => "Gmail",
-            Docs => "Google Docs",
-            Sheets => "Google Sheets",
-        }
-    }
-    fn icon(self) -> Icon {
-        match self {
-            Drive => Icon::Folder,
-            Gmail => Icon::Inbox,
-            Docs => Icon::File,
-            Sheets => Icon::Table,
-        }
-    }
-    fn choices(self) -> &'static [(Access, &'static str)] {
-        use Access::{Off, Read, Write};
-        match self {
-            Drive => &[(Off, "Off"), (Read, "Read"), (Write, "Read + upload")],
-            Gmail => &[(Off, "Off"), (Read, "Read")],
-            Docs | Sheets => &[(Off, "Off"), (Read, "Read"), (Write, "Read + edit")],
-        }
-    }
-    fn get(self, a: GoogleAccess) -> Access {
-        match self {
-            Drive => a.drive,
-            Gmail if a.gmail => Access::Read,
-            Gmail => Access::Off,
-            Docs => a.docs,
-            Sheets => a.sheets,
-        }
-    }
-    fn set(self, a: &mut GoogleAccess, level: Access) {
-        match self {
-            Drive => a.drive = level,
-            Gmail => a.gmail = level != Access::Off,
-            Docs => a.docs = level,
-            Sheets => a.sheets = level,
-        }
-    }
-}
 
 /// What a finished sign-in asked Google for. An older gateway does not say,
 /// and only reports what was granted.
@@ -123,19 +72,10 @@ fn GooglePartial(email: String, requested: GoogleAccess, granted: GoogleAccess, 
 }
 
 pub(super) fn summary(a: GoogleAccess) -> String {
-    [Drive, Gmail, Docs, Sheets]
+    GoogleService::ALL
         .into_iter()
-        .filter_map(|service| {
-            let selected = service.get(a);
-            if selected == Access::Off {
-                return None;
-            }
-            let (_, label) = service
-                .choices()
-                .iter()
-                .find(|(level, _)| *level == selected)?;
-            Some(format!("{} · {label}", service.label()))
-        })
+        .filter(|service| service.level(a) != Access::Off)
+        .map(|service| format!("{} · {}", service.label(), service.level_label(service.level(a))))
         .collect::<Vec<_>>()
         .join(" / ")
 }
@@ -145,26 +85,21 @@ pub(super) fn summary(a: GoogleAccess) -> String {
 /// includes reading it; Gmail stays read-only.
 #[component]
 pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] disabled: bool) -> Element {
-    const WRITES: [(Service, &str, &str); 3] = [
-        (Drive, "Upload files to Drive", "Adds files from this space. It can’t change or delete your other files."),
-        (Docs, "Create and edit Docs", "Any document this Google account can edit."),
-        (Sheets, "Create and edit Sheets", "Any spreadsheet this Google account can edit."),
-    ];
     let current = access();
     rsx! {
         div { id: "space-google-choices", class: "flex flex-col gap-3",
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Search and read" }
                 div { class: "grid grid-cols-2 max-sm:grid-cols-1 gap-x-4",
-                    for service in [Drive, Gmail, Docs, Sheets] {
+                    for service in GoogleService::ALL {
                         CheckOption {
                             key: "{service.label()}",
                             id: format!("space-read-{service:?}"),
                             label: service.label(),
-                            checked: service.get(current) != Access::Off,
+                            checked: service.level(current) != Access::Off,
                             disabled,
                             onclick: move |_| {
-                                let on = service.get(access()) != Access::Off;
+                                let on = service.level(access()) != Access::Off;
                                 service.set(&mut access.write(), if on { Access::Off } else { Access::Read });
                             },
                         }
@@ -173,16 +108,16 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
             }
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Make changes" }
-                for (service, label, hint) in WRITES {
+                for (service, (label, hint)) in GoogleService::ALL.into_iter().filter_map(|s| Some((s, s.change()?))) {
                     CheckOption {
                         key: "{label}",
                         id: format!("space-write-{service:?}"),
                         label,
                         hint: hint.to_string(),
-                        checked: service.get(current) == Access::Write,
+                        checked: service.level(current) == Access::Write,
                         disabled,
                         onclick: move |_| {
-                            let on = service.get(access()) == Access::Write;
+                            let on = service.level(access()) == Access::Write;
                             service.set(&mut access.write(), if on { Access::Read } else { Access::Write });
                         },
                     }
@@ -194,18 +129,18 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
 }
 
 #[component]
-fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -> Element {
-    let ui = use_context::<Ui>();
+fn PendingGoogle(
+    space: String,
+    url: Option<String>,
+    gateway: Signal<Option<Live>>,
+    reload: EventHandler<()>,
+) -> Element {
     use_future(move || {
-        let live = ui.live();
         let id = space.clone();
         async move {
-            let Some(live) = live else { return };
             loop {
-                #[cfg(target_arch = "wasm32")]
-                gloo_timers::future::TimeoutFuture::new(3000).await;
-                #[cfg(not(target_arch = "wasm32"))]
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                hub::pause(std::time::Duration::from_secs(3)).await;
+                let Some(live) = gateway() else { continue };
                 match live.zc.google_sign_in(&id).await {
                     Ok(Some(GoogleSignIn::Waiting { .. } | GoogleSignIn::Checking)) => {}
                     _ => {
@@ -224,7 +159,7 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
                     text: "Continue with Google",
                     icon: Icon::Open,
                     variant: Variant::Primary,
-                    onclick: move |_| margin_editor::open_url(&url),
+                    onclick: move |_| margin_runtime::open_url(&url),
                 }
             }
             Button {
@@ -237,13 +172,13 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
 }
 
 enum Action {
-    RemoveBot(String),
+    RemoveBot(TelegramChannelId),
     /// Stop one person (channel, identity, their name as shown) from
     /// chatting with a bot.
-    RemovePerson(String, String, String),
+    RemovePerson(TelegramChannelId, String, String),
     /// Ask Telegram what the bot's people are called (channel, and the
     /// bot's token when the gateway can't read it).
-    LookUpNames(String, Option<String>),
+    LookUpNames(TelegramChannelId, Option<String>),
     Start(GoogleAccess, Option<GoogleSetup>),
     /// Confirm the account Google returned, with the access it granted.
     Confirm(String, GoogleAccess),
@@ -257,10 +192,10 @@ fn BotRow(
     bot: TelegramChannel,
     busy: bool,
     ontest: EventHandler<TelegramChannel>,
-    onremove: EventHandler<String>,
+    onremove: EventHandler<TelegramChannelId>,
     onaddperson: EventHandler<()>,
-    onremoveperson: EventHandler<(String, String, String)>,
-    onlookup: EventHandler<(String, Option<String>)>,
+    onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
+    onlookup: EventHandler<(TelegramChannelId, Option<String>)>,
 ) -> Element {
     let test_bot = bot.clone();
     let people = bot.clone();
@@ -273,7 +208,7 @@ fn BotRow(
                     let url = model::bot_link(name);
                     rsx! { Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
                         class: "max-w-full [&>.tool-caption]:min-w-0 [&>.tool-caption]:truncate",
-                        variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) } }
+                        variant: Variant::Ghost, onclick: move |_| margin_runtime::open_url(&url) } }
                 }
             } else {
                 span { class: "min-w-0 type-ui text-ink break-all", "Gateway channel · {bot.channel}" }
@@ -289,7 +224,8 @@ fn BotRow(
                 Button { label: format!("Test {}", bot.display_name()),
                     text: "Test chat", disabled: busy, onclick: move |_| ontest.call(test_bot.clone()) }
             }
-            if bot.channel.starts_with("telegram.osom_bot_") {
+            // Only a bot added here can be disconnected here.
+            if bot.channel.is_osom_bot() {
                 Button { label: "Disconnect Telegram bot", text: "Disconnect", variant: Variant::Ghost,
                     disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
             }
@@ -315,7 +251,7 @@ fn GatewayGmailRow(gmail: GatewayGmail) -> Element {
     rsx! {
         div { id: "space-gateway-gmail", class: "flex flex-col gap-1",
             div { class: "flex flex-wrap items-center gap-1.5 type-ui text-ink",
-                {Gmail.icon().svg("w-4 h-4 flex-none text-muted")} "Gmail"
+                {Icon::Inbox.svg("w-4 h-4 flex-none text-muted")} "Gmail"
                 if let Some(email) = account { span { class: "min-w-0 break-all", "{email}" } }
             }
             div { class: "min-w-0 [&>span]:whitespace-normal", Badge { text: status, tone } }
@@ -545,10 +481,10 @@ pub(super) fn SpaceSettings(
                             if let Some(sign_in) = data.sign_in {
                                 match sign_in {
                                     GoogleSignIn::Waiting { url, access: requested } if requested == access() => rsx! {
-                                        PendingGoogle { space: space.id.clone(), url, reload: move |_| status.restart() }
+                                        PendingGoogle { space: space.id.clone(), url, gateway: ui.live, reload: move |_| status.restart() }
                                     },
                                     GoogleSignIn::Checking => rsx! {
-                                        PendingGoogle { space: space.id.clone(), reload: move |_| status.restart() }
+                                        PendingGoogle { space: space.id.clone(), gateway: ui.live, reload: move |_| status.restart() }
                                     },
                                     GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() && account.access != asked(requested, account.access) => {
                                         let requested = asked(requested, account.access);
@@ -628,5 +564,23 @@ pub(super) fn SpaceSettings(
             } }
             SpaceDetails { space, busy, onupdated, onback }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    /// The window runs no Tokio runtime of its own: a Google sign-in left
+    /// open in a browser waits on the hub's timer, not one that panics here.
+    #[test]
+    fn a_pending_google_sign_in_waits_without_its_own_runtime() {
+        use margin_editor::testing::{open, render, text};
+        let mut doc = open(VirtualDom::new(|| {
+            let gateway = use_signal(|| Live::new(Endpoints::new("", "http://127.0.0.1:9", "")).ok());
+            rsx! { div { id: "pending-google", PendingGoogle { space: "family", gateway, reload: |_| {} } } }
+        }));
+        render(&mut doc);
+        assert!(text(&doc, "pending-google").contains("Check sign-in"));
     }
 }

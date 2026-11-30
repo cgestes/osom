@@ -17,7 +17,7 @@
 use super::*;
 use crate::config::ConfigStore;
 use futures_util::stream::{self, StreamExt};
-use osom_integrations::{TelegramChannel, TelegramName, VerifiedBot, is_telegram_id, osom_bot_id};
+use osom_integrations::{TelegramChannel, TelegramChannelId, TelegramName, VerifiedBot, is_telegram_id};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -192,13 +192,13 @@ pub(super) fn mark_readable(dir: &std::path::Path, bots: &mut [TelegramChannel])
     let channels: Vec<&str> = bots.iter().map(|b| b.channel.as_str()).collect();
     let readable: BTreeSet<String> = bot_api::bot_tokens(dir, &channels).into_iter().map(|(channel, _)| channel).collect();
     for bot in bots {
-        bot.token_readable = readable.contains(&bot.channel);
+        bot.token_readable = readable.contains(bot.channel.as_str());
     }
 }
 
 #[derive(Deserialize)]
 pub(super) struct LookUp {
-    channel: String,
+    channel: TelegramChannelId,
     /// The bot's token, pasted, for a bot whose token the gateway can't read
     /// in ZeroClaw's config.
     #[serde(default)]
@@ -266,7 +266,7 @@ pub(super) async fn names(
 /// takes any token but another of the space's bots': whichever bot asks,
 /// Telegram names a person alike.
 fn is_this_bot(bot: &TelegramChannel, bots: &[TelegramChannel], verified: &VerifiedBot) -> bool {
-    let id = osom_bot_id(&verified.channel);
+    let id = verified.channel.osom_bot_id();
     let same = |b: &TelegramChannel| {
         b.channel == verified.channel
             || b.bot_id.is_some_and(|b| Some(b) == id)
@@ -282,7 +282,7 @@ mod tests {
 
     fn bot(channel: &str, bot_id: Option<u64>, username: Option<&str>) -> TelegramChannel {
         TelegramChannel {
-            channel: channel.into(),
+            channel: TelegramChannelId::parse(channel).expect("telegram.<alias>"),
             username: username.map(Into::into),
             bot_id,
             enabled: true,
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_pasted_token_is_taken_for_its_own_bot_only() {
-        let pasted = VerifiedBot { channel: "telegram.osom_bot_12345".into(), username: "Family_Bot".into() };
+        let pasted = VerifiedBot { channel: TelegramChannelId::osom_bot(12345), username: "Family_Bot".into() };
         let by_username = bot("telegram.telegram", None, Some("family_bot"));
         let by_id = bot("telegram.home", Some(12345), None);
         let unknown = bot("telegram.legacy", None, None);

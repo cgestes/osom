@@ -1,5 +1,6 @@
 /* The desktop window and the standalone notebook use the same paper and inks. */
 :root {
+  color-scheme: light;
   --page: #fcfbf8;
   --rail: #f3f2ef;
   --surface: #ffffff;
@@ -8,6 +9,10 @@
   --faint: #75716a;
   --line: #e3e0da;
   --line-strong: #cac6be;
+  --cell-edit: #f6f6fb;
+  --cell-head-edit: #efeefd;
+  --qr-surface: #ffffff;
+  --qr-ink: #22211f;
   /* Accent ramp. One hue drives buttons, tabs, links, table headers,
      selection and the dark toolbar. Alternatives that keep AA contrast for
      white text (accent / deep / pale / wash / soft / ring / toolbar):
@@ -147,6 +152,102 @@
   --font-table-head: 600 var(--text-small)/18px var(--sans);
   --font-table-label: 500 13.5px/20px var(--sans);
   --font-table-number: 400 12.5px/20px var(--mono);
+}
+
+:root[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Dark mode: calm warm charcoal paper, thin rules, luminous indigo accent (WCAG AA). */
+:root[data-theme="dark"],
+:root:has(> body > [data-theme="dark"]),
+[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #1b1a18;
+  --rail: #141412;
+  --surface: #232220;
+  --ink: #eae7e0;
+  --muted: #a9a49b;
+  --faint: #8e8980;
+  --line: #312f2c;
+  --line-strong: #47443f;
+  --cell-edit: #23233b;
+  --cell-head-edit: #2b2b4a;
+
+  /* Accent ramp adapted for dark paper */
+  --accent: #7f7ff2;
+  --accent-deep: #a9a9ff;
+  --pale: #272748;
+  --wash: #202033;
+  --accent-soft: #3d3d73;
+  --accent-ring: #8f8ff5;
+  --accent-a08: rgba(127, 127, 242, .12);
+  --accent-a28: rgba(127, 127, 242, .34);
+
+  --toolbar: #27264d;
+  --toolbar-edge: #44437a;
+  --toolbar-ink: #f1f1fd;
+  --toolbar-hover: #525196;
+
+  --selected-text: rgba(127, 127, 242, .32);
+  --ink-strong: #faf8f4;
+  --punct: rgba(169, 164, 155, .42);
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, .48);
+  --shadow-menu: 0 10px 30px rgba(0, 0, 0, .52);
+  --shadow-bar: 0 6px 18px rgba(0, 0, 0, .54);
+  --shadow-side: -8px 0 28px rgba(0, 0, 0, .46);
+  --scrim: rgba(6, 6, 5, .64);
+  --on-accent: #141320;
+
+  /* Status */
+  --ok: #5bc28f;
+  --ok-wash: #182b22;
+  --ok-line: #294d3b;
+  --info: #68b0da;
+  --info-wash: #172733;
+  --info-line: #29465c;
+  --warn: #e5a03c;
+  --warn-ink: #f2c478;
+  --warn-wash: #2c2416;
+  --warn-line: #524021;
+  --alert: #e48367;
+  --alert-wash: #2e1d18;
+  --alert-line: #59352b;
+
+  /* Where a conversation comes from */
+  --telegram: var(--info);
+  --telegram-wash: var(--info-wash);
+  --slack: #c598d4;
+  --slack-wash: #292030;
+  --chat: var(--accent);
+  --chat-wash: var(--pale);
+
+  /* Tile hues: luminous ink on deep tinted wash */
+  --hue-slate: #7cb6d4;
+  --hue-slate-wash: #1b2a33;
+  --hue-rose: #e38c84;
+  --hue-rose-wash: #301d1c;
+  --hue-clay: #de9e73;
+  --hue-clay-wash: #2e2219;
+  --hue-ochre: #dfc06a;
+  --hue-ochre-wash: #2c2718;
+  --hue-plum: #bf9adb;
+  --hue-plum-wash: #282030;
+  --hue-pine: var(--accent-deep);
+  --hue-pine-wash: var(--pale);
+
+  /* Syntax highlighting on --rail (#141412), harmonized with dark paper (WCAG AA) */
+  --syn-comment: #8e8980;
+  --syn-keyword: #a89eff;
+  --syn-string: #6ec99b;
+  --syn-number: #eb9d62;
+  --syn-type: #73bce6;
+  --syn-function: #9ba8ff;
+  --syn-constant: #da94cf;
+  --syn-attribute: #dfc06a;
+  --syn-operator: #a9a49b;
+  --syn-tag: #eb8c84;
 }
 
 .brand {

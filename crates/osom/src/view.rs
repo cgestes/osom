@@ -170,6 +170,22 @@ impl TopicView {
         }
         out
     }
+
+    /// Number of nested sub-topics under this topic at any depth.
+    pub fn descendant_count(&self) -> usize {
+        self.children.iter().map(|c| 1 + c.descendant_count()).sum()
+    }
+
+    /// Whether any nested sub-topic under this topic has unread activity.
+    pub fn has_unread_descendant(&self) -> bool {
+        self.children.iter().any(|c| c.unread || c.has_unread_descendant())
+    }
+}
+
+/// Ancestor topic IDs for `id`, from outermost to immediate parent.
+/// `"a/b/c"` → `["a", "a/b"]`; `"a"` → `[]`.
+pub fn topic_ancestors(id: &str) -> impl Iterator<Item = &str> {
+    id.match_indices('/').map(|(idx, _)| &id[..idx])
 }
 
 /// A turn the hub could not file with confidence.
@@ -229,6 +245,15 @@ pub struct TelegramGroupRow {
     pub topics: Vec<String>,
 }
 
+/// One row of the sidebar topic tree after applying folded parents.
+#[derive(Clone, Copy, Debug)]
+pub struct VisibleTopic<'a> {
+    pub topic: &'a TopicView,
+    pub depth: usize,
+    /// `None` for leaf topics, `Some(true)` when expanded, `Some(false)` when folded.
+    pub expanded: Option<bool>,
+}
+
 impl Workspace {
     pub fn find(&self, id: &str) -> Option<&TopicView> {
         self.all().find(|t| t.id == id)
@@ -249,5 +274,26 @@ impl Workspace {
         let threads = self.all().flat_map(|t| &t.threads).map(|t| (&t.key, &t.channel));
         let inbox = self.inbox.iter().map(|i| (&i.key, &i.channel));
         threads.chain(inbox).find(|(k, _)| *k == key).and_then(|(_, channel)| channel.as_deref())
+    }
+
+    /// Topics visible in the sidebar tree, skipping descendants of folded topics.
+    pub fn visible_topics<'a>(&'a self, is_folded: &impl Fn(&str) -> bool) -> Vec<VisibleTopic<'a>> {
+        fn walk<'a>(
+            topics: &'a [TopicView],
+            depth: usize,
+            is_folded: &impl Fn(&str) -> bool,
+            out: &mut Vec<VisibleTopic<'a>>,
+        ) {
+            for topic in topics {
+                let expanded = (!topic.children.is_empty()).then(|| !is_folded(&topic.id));
+                out.push(VisibleTopic { topic, depth, expanded });
+                if expanded == Some(true) {
+                    walk(&topic.children, depth + 1, is_folded, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.topics, 0, is_folded, &mut out);
+        out
     }
 }

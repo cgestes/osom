@@ -25,8 +25,15 @@ target="${CARGO_TARGET_DIR:-$root/target}"
 out="$target/osom-iphone"
 mkdir -p "$out"
 stage="$(mktemp -d "$out/build.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+hints=""
+trap '[[ -z "$hints" ]] || kill "$hints" 2>/dev/null; rm -rf "$stage"' EXIT
 app="$stage/Osom.app"
+
+# The tailnet hosts the phone is given come from a small host program
+# (osom-discovery's osom-tailnet-hints). Build it while the app builds.
+(cd "$root" && cargo build --locked --quiet --package osom-discovery --bin osom-tailnet-hints) \
+  > "$stage/hints.log" 2>&1 &
+hints=$!
 
 if [[ -z "$device" ]]; then
   xcrun devicectl list devices --json-output "$stage/devices.json" >/dev/null
@@ -96,10 +103,7 @@ fi
 
 python3 - "$app" "$stage/icons.plist" "$config" <<'PY'
 import json
-import os
 import plistlib
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -122,41 +126,17 @@ if config.is_file():
             raise SystemExit("zeroclaw must be a base URL without credentials, a query, or a fragment")
         endpoints["zeroclaw"] = settings["zeroclaw"]
     (app / "config.json").write_text(json.dumps(endpoints, indent=2) + "\n")
-
-# iOS cannot run the Tailscale CLI. Supply DNS names from the installing Mac
-# so the phone can check Osom's discovery/health endpoint itself, even before pairing.
-cli = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-def tailscale(*args):
-    return json.loads(subprocess.check_output([cli, *args, "--json"], timeout=5,
-                      env={**os.environ, "TAILSCALE_BE_CLI": "1"}, stderr=subprocess.DEVNULL))
-
-names = set()
-services = []
-serve_urls = []
-try:
-    status = tailscale("status")
-    if status.get("BackendState") == "Running":
-        peers = [status.get("Self"), *(status.get("Peer") or {}).values()]
-        names.update(p.get("DNSName", "") for p in peers if p)
-        try:
-            services = [{"Hostname": s["Hostname"], "Ports": s.get("Ports", [])}
-                        for s in tailscale("service", "list") if s.get("Hostname", "").endswith(".ts.net")]
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-        try:
-            serve = tailscale("serve", "status")
-            for host_port in (serve.get("Web") or {}).keys():
-                host, _, port = host_port.rpartition(":")
-                if host.endswith(".ts.net") and port.isdigit() and int(port) > 0:
-                    url = f"https://{host}" if int(port) == 443 else f"https://{host}:{port}"
-                    serve_urls.append([url, host])
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-except (OSError, ValueError, subprocess.SubprocessError):
-    pass  # No CLI or disconnected.
-hosts = sorted({name.rstrip(".") for name in names if name and name.rstrip(".").endswith(".ts.net")})
-(app / "tailnet-hosts.json").write_text(json.dumps({"hosts": hosts, "services": services, "serve_urls": serve_urls}) + "\n")
 PY
+
+# iOS cannot run the Tailscale CLI. Give the phone the tailnet as this Mac
+# sees it, read by the same code as the Mac app's, so it can check Osom's
+# discovery endpoint itself, even before pairing.
+if ! wait "$hints"; then
+  cat "$stage/hints.log" >&2
+  exit 1
+fi
+hints=""
+"$target/debug/osom-tailnet-hints" > "$app/tailnet-hosts.json"
 
 codesign --force --sign "$identity" --entitlements "$stage/entitlements.plist" \
   --generate-entitlement-der "$app"

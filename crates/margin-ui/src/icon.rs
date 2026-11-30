@@ -18,6 +18,7 @@ pub enum Icon {
     Image,
     Grip,
     ChevronDown,
+    ChevronRight,
     DotsHorizontal,
     DotsVertical,
     AlignLeft,
@@ -80,7 +81,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery.
-    pub const ALL: [Icon; 66] = [
+    pub const ALL: [Icon; 67] = [
         Icon::Bold,
         Icon::Italic,
         Icon::Strike,
@@ -93,6 +94,7 @@ impl Icon {
         Icon::Image,
         Icon::Grip,
         Icon::ChevronDown,
+        Icon::ChevronRight,
         Icon::DotsHorizontal,
         Icon::DotsVertical,
         Icon::AlignLeft,
@@ -187,6 +189,7 @@ impl Icon {
                            M13.4 18a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z",
             Self::DotsHorizontal | Self::DotsVertical => "",
             Self::ChevronDown => "m6 9 6 6 6-6",
+            Self::ChevronRight => "m9 18 6-6-6-6",
             Self::AlignLeft => "M4 6h16M4 12h10M4 18h14",
             Self::AlignCenter => "M4 6h16M7 12h10M5 18h14",
             Self::AlignRight => "M4 6h16M10 12h10M6 18h14",

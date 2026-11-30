@@ -88,7 +88,7 @@ Each finding has an id; the plan refers to them, and the last table maps every i
 | `margin-ui` | The design system | none |
 | `margin-note` | `Note`, a Loro document | core |
 | `margin-projection` | Both projections of Markdown: editing and reading, with code highlighting | core |
-| `osom-topics` | Osom's model, with its date formatting | core |
+| `osom-topics` | Osom's model, with its date formatting | core, osom-integrations |
 | `margin-runtime` (new) | What an app runs around its UI: the window (`launch`), background work and agent turns (`worker`), restart into a newer build (`restart`) | core, ui |
 | `margin-vault` | The encrypted vault | note |
 | `osom-hub` (was `margin-hub`) | Osom's network access: the space and the agent | core, osom-topics |

@@ -33,18 +33,20 @@ pub use space::{Space, SyncHandle};
 pub use space_web::{Space, SyncHandle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::config_dir;
-pub use storage::{UiLayout, local_tz_offset_secs, token};
+pub use storage::{ThemePreference, UiLayout, local_tz_offset_secs, token};
 #[cfg(target_arch = "wasm32")]
 pub use storage::{copy_to_clipboard, copy_to_clipboard_confirmed};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws::block_on;
 
-/// Wait `d` on the hub's runtime, so a UI future can pause wherever it runs,
-/// with or without a Tokio runtime of its own.
-#[cfg(not(target_arch = "wasm32"))]
+/// Wait `d`, wherever a UI future runs: natively on the hub's runtime, with
+/// or without a Tokio runtime of its own, and in a browser on its timer.
 pub async fn pause(d: std::time::Duration) {
     // Made inside the runtime: a timer registers where it is created.
-    ws::io(async move { tokio::time::sleep(d).await }).await
+    #[cfg(not(target_arch = "wasm32"))]
+    ws::io(async move { tokio::time::sleep(d).await }).await;
+    #[cfg(target_arch = "wasm32")]
+    gloo_timers::future::sleep(d).await;
 }
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -659,8 +661,8 @@ pub struct ZeroClaw {
     http: reqwest::Client,
 }
 
-pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail, GoogleAccess, GoogleAccount, GoogleSetup, GoogleSignIn, TelegramChannel, TelegramClaim, VerifiedBot, TelegramHealth, google_scope_purpose, telegram_person};
-pub use osom_integrations::{GooglePermission, GoogleService, ScopeState};
+pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail, GoogleAccess, GoogleAccount, GoogleSetup, GoogleSignIn, GoogleService, TelegramChannel, TelegramChannelId, TelegramClaim, VerifiedBot, TelegramHealth, google_scope_purpose, telegram_person};
+pub use osom_integrations::{GooglePermission, PermissionGroup, ScopeState};
 pub use osom_integrations::{TelegramName, is_telegram_id};
 mod integrations;
 pub use osom_integrations::TelegramChat;
@@ -766,14 +768,7 @@ impl ZeroClaw {
             "/api/tailnet/gateways"
         };
         let mut found: discovery::TailnetDiscovery = self.get(path).await?;
-        found.gateways.retain_mut(|gw| {
-            let Some(clean) = safe_external_gateway_url(&gw.url) else {
-                return false;
-            };
-            gw.url = clean;
-            gw.paired = Endpoints::has_token_for(&gw.url);
-            true
-        });
+        found.gateways = discovery::regroup(found.gateways, Endpoints::has_token_for);
         #[cfg(not(target_arch = "wasm32"))]
         discovery::save_cached_tailnet(&found);
         Ok(found)

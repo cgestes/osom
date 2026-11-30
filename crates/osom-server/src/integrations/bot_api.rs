@@ -42,7 +42,7 @@ pub(super) fn enabled_channels(bots: &[TelegramChannel]) -> ApiResult<Vec<&str>>
             format!(
                 "{} is turned off in ZeroClaw. Turn it on there (enabled = true under [channels.telegram.{}] in its config.toml), then try again.",
                 bot.display_name(),
-                bot.channel.trim_start_matches("telegram."),
+                bot.channel.alias(),
             ),
         )),
         _ if on.is_empty() => Err(fail(

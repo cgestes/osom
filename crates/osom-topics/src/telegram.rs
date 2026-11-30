@@ -10,6 +10,7 @@
 //! fills in the row of the request with that id (`link_group`).
 use crate::chats::{Origin, Session, Turn};
 use crate::routes::GroupRequest;
+use osom_integrations::TelegramChannelId;
 
 /// How ZeroClaw's line for a shared chat starts.
 const SHARED: &str = "[Shared chat · chat_id ";
@@ -31,7 +32,7 @@ fn key_bot(key: &str, chat: &str) -> String {
     let alias: Vec<&str> = key.split('_').skip(1).take_while(|p| *p != chat).collect();
     match alias.join("_") {
         a if a.is_empty() => "telegram".into(),
-        a => format!("telegram.{a}"),
+        a => TelegramChannelId::from_alias(&a).into(),
     }
 }
 

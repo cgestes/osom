@@ -441,7 +441,7 @@ async fn exchange(
     let granted = scopes(&oauth);
     // Google lets people untick permissions on its screen: keep what it granted.
     let requested = access;
-    let access = requested.granted(&granted);
+    let access = requested.granted_by(&granted);
     if !access.any() {
         return Err(
             "Google did not grant any of the selected permissions. Start again and allow at least one.",

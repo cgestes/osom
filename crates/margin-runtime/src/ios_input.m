@@ -15,6 +15,7 @@ extern void margin_drag_selection(void *context, bool start, double x, double y)
 extern void margin_edit_key(void *context, unsigned char key);
 extern void margin_keyboard_settled(void *context);
 extern void margin_drop_input(void *context);
+extern void margin_ios_theme_changed(bool dark);
 
 // Each grip has a finger-sized hit area around the dot. Its stem follows the
 // actual line height, including when the two ends are on different lines.
@@ -66,6 +67,52 @@ extern void margin_drop_input(void *context);
 @end
 
 @implementation MarginInputView
+
+static __weak MarginInputView *g_theme_host = nil;
+static int g_theme_mode = 0; // 0 = system, 1 = light, 2 = dark
+static bool g_theme_dark = false;
+
+static bool ios_system_is_dark(UIView *view) {
+    UITraitCollection *tc = view.window.windowScene.traitCollection;
+    if (!tc) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:UIWindowScene.class]) {
+                tc = ((UIWindowScene *)scene).traitCollection;
+                break;
+            }
+        }
+    }
+    if (!tc) tc = UITraitCollection.currentTraitCollection;
+    return tc.userInterfaceStyle == UIUserInterfaceStyleDark;
+}
+
+static void apply_ios_theme(MarginInputView *host) {
+    if (!host) return;
+    UIUserInterfaceStyle style = UIUserInterfaceStyleUnspecified;
+    if (g_theme_mode == 1) style = UIUserInterfaceStyleLight;
+    else if (g_theme_mode == 2) style = UIUserInterfaceStyleDark;
+    if (host.window) host.window.overrideUserInterfaceStyle = style;
+    host.overrideUserInterfaceStyle = style;
+    // Match --page (#1b1a18 dark, #fcfbf8 light) behind safe areas and keyboard transitions.
+    UIColor *bg = g_theme_dark
+        ? [UIColor colorWithRed:27.0/255.0 green:26.0/255.0 blue:24.0/255.0 alpha:1.0]
+        : [UIColor colorWithRed:252.0/255.0 green:251.0/255.0 blue:248.0/255.0 alpha:1.0];
+    host.backgroundColor = bg;
+    if (host.window) host.window.backgroundColor = bg;
+    if (host.surface) host.surface.backgroundColor = bg;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) {
+        apply_ios_theme(self);
+        margin_ios_theme_changed(ios_system_is_dark(self));
+    }
+}
+
+- (void)systemStyleDidChange {
+    margin_ios_theme_changed(ios_system_is_dark(self));
+}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -325,6 +372,13 @@ void margin_install_input(void *rawView, void *rawController, void *context) {
         host.startHandle = [host addHandle:YES];
         host.endHandle = [host addHandle:NO];
         margin_input_ready(context, (__bridge void *)host);
+        g_theme_host = host;
+        if (@available(iOS 17.0, *)) {
+            [host registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
+                               withAction:@selector(systemStyleDidChange)];
+        }
+        apply_ios_theme(host);
+        margin_ios_theme_changed(ios_system_is_dark(host));
         [NSNotificationCenter.defaultCenter addObserver:host selector:@selector(keyboardDidShow:)
             name:UIKeyboardDidShowNotification object:nil];
         [host addTextGesture:[[UILongPressGestureRecognizer alloc] initWithTarget:host action:@selector(textGesture:)]];
@@ -337,4 +391,22 @@ void margin_install_input(void *rawView, void *rawController, void *context) {
             previous = tap;
         }
     });
+}
+
+bool margin_ios_system_is_dark(void) {
+    if (!NSThread.isMainThread) return false;
+    return ios_system_is_dark(g_theme_host);
+}
+
+void margin_ios_set_theme(int mode, bool dark) {
+    dispatch_block_t work = ^{
+        g_theme_mode = mode;
+        g_theme_dark = dark;
+        apply_ios_theme(g_theme_host);
+        if (mode == 0) {
+            margin_ios_theme_changed(ios_system_is_dark(g_theme_host));
+        }
+    };
+    if (NSThread.isMainThread) work();
+    else dispatch_async(dispatch_get_main_queue(), work);
 }

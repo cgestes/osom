@@ -179,7 +179,7 @@ fn use_telegram_link(ui: Ui, key: &str) -> Option<String> {
             let mut usernames = BOT_USERNAMES.write();
             usernames.keep(&space, bot, None, now);
             for t in connections.telegram {
-                usernames.keep(&space, t.channel, t.username, now);
+                usernames.keep(&space, t.channel.into(), t.username, now);
             }
             Some(())
         }
@@ -225,7 +225,7 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
             span { class: "min-w-0 overflow-hidden text-faint type-mono-ui whitespace-nowrap text-ellipsis", "{session_key}" }
             if let Some(url) = telegram {
                 Button { id: "transcript-open-telegram", label: "Open in Telegram", text: "Open in Telegram", icon: Icon::Open,
-                    variant: Variant::Ghost, tip: url.clone(), onclick: move |_| margin_editor::open_url(&url) }
+                    variant: Variant::Ghost, tip: url.clone(), onclick: move |_| margin_runtime::open_url(&url) }
             }
         }
         match turns {

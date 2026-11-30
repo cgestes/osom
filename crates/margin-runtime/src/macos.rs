@@ -80,6 +80,10 @@ impl ApplicationHandler for EditorWindow {
         Some(self)
     }
     fn window_event(&mut self, events: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let theme_changed = match &event {
+            WindowEvent::ThemeChanged(theme) => Some(*theme),
+            _ => None,
+        };
         if let WindowEvent::KeyboardInput { event: key, .. } = &event {
             let paired = self.pending.as_ref().is_some_and(|(window, _, expected)| {
                 *window == id
@@ -93,6 +97,10 @@ impl ApplicationHandler for EditorWindow {
             }
         }
         self.app.window_event(events, id, event);
+        if let Some(theme) = theme_changed {
+            crate::theme::notify_system_theme(theme.into());
+            self.document.borrow().shell_provider.request_redraw();
+        }
     }
     fn about_to_wait(&mut self, events: &dyn ActiveEventLoop) {
         self.flush(events);
@@ -106,6 +114,7 @@ impl ApplicationHandler for EditorWindow {
 
 pub(crate) fn launch(window: WindowAttributes, root: fn() -> Element) {
     let native = Native::new(VirtualDom::new(root), DocumentConfig::default());
+    crate::theme::refresh_from_platform();
     let document = Rc::clone(&native.document.inner);
     let (events, app) = native.open(window);
     events

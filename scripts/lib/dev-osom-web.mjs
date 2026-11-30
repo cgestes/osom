@@ -20,7 +20,8 @@ function fail(message) {
 }
 
 const portArg = process.argv.indexOf("--port");
-const port = portArg > 0 ? Number(process.argv[portArg + 1]) : 8080;
+const defaultPort = Number(process.env.OSOM_WEB_DEFAULT_PORT || 8080);
+const port = portArg > 0 ? Number(process.argv[portArg + 1]) : defaultPort;
 if (!Number.isInteger(port) || port < 1 || port > 65535) fail("usage: scripts/dev-osom --web [--port N]");
 
 const configPath = process.env.OSOM_CONFIG;
@@ -35,10 +36,9 @@ const tokenFile = execFileSync("cargo", [
   "run", "--quiet", "--locked", "-p", "osom-hub", "--example", "dev_gateway", "--", zeroclaw,
 ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "";
-const signIn = token
-  ? `<script>try{localStorage.setItem("osom.v2.token."+encodeURIComponent(location.origin+"/_zeroclaw"),${JSON.stringify(token).replace(/</g, "\\u003c")})}catch(e){}</script>`
-  : "";
-const pageConfig = JSON.stringify({ ...config, zeroclaw: "/_zeroclaw" });
+// A debug build of the page keeps `dev_token` as its device token for
+// /_zeroclaw, whatever address it is opened at; a release build ignores it.
+const pageConfig = JSON.stringify({ ...config, zeroclaw: "/_zeroclaw", ...(token && { dev_token: token }) });
 
 const dxPort = await new Promise((resolve) => {
   const s = net.createServer().listen(0, "127.0.0.1", () => {
@@ -66,10 +66,7 @@ const isHttps = (u) => u.protocol === "https:";
 const portOf = (u) => Number(u.port || (isHttps(u) ? 443 : 80));
 
 function headersFor(req, backend) {
-  const headers = { ...req.headers, host: backend.host };
-  // Keep dx's pages uncompressed so the sign-in script can go in.
-  if (backend === dxUrl) delete headers["accept-encoding"];
-  return headers;
+  return { ...req.headers, host: backend.host };
 }
 
 const server = http.createServer((req, res) => {
@@ -82,23 +79,8 @@ const server = http.createServer((req, res) => {
   const upstream = (isHttps(backend) ? https : http).request(
     { host: backend.hostname, port: portOf(backend), method: req.method, path: upstreamPath, headers: headersFor(req, backend) },
     (reply) => {
-      const html = backend === dxUrl && signIn && /text\/html/.test(reply.headers["content-type"] || "");
-      if (!html) {
-        res.writeHead(reply.statusCode, reply.statusMessage, reply.rawHeaders);
-        reply.pipe(res);
-        return;
-      }
-      const chunks = [];
-      reply.on("data", (c) => chunks.push(c));
-      reply.on("end", () => {
-        let body = Buffer.concat(chunks).toString("utf8");
-        body = /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + signIn) : signIn + body;
-        const headers = { ...reply.headers };
-        delete headers["content-length"];
-        delete headers["content-encoding"];
-        res.writeHead(reply.statusCode, reply.statusMessage, headers);
-        res.end(body);
-      });
+      res.writeHead(reply.statusCode, reply.statusMessage, reply.rawHeaders);
+      reply.pipe(res);
     },
   );
   upstream.on("error", (err) => {
@@ -143,7 +125,9 @@ server.listen(port, "127.0.0.1", async () => {
     if (!health.ok) throw new Error(`HTTP ${health.status}`);
   } catch (err) {
     console.warn(`  warning    ZeroClaw is not answering (${err.cause?.code || err.message}).`);
-    console.warn("             Start the dev stack with scripts/dev-osom-server-zeroclaw.sh.");
+    if (gateway.hostname === "127.0.0.1" || gateway.hostname === "localhost") {
+      console.warn("             Start the dev stack with scripts/dev-osom-server-zeroclaw.sh.");
+    }
   }
   console.log("  building osom-web with dx; the page is ready when dx says it is serving.\n");
 });

@@ -197,6 +197,7 @@ fn fixture(zeroclaw: Option<&str>, web: bool) -> Fixture {
     .expect("write");
 
     let mut config = ServerConfig::default();
+    config.zeroclaw.dir = zc_dir.clone();
     config.spaces.insert(
         "home".into(),
         SpaceConfig {
@@ -217,7 +218,7 @@ fn fixture(zeroclaw: Option<&str>, web: bool) -> Fixture {
     };
     let zc = zeroclaw.map(ZeroClaw::new);
     let state = AppState {
-        tailnet: Default::default(),
+        tailnet: osom_server::tailnet::TailnetCache::new(&zc_dir),
         integrations: Default::default(),
         config: ConfigStore::in_memory(config),
         workspaces: Arc::new(Workspaces::new(zc_dir.clone())),
@@ -821,6 +822,15 @@ async fn osom_web_is_served_with_its_routes_and_defaults() {
     assert_eq!(info["gateway"], "/_zeroclaw");
     assert!(info["name"].as_str().is_some_and(|n| !n.is_empty()));
     assert!(info.get("spaces").is_none());
+    // One id per server, kept on disk, so its two addresses list once.
+    let id = info["id"].as_str().unwrap().to_owned();
+    assert_eq!(id.len(), 24);
+    let (_, _, b) = call(&f.app, get_req("/_osom/discover")).await;
+    assert_eq!(json_of(&b)["id"], id);
+    let kept = std::fs::read_to_string(f.zeroclaw_dir.join("osom/server-id")).unwrap();
+    assert_eq!(kept.split(' ').next(), Some(id.as_str()), "kept with the machine it was made on");
+    let ignored = std::fs::read_to_string(f.zeroclaw_dir.join("osom/.gitignore")).unwrap();
+    assert!(ignored.lines().any(|l| l == "/server-id"), "a clone of a pushed folder gets its own id");
     let (s, h, b) = call(&f.app, get_req("/go/home/car/log.md?tab=docs")).await;
     assert_eq!(s, StatusCode::OK, "a link gets the page that opens it");
     assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");

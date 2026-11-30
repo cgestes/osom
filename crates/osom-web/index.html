@@ -4,14 +4,37 @@
         <meta charset="UTF-8">
         <title>{app_title}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="color-scheme" content="light">
-        <meta name="theme-color" content="#125066">
+        <meta name="color-scheme" content="light dark">
+        <meta name="theme-color" content="#f3f2ef">
         <meta name="mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-title" content="Osom">
         <link rel="manifest" href="manifest.webmanifest">
         <link rel="icon" href="icon.svg" type="image/svg+xml">
         <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+        <style>
+            html[data-theme="light"] { background: #fcfbf8; color: #22211f; }
+            html[data-theme="dark"] { background: #1b1a18; color: #eae7e0; }
+        </style>
         <script>
+            // Apply saved or system theme before first paint to avoid a light flash in dark mode.
+            (function () {
+                var pref = "system";
+                try {
+                    var raw = localStorage.getItem("osom.layout");
+                    if (raw) {
+                        var parsed = JSON.parse(raw);
+                        if (parsed && (parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system")) {
+                            pref = parsed.theme;
+                        }
+                    }
+                } catch (e) {}
+                var dark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+                var resolved = dark ? "dark" : "light";
+                document.documentElement.setAttribute("data-theme", resolved);
+                document.documentElement.style.colorScheme = resolved;
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) meta.setAttribute("content", dark ? "#141412" : "#f3f2ef");
+            })();
             // iOS zooms into any focused field under 16px and stays zoomed. maximum-scale
             // stops that; Safari still allows pinch zoom.
             if (/iPhone|iPad/.test(navigator.platform) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1))

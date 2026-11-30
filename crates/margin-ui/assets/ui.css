@@ -23,8 +23,8 @@ body { color: var(--ink); background: var(--page); font: var(--font-ui); }
 .marker-face.hovered, .marker-slot:hover .marker-face { border-color: var(--accent); background: var(--wash); }
 .marker-face.checked { background: var(--accent); border-color: var(--accent); }
 .marker-face.checked.hovered, .marker-slot:hover .marker-face.checked { background: var(--accent-deep); border-color: var(--accent-deep); }
-.marker-tick { position: absolute; width: 5px; height: 9px; border: solid white; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); margin-top: -1px; }
-.marker-face.selected { outline: 2px solid #7ab3fa; }
+.marker-tick { position: absolute; width: 5px; height: 9px; border: solid var(--on-accent); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); margin-top: -1px; }
+.marker-face.selected { outline: 2px solid var(--accent-ring); }
 
 /* ── Read-only Markdown (the reading projection) ───────────────────────── */
 /* `page` reads exactly like the editor in Rich mode: same headings, prose,
