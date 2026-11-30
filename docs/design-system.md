@@ -44,7 +44,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | --- | --- | --- |
 | `Button` | Any action. `Default` for secondary actions, `Primary` for the one main action of a place (Save, Post, Pair), `Ghost` for quiet toolbar actions (Back, Resolve, Refresh), `Icon` for icon-only buttons (the editor's dock, table menus, toolbars), `Link` for "All →", "Open in editor →" and the status bar's "Edit as text". `Bare` has no look of its own (menu items, the comment quote). | `Button { label, text?, icon?, badge?, hint?, variant?, class?, id?, tip?, selected?, expanded?, controls?, disabled?, danger?, role?, stop?, keep_focus?, focusable?, onhover?, onclick }`. `label` is the accessible name and, without `text`, `icon` or `badge`, the caption. Enter (on press) and Space (on release) activate it. `stop` keeps the click from the parent; `keep_focus` keeps a press from taking focus from the text; `danger` turns its hover to `--alert`. |
 | `Chip` | A filter (Discussions by source) or a quick reply (chat suggestions, "Shorten" in a comment) | `Chip { label, icon?, selected?, id?, stop?, onclick }` |
-| `Tag` | A pill naming one thing, with one action at its end: a topic's linked chat and its Unlink, a person who can chat with a bot and their Remove | `Tag { label, tip?, detail?, action?: Element }`. `tip` shows on hover; `detail` is a quiet fact after the name that stays visible (a Telegram ID). A long label is cut short within its row. |
+| `Tag` | A pill naming one thing, with one action at its end: a person who can chat with a bot, and its Remove | `Tag { label, tip?, detail?, action?: Element }`. `tip` shows on hover; `detail` is a quiet fact after the name that stays visible (a Telegram ID). A long label is cut short within its row. |
 | `Segmented` | Mutually exclusive modes side by side, or levels of one setting (Off · Read · Read + edit) | `Segmented { label, items: Vec<Segment { id: String, label, tip, selected }>, onselect(index) }` |
 | `Disclosure` | A toggle that shows or hides the part below it (Space details, Enter a gateway URL manually). Its chevron points down while open. | `Disclosure { label, expanded, ontoggle, id?, hint?, controls? }` |
 | `Tabs` | Views of one place, with counts | `Tabs { items: Vec<TabItem { label, count }>, selected, onselect(index) }` |
@@ -119,11 +119,12 @@ A task done rarely, where people want guidance (a new space): one decision per s
 
 | Component | Used by |
 | --- | --- |
-| `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, New note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →", a transcript's "Open in Telegram") |
+| `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, New note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →", a transcript's "Open in Telegram", a topic's Telegram button and its chats' Open, Send test and Unlink) |
 | `Menu` / `MenuItem` / `MenuSeparator` / `MenuRow` | Slash menu (listbox), block menu, table column menu (alignment row + actions), table row menu |
+| `Popover` | The status menu; a topic's Telegram menu, with a `MenuSection` heading, its chats as `Rows` and **Link Telegram…** as a `MenuItem` |
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
-| `Tag` | A topic's linked Telegram chats, the people who can chat with a space's bot |
+| `Tag` | The people who can chat with a space's Telegram bot |
 | `Dialog` / `DialogFrame` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`) |
 | `Wizard` / `Steps` / `Choice` | The new-space wizard (Spaces → New space…): its steps, and Start empty or Import from Git; `Steps` alone above the Telegram bot guide it opens |
 | `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, Google permissions per service |
@@ -137,7 +138,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `CheckItem` | Topics procedures, lists, Today's shopping |
 | `CheckOption` | A space's Google access, in the new-space wizard and Space settings |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
-| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action` |
+| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action`; the chats in a topic's Telegram menu |
 | `Message` | Topics chat panel, transcripts, comment threads |
 | `MarkdownView` | Topic overview page, Today's key dates; chat replies, transcripts and comment bodies (as a `Message`'s `rich` body) |
 | `Icon` | Everywhere |

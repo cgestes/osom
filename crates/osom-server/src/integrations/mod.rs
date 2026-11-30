@@ -3,6 +3,7 @@ mod gateway_gmail;
 mod google;
 mod telegram;
 mod telegram_names;
+mod telegram_chat;
 mod tools;
 // The names of the groups a space's bots are in.
 mod telegram_chats;
@@ -102,6 +103,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/people/names",
             post(telegram_names::names),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/test",
+            post(telegram_chat::test_chat),
         )
         .route(
             "/api/spaces/{id}/connections/google/start",

@@ -51,13 +51,21 @@ pub enum TelegramOpen {
 /// no link, so it has none.
 pub fn telegram_open(key: &str) -> Option<TelegramOpen> {
     let Origin::Telegram { chat, topic } = crate::chats::origin(key) else { return None };
-    let id: i64 = chat.parse().ok()?;
-    if id > 0 {
+    if chat.parse::<i64>().ok()? > 0 {
         return Some(TelegramOpen::Bot(key_bot(key, &chat)));
     }
+    group_link(&chat, topic.as_deref()).map(TelegramOpen::Group)
+}
+
+/// The link that opens Telegram group `chat` (its Bot API id) at forum topic
+/// `topic`, or at message 1 without one: in a group with Topics on, its
+/// General topic. Only a supergroup has links: a basic group and a private
+/// chat have none.
+pub fn group_link(chat: &str, topic: Option<&str>) -> Option<String> {
+    let id: i64 = chat.trim().parse().ok()?;
     // The Bot API writes a supergroup's id as -(10^12 + its id in links).
     let channel = id.checked_neg()?.checked_sub(1_000_000_000_000).filter(|c| *c > 0)?;
-    Some(TelegramOpen::Group(format!("https://t.me/c/{channel}/{}", topic.as_deref().unwrap_or("1"))))
+    Some(format!("https://t.me/c/{channel}/{}", topic.unwrap_or("1")))
 }
 
 /// The link to a bot's private chat.

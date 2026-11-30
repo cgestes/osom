@@ -256,7 +256,9 @@ single hue, used only on its icon tile.
   latency, paired device name. When offline, it shows *read-only, last synced …*.
 - **Topic page.** The header holds the icon tile, serif title, source counts, and *+ Reminder* /
   *+ Note* (built as **New note**, §0). Facet tabs sit below it. Docs and procedures open in the existing Live editor, so a
-  procedure's checkboxes are real Markdown tasks.
+  procedure's checkboxes are real Markdown tasks. The header's *Telegram* button counts the chats
+  linked to the topic; its menu opens each in Telegram, has the bot post a test message there, or
+  unlinks it, and links another.
 - **Chat panel.** Bound to `session_id = topic-<slug>`. On a fresh session (`message_count == 0`),
   Margin sends a context message, shown collapsed: the topic, its vault path, the brief and the
   facts. Quick actions: *Summarize this week*, *Add reminder*, *What's next?*, *File into…*.

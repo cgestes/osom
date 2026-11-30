@@ -679,3 +679,15 @@ fn a_new_note_is_named_after_when_and_what_and_never_replaces_one() {
     assert_eq!(notes_folder(&files(&["car/README.md", "car/Notes/2026-11-29-x.md"]), "car"), "car/Notes", "the Mac's spelling");
     assert_eq!(notes_folder(&files(&["car/README.md", "carnotes/x.md"]), "car"), "car/notes");
 }
+
+#[test]
+fn a_linked_telegram_group_opens_at_its_general_topic() {
+    assert_eq!(group_link("-1009000000001", None).as_deref(), Some("https://t.me/c/9000000001/1"));
+    assert_eq!(group_link("-1009000000001", Some("14")).as_deref(), Some("https://t.me/c/9000000001/14"));
+    assert_eq!(group_link(" -1001234567890 ", None).as_deref(), Some("https://t.me/c/1234567890/1"), "as the channel map writes it");
+    assert_eq!(group_link("-4012345678", None), None, "a basic group has no link");
+    assert_eq!(group_link("-1001", None), None, "nor has a short id");
+    assert_eq!(group_link("1000000001", None), None, "a private chat opens at its bot");
+    assert_eq!(group_link("-1000000000000", None), None);
+    assert_eq!(group_link("C0CAR000001", None), None);
+}
