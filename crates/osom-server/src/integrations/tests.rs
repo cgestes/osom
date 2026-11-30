@@ -144,8 +144,12 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
                 .into_owned()
                 .collect::<HashMap<_, _>>();
             if fields["grant_type"] == "refresh_token" {
+                if fields["refresh_token"] == "removed-refresh" {
+                    // Removed from the Google account, or ended after 7 days in Testing.
+                    return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_grant"}))).into_response();
+                }
                 assert_eq!(fields["refresh_token"], "fixture-refresh");
-                json!({"access_token":"fixture-access","expires_in":3600})
+                json!({"access_token":"fixture-access","expires_in":3600,"scope":GoogleAccess::scopes(ACCESS).join(" ")})
             } else {
                 assert_eq!(fields["client_id"], "fixture-client");
                 assert_eq!(fields["client_secret"], "fixture-secret");
@@ -953,28 +957,6 @@ async fn document_editors_can_create_and_edit_and_revoked_tokens_never_replay_wr
     assert_eq!(head, space.committed_head().unwrap());
 }
 
-#[test]
-fn each_service_keeps_the_level_its_granted_scopes_allow() {
-    let all = GoogleAccess::scopes(ACCESS);
-    let granted = |names: &[&str]| -> Vec<String> {
-        names.iter().map(|n| format!("https://www.googleapis.com/auth/{n}")).collect()
-    };
-    fn refs(v: &[String]) -> Vec<&str> {
-        v.iter().map(String::as_str).collect()
-    }
-    assert_eq!(google::granted_access(ACCESS, &refs(&all)), ACCESS);
-    let read_only = granted(&["userinfo.email", "drive.readonly", "spreadsheets.readonly"]);
-    assert_eq!(
-        google::granted_access(ACCESS, &refs(&read_only)),
-        GoogleAccess { drive: Access::Read, sheets: Access::Read, ..Default::default() },
-        "a service granted only its read scope keeps read access"
-    );
-    let docs = GoogleAccess { docs: Access::Read, ..Default::default() };
-    assert_eq!(google::granted_access(docs, &refs(&granted(&["documents.readonly"]))), GoogleAccess::default(),
-        "without Drive, documents need Drive's file list to be found");
-    assert_eq!(google::granted_access(docs, &refs(&GoogleAccess::scopes(docs))), docs);
-}
-
 #[tokio::test]
 async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_google() {
     let f = fixture().await;
@@ -1010,6 +992,48 @@ async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_go
         .unwrap()["tools"]
         .to_string();
     assert!(tools.contains("search_files") && !tools.contains("read_gmail") && !tools.contains("upload_file"));
+}
+
+#[tokio::test]
+async fn the_account_shows_the_scopes_google_granted_and_can_ask_google_again() {
+    let f = fixture().await;
+    let (ticket, _) = f.signin("subset", ACCESS).await;
+    let confirm = "/api/spaces/family/connections/google/confirm";
+    assert_eq!(f.request(confirm, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
+    let allowed = GoogleAccess { drive: Access::Write, gmail: true, ..Default::default() };
+    let account = f.status("family", "device-a").await.google.unwrap();
+    assert_eq!(account.scopes, Some(allowed.scopes()), "the scopes Google granted at sign-in");
+    assert_eq!(account.requested, Some(ACCESS), "and what the sign-in asked for");
+    assert_eq!(account.ask_again(), Some(ACCESS));
+
+    // An account connected before the gateway kept Google's answer.
+    let path = f._tmp.path().join("server.toml.connections-private/family.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    saved["account"].as_object_mut().unwrap().retain(|key, _| key == "email" || key == "access");
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let older = f.status("family", "device-a").await.google.unwrap();
+    assert_eq!((older.scopes, older.requested, older.access), (None, None, allowed));
+
+    let check = "/api/spaces/family/connections/google/check";
+    assert_eq!(f.request(check, "wrong", Some(json!({}))).await.0, 401);
+    assert_eq!(f.request("/api/spaces/other/connections/google/check", "device-a", Some(json!({}))).await.0, 409);
+    let (status, body) = f.request(check, "device-a", Some(json!({}))).await;
+    assert_eq!(status, 200, "{body}");
+    let checked: osom_integrations::GoogleAccount = serde_json::from_str(&body).unwrap();
+    assert_eq!(checked.scopes, Some(ACCESS.scopes()), "what Google says when it renews access");
+    assert_eq!(checked.access, allowed, "checking never changes what the space uses");
+    assert_eq!(f.status("family", "device-a").await.google, Some(checked), "the gateway keeps the answer");
+    assert!(!body.contains("fixture-access") && !body.contains("fixture-refresh"));
+
+    // Google ended the sign-in: it grants nothing, and signing in again restores what the space uses.
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    saved["refresh_token"] = json!("removed-refresh");
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let (status, body) = f.request(check, "device-a", Some(json!({}))).await;
+    assert_eq!(status, 200, "{body}");
+    let ended = f.status("family", "device-a").await.google.unwrap();
+    assert_eq!(ended.scopes, Some(vec![]));
+    assert_eq!(ended.ask_again(), Some(allowed));
 }
 
 #[tokio::test]

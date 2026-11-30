@@ -8,6 +8,7 @@ use super::*;
 use details::SpaceDetails;
 use fields::CopyLine;
 use google::GoogleClientSetup;
+use google::GooglePermissions;
 use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
     telegram_person,
@@ -493,10 +494,13 @@ pub(super) fn SpaceSettings(
                             GatewayGmailRow { gmail: gmail.clone() }
                         }
                         if let Some(account) = &data.google {
-                            div { class: PAGE_META,
-                                if data.google_detached { "Saved permissions" } else { "Current access" }
-                                " · {summary(account.access)}"
-                            }
+                            GooglePermissions { gateway: ui.live, space_id: space.id.clone(), account: account.clone(),
+                                paused: data.google_detached, can_sign_in: data.google_available, busy: busy(),
+                                onchecked: move |_| status.restart(),
+                                onsignin: move |again: GoogleAccess| {
+                                    access.set(again);
+                                    action.call(Action::Start(again, data.google_setup));
+                                } }
                         }
                         if data.gateway_gmail.is_some() && (data.google_available || data.google.is_some()) {
                             div { class: "type-control text-ink", "Permissions for Osom sign-in" }

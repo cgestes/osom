@@ -1,7 +1,124 @@
 use super::*;
-use hub::{GoogleAccess, google_scope_purpose};
+use hub::{GoogleAccess, GoogleAccount, GoogleService, ScopeState, google_scope_purpose};
 
 const CLOUD: &str = "https://console.cloud.google.com";
+
+fn service_icon(service: GoogleService) -> Icon {
+    match service {
+        GoogleService::Drive => Icon::Folder,
+        GoogleService::Gmail => Icon::Inbox,
+        GoogleService::Docs => Icon::File,
+        GoogleService::Sheets => Icon::Table,
+        GoogleService::Account => Icon::Person,
+        GoogleService::Other => Icon::Link,
+    }
+}
+
+fn state_badge(state: ScopeState) -> (&'static str, Tone) {
+    match state {
+        ScopeState::Granted => ("Granted", Tone::Ok),
+        ScopeState::Unused => ("Turned off", Tone::Neutral),
+        ScopeState::Declined => ("Not granted", Tone::Warn),
+    }
+}
+
+/// What Google granted the space's connected account, by service, in plain
+/// words with each scope's name (its full name on hover). The gateway keeps
+/// Google's answer from the sign-in; an account connected before it did is
+/// checked with Google once, on opening.
+#[component]
+pub(super) fn GooglePermissions(
+    gateway: Signal<Option<Live>>,
+    space_id: String,
+    account: GoogleAccount,
+    /// Google access is paused: list what was saved, without asking Google.
+    paused: bool,
+    /// The gateway has a client to sign in with.
+    can_sign_in: bool,
+    busy: bool,
+    onchecked: EventHandler<()>,
+    /// Sign in again with this access.
+    onsignin: EventHandler<GoogleAccess>,
+) -> Element {
+    let mut checking = use_signal(|| false);
+    let mut failed = use_signal(|| None::<String>);
+    let check = use_callback(move |()| {
+        let Some(live) = gateway.peek().clone() else { return };
+        let id = space_id.clone();
+        checking.set(true);
+        failed.set(None);
+        spawn(async move {
+            match live.zc.check_google(&id).await {
+                Ok(_) => onchecked.call(()),
+                Err(e) => failed.set(Some(e)),
+            }
+            checking.set(false);
+        });
+    });
+    let unknown = account.scopes.is_none() && !paused;
+    use_effect(move || {
+        if unknown {
+            check.call(());
+        }
+    });
+    let ended = account.scopes.as_ref().is_some_and(Vec::is_empty);
+    let missing = account.ask_again().filter(|_| !paused);
+    let busy = busy || checking();
+    rsx! {
+        div { id: "space-google-permissions", class: "flex flex-col gap-1",
+            div { class: "flex flex-wrap items-center justify-between gap-x-2",
+                span { class: "text-faint type-label uppercase", "Permissions" }
+                if !paused {
+                    Button { id: "space-google-check", label: "Check permissions with Google",
+                        text: if checking() { "Checking…" } else { "Check with Google" }, icon: Icon::Refresh,
+                        variant: Variant::Ghost, disabled: busy || gateway().is_none(), onclick: move |_| check.call(()) }
+                }
+            }
+            Rows {
+                for (service, items) in account.permissions() {
+                    Row { key: "{service:?}", title: service.label(), leading: service_icon(service).svg("w-4 h-4 mt-0.5 flex-none text-muted"),
+                        for permission in items {
+                            {
+                                let (badge, tone) = state_badge(permission.state);
+                                rsx! {
+                                    div { key: "{permission.scope}", title: "{permission.scope}", class: "flex items-start gap-2 min-w-0",
+                                        div { class: "flex-1 min-w-0 flex flex-wrap items-baseline gap-x-2",
+                                            span { class: "min-w-0 type-ui text-ink", "{permission.purpose()}" }
+                                            span { class: "min-w-0 type-mono-ui text-faint break-all", "{permission.name()}" }
+                                        }
+                                        span { class: "flex-none pt-px", Badge { text: badge, tone } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if checking() {
+                div { role: "status", class: PAGE_META, "Asking Google which permissions it granted…" }
+            } else if let Some(error) = failed() {
+                Banner { text: format!("Couldn't check with Google. {error}"), tone: Tone::Warn }
+            } else if unknown {
+                div { class: PAGE_META, "Osom didn't keep Google's answer for this sign-in, so this lists only what the space uses." }
+            }
+            if let Some(again) = missing {
+                Banner {
+                    id: "space-google-missing",
+                    text: if ended {
+                        "Google no longer lets this space in: the sign-in was removed from the Google account, or it ended after 7 days while the Google Cloud app is in Testing."
+                    } else {
+                        "Google hasn't granted what's marked Not granted. To add it, ask Google again and leave it ticked on Google's screen."
+                    },
+                    tone: Tone::Warn,
+                    actions: can_sign_in.then(|| rsx! {
+                        Button { id: "space-google-ask-again", label: if ended { "Sign in to Google again" } else { "Ask Google again" },
+                            text: if ended { "Sign in again" } else { "Ask Google again" }, disabled: busy, onclick: move |_| onsignin.call(again) }
+                    }),
+                }
+            }
+        }
+    }
+}
 
 /// One numbered step of a guide: its number, what to do, and the links and
 /// values it needs.
@@ -194,5 +311,48 @@ mod tests {
         assert!(!guide.contains("Google Sheets API") && !guide.contains("spreadsheets"), "only what was ticked");
         assert!(text(&doc, "space-google-testing-note").contains("7 days"));
         assert!(has(&doc, "space-google-guide"));
+    }
+
+    fn permissions(account: GoogleAccount) -> dioxus_native::DioxusDocument {
+        margin_editor::testing::open(VirtualDom::new_with_props(
+            |account: GoogleAccount| {
+                let gateway = use_signal(|| None::<Live>);
+                rsx! { GooglePermissions { gateway, space_id: "family", account, paused: false, can_sign_in: true, busy: false,
+                    onchecked: |_| {}, onsignin: |_| {} } }
+            },
+            account,
+        ))
+    }
+
+    #[test]
+    fn the_permissions_say_what_google_granted_and_what_it_did_not() {
+        use hub::Access::{Read, Write};
+        use margin_editor::testing::{has, text};
+        let doc = permissions(GoogleAccount {
+            email: "family@example.test".into(),
+            // Drive narrowed to reading in Osom after Google declined Docs.
+            access: GoogleAccess { drive: Read, gmail: true, ..Default::default() },
+            scopes: Some(GoogleAccess { drive: Write, gmail: true, ..Default::default() }.scopes()),
+            requested: Some(GoogleAccess { drive: Write, gmail: true, docs: Write, ..Default::default() }),
+        });
+        let shown = text(&doc, "space-google-permissions");
+        for wanted in [
+            "Gmail", "Search and read Gmail, without sending", "gmail.readonly", "Granted",
+            "Google Drive", "drive.file", "Turned off",
+            "Google Docs", "Create and edit Docs", "Not granted", "ask Google again",
+        ] {
+            assert!(shown.contains(wanted), "{wanted} missing from {shown}");
+        }
+        assert!(has(&doc, "space-google-ask-again") && has(&doc, "space-google-check"));
+
+        let older = permissions(GoogleAccount {
+            email: "family@example.test".into(),
+            access: GoogleAccess { gmail: true, ..Default::default() },
+            scopes: None,
+            requested: None,
+        });
+        let shown = text(&older, "space-google-permissions");
+        assert!(shown.contains("gmail.readonly") && shown.contains("didn't keep Google's answer"), "{shown}");
+        assert!(!shown.contains("Not granted") && !has(&older, "space-google-ask-again"));
     }
 }

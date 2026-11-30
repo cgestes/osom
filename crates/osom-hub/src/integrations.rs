@@ -163,6 +163,14 @@ impl ZeroClaw {
             .await
     }
 
+    /// Ask Google which permissions the space's account still grants. The
+    /// gateway keeps the answer in the account's `scopes`.
+    pub async fn check_google(&self, id: &str) -> Result<GoogleAccount> {
+        let path = format!("/api/spaces/{}/connections/google/check", encode(id));
+        self.send_json(Method::POST, &path, &json!({}), "Check Google permissions", None)
+            .await
+    }
+
     pub async fn disconnect_google(&self, id: &str) -> Result<()> {
         self.connection_action(id, "google/disconnect", json!({}))
             .await
