@@ -2,7 +2,7 @@
 //! deterministic candidate planning shared by `osom-hub` and `osom-server`.
 
 use crate::{
-    Candidate, GatewayKind, TailnetDiscovery, TailscaleState, discovery_client, probe_candidate,
+    Candidate, Checked, GatewayKind, TailnetDiscovery, TailscaleState, discovery_client, probe, sort_checked,
     sort_gateways,
 };
 use futures_util::{StreamExt, stream};
@@ -433,7 +433,7 @@ pub async fn discover_tailnet() -> TailnetDiscovery {
                 tailnet: None,
                 state,
                 message: Some(message),
-                gateways: Vec::new(),
+                ..Default::default()
             };
         }
     };
@@ -442,24 +442,33 @@ pub async fn discover_tailnet() -> TailnetDiscovery {
             tailnet: plan.tailnet,
             state: plan.state,
             message: Some("Could not initialize HTTP client for discovery.".into()),
-            gateways: Vec::new(),
+            ..Default::default()
         };
     };
-    let mut gateways: Vec<_> = stream::iter(plan.candidates)
+    let results: Vec<_> = stream::iter(plan.candidates)
         .map(|c| {
             let client = client.clone();
-            async move { probe_candidate(&client, c, str::to_owned).await }
+            async move {
+                let url = c.url.clone();
+                (url, probe(&client, c, str::to_owned).await)
+            }
         })
         .buffer_unordered(12)
-        .filter_map(|g| async { g })
         .collect()
         .await;
+    let (mut gateways, mut checked) = (Vec::new(), Vec::new());
+    for (url, result) in results {
+        checked.push(Checked { url, miss: result.as_ref().err().copied() });
+        gateways.extend(result.ok());
+    }
     sort_gateways(&mut gateways);
+    sort_checked(&mut checked);
     TailnetDiscovery {
         tailnet: plan.tailnet,
         state: plan.state,
         message: plan.message,
         gateways,
+        checked,
     }
 }
 

@@ -3,12 +3,13 @@
 //! status from the device's token store, and supplies platform hints (web site
 //! origin, macOS/Linux Tailscale CLI, iOS MagicDNS + bundled/cached hints).
 pub use osom_discovery::{
-    DiscoverInfo, DiscoveredGateway, GatewayKind, TailnetDiscovery, TailscaleState, sort_gateways,
+    Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, sort_checked,
+    sort_gateways,
 };
 
 use crate::{Endpoints, Result, gateway_url, resolve_url, ws};
 use futures_util::{StreamExt, stream};
-use osom_discovery::{Candidate, discovery_client, probe_candidate};
+use osom_discovery::{Candidate, discovery_client, probe};
 
 fn short_name_from_url(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
@@ -30,14 +31,26 @@ fn short_name_from_url(url: &str) -> String {
 async fn probe_with_pairing(
     client: &reqwest::Client,
     candidate: Candidate,
-) -> Option<DiscoveredGateway> {
+) -> std::result::Result<DiscoveredGateway, Miss> {
     let client = client.clone();
     ws::io(async move {
-        let mut gw = probe_candidate(&client, candidate, resolve_url).await?;
+        let mut gw = probe(&client, candidate, resolve_url).await?;
         gw.paired = Endpoints::has_token_for(&gw.url);
-        Some(gw)
+        Ok(gw)
     })
     .await
+}
+
+/// What to tell someone whose address did not answer as an Osom gateway.
+pub fn miss_message(url: &str, miss: Miss) -> String {
+    match miss {
+        Miss::NoAnswer => format!("No answer from {url}. Check that its server is running and that this device can reach it (Tailscale on)."),
+        Miss::Login => format!("{url} asks for a login, so it is not an Osom gateway. Check the address and port."),
+        miss => format!(
+            "{url} answered, but not as Osom ({}). Check the port, or add /_zeroclaw if the gateway sits behind a path.",
+            miss.describe()
+        ),
+    }
 }
 
 /// Verify a single gateway URL (entered manually or already configured) by
@@ -60,7 +73,7 @@ pub async fn verify_gateway(raw: &str) -> Result<DiscoveredGateway> {
     };
     probe_with_pairing(&client, candidate)
         .await
-        .ok_or_else(|| format!("No Osom gateway answered at {url}."))
+        .map_err(|miss| miss_message(&url, miss))
 }
 
 /// Discover reachable Osom gateways, invoking `on_found` as soon as each host
@@ -89,7 +102,7 @@ where
                 tailnet: None,
                 state,
                 message: Some(msg),
-                gateways: Vec::new(),
+                ..Default::default()
             };
         }
     };
@@ -99,32 +112,38 @@ where
             tailnet,
             state,
             message: Some("Could not initialize HTTP client for discovery.".into()),
-            gateways: Vec::new(),
+            ..Default::default()
         };
     };
 
-    let mut found = Vec::new();
+    let (mut found, mut checked) = (Vec::new(), Vec::new());
     let mut probes = stream::iter(candidates)
         .map(|candidate| {
             let client = client.clone();
-            async move { probe_with_pairing(&client, candidate).await }
+            async move {
+                let url = candidate.url.clone();
+                (url, probe_with_pairing(&client, candidate).await)
+            }
         })
         .buffer_unordered(12);
 
-    while let Some(maybe) = probes.next().await {
-        if let Some(gw) = maybe {
+    while let Some((url, result)) = probes.next().await {
+        checked.push(Checked { url, miss: result.as_ref().err().copied() });
+        if let Ok(gw) = result {
             on_found(gw.clone());
             found.push(gw);
         }
     }
 
     sort_gateways(&mut found);
+    sort_checked(&mut checked);
 
     TailnetDiscovery {
         tailnet,
         state,
         message,
         gateways: found,
+        checked,
     }
 }
 

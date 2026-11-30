@@ -93,6 +93,19 @@ fn scan_badge(scan: &ScanState, count: usize) -> (String, Tone) {
     }
 }
 
+/// How the dialog names the device it runs on.
+fn device_noun() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "this browser"
+    } else if cfg!(target_os = "ios") {
+        "this iPhone"
+    } else if cfg!(target_os = "macos") {
+        "this Mac"
+    } else {
+        "this device"
+    }
+}
+
 fn next_seq(mut seq: Signal<u64>) -> u64 {
     let n = seq.peek().wrapping_add(1);
     seq.set(n);
@@ -132,10 +145,9 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, _draft: String, refresh: bool) {
         }
         let result = if let Some(l) = active_live.filter(Live::paired) {
             l.zc.tailnet_gateways(refresh).await.unwrap_or_else(|why| TailnetDiscovery {
-                tailnet: None,
                 state: TailscaleState::Unavailable,
                 message: Some(why),
-                gateways: Vec::new(),
+                ..Default::default()
             })
         } else {
             TailnetDiscovery::default()
@@ -179,7 +191,13 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, draft: String, refresh: bool) {
                     result.gateways.push(gw);
                 }
             }
+            for c in remote.checked {
+                if !result.checked.iter().any(|mine| mine.url == c.url) {
+                    result.checked.push(c);
+                }
+            }
             hub::discovery::sort_gateways(&mut result.gateways);
+            hub::discovery::sort_checked(&mut result.checked);
         }
         if *h.scan_seq.peek() != seq {
             return;
@@ -262,6 +280,16 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
     });
 
     let mut gateway = use_signal(|| initial.zeroclaw.clone());
+    // A new gateway waiting for its pairing code; the current one stays
+    // connected until the code is accepted.
+    let mut pending = use_signal(|| None::<Endpoints>);
+    // A pairing made before the device kept its list joins it here.
+    use_hook(move || {
+        if let Some(l) = ui.live() {
+            let _ = l.endpoints.remember();
+        }
+    });
+    let mut known = use_signal(Endpoints::known_gateways);
     let mut error = use_signal(|| None::<String>);
     let mut notice = use_signal(|| None::<(String, Tone)>);
     let mut verify = use_signal(|| VerifyState::Idle);
@@ -297,6 +325,7 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
     let initial_for_apply = initial.clone();
     let apply_gateway = use_callback(move |target_url: String| {
         let current = ui.live().map(|l| l.endpoints);
+        let current_paired = ui.live().as_ref().is_some_and(Live::paired);
         let result = current
             .as_ref()
             .unwrap_or(&initial_for_apply)
@@ -305,13 +334,19 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 let changed = current.as_ref() != Some(&next);
                 let is_paired = if changed {
                     let live = Live::new(next.clone())?;
-                    next.save()?;
                     let paired = live.paired();
+                    if current_paired && !paired {
+                        // Leave a working gateway only once the new one is paired.
+                        pending.set(Some(next.clone()));
+                        return Ok((false, false, next.zeroclaw));
+                    }
+                    next.save()?;
                     ui.apply_live(live, true);
                     paired
                 } else {
                     ui.live().as_ref().is_some_and(Live::paired)
                 };
+                pending.set(None);
                 Ok((changed, is_paired, next.zeroclaw))
             });
         match result {
@@ -320,7 +355,9 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 error.set(None);
                 let _ = next_seq(verify_seq);
                 verify.set(VerifyState::Idle);
-                if is_paired {
+                if pending.peek().is_some() {
+                    notice.set(None);
+                } else if is_paired {
                     notice.set(None);
                     onclose.call(());
                 } else if changed {
@@ -363,18 +400,29 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 ui.apply_live(unpaired, false);
                 if still_paired {
                     notice.set(Some((
-                        "This session uses ZEROCLAW_TOKEN from the environment; unset it to sign out.".into(),
+                        "This session uses ZEROCLAW_TOKEN from the environment; unset it to unpair.".into(),
                         Tone::Warn,
                     )));
                 } else {
                     notice.set(Some((
-                        "Signed out on this device. Local offline copies were kept.".into(),
+                        format!("Unpaired {}. Its offline copies were kept.", device_noun()),
                         Tone::Info,
                     )));
                 }
             }
             Err(why) => error.set(Some(why)),
         }
+    });
+
+    let forget = use_callback(move |url: String| match Endpoints::forget_gateway(&url) {
+        Ok(()) => {
+            known.set(Endpoints::known_gateways());
+            notice.set(Some((
+                format!("Forgot {}. Its offline copies stay on {}.", gateway_display_host(&url), device_noun()),
+                Tone::Info,
+            )));
+        }
+        Err(why) => error.set(Some(why)),
     });
 
     let live = ui.live();
@@ -388,6 +436,15 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
     .into_iter()
     .filter(|g| !cfg!(target_arch = "wasm32") || !g.is_self)
     .collect();
+    // Paired before, not current, and not among the gateways that answered.
+    let used_before: Vec<String> = known
+        .read()
+        .iter()
+        .filter(|url| !live.as_ref().is_some_and(|l| l.endpoints.uses_gateway(url)))
+        .filter(|url| !tailnet_rows.iter().any(|g| Endpoints::new("", url, "").uses_gateway(&g.url)))
+        .cloned()
+        .collect();
+    let scanned = matches!(scan_state, ScanState::Done(_));
 
     rsx! {
         div {
@@ -411,7 +468,19 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 onsignout: sign_out,
             }
 
-            if live.is_some() && !paired {
+            if let Some(target) = pending.read().clone() {
+                InlinePairingCard {
+                    key: "{target.zeroclaw}",
+                    clipboard_handle,
+                    target,
+                    onpaired: move |()| {
+                        pending.set(None);
+                        notice.set(None);
+                        onclose.call(());
+                    },
+                    oncancel: move |()| pending.set(None),
+                }
+            } else if live.is_some() && !paired {
                 InlinePairingCard {
                     clipboard_handle,
                     onpaired: move |()| {
@@ -428,6 +497,10 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 paired,
                 onrescan: move |()| run_scan.call(true),
                 onselect: apply_gateway,
+            }
+
+            if !used_before.is_empty() {
+                UsedBefore { gateways: used_before, scanned, onselect: apply_gateway, onforget: forget }
             }
 
             ManualGatewaySection {
@@ -466,6 +539,9 @@ fn CurrentGatewayCard(
     let name = display_gateway_name(&active_url, verified_info);
     let url_text = display_gateway_url(&active_url);
     let checking = verify == VerifyState::Checking;
+    let mut confirming = use_signal(|| false);
+    let device = device_noun();
+    let unpair_label = format!("Unpair {device}");
 
     rsx! {
         div { class: "flex flex-col gap-1.5",
@@ -506,16 +582,34 @@ fn CurrentGatewayCard(
                             disabled: checking,
                             onclick: move |_| ontest.call(active_url.clone()),
                         }
-                        if paired {
+                        if paired && !confirming() {
                             Button {
                                 id: "osom-connection-signout".to_string(),
-                                label: "Sign out",
-                                text: "Sign out",
+                                label: unpair_label.clone(),
                                 variant: Variant::Ghost,
                                 danger: true,
-                                onclick: move |_| onsignout.call(()),
+                                onclick: move |_| confirming.set(true),
                             }
                         }
+                    }
+                }
+                if paired && confirming() {
+                    Banner {
+                        text: format!("Unpair {device} from {name}? Connecting again takes a new pairing code. Offline copies stay on {device}."),
+                        tone: Tone::Warn,
+                        actions: rsx! {
+                            Button {
+                                id: "osom-connection-signout-confirm".to_string(),
+                                label: unpair_label.clone(),
+                                text: "Unpair",
+                                danger: true,
+                                onclick: move |_| {
+                                    confirming.set(false);
+                                    onsignout.call(());
+                                },
+                            }
+                            Button { label: "Keep pairing", variant: Variant::Ghost, onclick: move |_| confirming.set(false) }
+                        },
                     }
                 }
                 match verify {
@@ -535,22 +629,27 @@ fn CurrentGatewayCard(
     }
 }
 
+/// Pair this device: with the current gateway, or with `target`, a gateway
+/// to switch to once it accepts the code (the current one stays meanwhile).
 #[component]
 fn InlinePairingCard(
     clipboard_handle: Signal<Option<ui::ScrollHandle>>,
+    #[props(default)] target: Option<Endpoints>,
     onpaired: EventHandler<()>,
+    #[props(default)] oncancel: Option<EventHandler<()>>,
 ) -> Element {
     let ui = use_context::<Ui>();
     let mut code = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut copied = use_signal(|| false);
+    let switching_to = target.clone();
 
     let submit = use_callback(move |()| {
         if *busy.peek() {
             return;
         }
-        let Some(l) = ui.live() else {
+        let Some(endpoints) = switching_to.clone().or_else(|| ui.live().map(|l| l.endpoints)) else {
             error.set(Some("Save or select a gateway first.".into()));
             return;
         };
@@ -561,20 +660,24 @@ fn InlinePairingCard(
         }
         busy.set(true);
         error.set(None);
+        let switching = switching_to.is_some();
         spawn(async move {
-            let result = hub::pair(&l.endpoints, &raw).await;
+            let result = hub::pair(&endpoints, &raw).await;
             busy.set(false);
-            let Some(current) = ui
-                .live()
-                .filter(|now| now.endpoints.zeroclaw == l.endpoints.zeroclaw)
-            else {
-                return;
+            let next = if switching {
+                // The new gateway is paired: now leave the current one for it.
+                result.and_then(|_| Live::new(endpoints.clone())).and_then(|live| endpoints.save().map(|()| (live, true)))
+            } else {
+                let Some(current) = ui.live().filter(|now| now.endpoints.zeroclaw == endpoints.zeroclaw) else {
+                    return;
+                };
+                result.and_then(|_| Live::new(current.endpoints)).map(|live| (live, false))
             };
-            match result.and_then(|_| Live::new(current.endpoints)) {
-                Ok(next_live) => {
+            match next {
+                Ok((next_live, go_today)) => {
                     code.set(String::new());
                     error.set(None);
-                    ui.apply_live(next_live, false);
+                    ui.apply_live(next_live, go_today);
                     onpaired.call(());
                 }
                 Err(why) => error.set(Some(why)),
@@ -582,13 +685,22 @@ fn InlinePairingCard(
         });
     });
 
-    let device_noun = if cfg!(target_arch = "wasm32") { "this browser" } else { "this device" };
+    let device_noun = device_noun();
+    let heading = match &target {
+        Some(t) => format!("Pair {device_noun} with {}", gateway_display_host(&t.zeroclaw)),
+        None => format!("Pair {device_noun}"),
+    };
 
     rsx! {
         div {
             id: "osom-inline-pairing",
             class: "p-3 border border-solid border-accent-soft rounded-lg bg-wash flex flex-col gap-2",
-            span { class: "text-accent-deep type-label uppercase", "Pair {device_noun}" }
+            span { class: "text-accent-deep type-label uppercase", "{heading}" }
+            if target.is_some() {
+                p { class: "m-0 text-muted text-small",
+                    "The current gateway stays connected until this one accepts the code."
+                }
+            }
             p { class: "m-0 text-muted text-small",
                 "Run this on your ZeroClaw host to generate a one-time pairing code:"
             }
@@ -618,11 +730,15 @@ fn InlinePairingCard(
                 }
                 Button {
                     id: "osom-pair-submit".to_string(),
-                    label: "Pair",
-                    text: if busy() { "Pairing…" } else { "Pair" },
+                    label: if target.is_some() { "Pair and switch" } else { "Pair" },
+                    text: if busy() { "Pairing…" } else if target.is_some() { "Pair and switch" } else { "Pair" },
                     variant: Variant::Primary,
                     disabled: busy(),
                     onclick: move |_| submit.call(()),
+                }
+                if let Some(cancel) = oncancel {
+                    Button { id: "osom-pair-cancel".to_string(), label: "Cancel", variant: Variant::Ghost, disabled: busy(),
+                        onclick: move |_| cancel.call(()) }
                 }
             }
             if let Some(why) = error.read().as_ref() {
@@ -690,6 +806,12 @@ fn TailscaleSection(
                     }
                 }
 
+                if let ScanState::Done(ref d) = scan_state
+                    && !d.checked.is_empty()
+                {
+                    CheckedList { checked: d.checked.clone() }
+                }
+
                 if !rows.is_empty() {
                     div { class: "flex flex-col border border-solid border-line rounded-lg bg-surface overflow-hidden max-h-[220px] overflow-y-auto",
                         for gw in rows {
@@ -715,6 +837,109 @@ fn TailscaleSection(
             }
         }
     }
+}
+
+/// Gateways this device has paired with that are not current and did not
+/// answer the last scan. Switching still works: their offline copies open,
+/// and they sync once the gateway answers. Forget asks first.
+#[component]
+fn UsedBefore(gateways: Vec<String>, scanned: bool, onselect: EventHandler<String>, onforget: EventHandler<String>) -> Element {
+    let mut confirming = use_signal(|| None::<String>);
+    rsx! {
+        div { id: "osom-used-before", class: "flex flex-col gap-1.5",
+            span { class: "text-faint type-label uppercase", "Used before" }
+            div { class: "flex flex-col border border-solid border-line rounded-lg bg-surface overflow-hidden",
+                for url in gateways {
+                    {
+                        let host = gateway_display_host(&url);
+                        let name = host.split('.').next().unwrap_or(&host).to_owned();
+                        let paired = Endpoints::has_token_for(&url);
+                        let asking = confirming.read().as_deref() == Some(url.as_str());
+                        let (switch_url, forget_url) = (url.clone(), url.clone());
+                        rsx! {
+                            div { key: "{url}", class: "flex flex-col gap-2 px-3 py-2.5 border-0 border-b last:border-b-0 border-solid border-line",
+                                div { class: "flex items-center justify-between gap-2.5",
+                                    div { class: "min-w-0 flex-1",
+                                        div { class: "flex items-center gap-1.5 flex-wrap",
+                                            span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full border border-solid border-line-strong" }
+                                            span { class: "font-semibold text-control text-ink truncate", "{name}" }
+                                            if paired {
+                                                Badge { text: "Paired".to_string(), tone: Tone::Neutral }
+                                            }
+                                            if scanned {
+                                                span { class: "text-small text-faint", "Not answering" }
+                                            }
+                                        }
+                                        div { class: "mt-0.5 font-mono text-mono text-faint break-all", "{url}" }
+                                    }
+                                    if !asking {
+                                        div { class: "flex-none flex items-center gap-1",
+                                            Button {
+                                                label: format!("Use {url}"),
+                                                text: if paired { "Switch" } else { "Connect" },
+                                                onclick: move |_| onselect.call(switch_url.clone()),
+                                            }
+                                            Button {
+                                                label: format!("Forget {name}"),
+                                                text: "Forget…",
+                                                variant: Variant::Ghost,
+                                                onclick: { let url = url.clone(); move |_| confirming.set(Some(url.clone())) },
+                                            }
+                                        }
+                                    }
+                                }
+                                if asking {
+                                    Banner {
+                                        text: format!("Forget {name}? This removes its pairing from {}. Its offline copies stay.", device_noun()),
+                                        tone: Tone::Warn,
+                                        actions: rsx! {
+                                            Button { label: format!("Forget {name}"), text: "Forget", danger: true,
+                                                onclick: move |_| { confirming.set(None); onforget.call(forget_url.clone()); } }
+                                            Button { label: "Keep", variant: Variant::Ghost, onclick: move |_| confirming.set(None) }
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Every address the last scan tried and what it said, behind a disclosure:
+/// the answer to "why isn't my server listed?".
+#[component]
+fn CheckedList(checked: Vec<hub::discovery::Checked>) -> Element {
+    let mut open = use_signal(|| false);
+    let answered = checked.iter().filter(|c| c.miss.is_none()).count();
+    let summary = format!("{answered} of {} addresses answered as Osom", checked.len());
+    rsx! {
+        div { class: "flex flex-col",
+            Disclosure { id: "osom-checked-toggle".to_string(), label: "What was checked", hint: summary,
+                controls: "osom-checked".to_string(), expanded: open(), ontoggle: move |_| open.toggle() }
+            if open() {
+                div { id: "osom-checked", class: "flex flex-col border border-solid border-line rounded-lg bg-surface max-h-[220px] overflow-y-auto",
+                    for c in checked {
+                        div { key: "{c.url}", class: "flex items-center justify-between gap-3 px-3 py-1.5 border-0 border-b last:border-b-0 border-solid border-line",
+                            span { class: "min-w-0 font-mono text-mono text-ink break-all", "{c.url}" }
+                            span {
+                                class: "flex-none text-small",
+                                class: if c.miss.is_none() { "text-ok" } else { "text-faint" },
+                                {c.miss.map_or_else(|| "Osom".to_string(), |m| capitalize(&m.describe()))}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 #[component]

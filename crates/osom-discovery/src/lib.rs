@@ -65,6 +65,49 @@ pub struct TailnetDiscovery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     pub gateways: Vec<DiscoveredGateway>,
+    /// Every address the scan tried, and what it said, gateways included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<Checked>,
+}
+
+/// Why an address that was checked is not an Osom gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Miss {
+    /// Nothing answered in time: the host is off, not listening, or unreachable.
+    NoAnswer,
+    /// It asked for a login (HTTP 401 or 403).
+    Login,
+    /// It sent the request somewhere else.
+    Redirect,
+    /// It served a web page.
+    WebPage,
+    /// It answered with this HTTP status.
+    Status(u16),
+    /// It answered, but not with Osom's reply.
+    NotOsom,
+}
+
+impl Miss {
+    /// What the address did, as a short phrase ("asks for a login").
+    pub fn describe(self) -> String {
+        match self {
+            Self::NoAnswer => "no answer".into(),
+            Self::Login => "asks for a login".into(),
+            Self::Redirect => "redirects elsewhere".into(),
+            Self::WebPage => "a web page, not Osom".into(),
+            Self::Status(code) => format!("HTTP {code}"),
+            Self::NotOsom => "answers, but not as Osom".into(),
+        }
+    }
+}
+
+/// One address a scan tried: `miss` is `None` when an Osom gateway answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checked {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub miss: Option<Miss>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,15 +157,25 @@ enum DiscoverOutcome {
     Unreachable,
 }
 
-/// Probe one candidate gateway: prefers `/_osom/discover` (bounded 8 KiB JSON),
-/// falling back to `/_osom/health` (exact 2-byte `text/plain` `"ok"`) only when
-/// the host answered HTTP (e.g. an older `osom-server` without `/_osom/discover`).
-/// Never sends credentials or follows redirects.
+/// Probe one candidate gateway (`probe`), keeping only a gateway.
 pub async fn probe_candidate(
     client: &Client,
     candidate: Candidate,
     resolve_url: impl Fn(&str) -> String,
 ) -> Option<DiscoveredGateway> {
+    probe(client, candidate, resolve_url).await.ok()
+}
+
+/// Probe one candidate gateway: prefers `/_osom/discover` (bounded 8 KiB JSON),
+/// falling back to `/_osom/health` (exact 2-byte `text/plain` `"ok"`) only when
+/// the host answered HTTP (e.g. an older `osom-server` without `/_osom/discover`).
+/// Never sends credentials or follows redirects. Otherwise says why the
+/// address is not a gateway, from what `/_osom/health` answered.
+pub async fn probe(
+    client: &Client,
+    candidate: Candidate,
+    resolve_url: impl Fn(&str) -> String,
+) -> Result<DiscoveredGateway, Miss> {
     let base = candidate
         .url
         .strip_suffix("/_zeroclaw")
@@ -143,15 +196,13 @@ pub async fn probe_candidate(
         DiscoverOutcome::FallbackHealth => {
             let health_url = resolve_url(&format!("{base}/_osom/health"));
             let health_started = now_ms();
-            if !answers_health(client, &health_url).await {
-                return None;
-            }
+            answers_health(client, &health_url).await?;
             (candidate.fallback_name, now_ms().saturating_sub(health_started))
         }
-        DiscoverOutcome::Unreachable => return None,
+        DiscoverOutcome::Unreachable => return Err(Miss::NoAnswer),
     };
 
-    Some(DiscoveredGateway {
+    Ok(DiscoveredGateway {
         url: candidate.url,
         name: found_name,
         kind: candidate.kind,
@@ -170,6 +221,11 @@ pub fn sort_gateways(gateways: &mut [DiscoveredGateway]) {
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
             .then_with(|| a.url.cmp(&b.url))
     });
+}
+
+/// Gateways first, then the other addresses, each by URL.
+pub fn sort_checked(checked: &mut [Checked]) {
+    checked.sort_by(|a, b| a.miss.is_some().cmp(&b.miss.is_some()).then_with(|| a.url.cmp(&b.url)));
 }
 
 fn content_type_is(reply: &reqwest::Response, expected: &str) -> bool {
@@ -214,32 +270,41 @@ async fn fetch_discover(client: &Client, url: &str) -> DiscoverOutcome {
     }
 }
 
-async fn answers_health(client: &Client, health: &str) -> bool {
+async fn answers_health(client: &Client, health: &str) -> Result<(), Miss> {
     let request = client.get(health).timeout(PROBE_TIMEOUT);
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_credentials_omit().fetch_cache_no_store();
     let Ok(reply) = request.send().await else {
-        return false;
+        return Err(Miss::NoAnswer);
     };
     // Osom serves exactly two bytes, as text/plain. A login page, redirect
     // or a site's default index.html must never be offered as a gateway.
-    if reply.status() != StatusCode::OK
-        || reply.url().as_str() != health
-        || reply.content_length().is_some_and(|n| n != 2)
-        || !content_type_is(&reply, "text/plain")
-    {
-        return false;
+    let status = reply.status();
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        return Err(Miss::Login);
+    }
+    if status.is_redirection() || reply.url().as_str() != health {
+        return Err(Miss::Redirect);
+    }
+    if status != StatusCode::OK {
+        return Err(Miss::Status(status.as_u16()));
+    }
+    if content_type_is(&reply, "text/html") {
+        return Err(Miss::WebPage);
+    }
+    if reply.content_length().is_some_and(|n| n != 2) || !content_type_is(&reply, "text/plain") {
+        return Err(Miss::NotOsom);
     }
     let mut expected = b"ok".as_slice();
     let mut chunks = std::pin::pin!(reply.bytes_stream());
     while let Some(chunk) = chunks.next().await {
-        let Ok(bytes) = chunk else { return false };
+        let Ok(bytes) = chunk else { return Err(Miss::NoAnswer) };
         let Some(rest) = expected.strip_prefix(bytes.as_ref()) else {
-            return false;
+            return Err(Miss::NotOsom);
         };
         expected = rest;
     }
-    expected.is_empty()
+    if expected.is_empty() { Ok(()) } else { Err(Miss::NotOsom) }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -260,6 +325,8 @@ mod tests {
                 ("401 Unauthorized", "text/plain", "Content-Length: 2", "ok"),
                 ("200 OK", "text/plain", "Transfer-Encoding: chunked", "1\r\no\r\n1\r\nk\r\n0\r\n\r\n"),
                 ("200 OK", "text/plain", "Transfer-Encoding: chunked", "2\r\nok\r\n1\r\n!\r\n0\r\n\r\n"),
+                ("302 Found", "text/plain", "Location: http://login.example/\r\nContent-Length: 0", ""),
+                ("404 Not Found", "text/plain", "Content-Length: 9", "not found"),
             ] {
                 let (mut socket, _) = listener.accept().unwrap();
                 let mut lines = BufReader::new(&socket).lines().map(|l| l.unwrap());
@@ -271,11 +338,26 @@ mod tests {
                 write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\n{framing}\r\nConnection: close\r\n\r\n{body}").unwrap();
             }
         });
-        let client = Client::new();
-        for expected in [true, false, false, false, true, false] {
-            assert_eq!(answers_health(&client, &health).await, expected);
+        let client = discovery_client().unwrap();
+        let expected = [
+            Ok(()),
+            Err(Miss::WebPage),
+            Err(Miss::NotOsom),
+            Err(Miss::Login),
+            Ok(()),
+            Err(Miss::NotOsom),
+            Err(Miss::Redirect),
+            Err(Miss::Status(404)),
+        ];
+        for want in expected {
+            assert_eq!(answers_health(&client, &health).await, want);
         }
         server.join().unwrap();
+
+        // A port nobody listens on.
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let nobody = format!("http://{closed}/_osom/health");
+        assert_eq!(answers_health(&client, &nobody).await, Err(Miss::NoAnswer));
     }
 
     #[tokio::test]

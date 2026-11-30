@@ -1899,8 +1899,30 @@ mod tests {
         assert!(doc.inner.borrow().query_selector("#osom-connection-signout").unwrap().is_some());
         assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_none());
         tap(&mut doc, "osom-connection-signout");
+        assert!(Endpoints::has_token_for(&next.zeroclaw), "unpairing waits for its confirmation");
+        tap(&mut doc, "osom-connection-signout-confirm");
         assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_some());
         assert!(!Endpoints::has_token_for(&next.zeroclaw));
+
+        // From a paired gateway, a new one is paired before the switch: the
+        // current one stays until then, and Cancel keeps it.
+        hub::token::store(&previous.account().unwrap(), "previous-token").unwrap();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            ui.apply_live(Live::new(previous.clone()).unwrap(), false);
+        });
+        margin_editor::testing::render(&mut doc);
+        tap(&mut doc, "osom-settings-save");
+        assert!(doc.inner.borrow().query_selector("#osom-pair-cancel").unwrap().is_some());
+        assert_eq!(margin_editor::testing::attribute(&doc, "osom-pair-submit", "aria-label").as_deref(), Some("Pair and switch"));
+        doc.vdom.in_scope(ScopeId::APP, || {
+            assert_eq!(consume_context::<Ui>().live().unwrap().endpoints.zeroclaw, previous.zeroclaw);
+        });
+        tap(&mut doc, "osom-pair-cancel");
+        assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_none());
+        doc.vdom.in_scope(ScopeId::APP, || {
+            assert_eq!(consume_context::<Ui>().live().unwrap().endpoints.zeroclaw, previous.zeroclaw);
+        });
     }
 
     #[test]
