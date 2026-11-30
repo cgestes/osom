@@ -817,22 +817,18 @@ fn ManualGatewaySection(
     onclose: EventHandler<()>,
 ) -> Element {
     let ui = use_context::<Ui>();
-    let toggle_text = match (open(), cfg!(target_arch = "wasm32")) {
-        (true, true) => "▾ Advanced: custom gateway URL",
-        (false, true) => "▸ Advanced: custom gateway URL",
-        (true, false) => "▾ Enter a gateway URL manually",
-        (false, false) => "▸ Enter a gateway URL manually",
-    };
+    let toggle_text = if cfg!(target_arch = "wasm32") { "Advanced: custom gateway URL" } else { "Enter a gateway URL manually" };
 
     rsx! {
         div { class: "pt-2 border-0 border-t border-solid border-line flex flex-col gap-2",
             div { class: "flex items-center justify-between gap-2",
-                Button {
-                    id: "osom-custom-url-toggle".to_string(),
-                    label: "Enter a gateway URL manually",
-                    text: toggle_text,
-                    variant: Variant::Ghost,
-                    onclick: move |_| open.toggle(),
+                div { class: "flex-auto min-w-0",
+                    Disclosure {
+                        id: "osom-custom-url-toggle".to_string(),
+                        label: toggle_text,
+                        expanded: open(),
+                        ontoggle: move |_| open.toggle(),
+                    }
                 }
                 {site_reset(onclose, error)}
             }

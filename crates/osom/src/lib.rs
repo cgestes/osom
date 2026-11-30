@@ -40,7 +40,7 @@ use today::*;
 use topic::*;
 use margin_ui as ui;
 use margin_ui::{
-    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame,
+    self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
     Field, Message, MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
     Tone, Variant,
 };
