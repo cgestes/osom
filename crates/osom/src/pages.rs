@@ -375,7 +375,10 @@ mod tests {
         select(&doc, "note-title", [end; 2]);
         commit_text(&mut doc, " list");
         tap(&mut doc, "save-page");
-        settle(&mut doc, Duration::from_secs(10), |doc| shown(doc).is_some_and(|(_, title)| title == "Todo list"));
+        // The window hears of the save before the editor marks it saved.
+        settle(&mut doc, Duration::from_secs(10), |doc| {
+            shown(doc).is_some_and(|(_, title)| title == "Todo list") && text(doc, "mode-bar").contains("Saved")
+        });
         assert!(text(&doc, "mode-bar").contains("Saved"), "{}", text(&doc, "mode-bar"));
         assert_eq!(hub::block_on(space.read("car/todo.md")).unwrap().text, "# Todo list\n\n- [ ] Tyres\n");
         assert_eq!(shown(&doc), Some(("Todo list · 1 KB".into(), "Todo list".into())));

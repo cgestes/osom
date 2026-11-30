@@ -71,6 +71,9 @@ fn press_with(
     modifiers: Modifiers,
     pointer_id: BlitzPointerId,
 ) {
+    // Lay out first: an element that appeared while `settle` polled has no
+    // box yet, and the press would land wherever the stale layout says.
+    doc.inner.borrow_mut().resolve(0.0);
     let element = id(doc, name);
     let mut pointer = doc
         .inner
