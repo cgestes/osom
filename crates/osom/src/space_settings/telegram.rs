@@ -1,6 +1,6 @@
 //! Telegram setup stays inside the space editor while BotFather opens in Telegram.
 use super::*;
-use hub::{TelegramChannel, TelegramClaim, TelegramHealth, VerifiedBot};
+use hub::{TelegramChannel, TelegramClaim, TelegramHealth, VerifiedBot, is_telegram_id};
 
 const BOTFATHER_CREATE: &str = "https://t.me/BotFather?text=%2Fnewbot";
 const BOTFATHER_EXISTING: &str = "https://t.me/BotFather?text=%2Fmybots";
@@ -77,7 +77,7 @@ fn StepActions(
 
 /// Whether `text` has the shape of a token from BotFather: the bot's
 /// number, a colon, then about 35 letters, digits, `_` and `-`.
-fn looks_like_bot_token(text: &str) -> bool {
+pub(super) fn looks_like_bot_token(text: &str) -> bool {
     let Some((number, secret)) = text.trim().split_once(':') else { return false };
     (5..=12).contains(&number.len())
         && number.bytes().all(|b| b.is_ascii_digit())
@@ -135,7 +135,7 @@ fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
 }
 
 #[component]
-fn BotToken(
+pub(super) fn BotToken(
     token: Signal<String>,
     busy: bool,
     #[props(default)] show_existing: bool,
@@ -277,6 +277,22 @@ fn StartTap(
     }
 }
 
+/// Who tries the first chat: the person just let in (`sender`), or else the
+/// bot's only person, by the name Telegram gave when it gave one.
+fn test_account(bot: &TelegramChannel, sender: &str) -> String {
+    let who = match (sender.trim().trim_start_matches('@'), bot.people.as_slice()) {
+        ("", [only]) => only.as_str(),
+        (who, _) => who,
+    };
+    if who.is_empty() {
+        return "the account you authorized".into();
+    }
+    match bot.person(who) {
+        (_, None) if is_telegram_id(who) => format!("the account with Telegram ID {who}"),
+        (name, _) => name,
+    }
+}
+
 #[component]
 fn TestChat(
     gateway: Signal<Option<Live>>,
@@ -287,13 +303,7 @@ fn TestChat(
 ) -> Element {
     let mut checking = use_signal(|| false);
     let mut result = use_signal(|| None::<(String, Tone)>);
-    let account = match sender.trim().trim_start_matches('@') {
-        "" => "the account you authorized".to_string(),
-        id if id.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("the account with Telegram ID {id}")
-        }
-        username => format!("@{username}"),
-    };
+    let account = test_account(&bot, &sender);
     rsx! {
         if let Some(name) = &bot.username {
             p { class: GUIDE_TEXT, "@{name} is connected. Open its private chat from {account}." }
@@ -406,14 +416,7 @@ pub(super) fn TelegramOnboarding(
                         token.set(String::new());
                         peer.set(identity.clone());
                         onconnected.call(());
-                        Step::Test(TelegramChannel {
-                            people: Vec::new(),
-                            channel: connected.channel,
-                            username: Some(connected.username),
-                            bot_id: None,
-                            enabled: true,
-                            unconfirmed: false,
-                        })
+                        Step::Test(connected)
                     }),
                 _ => unreachable!(),
             };
@@ -595,6 +598,26 @@ mod tests {
         for text in ["", "123456789", "abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "123456789:short", "123456789:has space in the middle of it 12345", "@family_osom_bot"] {
             assert!(!looks_like_bot_token(text), "{text}");
         }
+    }
+
+    #[test]
+    fn the_chat_test_names_who_writes_first() {
+        let mut bot = TelegramChannel {
+            channel: "telegram.osom_bot_1".into(),
+            username: Some("family_osom_bot".into()),
+            bot_id: None,
+            enabled: true,
+            unconfirmed: false,
+            people: vec!["4242".into()],
+            names: Default::default(),
+        };
+        assert_eq!(test_account(&bot, "4242"), "the account with Telegram ID 4242");
+        assert_eq!(test_account(&bot, ""), "the account with Telegram ID 4242", "the bot's only person");
+        bot.names.insert("4242".into(), hub::TelegramName { first: "Sam".into(), last: "Kim".into(), username: None });
+        assert_eq!(test_account(&bot, "4242"), "Sam Kim");
+        assert_eq!(test_account(&bot, "@zoe_k"), "@zoe_k");
+        bot.people.push("zoe_k".into());
+        assert_eq!(test_account(&bot, ""), "the account you authorized");
     }
 
     #[test]

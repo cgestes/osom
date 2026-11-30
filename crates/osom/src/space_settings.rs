@@ -3,6 +3,7 @@ mod connect;
 mod details;
 mod fields;
 mod google;
+mod people;
 mod telegram;
 
 use super::*;
@@ -13,8 +14,8 @@ use google::GoogleClientSetup;
 use google::GooglePermissions;
 use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
-    telegram_person,
 };
+use people::BotPeople;
 use telegram::{BotEntry, TelegramOnboarding};
 
 #[derive(Clone, Copy, Debug)]
@@ -192,8 +193,12 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
 
 enum Action {
     RemoveBot(String),
-    /// Stop one person (channel, identity) from chatting with a bot.
-    RemovePerson(String, String),
+    /// Stop one person (channel, identity, their name as shown) from
+    /// chatting with a bot.
+    RemovePerson(String, String, String),
+    /// Ask Telegram, with the bot's token (channel, token), what its people
+    /// are called.
+    LookUpNames(String, String),
     Start(GoogleAccess, Option<GoogleSetup>),
     /// Confirm the account Google returned, with the access it granted.
     Confirm(String, GoogleAccess),
@@ -209,12 +214,11 @@ fn BotRow(
     ontest: EventHandler<TelegramChannel>,
     onremove: EventHandler<String>,
     onaddperson: EventHandler<()>,
-    onremoveperson: EventHandler<(String, String)>,
+    onremoveperson: EventHandler<(String, String, String)>,
+    onlookup: EventHandler<(String, String)>,
 ) -> Element {
     let test_bot = bot.clone();
-    let mut confirming = use_signal(|| None::<String>);
-    let bot_name = bot.display_name();
-    let channel = bot.channel.clone();
+    let people = bot.clone();
     let listed = bot.enabled && !bot.unconfirmed;
     rsx! {
         div { class: "flex flex-col gap-1.5",
@@ -246,34 +250,7 @@ fn BotRow(
             }
         }
         if listed {
-            div { id: "telegram-people-{channel}", class: "flex flex-col gap-1.5 pl-1",
-                span { class: "text-faint type-label uppercase", "Who can chat" }
-                div { class: "flex flex-wrap items-center gap-1.5",
-                    for person in bot.people.clone() {
-                        Tag { key: "{person}", label: telegram_person(&person),
-                            action: rsx! {
-                                Button { label: format!("Remove {}", telegram_person(&person)), text: "Remove", variant: Variant::Ghost,
-                                    disabled: busy, onclick: { let person = person.clone(); move |_| confirming.set(Some(person.clone())) } }
-                            } }
-                    }
-                    Button { label: format!("Let someone else chat with {bot_name}"), text: "Add a person", icon: Icon::Plus,
-                        variant: Variant::Ghost, disabled: busy, onclick: move |_| onaddperson.call(()) }
-                }
-                if let Some(person) = confirming() {
-                    Banner {
-                        text: format!("Stop {} from chatting with {bot_name}? Everyone else keeps the bot.", telegram_person(&person)),
-                        tone: Tone::Warn,
-                        actions: rsx! {
-                            Button { label: format!("Remove {}", telegram_person(&person)), text: "Remove", danger: true, disabled: busy,
-                                onclick: { let channel = channel.clone(); move |_| {
-                                    confirming.set(None);
-                                    onremoveperson.call((channel.clone(), person.clone()));
-                                } } }
-                            Button { label: "Keep", variant: Variant::Ghost, onclick: move |_| confirming.set(None) }
-                        },
-                    }
-                }
-            }
+            BotPeople { bot: people, busy, onaddperson, onremoveperson, onlookup }
         }
         }
     }
@@ -367,11 +344,23 @@ pub(super) fn SpaceSettings(
                     .disconnect_telegram(&id, &channel)
                     .await
                     .map(|_| "Bot disconnected.".into()),
-                Action::RemovePerson(channel, person) => live
+                Action::RemovePerson(channel, person, name) => live
                     .zc
                     .remove_telegram_person(&id, &channel, &person)
                     .await
-                    .map(|_| format!("{} can no longer chat with this bot.", telegram_person(&person))),
+                    .map(|_| format!("{name} can no longer chat with this bot.")),
+                Action::LookUpNames(channel, token) => live
+                    .zc
+                    .look_up_telegram_names(&id, &channel, &token)
+                    .await
+                    .map(|found| {
+                        if found.is_empty() {
+                            notice.set(Some((people::NO_NAMES.into(), Tone::Info)));
+                            String::new()
+                        } else {
+                            "Names updated from Telegram.".into()
+                        }
+                    }),
                 Action::Start(permissions, setup) => {
                     let client = (setup == Some(GoogleSetup::NeedsWebClient))
                         .then(|| client_json.peek().trim().to_owned());
@@ -473,7 +462,8 @@ pub(super) fn SpaceSettings(
                                 ontest: move |bot| wizard.set(Some(BotEntry::Test(bot))),
                                 onremove: move |channel| action.call(Action::RemoveBot(channel)),
                                 onaddperson: move |_| wizard.set(Some(BotEntry::Person)),
-                                onremoveperson: move |(channel, person)| action.call(Action::RemovePerson(channel, person)),
+                                onremoveperson: move |(channel, person, name)| action.call(Action::RemovePerson(channel, person, name)),
+                                onlookup: move |(channel, token)| action.call(Action::LookUpNames(channel, token)),
                             }
                         }
                     }

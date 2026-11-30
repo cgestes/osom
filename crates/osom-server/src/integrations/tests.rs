@@ -1,3 +1,4 @@
+mod people_names;
 mod reconnect;
 
 use super::*;
@@ -186,6 +187,8 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             json!({"ok":true,"result":unread})
         }
         _ if path == format!("/bot{TOKEN}/sendMessage") => json!({"ok":true,"result":{}}),
+        // Nobody here started the bot (`people_names.rs` has people who did).
+        _ if path == format!("/bot{TOKEN}/getChat") => return StatusCode::BAD_REQUEST.into_response(),
         _ => {
             assert_eq!(auth, "Bearer fixture-access");
             json!({"ok":true})

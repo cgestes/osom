@@ -44,7 +44,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | --- | --- | --- |
 | `Button` | Any action. `Default` for secondary actions, `Primary` for the one main action of a place (Save, Post, Pair), `Ghost` for quiet toolbar actions (Back, Resolve, Refresh), `Icon` for icon-only buttons (the editor's dock, table menus, toolbars), `Link` for "All →", "Open in editor →" and the status bar's "Edit as text". `Bare` has no look of its own (menu items, the comment quote). | `Button { label, text?, icon?, badge?, hint?, variant?, class?, id?, tip?, selected?, expanded?, controls?, disabled?, danger?, role?, stop?, keep_focus?, focusable?, onhover?, onclick }`. `label` is the accessible name and, without `text`, `icon` or `badge`, the caption. Enter (on press) and Space (on release) activate it. `stop` keeps the click from the parent; `keep_focus` keeps a press from taking focus from the text; `danger` turns its hover to `--alert`. |
 | `Chip` | A filter (Discussions by source) or a quick reply (chat suggestions, "Shorten" in a comment) | `Chip { label, icon?, selected?, id?, stop?, onclick }` |
-| `Tag` | A pill naming one thing, with one action at its end: a topic's linked chat and its Unlink | `Tag { label, tip?, action?: Element }` |
+| `Tag` | A pill naming one thing, with one action at its end: a topic's linked chat and its Unlink, a person who can chat with a bot and their Remove | `Tag { label, tip?, detail?, action?: Element }`. `tip` shows on hover; `detail` is a quiet fact after the name that stays visible (a Telegram ID). A long label is cut short within its row. |
 | `Segmented` | Mutually exclusive modes side by side, or levels of one setting (Off · Read · Read + edit) | `Segmented { label, items: Vec<Segment { id: String, label, tip, selected }>, onselect(index) }` |
 | `Disclosure` | A toggle that shows or hides the part below it (Space details, Enter a gateway URL manually). Its chevron points down while open. | `Disclosure { label, expanded, ontoggle, id?, hint?, controls? }` |
 | `Tabs` | Views of one place, with counts | `Tabs { items: Vec<TabItem { label, count }>, selected, onselect(index) }` |
@@ -123,7 +123,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Menu` / `MenuItem` / `MenuSeparator` / `MenuRow` | Slash menu (listbox), block menu, table column menu (alignment row + actions), table row menu |
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
-| `Tag` | A topic's linked Telegram chats |
+| `Tag` | A topic's linked Telegram chats, the people who can chat with a space's bot |
 | `Dialog` / `DialogFrame` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`) |
 | `Wizard` / `Steps` / `Choice` | The new-space wizard (Spaces → New space…): its steps, and Start empty or Import from Git; `Steps` alone above the Telegram bot guide it opens |
 | `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, Google permissions per service |

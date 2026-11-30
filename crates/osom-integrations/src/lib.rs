@@ -1,4 +1,6 @@
 //! The non-secret part of a space's external connections, shared by the apps and gateway.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -426,12 +428,55 @@ pub struct TelegramChannel {
     /// Who may chat with the bot: Telegram usernames and numeric user IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<String>,
+    /// What Telegram calls the numeric `people`, by ID. Telegram tells only
+    /// the bot, so the gateway asks while it holds the bot's token.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, TelegramName>,
+}
+
+/// A Telegram account as Telegram shows it: the name its owner chose, and
+/// their @username if they set one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelegramName {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub first: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+}
+
+impl TelegramName {
+    /// "First Last (@username)", "First Last" or "@username"; `None` when
+    /// Telegram gave neither.
+    pub fn display(&self) -> Option<String> {
+        let full = [self.first.trim(), self.last.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let username = self.username.as_deref().map(str::trim).filter(|u| !u.is_empty());
+        match (full.is_empty(), username) {
+            (false, Some(user)) => Some(format!("{full} (@{user})")),
+            (false, None) => Some(full),
+            (true, Some(user)) => Some(format!("@{user}")),
+            (true, None) => None,
+        }
+    }
+}
+
+/// Whether `identity`, one of a bot's people, is a numeric user ID rather
+/// than a username.
+pub fn is_telegram_id(identity: &str) -> bool {
+    let identity = identity.trim().trim_start_matches('@');
+    !identity.is_empty() && identity.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// How to name one of a bot's people: `@name`, or a numeric user ID.
 pub fn telegram_person(identity: &str) -> String {
     let identity = identity.trim().trim_start_matches('@');
-    if !identity.is_empty() && identity.bytes().all(|b| b.is_ascii_digit()) {
+    if is_telegram_id(identity) {
         format!("Telegram ID {identity}")
     } else {
         format!("@{identity}")
@@ -444,6 +489,24 @@ impl TelegramChannel {
             .as_ref()
             .map(|name| format!("@{name}"))
             .unwrap_or_else(|| self.channel.clone())
+    }
+
+    /// How to show `identity`, one of `people`, and a quieter detail:
+    /// "Sam Kim (@sam_k)" with "ID 4242" once Telegram named that ID,
+    /// [`telegram_person`] and no detail otherwise.
+    pub fn person(&self, identity: &str) -> (String, Option<String>) {
+        let id = identity.trim().trim_start_matches('@');
+        match self.names.get(id).and_then(TelegramName::display) {
+            Some(name) => (name, Some(format!("ID {id}"))),
+            None => (telegram_person(identity), None),
+        }
+    }
+
+    /// Whether some of `people` are numeric IDs Telegram hasn't named yet.
+    pub fn has_unnamed_ids(&self) -> bool {
+        self.people
+            .iter()
+            .any(|p| is_telegram_id(p) && self.names.get(p.trim()).and_then(TelegramName::display).is_none())
     }
 }
 
@@ -598,5 +661,36 @@ mod tests {
         assert_eq!(docs.granted(&[format!("{GOOGLE_SCOPES}documents.readonly")]), GoogleAccess::default(), "without Drive, documents are found through Drive's file list");
         assert_eq!(docs.granted(&docs.scopes()), docs);
         assert_eq!(docs.union(GoogleAccess { docs: Access::Write, gmail: true, ..Default::default() }), GoogleAccess { docs: Access::Write, gmail: true, ..Default::default() });
+    }
+
+    #[test]
+    fn a_bots_people_show_the_name_telegram_gave_and_their_id_quietly() {
+        let name = |first: &str, last: &str, username: Option<&str>| TelegramName {
+            first: first.into(),
+            last: last.into(),
+            username: username.map(Into::into),
+        };
+        assert_eq!(name("Zoë", "Kim", Some("zoe_k")).display().as_deref(), Some("Zoë Kim (@zoe_k)"));
+        assert_eq!(name("Sam", "", None).display().as_deref(), Some("Sam"));
+        assert_eq!(name(" ", "", Some("sam_k")).display().as_deref(), Some("@sam_k"));
+        assert_eq!(name("", "", None).display(), None);
+
+        let mut bot = TelegramChannel {
+            channel: "telegram.osom_bot_1".into(),
+            username: Some("family_bot".into()),
+            bot_id: None,
+            enabled: true,
+            unconfirmed: false,
+            people: vec!["1789202166".into(), "4242".into(), "sam_k".into()],
+            names: BTreeMap::new(),
+        };
+        assert!(bot.has_unnamed_ids());
+        bot.names.insert("1789202166".into(), name("Zoë", "Kim", Some("zoe_k")));
+        assert_eq!(bot.person("1789202166"), ("Zoë Kim (@zoe_k)".into(), Some("ID 1789202166".into())));
+        assert_eq!(bot.person("4242"), ("Telegram ID 4242".into(), None), "an ID Telegram hasn't named");
+        assert_eq!(bot.person("@sam_k"), ("@sam_k".into(), None), "a username stays as it is");
+        assert!(bot.has_unnamed_ids());
+        bot.names.insert("4242".into(), name("", "", Some("four")));
+        assert!(!bot.has_unnamed_ids());
     }
 }

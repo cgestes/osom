@@ -264,13 +264,23 @@ pub fn QrCode(text: String, label: String, #[props(default = 136)] size: u32) ->
 }
 
 /// A pill naming one thing, with one action at its end: a linked chat and
-/// its Unlink. `tip` shows on hover (the chat's id).
+/// its Unlink. `tip` shows on hover (the chat's id); `detail` is a quiet
+/// fact after the name that stays visible (a person's Telegram ID). A long
+/// name is cut short rather than widening the pill past its row.
 #[component]
-pub fn Tag(label: String, #[props(default)] tip: Option<String>, #[props(default)] action: Option<Element>) -> Element {
+pub fn Tag(
+    label: String,
+    #[props(default)] tip: Option<String>,
+    #[props(default)] detail: Option<String>,
+    #[props(default)] action: Option<Element>,
+) -> Element {
     let pad = if action.is_some() { "pl-2.5 pr-0.5" } else { "px-2.5" };
     rsx! {
-        span { class: "inline-flex items-center gap-1 {pad} h-7 border border-solid border-line rounded-full bg-surface text-ink type-ui",
-            span { title: tip, "{label}" }
+        span { class: "inline-flex items-center gap-1 max-w-full min-w-0 {pad} h-7 border border-solid border-line rounded-full bg-surface text-ink type-ui",
+            span { class: "min-w-0 truncate", title: tip, "{label}" }
+            if let Some(detail) = detail {
+                span { class: "flex-none text-faint type-mono-ui", "{detail}" }
+            }
             if let Some(action) = action {
                 {action}
             }

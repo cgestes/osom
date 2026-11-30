@@ -4,6 +4,9 @@ use super::*;
 struct ConnectedBot {
     username: String,
     channel: Option<String>,
+    /// What Telegram calls the person just let in, when it said.
+    #[serde(default)]
+    name: Option<TelegramName>,
 }
 
 impl ZeroClaw {
@@ -75,18 +78,40 @@ impl ZeroClaw {
         .await
     }
 
+    /// Let `identity` chat with a verified bot. Returns the bot with that
+    /// person, named as Telegram calls them when it said.
     pub async fn connect_verified_telegram(
         &self,
         id: &str,
         token: &str,
         identity: &str,
         verified: &VerifiedBot,
-    ) -> Result<VerifiedBot> {
+    ) -> Result<TelegramChannel> {
         let bot = self.save_telegram(id, token, identity).await?;
-        Ok(VerifiedBot {
+        let person = identity.trim().trim_start_matches('@').to_owned();
+        Ok(TelegramChannel {
             channel: bot.channel.unwrap_or_else(|| verified.channel.clone()),
-            username: bot.username,
+            username: Some(bot.username),
+            bot_id: None,
+            enabled: true,
+            unconfirmed: false,
+            names: bot.name.map(|name| [(person.clone(), name)].into()).unwrap_or_default(),
+            people: vec![person],
         })
+    }
+
+    /// Ask Telegram, with `channel`'s bot token, what the people who can
+    /// chat with that bot are called. The gateway keeps the names it finds,
+    /// by ID, and not the token.
+    pub async fn look_up_telegram_names(
+        &self,
+        id: &str,
+        channel: &str,
+        token: &str,
+    ) -> Result<std::collections::BTreeMap<String, TelegramName>> {
+        let path = format!("/api/spaces/{}/connections/telegram/people/names", encode(id));
+        self.send_json(Method::POST, &path, &json!({ "channel": channel, "token": token }), "Telegram names", None)
+            .await
     }
 
     pub async fn google_sign_in(&self, id: &str) -> Result<Option<GoogleSignIn>> {

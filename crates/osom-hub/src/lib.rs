@@ -639,6 +639,7 @@ pub struct ZeroClaw {
 
 pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail, GoogleAccess, GoogleAccount, GoogleSetup, GoogleSignIn, TelegramChannel, TelegramClaim, VerifiedBot, TelegramHealth, google_scope_purpose, telegram_person};
 pub use osom_integrations::{GooglePermission, GoogleService, ScopeState};
+pub use osom_integrations::{TelegramName, is_telegram_id};
 mod integrations;
 
 impl ZeroClaw {
