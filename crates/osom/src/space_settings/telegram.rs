@@ -1,6 +1,6 @@
 //! Telegram setup stays inside the space editor while BotFather opens in Telegram.
 use super::*;
-use hub::{TelegramChannel, TelegramHealth, VerifiedBot};
+use hub::{TelegramChannel, TelegramClaim, TelegramHealth, VerifiedBot};
 
 const BOTFATHER_CREATE: &str = "https://t.me/BotFather?text=%2Fnewbot";
 const BOTFATHER_EXISTING: &str = "https://t.me/BotFather?text=%2Fmybots";
@@ -18,7 +18,13 @@ pub(super) enum BotEntry {
 enum Step {
     Create,
     Token { existing: bool },
+    /// Waiting for someone to tap Start on the bot's one-time link.
+    Start { bot: VerifiedBot, link: String },
+    /// Allow a person by username or ID: for a bot ZeroClaw already runs,
+    /// or when the Start link can't be used.
     Access(VerifiedBot),
+    /// The Start tap connected `person`, and the bot greeted them.
+    Connected { username: String, person: String },
     Test(TelegramChannel),
 }
 
@@ -27,15 +33,17 @@ impl Step {
         match self {
             Self::Create => 0,
             Self::Token { .. } => 1,
-            Self::Access(_) => 2,
-            Self::Test(_) => 3,
+            Self::Start { .. } | Self::Access(_) => 2,
+            Self::Connected { .. } | Self::Test(_) => 3,
         }
     }
     fn title(&self) -> &'static str {
         match self {
             Self::Create => "Create your Telegram bot",
             Self::Token { .. } => "Verify your bot",
+            Self::Start { .. } => "Tap Start in Telegram",
             Self::Access(_) => "Choose who can chat",
+            Self::Connected { .. } => "Telegram is connected",
             Self::Test(_) => "Try your first chat",
         }
     }
@@ -195,6 +203,65 @@ fn health_message(status: TelegramHealth) -> &'static str {
     }
 }
 
+/// The one-time Start link: open it in Telegram, tap Start, and the gateway
+/// gives the bot to that account. Polls the gateway until it says so.
+#[component]
+fn StartTap(
+    gateway: Signal<Option<Live>>,
+    space_id: String,
+    bot: VerifiedBot,
+    link: String,
+    onconnected: EventHandler<(String, String)>,
+    onrenew: EventHandler<()>,
+) -> Element {
+    let mut state = use_signal(|| None::<TelegramClaim>);
+    let id = space_id.clone();
+    use_future(move || {
+        let id = id.clone();
+        async move {
+            loop {
+                #[cfg(target_arch = "wasm32")]
+                gloo_timers::future::TimeoutFuture::new(2000).await;
+                #[cfg(not(target_arch = "wasm32"))]
+                hub::pause(std::time::Duration::from_secs(2)).await;
+                let Some(live) = gateway() else { continue };
+                match live.zc.telegram_claim(&id).await {
+                    Ok(Some(TelegramClaim::Connected { username, person, .. })) => {
+                        onconnected.call((username, person));
+                        break;
+                    }
+                    Ok(Some(other)) => state.set(Some(other)),
+                    Ok(None) => state.set(Some(TelegramClaim::Expired)),
+                    Err(_) => {}
+                }
+            }
+        }
+    });
+    let open = link.clone();
+    let status = match state() {
+        Some(TelegramClaim::Expired) => Err("This Start link expired.".to_string()),
+        Some(TelegramClaim::Failed { message }) => Err(message),
+        Some(TelegramClaim::Waiting { expires_in, .. }) => Ok(format!("Waiting for Start · the link works for about {} more min", expires_in.div_ceil(60))),
+        _ => Ok("Waiting for Start…".to_string()),
+    };
+    rsx! {
+        p { class: GUIDE_TEXT, "Open @{bot.username} in Telegram and tap Start. Osom connects the account that taps it, so there is no username to type." }
+        div { class: "flex",
+            Button { id: "telegram-open-start", label: format!("Open @{} in Telegram", bot.username), text: "Open the bot and tap Start", icon: Icon::Open,
+                variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&open) }
+        }
+        Rows { CopyLine { label: "Telegram on another device? Open this link there", value: link.clone() } }
+        match status {
+            Ok(waiting) => rsx! { div { id: "telegram-start-status", role: "status", class: "type-hint text-muted", "{waiting}" } },
+            Err(problem) => rsx! {
+                Banner { id: "telegram-start-status", text: problem, tone: Tone::Warn,
+                    actions: rsx! { Button { label: "Get a new Start link", text: "New link", onclick: move |_| onrenew.call(()) } } }
+            },
+        }
+        Banner { text: "Whoever taps Start first with this link can chat with the space. Open it yourself; don't forward it.", tone: Tone::Neutral }
+    }
+}
+
 #[component]
 fn TestChat(
     gateway: Signal<Option<Live>>,
@@ -266,8 +333,10 @@ pub(super) fn TelegramOnboarding(
         BotEntry::Test(bot) => Step::Test(bot),
     });
     let mut token = use_signal(String::new);
+    let cancel_id = space.id.clone();
     let mut peer = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
+    let mut access_note = use_signal(|| None::<String>);
     let id = space.id.clone();
     let advance = use_callback(move |()| {
         if *busy.peek() {
@@ -277,6 +346,7 @@ pub(super) fn TelegramOnboarding(
         if !matches!(stage, Step::Token { .. } | Step::Access(_)) {
             return;
         }
+        access_note.set(None);
         let Some(live) = gateway() else {
             error.set(Some("Connect to the gateway, then try again.".into()));
             return;
@@ -300,7 +370,18 @@ pub(super) fn TelegramOnboarding(
         error.set(None);
         spawn(async move {
             let next = match stage {
-                Step::Token { .. } => live.zc.verify_telegram(&id, &raw).await.map(Step::Access),
+                Step::Token { .. } => match live.zc.verify_telegram(&id, &raw).await {
+                    Ok(bot) => Ok(match live.zc.start_telegram_claim(&id, &raw).await {
+                        Ok(TelegramClaim::Waiting { link, .. }) => Step::Start { bot, link },
+                        Ok(_) => Step::Access(bot),
+                        Err(why) => {
+                            // A bot ZeroClaw already runs takes a username instead.
+                            access_note.set(Some(why));
+                            Step::Access(bot)
+                        }
+                    }),
+                    Err(e) => Err(e),
+                },
                 Step::Access(bot) => live
                     .zc
                     .connect_verified_telegram(&id, &raw, &identity, &bot)
@@ -345,10 +426,16 @@ pub(super) fn TelegramOnboarding(
         }
         error.set(None);
         let previous = match &*step.peek() {
-            Step::Create | Step::Test(_) => None,
+            Step::Create | Step::Test(_) | Step::Connected { .. } => None,
             Step::Token { .. } => Some(Step::Create),
-            Step::Access(_) => Some(Step::Token { existing: false }),
+            Step::Start { .. } | Step::Access(_) => Some(Step::Token { existing: false }),
         };
+        if matches!(*step.peek(), Step::Start { .. })
+            && let Some(live) = gateway()
+        {
+            let id = cancel_id.clone();
+            spawn(async move { let _ = live.zc.cancel_telegram_claim(&id).await; });
+        }
         if let Some(previous) = previous {
             step.set(previous);
         } else {
@@ -358,7 +445,7 @@ pub(super) fn TelegramOnboarding(
     let current = step();
     let index = current.index();
     let (location, icon) = match &current {
-        Step::Create | Step::Test(_) => ("In Telegram", Icon::Telegram),
+        Step::Create | Step::Start { .. } | Step::Connected { .. } | Step::Test(_) => ("In Telegram", Icon::Telegram),
         Step::Token { .. } | Step::Access(_) => ("In Osom", Icon::Sliders),
     };
     let title = current.title();
@@ -375,10 +462,54 @@ pub(super) fn TelegramOnboarding(
                     variant: Variant::Primary, disabled: busy() || token.read().trim().is_empty(), onclick: move |_| advance.call(()) }
             }),
         ),
+        Step::Start { bot, link } => {
+            let fallback = bot.clone();
+            let space_id = space.id.clone();
+            (
+                rsx! { StartTap { key: "{link}", gateway, space_id: space.id.clone(), bot, link,
+                    onconnected: move |(username, person): (String, String)| {
+                        token.set(String::new());
+                        onconnected.call(());
+                        step.set(Step::Connected { username, person });
+                    },
+                    onrenew: move |_| { step.set(Step::Token { existing: false }); advance.call(()); },
+                } },
+                Some(rsx! {
+                    Button { id: "telegram-use-username", label: "Enter a username instead", variant: Variant::Ghost,
+                        onclick: move |_| {
+                            if let Some(live) = gateway() {
+                                let id = space_id.clone();
+                                spawn(async move { let _ = live.zc.cancel_telegram_claim(&id).await; });
+                            }
+                            step.set(Step::Access(fallback.clone()));
+                        } }
+                }),
+            )
+        }
+        Step::Connected { username, person } => {
+            let url = format!("https://t.me/{username}");
+            let title = space.display_title().to_owned();
+            (
+                rsx! {
+                    p { class: GUIDE_TEXT, "{person} can now chat with {title}’s agent. The bot just said hello in Telegram." }
+                    div { class: "flex flex-wrap gap-2",
+                        Button { label: format!("Open @{username} in Telegram"), text: "Open the chat", icon: Icon::Open,
+                            onclick: move |_| margin_editor::open_url(&url) }
+                        Button { id: "telegram-done", label: "Done", variant: Variant::Primary,
+                            onclick: move |_| onclose.call(Some(format!("@{username} is connected."))) }
+                    }
+                    p { class: "m-0 text-small leading-relaxed text-muted", "To let someone else chat with the bot, choose Add bot again and enter their username." }
+                },
+                None,
+            )
+        }
         Step::Access(bot) => (
             rsx! {
                 div { class: "flex items-center gap-2 type-control text-telegram",
                     {Icon::Check.draw()} "Verified bot · @{bot.username}"
+                }
+                if let Some(note) = access_note() {
+                    Banner { text: note, tone: Tone::Info }
                 }
                 p { class: GUIDE_TEXT, "In Telegram, find your personal username under Settings → Edit Profile. If it’s empty, set one there or use your numeric Telegram ID." }
                 div { class: "flex flex-col gap-1.5",
@@ -447,6 +578,23 @@ mod tests {
         for text in ["", "123456789", "abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "123456789:short", "123456789:has space in the middle of it 12345", "@family_osom_bot"] {
             assert!(!looks_like_bot_token(text), "{text}");
         }
+    }
+
+    #[test]
+    fn the_start_step_shows_its_one_time_link() {
+        use margin_editor::testing::{has, open, text};
+        let mut doc = open(VirtualDom::new(|| {
+            let gateway = use_signal(|| None::<Live>);
+            let bot = VerifiedBot { channel: "telegram.osom_bot_1".into(), username: "family_osom_bot".into() };
+            rsx! { div { id: "start-step",
+                StartTap { gateway, space_id: "family", bot, link: "https://t.me/family_osom_bot?start=abc", onconnected: |_| {}, onrenew: |_| {} }
+            } }
+        }));
+        margin_editor::testing::render(&mut doc);
+        let shown = text(&doc, "start-step");
+        assert!(shown.contains("https://t.me/family_osom_bot?start=abc"), "the link can be opened on another device");
+        assert!(shown.contains("don't forward it"));
+        assert!(has(&doc, "telegram-open-start") && has(&doc, "telegram-start-status"));
     }
 
     #[test]

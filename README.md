@@ -139,8 +139,9 @@ Choose **Add bot** in the space editor, or **Set up bot** in the checklist after
 | --- | --- | --- | --- |
 | 1. Create | Telegram → **@BotFather** | Send `/newbot`. When prompted, send a display name, such as `Family assistant`, then a unique username ending in `bot`, such as `family_osom_bot`. | BotFather sends a message containing the bot token. For an existing bot, choose **Use an existing bot**, send `/mybots`, select it, and open **API Token**. |
 | 2. Verify | Osom | Select **I have a bot token** and paste the token, or choose **Paste** on Mac and iPhone. Osom checks it with Telegram as soon as it is pasted; **Verify bot** checks a typed one. | Osom displays the bot’s verified @username. |
-| 3. Allow your account | Osom | Enter your personal Telegram @username from **Settings → Edit Profile**, or your numeric Telegram user ID. Choose **Connect bot**. | Osom opens the chat test for that bot. |
-| 4. Test | Telegram → **your bot** | Tap **Start**, or send `/start` in an existing chat. | When the space’s agent replies, return to Osom and choose **I received a reply**. If it stays silent, **No reply? Check gateway** checks the listener. |
+| 3. Tap Start | Telegram → **your bot** | Choose **Open the bot and tap Start**, or open the link Osom shows on the device that has Telegram, and tap **Start**. The link works once, for 10 minutes: the first account that taps it can chat with the space, so don't forward it. | The bot says hello, and Osom shows **Telegram is connected** with your name. |
+
+The gateway reads the new bot's messages itself until **Start** arrives, then hands the bot to the space's agent with that account allowed by its numeric ID. A bot ZeroClaw already runs can't wait for a Start there, and the same goes for a link that can't be used: Osom asks for a Telegram @username or numeric user ID instead (**Enter a username instead** on the Start step). Choose **Connect bot**, then tap **Start** in Telegram. When the space's agent replies, choose **I received a reply**; if it stays silent, **No reply? Check gateway** checks the listener.
 
 You can repeat the chat test from **Spaces → Edit → Test chat**. The editor lists bots already assigned to the space’s agent in ZeroClaw. If the gateway only knows the channel name, such as `telegram.telegram`, open that bot’s existing chat in Telegram. Pasting its BotFather token lets Osom identify the existing bot, authorize your Telegram account on that channel, and display the bot’s @username. A replacement token for the same bot keeps its channel and existing users. [Telegram’s BotFather guide](https://core.telegram.org/bots/features#botfather)
 
@@ -150,6 +151,7 @@ Run the gateway and native onboarding tests locally, including during a gateway 
 
 ```sh
 cargo test --locked -p osom-server --lib telegram
+cargo test --locked -p osom-server --lib start_link
 cargo test --locked -p osom --lib telegram_onboarding
 ```
 
