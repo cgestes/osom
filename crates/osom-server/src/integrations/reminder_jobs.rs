@@ -145,13 +145,27 @@ fn read_space(dir: &FsPath) -> (String, Vec<(String, String)>) {
     (readme, pages)
 }
 
-/// The bot a space's jobs post through, and the chat id of the person who
-/// connected it: the first bot that is on, and its first person known by
-/// a numeric ID.
-fn space_bot(bots: &[TelegramChannel]) -> Option<(&TelegramChannel, Option<&str>)> {
-    let bot = bots.iter().find(|b| b.enabled && !b.unconfirmed)?;
-    let owner = bot.people.iter().map(|p| p.trim()).find(|p| model::is_dm(p));
-    Some((bot, owner))
+/// The bot a space's jobs post through: the first one that is on.
+fn space_bot(bots: &[TelegramChannel]) -> Option<&TelegramChannel> {
+    bots.iter().find(|b| b.enabled && !b.unconfirmed)
+}
+
+/// The chat id of the person who connected `bot`, its first person: their
+/// numeric ID, or for a `@username`, the private chat the bot has with
+/// them in ZeroClaw's `sessions` (`telegram_<alias>_<chat>_<username>`).
+/// Telegram tells no bot the ID behind a username.
+fn owner_chat(bot: &TelegramChannel, sessions: &Value) -> Option<String> {
+    let first = bot.people.first()?.trim();
+    if model::is_dm(first) {
+        return Some(first.to_owned());
+    }
+    let username = first.trim_start_matches('@');
+    let prefix = format!("telegram_{}_", bot.channel.alias());
+    sessions["sessions"].as_array()?.iter().find_map(|s| {
+        let key = s["session_id"].as_str().or_else(|| s["key"].as_str())?;
+        let (chat, user) = key.strip_prefix(&prefix)?.split_once('_')?;
+        (model::is_dm(chat) && user.eq_ignore_ascii_case(username)).then(|| chat.to_owned())
+    })
 }
 
 /// What changed in ZeroClaw for one space.
@@ -190,7 +204,12 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
     let space = owner(&config, id)?;
     let Some(dir) = ResolvedSpace::resolve(&config, &state.workspaces, id).map(|s| s.dir) else { return Ok(Done::default()) };
     let bots = bot_api::space_bots(state, id, token).await?;
-    let Some((bot, person)) = space_bot(&bots) else { return Ok(Done::default()) };
+    let Some(bot) = space_bot(&bots) else { return Ok(Done::default()) };
+    let sessions = match bot.people.first().filter(|p| !model::is_dm(p.trim())) {
+        Some(_) => gateway(state, token, Method::GET, "/api/sessions", None).await?,
+        None => Value::Null,
+    };
+    let person = owner_chat(bot, &sessions);
     let path = space.path.trim_matches('/');
     let facts = SpaceFacts {
         agent: &space.agent,
@@ -198,7 +217,7 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
         root: if path.is_empty() || path == "." { String::new() } else { format!("{path}/") },
     };
     let (readme, pages) = read_space(&dir);
-    let planned = plan(&facts, &readme, &pages, person, &at);
+    let planned = plan(&facts, &readme, &pages, person.as_deref(), &at);
     let listed = gateway(state, token, Method::GET, "/api/cron", None).await?;
     let jobs: Vec<&Value> = listed["jobs"].as_array().into_iter().flatten().filter(|j| j["agent_alias"] == space.agent.as_str()).collect();
     let name = |j: &Value| j["name"].as_str().unwrap_or_default().to_owned();
@@ -355,6 +374,30 @@ mod tests {
         assert_eq!(plan(&facts(), readme, &pages, None, &at).len(), 1, "no one known for the DM yet: its rows wait");
         let later = RemindersConfig { hour: 8, ..at };
         assert!(plan(&facts(), readme, &pages, None, &later)[0].schedule.ends_with(" 8 * * *"));
+    }
+
+    #[test]
+    fn the_owners_dm_is_their_id_or_the_bots_private_chat_with_them() {
+        let bot = |people: &[&str]| TelegramChannel {
+            channel: osom_integrations::TelegramChannelId::osom_bot(905),
+            username: None,
+            bot_id: None,
+            enabled: true,
+            unconfirmed: false,
+            people: people.iter().map(|p| p.to_string()).collect(),
+            names: Default::default(),
+            token_readable: true,
+            reads_groups: None,
+        };
+        let sessions = json!({"sessions": [
+            {"session_id": "telegram_osom_bot_905_-1005801346517_cgestes"},
+            {"session_id": "telegram_telegram_1789202166_cgestes"},
+            {"session_id": "telegram_osom_bot_905_1789202166_cgestes"},
+        ]});
+        assert_eq!(owner_chat(&bot(&["4242", "cgestes"]), &sessions).as_deref(), Some("4242"), "a numeric ID is the chat");
+        assert_eq!(owner_chat(&bot(&["@CGestes"]), &sessions).as_deref(), Some("1789202166"), "the bot's own private chat, not a group's or another bot's");
+        assert_eq!(owner_chat(&bot(&["someone"]), &sessions), None, "no chat with them yet");
+        assert_eq!(owner_chat(&bot(&[]), &sessions), None);
     }
 
     #[test]

@@ -51,6 +51,8 @@ struct Mock {
     chats: Arc<Mutex<HashMap<(String, i64), Result<Value, StatusCode>>>>,
     /// ZeroClaw's cron jobs, as `GET /api/cron` lists them.
     cron: Arc<Mutex<Vec<Value>>>,
+    /// ZeroClaw's conversations, as `GET /api/sessions` lists them.
+    sessions: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Mock {
@@ -269,6 +271,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             json!({"verified_email":true,"email":"family@example.test"})
         }
         "/api/cron" if method == Method::GET => json!({"jobs": m.cron.lock().unwrap().clone()}),
+        "/api/sessions" => json!({"sessions": m.sessions.lock().unwrap().clone()}),
         "/api/cron" => reminder_jobs::added(&m, &bytes),
         _ if path.starts_with("/api/cron/") && method == Method::DELETE => {
             let id = &path["/api/cron/".len()..];
@@ -300,6 +303,7 @@ async fn fixture() -> Fixture {
         bots: Default::default(),
         chats: Default::default(),
         cron: Default::default(),
+        sessions: Default::default(),
     };
     m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

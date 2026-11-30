@@ -132,6 +132,19 @@ async fn a_spaces_reminders_get_one_job_per_chat_through_its_bot() {
 }
 
 #[tokio::test]
+async fn a_bot_allowed_by_username_sends_to_its_private_chat_with_them() {
+    let f = fixture().await;
+    let connect = json!({"token": TOKEN, "identity": "@test_person"});
+    assert_eq!(f.request("/api/spaces/family/connections/telegram", "device-a", Some(connect)).await.0, 200);
+    f.space_file("people/reminders.md", &format!("{ROWS}| mel-gift | Gift | 2026-12-20 | pending | 2026-12-01 | |\n"));
+    assert_eq!(f.keep().await, Done::default(), "no private chat with them yet: the DM's rows wait");
+
+    *f.provider.sessions.lock().unwrap() = vec![json!({"session_id": "telegram_osom_bot_12345_4242_test_person"})];
+    f.keep().await;
+    assert_eq!(f.jobs(), [("family".to_string(), "osom-reminders 4242".to_string(), BOT.to_string(), "4242".to_string())]);
+}
+
+#[tokio::test]
 async fn a_space_without_a_bot_keeps_its_jobs_as_they_are() {
     let f = fixture().await;
     f.space_file("car/reminders.md", &format!("{ROWS}| car-ct | Book the CT | 2027-06-25 | pending | 2027-03-25 | |\n"));
