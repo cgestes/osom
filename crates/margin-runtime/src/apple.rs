@@ -54,11 +54,18 @@ impl Native {
 
     /// The application for `window`, and the loop to run its handler on.
     pub fn open(self, window: WindowAttributes) -> (EventLoop, DioxusNativeApplication) {
-        let config = WindowConfig::with_attributes(
-            Box::new(self.document),
-            DioxusNativeWindowRenderer::default(),
-            window,
-        );
+        // On iOS the surface spans the safe areas, which Blitz leaves unpainted.
+        // A clear frame there shows the theme's page colour that `ios_input.m`
+        // gives the views behind it, not white.
+        #[cfg(target_os = "ios")]
+        let renderer = DioxusNativeWindowRenderer::with_options(dioxus_native::RendererOptions {
+            base_color: Some(dioxus_native::Color::TRANSPARENT),
+            alpha_mode: Some(dioxus_native::CompositeAlphaMode::Transparent),
+            ..Default::default()
+        });
+        #[cfg(not(target_os = "ios"))]
+        let renderer = DioxusNativeWindowRenderer::default();
+        let config = WindowConfig::with_attributes(Box::new(self.document), renderer, window);
         (self.events, DioxusNativeApplication::new(self.proxy, self.queue, config))
     }
 }

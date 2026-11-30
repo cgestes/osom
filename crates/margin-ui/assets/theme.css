@@ -159,9 +159,9 @@
   color-scheme: light;
 }
 
-/* Dark mode: calm warm charcoal paper, thin rules, luminous indigo accent (WCAG AA). */
+/* Dark mode: calm warm charcoal paper, thin rules, luminous indigo accent (WCAG AA).
+   No `:has()` in these selectors: Blitz cannot parse it and drops the whole rule. */
 :root[data-theme="dark"],
-:root:has(> body > [data-theme="dark"]),
 [data-theme="dark"] {
   color-scheme: dark;
   --page: #1b1a18;

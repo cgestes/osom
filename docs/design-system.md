@@ -15,7 +15,7 @@ These follow the product principles in `crates/margin-editor/SPEC.md` §1.
 
 ## Tokens (`crates/margin-ui/assets/theme.css`)
 
-Setting `data-theme="dark"` on a root or shell element switches every colour and shadow token below to Margin's warm charcoal dark palette (`tailwind.in.css` maps `@theme inline` colour and shadow utilities to the CSS custom properties in `theme.css`).
+Setting `data-theme="dark"` on a root or shell element switches every colour and shadow token below to Margin's warm charcoal dark palette (`tailwind.in.css` maps `@theme inline` colour and shadow utilities to the CSS custom properties in `theme.css`). Blitz, the native renderer, cannot parse `:has()` and drops any rule whose selector list contains it, so the theme's selectors avoid it (`margin-ui`'s `each_theme_paints_its_own_page` paints both themes). On iOS the safe areas around the page show the colour of the views behind it, which follow the theme.
 
 | Group | Tokens | Use |
 | --- | --- | --- |

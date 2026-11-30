@@ -96,6 +96,39 @@ impl Tone {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod theme_tests {
+    use crate::prelude::*;
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+
+    fn pages() -> Element {
+        rsx! {
+            style { "{crate::CSS}" }
+            div { "data-theme": "light", class: "bg-page", style: "position:absolute; left:0; top:0; width:10px; height:10px;" }
+            div { "data-theme": "dark", class: "bg-page", style: "position:absolute; left:10px; top:0; width:10px; height:10px;" }
+        }
+    }
+
+    /// Blitz drops a whole rule over one selector it cannot parse, as it did
+    /// the dark theme's over `:has()`: dark mode painted light.
+    #[test]
+    fn each_theme_paints_its_own_page() {
+        let viewport = Viewport { window_size: (20, 10), ..Default::default() };
+        let mut doc = DioxusDocument::new(VirtualDom::new(pages), DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        doc.inner.borrow_mut().resolve(0.0);
+        let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+            |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, 20, 10, 0, 0),
+            20,
+            10,
+        );
+        let at = |x: usize| pixels[(5 * 20 + x) * 4..][..3].to_vec();
+        assert_eq!(at(5), [0xfc, 0xfb, 0xf8], "light page");
+        assert_eq!(at(15), [0x1b, 0x1a, 0x18], "dark page");
+    }
+}
+
 #[cfg(test)]
 mod blitz_patch_tests {
     use blitz_dom::{BaseDocument, DocumentConfig, QualName, local_name, ns};
