@@ -99,11 +99,11 @@ impl GoogleAccess {
     }
 
     /// The part of this access that the scopes Google `granted` allow, by
-    /// full or short name. Each service keeps the highest level its own
-    /// scopes cover; without Drive, finding documents and spreadsheets also
-    /// needs Drive's file list.
+    /// full or short name. Each service keeps the highest level its scopes
+    /// cover, a broader scope covering a narrower one; without Drive,
+    /// finding documents and spreadsheets also needs Drive's file list.
     pub fn granted<S: AsRef<str>>(self, granted: &[S]) -> Self {
-        let has = |name: &str| granted.iter().any(|g| google_scope_name(g.as_ref()) == name);
+        let has = |name: &str| granted.iter().any(|g| google_scope_covers(g.as_ref(), name));
         let level = |want: Access, read: &[&str], write: &[&str]| match want {
             Access::Write if write.iter().all(|s| has(s)) => Access::Write,
             Access::Write | Access::Read if read.iter().all(|s| has(s)) => Access::Read,
@@ -183,11 +183,14 @@ impl GoogleAccount {
             Some(granted) => {
                 for scope in granted {
                     let name = google_scope_name(scope);
-                    let in_use = used.iter().any(|u| *u == name) || google_scope_service(name) == GoogleService::Account;
+                    let in_use = used.iter().any(|u| google_scope_covers(name, u)) || google_scope_service(name) == GoogleService::Account;
                     add(scope.clone(), if in_use { ScopeState::Granted } else { ScopeState::Unused });
                 }
+                // A scope a broader granted one covers was not declined.
                 for name in self.requested.unwrap_or_default().scope_names().into_iter().chain(used.iter().copied()) {
-                    add(format!("{GOOGLE_SCOPES}{name}"), ScopeState::Declined);
+                    if !granted.iter().any(|g| google_scope_covers(g, name)) {
+                        add(format!("{GOOGLE_SCOPES}{name}"), ScopeState::Declined);
+                    }
                 }
             }
         }
@@ -285,6 +288,22 @@ pub fn google_scope_name(scope: &str) -> &str {
         "profile" => "userinfo.profile",
         name => name,
     }
+}
+
+/// Whether the scope `granted` allows what `needed` does: the same scope,
+/// or a broader one of the same service (`documents` covers
+/// `documents.readonly`, `drive.readonly` covers `drive.metadata.readonly`).
+/// By full or short name.
+pub fn google_scope_covers(granted: &str, needed: &str) -> bool {
+    let (granted, needed) = (google_scope_name(granted), google_scope_name(needed));
+    granted == needed
+        || matches!(
+            (granted, needed),
+            ("documents", "documents.readonly")
+                | ("spreadsheets", "spreadsheets.readonly")
+                | ("drive.readonly", "drive.metadata.readonly")
+                | ("drive", "drive.readonly" | "drive.file" | "drive.metadata.readonly")
+        )
 }
 
 /// The Google service a permission belongs to, in the order a space's
@@ -631,6 +650,25 @@ mod tests {
         assert_eq!(permission("https://www.googleapis.com/auth/gmail.readonly").purpose(), "Search and read Gmail, without sending");
         assert_eq!(permission("https://www.googleapis.com/auth/calendar.readonly").purpose(), "calendar.readonly", "an unknown scope shows its name");
         assert!(!permission("openid").purpose().is_empty());
+    }
+
+    #[test]
+    fn narrowing_a_service_in_osom_keeps_the_broader_scope_google_granted() {
+        let asked = GoogleAccess { drive: Access::Write, docs: Access::Write, sheets: Access::Write, ..Default::default() };
+        let account = |access: GoogleAccess| GoogleAccount {
+            email: "family@example.test".into(),
+            access,
+            scopes: Some(asked.scopes()),
+            requested: Some(asked),
+        };
+        // Docs and Sheets narrowed to reading, Drive turned off.
+        let narrowed = account(GoogleAccess { docs: Access::Read, sheets: Access::Read, ..Default::default() });
+        assert_eq!(narrowed.access.granted(narrowed.scopes.as_ref().unwrap()), narrowed.access, "nothing was lost");
+        assert_eq!(narrowed.ask_again(), None, "nothing to ask Google for");
+        assert!(shown(&narrowed).iter().all(|line| !line.ends_with("Declined")), "{:?}", shown(&narrowed));
+        assert!(shown(&narrowed).contains(&"Google Docs: documents Granted".to_string()), "{:?}", shown(&narrowed));
+        assert!(google_scope_covers("https://www.googleapis.com/auth/documents", "documents.readonly"));
+        assert!(!google_scope_covers("documents.readonly", "documents"), "a narrower scope covers no broader one");
     }
 
     #[test]
