@@ -3291,7 +3291,7 @@ impl PageFiles for ChangedPages {
 
 #[test]
 fn a_save_the_server_refuses_says_why_in_the_bar() {
-    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(ChangedPages), etag: Some("1".into()) };
+    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(ChangedPages), etag: Some("1".into()), naming: None };
     let mut doc = open(VirtualDom::new_with_props(
         |props: NotebookWithProps| notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(props.store), ..Default::default() }),
         NotebookWithProps { store: Store::new(OnServer(source)) },
@@ -3320,7 +3320,7 @@ impl NoteStore for OnServer {
 #[test]
 fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
     let pages = ServerPages::default();
-    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(pages.clone()), etag: Some("1".into()) };
+    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(pages.clone()), etag: Some("1".into()), naming: None };
     let mut doc = open(VirtualDom::new_with_props(
         |props: NotebookWithProps| notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
         NotebookWithProps { store: Store::new(OnServer(source)) },
@@ -3344,7 +3344,7 @@ fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
     assert_eq!(pages.0.lock().unwrap().get("car/log.md").map(String::as_str), Some("# Log\n\nTyres. Front left. Rear too."));
 
     // A new page, typed into from its title.
-    let source = PageSource { path: "car/new.md".into(), files: std::sync::Arc::new(pages.clone()), etag: None };
+    let source = PageSource { path: "car/new.md".into(), files: std::sync::Arc::new(pages.clone()), etag: None, naming: None };
     let mut doc = open(VirtualDom::new_with_props(
         |props: NotebookWithProps| notebook_view("# ", NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
         NotebookWithProps { store: Store::new(OnServer(source)) },
@@ -3352,6 +3352,120 @@ fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
     click(&mut doc, "note-title");
     commit_text(&mut doc, "Tyres");
     assert!(text(&doc, "mode-bar").contains("Edited"), "an edit of the title alone: {}", text(&doc, "mode-bar"));
+}
+
+/// `ServerPages`, and each file read or written through it, in order.
+struct Logged(ServerPages, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl PageFiles for Logged {
+    fn read(&self, path: String) -> margin_core::files::FileFuture<Result<Option<margin_core::files::Versioned>, String>> {
+        self.1.lock().unwrap().push(format!("read {path}"));
+        self.0.read(path)
+    }
+
+    fn write(&self, path: String, text: String, etag: Option<String>) -> margin_core::files::FileFuture<Result<Option<String>, margin_core::files::WriteError>> {
+        self.1.lock().unwrap().push(format!("write {path}"));
+        self.0.write(path, text, etag)
+    }
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct PageWithAgentProps {
+    store: Store,
+    agent: CommentAgent,
+}
+
+/// A new page has no path until its first save names it. Nothing is read or
+/// written before, comments included; from then on the page, its comment
+/// file (which names it) and the agent's turns are at that path.
+#[test]
+fn a_page_named_at_its_first_save_lives_at_that_path() {
+    use std::sync::{Arc, Mutex};
+    let pages = ServerPages::default();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let names = Arc::new(Mutex::new(0));
+    let naming: Naming = Arc::new({
+        let names = names.clone();
+        move |text: String| -> margin_core::files::FileFuture<Result<String, margin_core::files::WriteError>> {
+            *names.lock().unwrap() += 1;
+            Box::pin(async move {
+                if text.trim_start_matches('#').trim().is_empty() {
+                    Err(margin_core::files::WriteError::Failed("Write something first.".into()))
+                } else {
+                    Ok("car/notes/tyres.md".to_string())
+                }
+            })
+        }
+    });
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let agent = CommentAgent {
+        alias: "Claude".into(),
+        chat: Arc::new(margin_core::agent::Canned {
+            reply: Box::new({
+                let asked = asked.clone();
+                move |ask: &margin_core::agent::Ask| {
+                    asked.lock().unwrap().push(ask.content.clone());
+                    "Noted.".into()
+                }
+            }),
+            pause: None,
+        }),
+    };
+    let source = PageSource::new_page(Arc::new(Logged(pages.clone(), log.clone())), naming);
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: PageWithAgentProps| {
+            let options = NotebookOptions { store: Some(props.store), view: View::Rich, caret: Some(2), comments: Comments::Agent(props.agent), ..Default::default() };
+            notebook_view("# ", options)
+        },
+        PageWithAgentProps { store: Store::new(OnServer(source)), agent },
+    ));
+    let comment_file = margin_core::comments::sidecar_path("car/notes/tyres.md");
+    let saved = || pages.0.lock().unwrap().get(&comment_file).map(|t| margin_core::comments::Sidecar::parse(t).unwrap());
+
+    // An empty page is refused, and keeps no path.
+    commit_text(&mut doc, "x");
+    backspace_text(&mut doc);
+    click(&mut doc, "save-page");
+    settle(&mut doc, std::time::Duration::from_secs(2), |doc| text(doc, "mode-bar").contains("Write something first."));
+    assert!(!text(&doc, "mode-bar").contains(".md"), "{}: {:?}", text(&doc, "mode-bar"), markdown(&doc));
+
+    // Written and commented on, it is still nowhere.
+    click(&mut doc, "note-title");
+    select(&doc, "note-title", [0; 2]);
+    commit_text(&mut doc, "Tyres");
+    press(&mut doc, Key::Named(NamedKey::Enter), false);
+    commit_text(&mut doc, "Front left is low.");
+    comment_on(&mut doc, "Front left is low.", "Which garage?");
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| asked.lock().unwrap().len() == 1);
+    assert_eq!(*log.lock().unwrap(), Vec::<String>::new(), "nothing read or written before the first save");
+
+    // The first save names it; its comment file is read there, then written.
+    click(&mut doc, "save-page");
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| saved().is_some());
+    assert_eq!(pages.0.lock().unwrap().get("car/notes/tyres.md").map(|t| t.trim_end()), Some("# Tyres\nFront left is low."));
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["write car/notes/tyres.md".to_string(), format!("read {comment_file}"), format!("write {comment_file}")]
+    );
+    let file = saved().unwrap();
+    assert_eq!(file.page, "car/notes/tyres.md");
+    assert_eq!(file.threads.len(), 1);
+    assert_eq!(file.threads[0].anchor.exact, "Front left is low.");
+    assert!(text(&doc, "mode-bar").contains("car/notes/tyres.md"), "{}", text(&doc, "mode-bar"));
+
+    // The agent hears of it by its path, and the next save goes there.
+    comment_on(&mut doc, "Tyres", "Which ones?");
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| saved().is_some_and(|f| f.threads.len() == 2));
+    assert!(asked.lock().unwrap()[1].contains("Comment on `car/notes/tyres.md`"), "{}", asked.lock().unwrap()[1]);
+    click(&mut doc, "note-body");
+    select(&doc, "note-body", ["Front left is low.".len(); 2]);
+    commit_text(&mut doc, " Rear too.");
+    click(&mut doc, "save-page");
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| pages.0.lock().unwrap().get("car/notes/tyres.md").is_some_and(|t| t.contains("low. Rear too.")));
+    assert_eq!(*names.lock().unwrap(), 2, "named at the refused save and the first");
+    let mut kept: Vec<String> = pages.0.lock().unwrap().keys().cloned().collect();
+    kept.sort();
+    assert_eq!(kept, [comment_file.clone(), "car/notes/tyres.md".to_string()]);
 }
 
 #[component]

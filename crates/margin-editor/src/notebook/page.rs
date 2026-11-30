@@ -2,26 +2,55 @@
 //! it has unsaved changes, and the Save control in the editor's bar. The page
 //! and its comment file save together: anchors and applied edits in the
 //! comment file always describe text the server has. The app supplies the
-//! server through `PageFiles` (Osom: the agent's space).
+//! server through `PageFiles` (Osom: the agent's space). A new page can wait
+//! for its first save to get its path (`PageSource::new_page`).
 use super::Writing;
 use crate::ui::{Button, Variant};
 use crate::prelude::*;
+use margin_core::files::FileFuture;
 pub use margin_core::files::{PageFiles, WriteError};
 use std::sync::Arc;
+
+/// Names a new page at its first save, from the text being saved: the path
+/// of a file the server does not have yet. An `Err` refuses the save and
+/// says why.
+pub type Naming = Arc<dyn Fn(String) -> FileFuture<Result<String, WriteError>>>;
 
 /// The page a notebook edits.
 #[derive(Clone)]
 pub struct PageSource {
-    /// The page's path on the server: `car/maintenance.md`.
+    /// The page's path on the server: `car/maintenance.md`. Empty while
+    /// `naming` waits for the first save.
     pub path: String,
     pub files: Arc<dyn PageFiles>,
     /// The version the text was read at.
     pub etag: Option<String>,
+    /// A page not on the server yet: its first save asks this for the path
+    /// and writes the page there, and from then on everything that follows
+    /// the path does (the comment file, the comment agent's turns, the bar).
+    /// Nothing is written before. `None` once the page has a path.
+    pub naming: Option<Naming>,
+}
+
+impl PageSource {
+    /// A page that `naming` names at its first save.
+    pub fn new_page(files: Arc<dyn PageFiles>, naming: Naming) -> Self {
+        Self { path: String::new(), files, etag: None, naming: Some(naming) }
+    }
+
+    /// Whether the page has its path on the server yet.
+    pub fn named(&self) -> bool {
+        self.naming.is_none()
+    }
 }
 
 impl PartialEq for PageSource {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.etag == other.etag
+        let naming = match (&self.naming, &other.naming) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.path == other.path && self.etag == other.etag && naming
     }
 }
 
@@ -46,6 +75,7 @@ impl Writing {
 
     /// Write the page if nobody changed it since it was read; then refresh
     /// the comment anchors from the saved text and save the comment file.
+    /// A new page is named first, and lives at that path from then on.
     pub fn save_page(self) {
         let Some(page) = self.page.peek().clone() else {
             return;
@@ -63,24 +93,36 @@ impl Writing {
             s.note = "Saving…".into();
         }
         spawn(async move {
-            let (files, path) = (page.files.clone(), page.path.clone());
-            let result = files.write(path, text, etag).await;
+            let PageSource { files, path, naming, .. } = page;
+            let path = match &naming {
+                Some(name) => name(text.clone()).await,
+                None => Ok(path),
+            };
+            let result = match path {
+                Ok(path) => files.write(path.clone(), text, etag).await.map(|etag| (path, etag)),
+                Err(e) => Err(e),
+            };
             let saved = result.is_ok();
-            {
+            let named = {
                 let mut s = state.write();
                 s.saving = false;
                 match result {
-                    Ok(etag) => {
+                    Ok((path, etag)) => {
                         s.etag = etag;
                         s.saved_rev = rev;
                         s.note = "Saved".into();
                         s.failed = false;
+                        naming.is_some().then_some(path)
                     }
                     Err(e) => {
                         s.note = e.to_string();
                         s.failed = true;
+                        None
                     }
                 }
+            };
+            if let Some(path) = named {
+                self.name_page(path).await;
             }
             // Anchors describe the saved text: refresh them only if nothing
             // changed while the save was on its way.
@@ -88,6 +130,17 @@ impl Writing {
                 self.commit_comments();
             }
         });
+    }
+
+    /// The new page was written at `path`: it lives there now, and so does
+    /// its comment file, read there before it is first written.
+    async fn name_page(self, path: String) {
+        let mut page = self.page;
+        if let Some(p) = page.write().as_mut() {
+            p.path = path;
+            p.naming = None;
+        }
+        self.read_comment_file().await;
     }
 }
 
@@ -109,7 +162,7 @@ pub(crate) fn PageBar(writing: Writing) -> Element {
     };
     rsx! {
         div { class: "flex items-center gap-2 ml-2 pl-2 border-0 border-l border-solid border-line [&_.ui-btn]:h-6",
-            span { class: "text-muted type-mono-ui [.notebook.embedded_&]:hidden", "{src.path}" }
+            if src.named() { span { class: "text-muted type-mono-ui [.notebook.embedded_&]:hidden", "{src.path}" } }
             if !note.is_empty() { span { class: "text-faint type-hint", "{note}" } }
             Button { id: "save-page", label: "Save", variant: Variant::Primary, disabled: !dirty || state.saving,
                 onclick: move |_| writing.save_page() }

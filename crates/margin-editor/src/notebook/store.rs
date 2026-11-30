@@ -37,8 +37,9 @@ pub trait NoteStore {
         None
     }
 
-    /// A page kept on a server that saves when asked: the notebook then
-    /// loads and saves the page's comment file, and its bar has Save.
+    /// A page kept on a server that saves when asked, or a new one that its
+    /// first save names: the notebook then loads and saves the page's
+    /// comment file, and its bar has Save.
     fn page(&self) -> Option<PageSource> {
         None
     }

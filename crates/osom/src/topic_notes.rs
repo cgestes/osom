@@ -4,11 +4,9 @@
 //! first save: a note left empty is never written. Today's **New note…**
 //! asks which topic first.
 use super::*;
-use margin_core::comments as file;
-use margin_core::files::{FileFuture, Versioned, WriteError};
-use margin_editor::PageFiles;
+use margin_core::files::{FileFuture, WriteError};
+use margin_editor::{PageFiles, PageSource};
 use std::collections::HashSet;
-use std::sync::Mutex;
 
 /// A new note's text: an empty title. Enter after the title starts the body.
 const NEW_NOTE: &str = "# ";
@@ -133,22 +131,23 @@ pub(super) fn RecentNotes(notes: Vec<NoteRow>) -> Element {
     }
 }
 
-/// A new note of `topic` in the editor, its title ready to type. It is
-/// written on its first save (`NoteDraft`), and the space is reread after
-/// each, so the Notes tab lists it.
+/// A new note of `topic` in the editor, its title ready to type. Its first
+/// save names it (`NoteDraft`), and the space is reread after each save, so
+/// the Notes tab lists it.
 #[component]
 pub(super) fn NewNotePane(topic: String) -> Element {
     let ui = use_context::<Ui>();
     let open_page = use_open_page(ui);
     let saves = use_reread_on_save(ui);
-    let files = use_hook(move || {
-        let draft = NoteDraft::new(ui.live()?.space?, &topic);
-        let path = draft.draft.clone();
-        Some((path.clone(), Arc::new(Rereading::new(Arc::new(draft), &path, saves)) as Arc<dyn PageFiles>))
+    let source = use_hook(move || {
+        let space = ui.live()?.space?;
+        let draft = NoteDraft::new(space.clone(), &topic);
+        let files = Arc::new(Rereading::new(Arc::new(space), saves)) as Arc<dyn PageFiles>;
+        Some(PageSource::new_page(files, Arc::new(move |text: String| draft.name(text))))
     });
     let back_to = back_label(&ui);
     let onback = use_callback(move |_| ui.open(Pane::Tab));
-    let Some((path, files)) = files else {
+    let Some(source) = source else {
         return rsx! { Banner { text: "There is no space to write the note in.", tone: Tone::Alert } };
     };
     let bar = HostBar {
@@ -156,28 +155,24 @@ pub(super) fn NewNotePane(topic: String) -> Element {
         crumb: "New note".into(),
         actions: Vec::new(),
     };
-    let page = Page { path, text: NEW_NOTE.into(), etag: None };
+    let options = NotebookOptions { caret: Some(NEW_NOTE_CARET), ..Default::default() };
     rsx! {
         div { id: "new-note", class: DOC_PANE,
-            {page_editor(&ui, page, Some(files), bar, open_page, NotebookOptions { caret: Some(NEW_NOTE_CARET), ..Default::default() })}
+            {source_editor(&ui, "new-note", NEW_NOTE.into(), Some(source), bar, open_page, options)}
         }
     }
 }
 
-/// A note not in the space yet. The editor knows it as `draft`; its first
-/// save, with something in it, names it after its title and the time it was
-/// started (`model::new_note_path`) in the topic's notes folder, and the
-/// saves after that go to that file. Until then, nothing is written: an
-/// empty note leaves nothing behind.
+/// A note not in the space yet. Its first save, with something in it, names
+/// it after its title and the time it was started (`model::new_note_path`),
+/// in the topic's notes folder where no file is; the editor writes it there,
+/// and its later saves and its comments go there too. Until then, nothing is
+/// written: an empty note leaves nothing behind.
 struct NoteDraft {
     space: hub::Space,
     topic: String,
     /// When it was started, in local time: `2026-11-30 14:32`.
     stamp: String,
-    /// The path the editor knows it by.
-    draft: String,
-    /// Its file, once saved.
-    named: Arc<Mutex<Option<String>>>,
 }
 
 impl NoteDraft {
@@ -186,30 +181,12 @@ impl NoteDraft {
             space,
             topic: topic.into(),
             stamp: dates::local_datetime(dates::now(), hub::local_tz_offset_secs()),
-            draft: format!("{topic}/{}/new-note.md", model::NOTES_FOLDER),
-            named: Arc::default(),
         }
     }
 
-    fn named(&self) -> Option<String> {
-        self.named.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Where a path the editor asks for is in the space: the note's file
-    /// (or its comments') once it has one. `Err` for the draft's own, before.
-    fn place(&self, path: String) -> Result<String, ()> {
-        let comments = file::sidecar_path(&self.draft);
-        match self.named() {
-            Some(named) if path == self.draft => Ok(named),
-            Some(named) if path == comments => Ok(file::sidecar_path(&named)),
-            None if path == self.draft || path == comments => Err(()),
-            _ => Ok(path),
-        }
-    }
-
-    /// The first save: name the note, then write it where no file is.
-    fn first_save(&self, text: String) -> FileFuture<Result<Option<String>, WriteError>> {
-        let (space, topic, stamp, named) = (self.space.clone(), self.topic.clone(), self.stamp.clone(), self.named.clone());
+    /// Where the first save of `text` goes; an empty note is refused.
+    fn name(&self, text: String) -> FileFuture<Result<String, WriteError>> {
+        let (space, topic, stamp) = (self.space.clone(), self.topic.clone(), self.stamp.clone());
         Box::pin(async move {
             if model::is_blank_note(&text) {
                 return Err(WriteError::Failed("Write something first: an empty note is not kept.".into()));
@@ -218,36 +195,16 @@ impl NoteDraft {
             let folder = model::notes_folder(&files, &topic);
             // Case is ignored: on a Mac, `Tyres.md` is `tyres.md`.
             let mut taken: HashSet<String> = files.into_iter().map(|f| f.name.to_lowercase()).collect();
-            // Reading the name also tells a browser the version it is absent at.
-            let path = loop {
+            // Reading the name also tells a browser the version it is absent
+            // at, which the editor's write of it goes on.
+            loop {
                 let path = model::new_note_path(&folder, &stamp, &text, |p| taken.contains(&p.to_lowercase()));
                 match space.read_optional(&path).await.map_err(WriteError::Failed)? {
-                    None => break path,
+                    None => return Ok(path),
                     Some(_) => taken.insert(path.to_lowercase()),
                 };
-            };
-            let version = space.write(&path, &text, None).await?;
-            *named.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
-            Ok(Some(version))
+            }
         })
-    }
-}
-
-impl PageFiles for NoteDraft {
-    fn read(&self, path: String) -> FileFuture<Result<Option<Versioned>, String>> {
-        match self.place(path) {
-            Ok(path) => PageFiles::read(&self.space, path),
-            Err(()) => Box::pin(async { Ok(None) }),
-        }
-    }
-
-    fn write(&self, path: String, text: String, etag: Option<String>) -> FileFuture<Result<Option<String>, WriteError>> {
-        let page = path == self.draft;
-        match self.place(path) {
-            Ok(path) => PageFiles::write(&self.space, path, text, etag),
-            Err(()) if page => self.first_save(text),
-            Err(()) => Box::pin(async { Err(WriteError::Failed("Save the note before commenting on it.".into())) }),
-        }
     }
 }
 
@@ -355,6 +312,15 @@ mod tests {
         command_s(&mut doc);
         settle(&mut doc, Duration::from_secs(10), |_| hub::block_on(space.read(&written[0])).unwrap().text.ends_with("Tuesday."));
         assert_eq!(notes_on_disk(&space).len(), 2);
+
+        // A comment on it is kept beside it, in a file that names it.
+        margin_editor::testing::comment_on(&mut doc, "Ask about the tyres.", "Which garage?");
+        let comments = margin_core::comments::sidecar_path(&written[0]);
+        let saved = || hub::block_on(space.read_optional(&comments)).unwrap().and_then(|f| margin_core::comments::Sidecar::parse(&f.text).ok());
+        settle(&mut doc, Duration::from_secs(10), |_| saved().is_some_and(|s| !s.threads.is_empty()));
+        let saved = saved().unwrap();
+        assert_eq!(saved.page, written[0]);
+        assert_eq!(saved.threads[0].anchor.exact, "Ask about the tyres.");
 
         tap(&mut doc, "doc-back");
         settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "topic-notes") && text(doc, "topic-notes").contains("Tuesday"));
