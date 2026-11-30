@@ -197,7 +197,7 @@ fn print() -> Result<(), String> {
         "No space is selected. Run `osom space list` or `osom space create <id>`.".to_string()
     })?;
     hub::block_on(space.sync())?;
-    let loaded = hub::block_on(load(&live, None))?;
+    let loaded = hub::block_on(load(&live, None, &Default::default()))?;
     for t in loaded.ws.all() {
         println!(
             "{}{} ({})  reminders {} · discussions {} · questions {} · notes {} · docs {} · lists {}",

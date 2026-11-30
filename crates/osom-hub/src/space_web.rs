@@ -5,12 +5,15 @@
 //! file goes on the commit at which it was seen absent, and a page read
 //! without a commit can't be saved.
 use crate::api::{SendError, SpaceApi};
-use crate::{Endpoints, Page, Result, Status, token};
+use crate::{Changed, Endpoints, Page, Result, Status, token};
 use margin_core::files::{FileFuture, PageFiles, Versioned, WriteError};
 use osom_topics::SpaceFile;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+/// Who hears of the saves made in this browser ([`Space::start_sync`]).
+type Listener = Box<dyn Fn(&Status, &Changed) + Send>;
 
 /// One space of the gateway, read and written live.
 #[derive(Clone)]
@@ -19,6 +22,7 @@ pub struct Space {
     /// Files read as missing, and the commit they were missing at: a new
     /// file is sent on it.
     absent: Arc<Mutex<HashMap<String, String>>>,
+    on_update: Arc<Mutex<Option<Listener>>>,
 }
 
 /// Nothing syncs in a browser: every read and write goes to the server.
@@ -37,6 +41,7 @@ impl Space {
         Ok(Self {
             api: Arc::new(SpaceApi::new(&endpoints.zeroclaw, &endpoints.space, token)),
             absent: Arc::default(),
+            on_update: Arc::default(),
         })
     }
 
@@ -49,10 +54,14 @@ impl Space {
         None
     }
 
-    pub fn start_sync(&self, _on_update: impl Fn(&Status, bool) + Send + 'static) -> SyncHandle {
+    /// Nothing to sync: `on_update` hears of each save made here, once
+    /// the server holds it, as the Mac's listener does.
+    pub fn start_sync(&self, on_update: impl Fn(&Status, &Changed) + Send + 'static) -> SyncHandle {
+        *self.on_update.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(on_update));
         SyncHandle
     }
 
+    /// Every file at the head, each with its blob as its version.
     pub async fn list(&self) -> Result<Vec<SpaceFile>> {
         Ok(self
             .api
@@ -63,6 +72,7 @@ impl Space {
             .map(|f| SpaceFile {
                 name: f.path,
                 size: f.size,
+                version: f.blob,
             })
             .collect())
     }
@@ -93,8 +103,24 @@ impl Space {
 
     /// Send a save on the commit its text was read at (`etag`; for a new
     /// file, the commit it was seen absent at). Returns the commit that
-    /// holds it, the next save's base.
+    /// holds it, the next save's base. The listener hears of it even when
+    /// the caller stops waiting (a pane closed mid-save).
     pub async fn write(&self, path: &str, text: &str, etag: Option<&str>) -> std::result::Result<String, WriteError> {
+        let (me, path, text, etag) = (self.clone(), path.to_string(), text.to_string(), etag.map(str::to_string));
+        let (tx, rx) = futures_channel::oneshot::channel();
+        wasm_bindgen_futures::spawn_local(async move {
+            let written = me.send(&path, &text, etag.as_deref()).await;
+            if written.is_ok()
+                && let Some(tell) = me.on_update.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            {
+                tell(&Status::default(), &Changed::saved(&path));
+            }
+            let _ = tx.send(written);
+        });
+        rx.await.unwrap_or_else(|_| Err(WriteError::Failed("the save stopped".into())))
+    }
+
+    async fn send(&self, path: &str, text: &str, etag: Option<&str>) -> std::result::Result<String, WriteError> {
         let known = etag
             .map(str::to_string)
             .or_else(|| self.absent.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned());

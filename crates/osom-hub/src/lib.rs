@@ -508,6 +508,28 @@ pub struct Status {
     pub skipped: Vec<String>,
 }
 
+/// What changed in a space's files, as [`Space::start_sync`] tells its
+/// listener with each status.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Changed {
+    /// No file: only the status.
+    #[default]
+    Nothing,
+    /// A pull brought the server's changes: the agent's, another device's.
+    Pulled,
+    /// This device saved or removed these files. Comment files are left
+    /// out: they show in no list.
+    Saved(Vec<String>),
+}
+
+impl Changed {
+    /// A save of `path`, unless it is a comment file (`_margin/comments/…`).
+    pub(crate) fn saved(path: &str) -> Self {
+        let comments = format!("{}/comments/", margin_core::comments::ROOT);
+        if path.starts_with(&comments) { Self::Nothing } else { Self::Saved(vec![path.to_string()]) }
+    }
+}
+
 pub(crate) struct Reply {
     pub status: u16,
     pub body: String,

@@ -78,6 +78,9 @@ pub struct TreeFile {
     pub path: String,
     #[serde(default)]
     pub size: u64,
+    /// The file's git blob: it changes whenever the content does.
+    #[serde(default)]
+    pub blob: Option<String>,
 }
 
 /// `/api/spaces/{id}` on the gateway.

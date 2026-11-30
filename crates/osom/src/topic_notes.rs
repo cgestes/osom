@@ -134,17 +134,15 @@ pub(super) fn RecentNotes(notes: Vec<NoteRow>) -> Element {
 }
 
 /// A new note of `topic` in the editor, its title ready to type. It is
-/// written on its first save (`NoteDraft`), and the space is reread after
+/// written on its first save (`NoteDraft`), and the window reads it after
 /// each, so the Notes tab lists it.
 #[component]
 pub(super) fn NewNotePane(topic: String) -> Element {
     let ui = use_context::<Ui>();
     let open_page = use_open_page(ui);
-    let saves = use_reread_on_save(ui);
     let files = use_hook(move || {
         let draft = NoteDraft::new(ui.live()?.space?, &topic);
-        let path = draft.draft.clone();
-        Some((path.clone(), Arc::new(Rereading::new(Arc::new(draft), &path, saves)) as Arc<dyn PageFiles>))
+        Some((draft.draft.clone(), Arc::new(draft) as Arc<dyn PageFiles>))
     });
     let back_to = back_label(&ui);
     let onback = use_callback(move |_| ui.open(Pane::Tab));
@@ -269,9 +267,11 @@ mod tests {
             ui.error.set(None);
             ui.live.set(Some(Live {
                 endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-                space: Some(space),
+                space: Some(space.clone()),
                 zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
             }));
+            // The window hears of each save from the space.
+            ui.start_sync.call(Some(space));
             ui.refresh.call(());
         });
         doc

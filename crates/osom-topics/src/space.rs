@@ -6,12 +6,16 @@ use margin_core::heading::{h1, split_heading};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// One entry of SilverBullet's `GET /.fs` listing.
+/// One file of a space's listing.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct SpaceFile {
     pub name: String,
     #[serde(default)]
     pub size: u64,
+    /// Changes whenever the file's content does: the server's blob, or the
+    /// file's stamp in the Mac's copy. `None` when the listing gives none.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

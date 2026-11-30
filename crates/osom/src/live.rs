@@ -4,8 +4,8 @@ use crate::view::*;
 use futures_util::stream::{self, StreamExt};
 use margin_core::{dates, heading};
 use osom_hub::{AgentChat, Endpoints, Page, Space, Status, ZeroClaw};
-use osom_topics::{self as model, Kind, Origin, Reminder, Session, Topic, calendar};
-use std::collections::HashMap;
+use osom_topics::{self as model, Kind, Origin, Reminder, Session, SpaceFile, Topic, calendar};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -60,6 +60,52 @@ const WORKERS: usize = 8;
 /// it reads the latest only, and older notes are titled after their names.
 const NOTES_READ: usize = if cfg!(target_arch = "wasm32") { 100 } else { usize::MAX };
 
+/// What a load reads the space through: the space, or in a test a wrapper
+/// that counts the reads.
+pub(super) trait ReadSpace {
+    async fn list(&self) -> Result<Vec<SpaceFile>, String>;
+    async fn read_optional(&self, path: &str) -> Result<Option<Page>, String>;
+    /// The copy was never fully pulled (never, in a browser).
+    fn never_synced(&self) -> bool;
+}
+
+impl ReadSpace for Space {
+    async fn list(&self) -> Result<Vec<SpaceFile>, String> {
+        Space::list(self).await
+    }
+
+    async fn read_optional(&self, path: &str) -> Result<Option<Page>, String> {
+        Space::read_optional(self, path).await
+    }
+
+    fn never_synced(&self) -> bool {
+        self.status().never_synced
+    }
+}
+
+/// The space as a load read it, for the next load to start from: the
+/// listing, and each page read with the version its listing entry had
+/// before the read. A page is never older than its version, so a later
+/// listing with the same version means the same page: the next load reads
+/// only the pages whose version changed, and the new ones.
+#[derive(Clone, Default)]
+pub(super) struct Snapshot {
+    files: Vec<SpaceFile>,
+    pages: HashMap<String, Kept>,
+}
+
+/// A page read, and the version its listing entry had before.
+#[derive(Clone)]
+struct Kept {
+    /// `None` when the listing gave none: read it again next time.
+    version: Option<String>,
+    page: Arc<Page>,
+}
+
+/// The version of a page this device saved, read again since, until the
+/// next listing: no listing gives it, so that one reads the page again.
+const SAVED_HERE: &str = "saved here";
+
 /// Everything read from the space.
 #[derive(Default)]
 struct SpaceData {
@@ -77,77 +123,108 @@ struct SpaceData {
     reminders_unavailable: bool,
     /// Registry pages → relationship (`people/alex-sample.md` → `Partner`).
     relations: HashMap<String, String>,
-    pages: HashMap<String, Page>,
     sizes: HashMap<String, u64>,
+    /// The listing and the pages, for the next load.
+    read: Snapshot,
 }
 
-/// Read pages concurrently, skipping those that fail.
-async fn read_all(space: &Space, paths: Vec<String>) -> HashMap<String, Page> {
-    stream::iter(paths)
-        .map(|p| async move { space.read(&p).await.ok() })
+impl SpaceData {
+    fn page(&self, path: &str) -> Option<&Page> {
+        self.read.pages.get(path).map(|kept| &*kept.page)
+    }
+}
+
+/// Put `paths` in `pages`: each listed one from `before` when its version
+/// is still the listed one, else read now (concurrently; one that fails is
+/// left out). An unlisted path is not in the space.
+async fn keep_or_read(
+    space: &impl ReadSpace,
+    listed: &HashMap<&str, Option<&str>>,
+    before: &HashMap<String, Kept>,
+    pages: &mut HashMap<String, Kept>,
+    paths: impl IntoIterator<Item = String>,
+) {
+    let (mut unread, mut seen) = (Vec::new(), HashSet::new());
+    for path in paths {
+        let Some(&version) = listed.get(path.as_str()) else { continue };
+        if pages.contains_key(&path) || !seen.insert(path.clone()) {
+            continue;
+        }
+        match before.get(&path) {
+            Some(kept) if version.is_some() && kept.version.as_deref() == version => {
+                pages.insert(path, kept.clone());
+            }
+            _ => unread.push(path),
+        }
+    }
+    let read: Vec<(String, Page)> = stream::iter(unread)
+        .map(|path| async move { space.read_optional(&path).await.ok().flatten().map(|page| (path, page)) })
         .buffer_unordered(WORKERS)
-        .filter_map(|p| async move { p.map(|page| (page.path.clone(), page)) })
+        .filter_map(|read| async move { read })
         .collect()
-        .await
+        .await;
+    for (path, page) in read {
+        let version = listed.get(path.as_str()).copied().flatten().map(str::to_string);
+        pages.insert(path, Kept { version, page: Arc::new(page) });
+    }
 }
 
-/// Read the space: on the Mac its copy on disk (the network is the sync's
-/// job), in a browser the server.
-async fn load_space(space: &Space) -> Result<SpaceData, String> {
-    // The listing, the routes and the reminders at once, then every page.
-    let (files, mut pages) = futures_util::future::join(
-        space.list(),
-        read_all(space, vec!["README.md".into(), model::REMINDERS_PAGE.into()]),
-    )
-    .await;
-    let files = files?;
-    let readme = pages.remove("README.md");
+/// The space from its listing `files`: the pages the workspace shows, each
+/// kept from `before` when it did not change (`keep_or_read`).
+async fn gather(space: &impl ReadSpace, files: Vec<SpaceFile>, before: &HashMap<String, Kept>) -> SpaceData {
+    let listed: HashMap<&str, Option<&str>> = files.iter().map(|f| (f.name.as_str(), f.version.as_deref())).collect();
+    let mut pages = HashMap::new();
+    // The README first: its channel map routes pages to topics.
+    keep_or_read(space, &listed, before, &mut pages, ["README.md".to_string()]).await;
+    let readme = pages.get("README.md").map(|kept| Page::clone(&kept.page));
     let map = readme.as_ref().map_or("", |p| p.text.as_str());
     let (routes, requests) = (model::routes(map), model::group_requests(map));
     let mut topics = model::topics(&files, &routes);
+    let mut agenda: Vec<String> = files
+        .iter()
+        .map(|f| f.name.clone())
+        .filter(|name| model::is_reminders_page(name) || name == model::PLANNING_PAGE)
+        .collect();
+    agenda.sort_unstable();
     let wanted: Vec<String> = model::all(&topics)
         .into_iter()
         .flat_map(|t| t.files.iter().chain(t.notes.iter().take(NOTES_READ)).cloned())
         .filter(|f| f.ends_with(".md"))
+        .chain(agenda.iter().cloned())
         .collect();
-    pages.extend(read_all(space, wanted).await);
+    keep_or_read(space, &listed, before, &mut pages, wanted).await;
     // A listed agenda page that failed to read gets one more try.
     let mut agenda_errors = Vec::new();
-    let mut agenda: Vec<&str> = files
-        .iter()
-        .map(|f| f.name.as_str())
-        .filter(|name| model::is_reminders_page(name) || *name == model::PLANNING_PAGE)
-        .collect();
-    agenda.sort_unstable();
     for path in agenda {
-        if pages.contains_key(path) {
+        if pages.contains_key(&path) {
             continue;
         }
-        match space.read_optional(path).await {
+        match space.read_optional(&path).await {
             Ok(Some(page)) => {
-                pages.insert(page.path.clone(), page);
+                let version = listed.get(path.as_str()).copied().flatten().map(str::to_string);
+                pages.insert(path, Kept { version, page: Arc::new(page) });
             }
             Ok(None) => {} // Deleted between the listing and the read.
-            Err(error) => agenda_errors.push((path.to_string(), error)),
+            Err(error) => agenda_errors.push((path, error)),
         }
     }
     // Unreadable, or not on this Mac yet because the copy was never fully pulled.
     let reminders_unavailable = agenda_errors.iter().any(|(path, _)| model::is_reminders_page(path))
-        || (!pages.keys().any(|p| model::is_reminders_page(p)) && space.status().never_synced);
+        || (!pages.keys().any(|p| model::is_reminders_page(p)) && space.never_synced());
     // Every topic's reminders, and the space-wide page of older spaces.
-    let mut reminder_pages: Vec<&Page> = pages.values().filter(|p| model::is_reminders_page(&p.path)).collect();
+    let mut reminder_pages: Vec<&Page> = pages.values().map(|kept| &*kept.page).filter(|p| model::is_reminders_page(&p.path)).collect();
     reminder_pages.sort_by(|a, b| a.path.cmp(&b.path));
     let reminders = reminder_pages
         .into_iter()
         .flat_map(|p| model::reminders_in(&p.path, &p.text))
         .collect();
-    model::retitle_all(&mut topics, &|p| pages.get(p).map(|page| page.text.as_str()));
+    model::retitle_all(&mut topics, &|p| pages.get(p).map(|kept| kept.page.text.as_str()));
     let relations = model::REGISTRIES
         .iter()
-        .filter_map(|folder| Some(model::relations(&pages.get(&format!("{folder}/README.md"))?.text, folder)))
+        .filter_map(|folder| Some(model::relations(&pages.get(&format!("{folder}/README.md"))?.page.text, folder)))
         .flatten()
         .collect();
-    Ok(SpaceData {
+    SpaceData {
         topics,
         readme,
         routes,
@@ -156,9 +233,61 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
         reminders_unavailable,
         agenda_errors,
         relations,
-        pages,
-        sizes: files.into_iter().map(|f| (f.name, f.size)).collect(),
-    })
+        sizes: files.iter().map(|f| (f.name.clone(), f.size)).collect(),
+        read: Snapshot { files, pages },
+    }
+}
+
+/// Read the space, keeping the pages of `before` that did not change: on
+/// the Mac from its copy on disk (the network is the sync's job), in a
+/// browser from the server.
+async fn load_space(space: &impl ReadSpace, before: &Snapshot) -> Result<SpaceData, String> {
+    let files = space.list().await?;
+    Ok(gather(space, files, &before.pages).await)
+}
+
+/// The space after this device saved `saved`: those pages read again, and
+/// the listing too when one of them is new or gone; every other page kept.
+/// Paths are compared as spelled: one spelled otherwise than its listing
+/// entry counts as new, and the listing settles it.
+async fn refresh_space(space: &impl ReadSpace, before: &Snapshot, saved: &[String]) -> Result<SpaceData, String> {
+    let listed: HashSet<&str> = before.files.iter().map(|f| f.name.as_str()).collect();
+    if saved.iter().any(|path| !listed.contains(path.as_str())) {
+        // The listing first, so that the new page read after it is not
+        // older than its version.
+        return load_space(space, before).await;
+    }
+    let read: Vec<(String, Result<Option<Page>, String>)> = stream::iter(saved.iter().cloned())
+        .map(|path| async move {
+            let page = space.read_optional(&path).await;
+            (path, page)
+        })
+        .buffer_unordered(WORKERS)
+        .collect()
+        .await;
+    if read.iter().any(|(_, page)| matches!(page, Ok(None))) {
+        return load_space(space, before).await; // A file is gone.
+    }
+    let (mut files, mut pages) = (before.files.clone(), before.pages.clone());
+    for (path, page) in read {
+        let file = files.iter_mut().find(|f| f.name == path);
+        match page {
+            Ok(Some(page)) => {
+                if let Some(file) = file {
+                    file.size = page.text.len() as u64;
+                }
+                pages.insert(path, Kept { version: Some(SAVED_HERE.into()), page: Arc::new(page) });
+            }
+            // Unreadable now: the gathering below tries once more.
+            _ => {
+                pages.remove(&path);
+            }
+        }
+    }
+    for file in files.iter_mut().filter(|f| saved.contains(&f.name)) {
+        file.version = Some(SAVED_HERE.into());
+    }
+    Ok(gather(space, files, &pages).await)
 }
 
 /// The conversations ZeroClaw keeps, with what was said in each.
@@ -193,14 +322,17 @@ pub(super) struct Loaded {
     /// The conversations the workspace was built from, for a later load
     /// that reads only the space.
     pub chats: Arc<Chats>,
+    /// The space as read, for the next load to start from.
+    pub read: Snapshot,
     pub warning: Option<String>,
 }
 
 /// Read the space and the agent's conversations concurrently, and build the
-/// workspace (one shared async loader for both native and wasm32). With
-/// `reuse`, read only the space: an edit of the space changes nothing in
-/// ZeroClaw.
-pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>) -> Result<Loaded, String> {
+/// workspace (one shared async loader for both native and wasm32). Pages
+/// whose listing entry did not change since `before` are not read again.
+/// With `reuse`, read only the space: an edit of the space changes nothing
+/// in ZeroClaw.
+pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>, before: &Snapshot) -> Result<Loaded, String> {
     let space = live.space.as_ref().ok_or_else(|| "No active space selected.".to_string())?;
     let fresh = reuse.is_none();
     let chats_fut = async {
@@ -210,12 +342,26 @@ pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>) -> Result<Loade
             None => Ok(Arc::default()),
         }
     };
-    let (data, chats) = futures_util::future::join(load_space(space), chats_fut).await;
-    let mut data = data.map_err(|e| format!("Space: {e}"))?;
+    let (data, chats) = futures_util::future::join(load_space(space, before), chats_fut).await;
+    let data = data.map_err(|e| format!("Space: {e}"))?;
     let (chats, warning) = match chats {
         Ok(c) => (c, None),
         Err(e) => (Arc::default(), Some(format!("ZeroClaw: {e}"))),
     };
+    Ok(finish(live, space, data, chats, fresh, warning).await)
+}
+
+/// Show what this device saved (`saved`, from `hub::Changed::Saved`): read
+/// those pages again (`refresh_space`), and build the workspace from them,
+/// the other pages of `before` and the conversations of the last load.
+pub(super) async fn load_saved(live: &Live, chats: Arc<Chats>, before: &Snapshot, saved: &[String]) -> Result<Loaded, String> {
+    let space = live.space.as_ref().ok_or_else(|| "No active space selected.".to_string())?;
+    let data = refresh_space(space, before, saved).await.map_err(|e| format!("Space: {e}"))?;
+    Ok(finish(live, space, data, chats, false, None).await)
+}
+
+/// The workspace from what a load read.
+async fn finish(live: &Live, space: &Space, mut data: SpaceData, chats: Arc<Chats>, fresh: bool, warning: Option<String>) -> Loaded {
     let link_error = link_groups(space, &live.alias(), &mut data, &chats).await.err();
     let ws = live_workspace(&data, &chats, live, dates::now());
     let warnings: Vec<_> = data
@@ -225,12 +371,13 @@ pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>) -> Result<Loade
         .chain(warning)
         .chain(link_error)
         .collect();
-    Ok(Loaded {
+    Loaded {
         ws,
         turns: fresh.then(|| chats.turns.clone()),
         chats,
+        read: data.read,
         warning: (!warnings.is_empty()).then(|| warnings.join("\n")),
-    })
+    }
 }
 
 /// Put each Telegram group the user made for a topic into the space
@@ -353,7 +500,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
     let d = cx.data;
     let relation = d.relations.get(&format!("{}.md", t.id)).cloned().unwrap_or_default();
     let (icon, hue) = icon_for(t, &relation);
-    let home = t.home().and_then(|h| d.pages.get(h));
+    let home = t.home().and_then(|h| d.page(h));
     let mut reminders: Vec<(usize, &Reminder)> = d
         .reminders
         .iter()
@@ -384,7 +531,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         .collect();
     let questions = t
         .file("questions.md")
-        .and_then(|p| d.pages.get(p))
+        .and_then(|p| d.page(p))
         .map(|p| model::questions(&p.text))
         .unwrap_or_default();
     let docs = t
@@ -394,7 +541,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
             DocRow {
                 kind: kind_of(f).into(),
                 name: model::basename(f).into(),
-                meta: match d.pages.get(f).and_then(|p| heading::page_title(&p.text)) {
+                meta: match d.page(f).and_then(|p| heading::page_title(&p.text)) {
                     Some(h) => format!("{h} · {size}"),
                     None => size,
                 },
@@ -406,7 +553,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         .home()
         .into_iter()
         .chain(t.docs())
-        .filter_map(|f| d.pages.get(f))
+        .filter_map(|f| d.page(f))
         .filter_map(|page| {
             let items = model::tasks(&page.text);
             let title = heading::page_title(&page.text).unwrap_or(&page.path).to_string();
@@ -441,7 +588,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         agenda,
         threads,
         docs,
-        notes: note_rows(t, &d.pages, &dates::iso_date(cx.now)),
+        notes: note_rows(t, d, &dates::iso_date(cx.now)),
         lists,
         questions,
         vault_path,
@@ -454,12 +601,12 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
 
 /// A topic's notes, newest first: each titled by its first line, else by
 /// its file's name when it was not read or has nothing in it yet.
-fn note_rows(t: &Topic, pages: &HashMap<String, Page>, today: &str) -> Vec<NoteRow> {
+fn note_rows(t: &Topic, d: &SpaceData, today: &str) -> Vec<NoteRow> {
     t.notes
         .iter()
         .map(|path| {
             let name = model::note_name(path);
-            let text = pages.get(path).map_or("", |p| p.text.as_str());
+            let text = d.page(path).map_or("", |p| p.text.as_str());
             let (title, snippet) = model::note_summary(text);
             let title = if title.is_empty() { name.title() } else { title };
             NoteRow {
@@ -539,7 +686,7 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
         .collect();
     Workspace {
         topics: d.topics.iter().map(|t| live_topic(t, &cx)).collect(),
-        key_dates: d.pages.get(model::PLANNING_PAGE).map(|p| model::key_dates(&p.text)).unwrap_or_default(),
+        key_dates: d.page(model::PLANNING_PAGE).map(|p| model::key_dates(&p.text)).unwrap_or_default(),
         reminders_unavailable: d.reminders_unavailable,
         inbox,
         inbox_title: "Unfiled".into(),

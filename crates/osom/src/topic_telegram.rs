@@ -47,7 +47,8 @@ pub(super) fn act(
     });
 }
 
-/// Change the space README as `act` runs a job, and reload the space.
+/// Change the space README as `act` runs a job. The window rereads the
+/// README once it is saved.
 fn change_readme(
     ui: Ui,
     busy: Signal<bool>,
@@ -56,10 +57,7 @@ fn change_readme(
     done: impl FnOnce() + 'static,
 ) {
     let Some(space) = ui.live().and_then(|l| l.space) else { return };
-    act(busy, notice, async move { edit_readme(&space, change).await }, move || {
-        ui.reload_space.call(());
-        done();
-    });
+    act(busy, notice, async move { edit_readme(&space, change).await }, done);
 }
 
 /// Ask the agent for a Telegram group for topic `id`, titled `title`: a
@@ -72,7 +70,6 @@ pub(super) async fn ask_for_group(mut ui: Ui, space: &hub::Space, id: &str, titl
     }
     let request = model::request_id(dates::now_ms());
     edit_readme(space, |text| Some(model::request_group(text, id, dates::now(), &dm.channel, request))).await?;
-    ui.reload_space.call(());
     let text = model::group_ask(title, &format!("{id}/README.md"), dm, request);
     ui.queued_ask.set(Some(QueuedAsk { session, text }));
     // The agent may ask before it runs the bot's tool.
