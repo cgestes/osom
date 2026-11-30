@@ -4690,6 +4690,7 @@ dependencies = [
  "dioxus-native",
  "parley",
  "png 0.18.1",
+ "qrcode",
  "workspace-hack",
 ]
 

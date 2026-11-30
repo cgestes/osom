@@ -10,6 +10,10 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+# A link to open on a phone, drawn as a QR code (`QrCode`).
+qrcode = { version = "0.14", default-features = false }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # One set of features for the dependencies every build shares (see its Cargo.toml).
 workspace-hack = { path = "../workspace-hack" }

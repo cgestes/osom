@@ -97,6 +97,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Icon` / `icon()` | Every glyph: the editor's tools and the Topics marks | `Icon::X.draw()` (14px, in buttons), `icon(Icon::X)` (16px `svg.i`), `Icon::X.svg(class)`; `Icon::ALL`, `Icon::for_channel` |
 | `Tile` | A topic's mark: an icon on a tinted square | `Tile { icon, hue: Hue, size?: Small \| Medium \| Large }` |
 | `Badge` | A count, a kind (`PDF`), an id (`Q1`), the agent's name | `Badge { text, tone?: Tone }` |
+| `QrCode` | A link to open on a phone (BotFather, a bot's Start link), drawn as ink squares on a white panel with a quiet margin | `QrCode { text, label, size? = 136 }` |
 | `Banner` | A message across a place: an error, a note, an offer ("This link also opens in the Osom app") | `Banner { text, tone?, id?, actions?: Element }` (`Alert` is announced). `actions` are the buttons that answer it; they wrap under the text when narrow. |
 | `DateBox` | A calendar entry's date | `DateBox { top, day }`; `dates::chip(iso, today)` gives both |
 | `ChannelGlyph` | Where a conversation comes from (the app maps its sources onto `Channel`) | `ChannelGlyph { channel }` |
@@ -131,6 +132,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Icon` | Everywhere |
 | `Tile`, `DateBox`, `ChannelGlyph` | Topics |
 | `Badge` | Topics (counts, doc kinds, question ids), comments (open count, agent name) |
+| `QrCode` | The Telegram bot guide on Mac and web |
 | `Banner` | Topics errors, comment file errors, tool approvals, opening a link in the app, recovering a gateway's earlier data |
 
 Still custom: the block drag handle (`⋮⋮`), whose press starts a drag rather than a click, and the inspector overlay's layout (a debugging tool). Everything else in the editor's chrome is built from these components.

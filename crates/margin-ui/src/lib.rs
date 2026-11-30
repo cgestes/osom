@@ -33,7 +33,7 @@ pub mod typefaces;
 
 pub use button::{Button, Chip, Disclosure, Segment, Segmented, TabItem, Tabs, Variant};
 pub use combobox::{Combobox, ComboboxItem, focus_mounted};
-pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, Rows, SubItem, Tag, Tile, TileSize};
+pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, QrCode, Rows, SubItem, Tag, Tile, TileSize};
 pub use dialog::{Dialog, DialogFrame};
 pub use field::{CheckItem, CheckOption, Checkbox, Composer, Field, TextField};
 pub use icon::{Icon, icon};

@@ -237,6 +237,32 @@ pub fn Banner(
     }
 }
 
+/// A QR code for `text`, a link to open on a phone: ink squares on a white
+/// panel, with the quiet margin scanners need. `label` names it for screen
+/// readers ("Scan to open BotFather").
+#[component]
+pub fn QrCode(text: String, label: String, #[props(default = 136)] size: u32) -> Element {
+    let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
+        return rsx! {};
+    };
+    let width = code.width();
+    let mut modules = String::new();
+    for (i, color) in code.to_colors().iter().enumerate() {
+        if *color == qrcode::Color::Dark {
+            modules.push_str(&format!("M{} {}h1v1h-1z", i % width, i / width));
+        }
+    }
+    let view = width + 4;
+    rsx! {
+        span { class: "inline-flex flex-none p-1.5 rounded-md bg-surface border border-solid border-line text-ink",
+            svg { "role": "img", "aria-label": "{label}", width: "{size}", height: "{size}", view_box: "-2 -2 {view} {view}",
+                shape_rendering: "crispEdges", fill: "currentColor",
+                path { d: "{modules}" }
+            }
+        }
+    }
+}
+
 /// A pill naming one thing, with one action at its end: a linked chat and
 /// its Unlink. `tip` shows on hover (the chat's id).
 #[component]
@@ -298,5 +324,26 @@ pub fn Avatar(#[props(default)] ai: bool, #[props(default)] initial: String) -> 
         span { class: "flex items-center justify-center flex-none w-4 h-4 rounded-full text-surface font-sans text-[9px] leading-none font-semibold [&_.i]:w-2.5 [&_.i]:h-2.5 [&_.i]:text-surface {bg}",
             if ai { {Icon::Sparkle.svg("i")} } else { "{initial}" }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use blitz_dom::Document;
+    use dioxus_native::DioxusDocument;
+
+    #[test]
+    fn a_qr_code_draws_its_modules_for_the_link() {
+        fn app() -> Element {
+            rsx! { div { id: "qr", QrCode { text: "https://t.me/family_osom_bot?start=abc", label: "Scan" } } }
+        }
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), Default::default());
+        doc.initial_build();
+        doc.poll(None);
+        let dom = doc.inner.borrow();
+        let html = dom.get_node(dom.get_element_by_id("qr").unwrap()).unwrap().outer_html();
+        assert!(html.contains("aria-label=\"Scan\""), "{html}");
+        assert!(html.matches("h1v1h-1z").count() > 100, "a version 3+ code has hundreds of dark modules");
     }
 }
