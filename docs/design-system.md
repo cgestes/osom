@@ -113,12 +113,12 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
 | `Tag` | A topic's linked Telegram chats |
 | `Dialog` / `DialogFrame` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`) |
-| `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, new space mode |
-| `Disclosure` | Connection (Enter a gateway URL manually) |
+| `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, new space mode, Google permissions per service |
+| `Disclosure` | Manual gateway URL, space details, Telegram token instructions |
 | `Tabs` | Topic page |
 | `NavItem` | Topics sidebar (Today, Inbox, topics, sub-topics) |
 | `TextField` | Topics search; inside every `Field` and `Composer` |
-| `Field` | New topic, new space and its options, pairing codes, the gateway URL |
+| `Field` | New topic, space creation and editing, pairing codes, the gateway URL, Telegram identity, bot tokens and Google client JSON |
 | `Composer` | Topics chat, new comment, comment reply |
 | `Checkbox` | Inside `CheckItem`; its `.marker-face` look is also the editor's own checkbox |
 | `CheckItem` | Topics procedures, lists, Today's shopping |

@@ -6,16 +6,12 @@ mod telegram;
 
 use super::*;
 use details::SpaceDetails;
-use fields::{CopyLine, SecretInput};
+use fields::CopyLine;
 use google::GoogleClientSetup;
 use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
 };
 use telegram::{BotEntry, TelegramOnboarding};
-
-const SETTINGS_FIELD: &str = "relative min-w-0 h-9 max-sm:h-11 px-2.5 flex items-center rounded-md border border-solid border-line-strong bg-surface focus-within:border-accent focus-within:outline-2 focus-within:outline-accent";
-const DISCLOSURE_BUTTON: &str =
-    "w-full justify-start [&[aria-expanded=false]_.tool-icon]:-rotate-90";
 
 #[derive(Clone, Copy, Debug)]
 enum Service {
@@ -43,11 +39,12 @@ impl Service {
             Sheets => Icon::Table,
         }
     }
-    fn choices(self) -> &'static [&'static str] {
+    fn choices(self) -> &'static [(Access, &'static str)] {
+        use Access::{Off, Read, Write};
         match self {
-            Drive => &["Off", "Read", "Read + upload"],
-            Gmail => &["Off", "Read"],
-            Docs | Sheets => &["Off", "Read", "Read + edit"],
+            Drive => &[(Off, "Off"), (Read, "Read"), (Write, "Read + upload")],
+            Gmail => &[(Off, "Off"), (Read, "Read")],
+            Docs | Sheets => &[(Off, "Off"), (Read, "Read"), (Write, "Read + edit")],
         }
     }
     fn get(self, a: GoogleAccess) -> Access {
@@ -72,13 +69,16 @@ impl Service {
 fn summary(a: GoogleAccess) -> String {
     [Drive, Gmail, Docs, Sheets]
         .into_iter()
-        .filter_map(|s| {
-            let idx = match s.get(a) {
-                Access::Off => return None,
-                Access::Read => 1,
-                Access::Write => 2,
-            };
-            Some(format!("{} · {}", s.label(), s.choices()[idx]))
+        .filter_map(|service| {
+            let selected = service.get(a);
+            if selected == Access::Off {
+                return None;
+            }
+            let (_, label) = service
+                .choices()
+                .iter()
+                .find(|(level, _)| *level == selected)?;
+            Some(format!("{} · {label}", service.label()))
         })
         .collect::<Vec<_>>()
         .join(" / ")
@@ -91,32 +91,20 @@ pub(super) fn GooglePermissions(mut access: Signal<GoogleAccess>) -> Element {
             for service in [Drive, Gmail, Docs, Sheets] {
                 div {
                     key: "{service.label()}",
-                    class: "min-w-0 flex flex-col min-[360px]:flex-row min-[360px]:items-center justify-between gap-x-3 gap-y-1 py-2 border-0 border-b border-solid border-line last:border-b-0",
+                    class: "min-w-0 flex flex-col items-start min-[360px]:flex-row min-[360px]:items-center justify-between gap-x-3 gap-y-1 py-2 border-0 border-b border-solid border-line last:border-b-0",
                     span { class: "flex items-center gap-2 type-ui text-ink",
                         {service.icon().svg("w-4 h-4 flex-none text-muted")}
                         "{service.label()}"
                     }
-                    div {
-                        role: "group",
-                        aria_label: service.label(),
-                        class: "flex items-center self-start min-[360px]:self-auto gap-0.5 p-0.5 border border-solid border-line rounded-md bg-rail",
-                        for (i, label) in service.choices().iter().enumerate() {
-                            {
-                                let level = [Access::Off, Access::Read, Access::Write][i];
-                                rsx! {
-                                    Button {
-                                        key: "{label}",
-                                        id: format!("space-permission-{service:?}-{i}"),
-                                        label: format!("{} · {label}", service.label()),
-                                        text: (*label).to_owned(),
-                                        variant: Variant::Segment,
-                                        class: "min-h-8 px-2 whitespace-nowrap",
-                                        selected: Some(service.get(access()) == level),
-                                        onclick: move |_| service.set(&mut access.write(), level),
-                                    }
-                                }
-                            }
-                        }
+                    Segmented {
+                        label: service.label(),
+                        items: service.choices().iter().enumerate().map(|(i, &(level, label))| Segment {
+                            id: format!("space-permission-{service:?}-{i}"),
+                            label,
+                            tip: None,
+                            selected: service.get(access()) == level,
+                        }).collect(),
+                        onselect: move |i: usize| service.set(&mut access.write(), service.choices()[i].0),
                     }
                 }
             }
@@ -436,7 +424,7 @@ pub(super) fn SpaceSettings(
                                 GoogleSignIn::Failed { .. } => true,
                             }) {
                                 GoogleClientSetup { setup: data.google_setup, client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
-                                    busy: busy(), onretry: move |_| status.restart() }
+                                    busy: busy(), onretry: move |_| status.restart(), onescape: move |_| onback.call(None) }
                             }
                             if let Some(sign_in) = data.sign_in {
                                 match sign_in {

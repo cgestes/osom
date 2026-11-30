@@ -107,26 +107,20 @@ pub(super) fn SpaceDetails(
         || review.read().trim() != space.review_agent.as_deref().unwrap_or("");
     rsx! {
         section { class: "min-w-0 py-2",
-            Button {
-                id: "space-details-toggle", label: "Space details", text: "Space details", icon: Icon::ChevronDown, hint: if space.enabled { "Name and archive" } else { "Archived" },
-                class: "{DISCLOSURE_BUTTON} min-h-11 [&_.ui-btn-hint]:font-sans",
-                expanded: Some(expanded()), variant: Variant::Ghost,
-                onclick: move |_| { expanded.toggle(); confirming.set(false); },
+            Disclosure {
+                id: "space-details-toggle", label: "Space details", hint: if space.enabled { "Name and archive" } else { "Archived" },
+                expanded: expanded(), ontoggle: move |_| { expanded.toggle(); confirming.set(false); },
             }
             if expanded() {
                 div { class: "pt-3 pb-4 flex flex-col gap-4",
                     div { class: "flex flex-col sm:flex-row gap-3",
                         div { class: "min-w-0 flex-1 flex flex-col gap-1.5",
                             label { r#for: "space-edit-title", class: "type-control text-ink", "Space name" }
-                            div { class: SETTINGS_FIELD,
-                                TextField { id: "space-edit-title", value: title, placeholder: "Space name", onenter: move |_| change.call(Change::Save), onescape: cancel }
-                            }
+                            Field { id: "space-edit-title", value: title, placeholder: "Space name", onenter: move |_| change.call(Change::Save), onescape: cancel }
                         }
                         div { class: "min-w-0 flex-1 flex flex-col gap-1.5",
                             label { r#for: "space-edit-review", class: "type-control text-ink", "Review agent" }
-                            div { class: SETTINGS_FIELD,
-                                TextField { id: "space-edit-review", value: review, placeholder: "Default review agent", onenter: move |_| change.call(Change::Save), onescape: cancel }
-                            }
+                            Field { id: "space-edit-review", value: review, placeholder: "Default review agent", onenter: move |_| change.call(Change::Save), onescape: cancel }
                         }
                     }
                     div { class: "flex flex-wrap gap-x-4 gap-y-1 type-hint text-muted",
@@ -143,7 +137,7 @@ pub(super) fn SpaceDetails(
                             div { class: PAGE_META, "This space is archived. Restore it to open it and manage its connections." }
                             Button { label: "Restore space", text: "Restore space", disabled: busy(), onclick: move |_| change.call(Change::Restore) }
                         } else if confirming() {
-                            div { class: "text-[13px]", "Archive {space.display_title()}? Its repository stays on the gateway. You can restore it from Archived spaces." }
+                            div { class: "text-body", "Archive {space.display_title()}? Its repository stays on the gateway. You can restore it from Archived spaces." }
                             div { class: "flex flex-wrap gap-2",
                                 Button { label: "Keep space", text: "Keep space", disabled: busy(), onclick: move |_| confirming.set(false) }
                                 Button { label: "Confirm archive", text: "Archive space", danger: true, disabled: busy() || !can_archive, onclick: move |_| change.call(Change::Archive) }

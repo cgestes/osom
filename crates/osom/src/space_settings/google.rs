@@ -7,6 +7,7 @@ pub(super) fn GoogleClientSetup(
     callback: String,
     busy: bool,
     onretry: EventHandler<()>,
+    onescape: EventHandler<()>,
 ) -> Element {
     let mut paste = use_signal(|| !cfg!(target_arch = "wasm32"));
     rsx! {
@@ -22,7 +23,7 @@ pub(super) fn GoogleClientSetup(
                         onclick: |_| margin_editor::open_url("https://console.cloud.google.com/auth/clients") } }
                     if paste() {
                         label { r#for: "space-google-client", class: "type-hint text-muted", "Paste Web client JSON" }
-                        div { class: SETTINGS_FIELD, SecretInput { id: "space-google-client", value: client_json, busy } }
+                        Field { id: "space-google-client", value: client_json, secret: true, disabled: busy, onescape }
                         if cfg!(target_arch = "wasm32") {
                             div { Button { label: "Choose a file instead", text: "Choose a file instead", variant: Variant::Ghost,
                                 disabled: busy, onclick: move |_| { client_json.set(String::new()); paste.set(false); } } }

@@ -101,7 +101,7 @@ fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
             CopyLine { label: "When it asks for a name", value: name }
             CopyLine { label: "When it asks for a username", value: suggested_username(&space.id) }
         }
-        p { class: "m-0 text-xs leading-relaxed text-muted", "You can change the suggested names. If the username is taken, add a number before “bot”. Copy the token from BotFather’s last reply." }
+        p { class: "m-0 text-small leading-relaxed text-muted", "You can change the suggested names. If the username is taken, add a number before “bot”. Copy the token from BotFather’s last reply." }
         div { class: STEP_FOOTER, Button { id: "telegram-have-token", label: "I have a bot token", text: "I have a bot token", icon: Icon::Arrow, class: "ml-auto flex-row-reverse",
             variant: if opened() { Variant::Primary } else { Variant::Default }, onclick: move |_| onnext.call(false) } }
     }
@@ -113,6 +113,7 @@ fn BotToken(
     busy: bool,
     #[props(default)] show_existing: bool,
     onverify: EventHandler<()>,
+    onback: EventHandler<()>,
 ) -> Element {
     let mut instructions_open = use_signal(|| show_existing);
     let expanded = instructions_open();
@@ -125,19 +126,16 @@ fn BotToken(
         p { class: GUIDE_TEXT, "Paste the token from BotFather’s message. Osom will show you which bot it belongs to." }
         div { class: "flex flex-col gap-1.5",
             label { r#for: "space-bot-token", class: "type-control text-ink", "Bot token" }
-            div { class: SETTINGS_FIELD,
-                SecretInput { id: "space-bot-token", value: token, busy, onenter: onverify }
-            }
+            Field { id: "space-bot-token", value: token, secret: true, disabled: busy, onenter: onverify, onescape: onback }
             div { class: "type-hint text-muted", "Include the colon in the middle of the token." }
         }
         div { class: "flex flex-col",
-            Button { id: "telegram-find-token", label: help_label, text: help_label, icon: Icon::ChevronDown,
-                variant: Variant::Ghost, class: DISCLOSURE_BUTTON, expanded: Some(expanded),
-                controls: TOKEN_INSTRUCTIONS_ID, onclick: move |_| instructions_open.toggle() }
+            Disclosure { id: "telegram-find-token", label: help_label, expanded,
+                controls: TOKEN_INSTRUCTIONS_ID, ontoggle: move |_| instructions_open.toggle() }
             div { id: TOKEN_INSTRUCTIONS_ID, class: if expanded { "ml-4 mt-1 pl-3 border-0 border-l-2 border-solid border-line flex flex-col gap-2" },
                 if expanded {
                     Rows { CopyLine { label: "Command for BotFather", value: "/mybots" } }
-                    div { class: "text-xs text-muted", "Send it to BotFather, choose your bot, then open API Token." }
+                    div { class: "text-small text-muted", "Send it to BotFather, choose your bot, then open API Token." }
                     div { class: "flex", Button { label: "Open my bots in BotFather", text: "Open BotFather", icon: Icon::Open,
                         onclick: move |_| margin_editor::open_url(BOTFATHER_EXISTING) } }
                 }
@@ -197,7 +195,7 @@ fn TestChat(
         Rows {
             CopyLine { label: "Tap Start, or send this command in an existing chat", value: "/start" }
         }
-        p { class: "m-0 text-xs leading-relaxed text-muted", "When your space’s agent replies, return to Osom." }
+        p { class: "m-0 text-small leading-relaxed text-muted", "When your space’s agent replies, return to Osom." }
         div { class: STEP_FOOTER,
             Button { label: "Check Telegram gateway", text: if checking() { "Checking…" } else { "No reply? Check gateway" },
                 variant: Variant::Ghost, disabled: checking(), onclick: move |_| {
@@ -325,7 +323,7 @@ pub(super) fn TelegramOnboarding(
             None,
         ),
         Step::Token { existing } => (
-            rsx! { BotToken { token, show_existing: existing, busy: busy(), onverify: advance } },
+            rsx! { BotToken { token, show_existing: existing, busy: busy(), onverify: advance, onback: back } },
             Some(rsx! {
                 Button { id: "telegram-verify", label: "Verify bot", text: if busy() { "Checking Telegram…" } else { "Verify bot" },
                     variant: Variant::Primary, disabled: busy() || token.read().trim().is_empty(), onclick: move |_| advance.call(()) }
@@ -339,9 +337,7 @@ pub(super) fn TelegramOnboarding(
                 p { class: GUIDE_TEXT, "In Telegram, find your personal username under Settings → Edit Profile. If it’s empty, set one there or use your numeric Telegram ID." }
                 div { class: "flex flex-col gap-1.5",
                     label { r#for: "space-bot-peer", class: "type-control text-ink", "Your Telegram username or numeric user ID" }
-                    div { class: SETTINGS_FIELD,
-                        TextField { id: "space-bot-peer", value: peer, placeholder: "@yourname", onenter: advance, onescape: back }
-                    }
+                    Field { id: "space-bot-peer", value: peer, placeholder: "@yourname", disabled: busy(), onenter: advance, onescape: back }
                 }
             },
             Some(rsx! {
@@ -404,7 +400,7 @@ mod tests {
         const TOGGLE: &str = "telegram-find-token";
         let mut doc = open(VirtualDom::new(|| {
             let token = use_signal(String::new);
-            rsx! { div { id: "native-telegram", BotToken { token, busy: false, onverify: |_| {} } } }
+            rsx! { div { id: "native-telegram", BotToken { token, busy: false, onverify: |_| {}, onback: |_| {} } } }
         }));
         assert_eq!(
             attribute(&doc, "space-bot-token", "type").as_deref(),
@@ -449,7 +445,7 @@ mod tests {
             let token = use_signal(String::new);
             rsx! {
                 style { {ui::CSS} }
-                div { class: SETTINGS_FIELD, SecretInput { id: "space-bot-token", value: token, busy: false } }
+                BotToken { token, busy: false, onverify: |_| {}, onback: |_| {} }
             }
         }));
         tap(&mut doc, INPUT);
@@ -509,7 +505,7 @@ mod tests {
     #[test]
     fn telegram_validation_stays_visible_beside_verify_in_landscape() {
         use blitz_traits::shell::Viewport;
-        use margin_editor::testing::{bounds, commit_text, has, open, render, tap, text};
+        use margin_editor::testing::{bounds, commit_text, has, open, press, render, tap, text};
 
         let mut doc = open(VirtualDom::new(|| {
             let gateway = use_signal(|| None);
@@ -526,6 +522,11 @@ mod tests {
                 }
             }
         }));
+        tap(&mut doc, "telegram-have-token");
+        tap(&mut doc, "space-bot-token");
+        press(&mut doc, Key::Named(NamedKey::Escape), false);
+        assert!(has(&doc, "telegram-have-token"));
+        assert!(!has(&doc, "telegram-verify"));
         tap(&mut doc, "telegram-have-token");
         assert!(has(&doc, "telegram-verify"));
         tap(&mut doc, "space-bot-token");
