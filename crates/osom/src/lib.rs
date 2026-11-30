@@ -281,6 +281,9 @@ struct Ui {
     filter: Signal<Option<Source>>,
     filed: Signal<HashMap<String, String>>,
     error: Signal<Option<String>>,
+    /// Why the last link couldn't open. Apart from `error`, which each load
+    /// of the space sets: a load finishing must not hide it.
+    link_error: Signal<Option<String>>,
     /// Reload the space and the agent's conversations.
     refresh: Callback<()>,
     /// Reload only the space, after an edit of it from this window.
@@ -426,6 +429,7 @@ impl Ui {
         self.pending.set(None);
         self.chat_scope.set(ChatScope::Context);
         self.error.set(None);
+        self.link_error.set(None);
         self.bind_live(next_live);
         if go_today && *self.place.peek() != Place::Today {
             self.go(Place::Today);
@@ -681,7 +685,7 @@ impl Ui {
                 None if self.spaces.peek().is_empty() => {}
                 None => {
                     self.link.set(None);
-                    self.error.set(Some(format!(
+                    self.link_error.set(Some(format!(
                         "This link is to the space “{}”, which this gateway does not have.",
                         link.space()
                     )));
@@ -693,6 +697,7 @@ impl Ui {
             return;
         };
         self.link.set(None);
+        self.link_error.set(None);
         // The page the link opens shows, whatever was open over the window.
         self.close_spaces();
         self.close_connection();
@@ -836,6 +841,7 @@ pub fn Shell(start: Start) -> Element {
     let mut ui = Ui {
         ws: use_signal(|| None),
         error: use_signal(|| boot_error),
+        link_error: use_signal(|| None),
         live: use_signal(|| None),
         start_sync,
         place: use_signal(|| start.place.clone()),
@@ -1036,6 +1042,9 @@ pub fn Shell(start: Start) -> Element {
                         && (ui.live().is_some() || ui.ws.read().is_some())
                     {
                         Banner { text: e, tone: Tone::Alert }
+                    }
+                    if let Some(e) = ui.link_error.read().clone() {
+                        Banner { id: "osom-link-error", text: e, tone: Tone::Alert }
                     }
                     if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
                     OpenInApp {}
@@ -1997,10 +2006,15 @@ mod tests {
         });
         render(&mut doc);
         doc.vdom.in_scope(ScopeId::APP, || {
-            let ui = consume_context::<Ui>();
+            let mut ui = consume_context::<Ui>();
             assert_eq!(*ui.link.peek(), None);
             assert_eq!(ui.live().map(|l| l.endpoints.space).as_deref(), Some("family"));
-            let error = ui.error.peek().clone().unwrap_or_default();
+            // The space's load finishing (as it may now) leaves the link's message.
+            ui.error.set(None);
+        });
+        render(&mut doc);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let error = consume_context::<Ui>().link_error.peek().clone().unwrap_or_default();
             assert!(error.contains("“elsewhere”"), "{error}");
         });
     }
