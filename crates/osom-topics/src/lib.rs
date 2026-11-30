@@ -10,9 +10,11 @@
 //! `space` has the topics, `routes` the channels that feed them, `planning`
 //! reminders, key dates and questions, `chats` the agent's conversations,
 //! `page` what is read from a page, `telegram` a topic's own Telegram group
-//! and the chats the bot is in, and `calendar` how a date is written.
+//! and the chats the bot is in, `notes` a topic's notes, and `calendar` how
+//! a date is written.
 pub mod calendar;
 mod chats;
+mod notes;
 mod page;
 mod planning;
 mod routes;
@@ -22,6 +24,7 @@ mod telegram;
 mod tests;
 
 pub use chats::*;
+pub use notes::*;
 pub use page::*;
 pub use planning::*;
 pub use routes::*;

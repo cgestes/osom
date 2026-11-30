@@ -16,7 +16,8 @@ A raw folder of `.md` files is hard to navigate as life and projects accumulate 
 2. **Telegram + UI parity for topic lifecycle:** I can create a new topic, add or update docs/procedures/lists, and answer open questions **directly from Telegram** (in the space's Telegram group to create topics, or inside a topic's own Telegram group) **or** from the osom desktop UI — both write the same Markdown files in the space.
 3. **Living facets (hidden when empty):** Each topic surfaces only the facets that have content:
    - **Overview** (`README.md`, or the folder's main page — never `log.md` or `questions.md`)
-   - **Docs** (all other `.md` pages in the topic + references to files in the space's `files_dir`)
+   - **Notes** (`notes/*.md`, one page per note, newest first: title, date and the line under the title; see §2)
+   - **Docs** (all other `.md` pages in the topic + references to files in the space's `files_dir`; never its notes)
    - **Procedures & Logs** (`procedures/*.md` or `maintenance.md` checklists improved over time + `log.md` recording dated runs, details, and costs)
    - **Lists** (`lists/*.md` or checklist pages like `tobuy/list.md`, with shopping lists rolling up into Today)
    - **Questions Bank** (`questions.md` with open questions carrying *why*, *ask when…*, *ask by*, and an *Answered* archive with date + source)
@@ -80,6 +81,7 @@ people/
   README.md                      # Topic overview + optional YAML frontmatter (title, icon, hue, channel)
   questions.md                   # Open & Answered Questions Bank
   log.md                         # Append-only chronological execution/event log
+  notes/YYYY-MM-DD-HHMM-<slug>.md # One note each, named after when it was started and its title (never a sub-topic)
   maintenance.md / procedures/   # Living checklists & playbooks improved over time
   lists/                         # Checklists & shopping lists
   <other>.md                     # Additional topic docs
@@ -94,6 +96,7 @@ people/
 ### 2. Creating Topics & Docs (Telegram + UI Parity)
 Both the desktop UI and the space's agent (from Telegram/Slack or in-app chat) create topics and docs via the same deterministic structure:
 - **Create Topic (`<slug>`):** Creates `<slug>/README.md` with frontmatter (including `title` and optional `channel` binding) and `# <Title>` heading, committing through the space's local replica or agent workspace.
+- **Create Note:** **New note** (topic header) or Today's **New note…** (asks for the topic) opens an unsaved note in the editor with the caret in its empty title (`# `); Enter starts the body. Its first save names it `<topic>/notes/<YYYY-MM-DD>-<HHMM>-<slug>.md` (local time it was started, slug of its first line, `-2`… when taken, compared case-insensitively, in the notes folder's existing spelling) and writes it; later saves go to that file. A note with nothing in it is refused, so an abandoned or empty note never reaches the space. A person's notes go in `people/<name>/notes/`. The agent files notes the same way (`skills/osom-space/SKILL.md`, Notes).
 - **Create Doc / Procedure / List / Question:** Writes the Markdown file under the topic folder (or appends to `questions.md` / `log.md`) using the standard conventions so both UI and agent see it immediately on sync.
 - **Telegram-first creation:** Asking the agent in the **space's Telegram group** to create a topic (or linking a new topic Telegram group) creates the topic folder + `README.md` + channel route entry in one commit.
 
@@ -171,8 +174,9 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
 
 | Layer | Location | What it verifies |
 |---|---|---|
-| Topic & facet parser unit tests | `crates/osom-topics/src/tests.rs` | Folder/sub-topic/people-registry tree, hidden `_osom/` roots, frontmatter title/channel parsing, Questions Bank open/answered split, Procedures + Logs detection, shopping list rollups, space-wide backlink index & wikilink resolution |
+| Topic & facet parser unit tests | `crates/osom-topics/src/tests.rs` | Folder/sub-topic/people-registry tree, notes (never a sub-topic, never docs, newest first, a person's and a routed page's, any case), note names, titles and first lines, hidden `_osom/` roots, frontmatter title/channel parsing, Questions Bank open/answered split, Procedures + Logs detection, shopping list rollups, space-wide backlink index & wikilink resolution |
 | Markdown comment sidecar unit tests | `crates/margin-core/src/comments.rs` (`#[cfg(test)]`) | Frontmatter `id:` extraction & lazy insertion, `_osom/comments/<page-id>.md` rename immunity, Markdown round-trip (threads, anchors, messages, proposals, multiline text, special characters), anchor re-attach after external edits, legacy `_margin/*.json` fallback read, deterministic deduplication after merge |
+| Notes UI | `crates/osom/src/topic_notes.rs` (`#[cfg(test)]`) | New note opens with the caret in the title, an empty note is refused and leaves nothing, the first save names the file, later saves go to it, the Notes tab lists it first |
 | Link preview & navigation tests | `crates/margin-projection/src/link_preview.rs`, `crates/margin-editor/src/tests.rs` | Relative links, `[[wikilinks]]`, `#heading` jumps, path traversal blocking, clicking `#link-card-open` invokes in-app `on_navigate` callback, backlink counts |
 
 ## Boundaries

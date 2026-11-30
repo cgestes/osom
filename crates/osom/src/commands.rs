@@ -200,13 +200,14 @@ fn print() -> Result<(), String> {
     let loaded = hub::block_on(load(&live, None))?;
     for t in loaded.ws.all() {
         println!(
-            "{}{} ({})  reminders {} · discussions {} · questions {} · docs {} · lists {}",
+            "{}{} ({})  reminders {} · discussions {} · questions {} · notes {} · docs {} · lists {}",
             "  ".repeat(t.id.matches('/').count()),
             t.title,
             t.id,
             t.agenda.len(),
             t.threads.len(),
             t.questions.iter().filter(|q| q.open).count(),
+            t.notes.len(),
             t.docs.len(),
             t.lists.len(),
         );

@@ -1,5 +1,6 @@
 //! The space's files as topics: a folder, a page in a registry, or a page a
 //! channel routes to.
+use crate::notes::{is_note, newest_first, notes_owner};
 use crate::routes::Route;
 use margin_core::heading::{h1, split_heading};
 use serde::Deserialize;
@@ -29,6 +30,8 @@ pub struct Topic {
     /// Files directly inside a folder topic (space paths with extension).
     /// A page topic lists only its own page.
     pub files: Vec<String>,
+    /// The topic's notes (`<id>/notes/*.md`, see `notes`), newest first.
+    pub notes: Vec<String>,
     pub children: Vec<Topic>,
 }
 
@@ -49,6 +52,7 @@ impl Topic {
             subtitle: String::new(),
             kind: Kind::Folder,
             files: Vec::new(),
+            notes: Vec::new(),
             children: Vec::new(),
         }
     }
@@ -61,6 +65,7 @@ impl Topic {
             subtitle: String::new(),
             kind: Kind::Page,
             files: vec![path.into()],
+            notes: Vec::new(),
             children: Vec::new(),
         }
     }
@@ -147,6 +152,24 @@ pub fn find<'a>(topics: &'a [Topic], id: &str) -> Option<&'a Topic> {
 
 pub fn find_mut<'a>(topics: &'a mut [Topic], id: &str) -> Option<&'a mut Topic> {
     topics.iter_mut().find_map(|t| t.find_mut(id))
+}
+
+/// The topic `id`, ignoring case: a folder on the Mac's disk keeps the case
+/// it was made with, whatever case a path inside it is written in.
+fn find_mut_ignoring_case<'a>(topics: &'a mut [Topic], id: &str) -> Option<&'a mut Topic> {
+    let exact = topics.iter().any(|t| t.find(id).is_some());
+    if exact {
+        return find_mut(topics, id);
+    }
+    let lower = id.to_lowercase();
+    let mut stack: Vec<&'a mut Topic> = topics.iter_mut().collect();
+    while let Some(t) = stack.pop() {
+        if t.id.to_lowercase() == lower {
+            return Some(t);
+        }
+        stack.extend(t.children.iter_mut());
+    }
+    None
 }
 
 /// Every topic, each followed by its sub-topics.
@@ -236,6 +259,7 @@ pub fn topic_readme(title: &str, about: &str) -> String {
 /// Build the topic tree from the space listing.
 pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
     let mut roots: Vec<Topic> = Vec::new();
+    let mut notes: Vec<(&str, &str)> = Vec::new();
     for file in files {
         let parts: Vec<&str> = file.name.split('/').collect();
         if parts.len() < 2
@@ -243,6 +267,14 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
             || parts[0].starts_with(SPACE_FOLDER_PREFIX)
             || parts.iter().any(|p| p.starts_with('.'))
         {
+            continue;
+        }
+        // A topic's notes folder is not a sub-topic: its pages are the
+        // topic's notes, the rest is what they embed.
+        if let Some(owner) = notes_owner(&file.name) {
+            if is_note(&file.name) {
+                notes.push((owner, &file.name));
+            }
             continue;
         }
         let folder = folder_at(&mut roots, &parts[..parts.len() - 1], "");
@@ -255,6 +287,16 @@ pub fn topics(files: &[SpaceFile]) -> Vec<Topic> {
             folder.children.push(Topic::page(&file.name));
         } else {
             folder.files.push(file.name.clone());
+        }
+    }
+    // After every page, so a person's notes find the person's page.
+    for (owner, path) in notes {
+        if find_mut_ignoring_case(&mut roots, owner).is_none() {
+            let parts: Vec<&str> = owner.split('/').collect();
+            folder_at(&mut roots, &parts, "");
+        }
+        if let Some(topic) = find_mut_ignoring_case(&mut roots, owner) {
+            topic.notes.push(path.to_string());
         }
     }
     sort(&mut roots);
@@ -285,6 +327,7 @@ fn sort(list: &mut [Topic]) {
     list.sort_by(|a, b| a.id.cmp(&b.id));
     for t in list {
         t.files.sort();
+        newest_first(&mut t.notes);
         sort(&mut t.children);
     }
 }
@@ -300,7 +343,13 @@ pub fn promote_routed_pages(topics: &mut [Topic], routes: &[Route]) {
             && let Some(i) = parent.files.iter().position(|f| *f == page)
         {
             let file = parent.files.remove(i);
-            parent.children.push(Topic::page(&file));
+            let mut topic = Topic::page(&file);
+            // Its notes made a folder of the same name, holding only them.
+            let notes_only = |t: &Topic| t.id.eq_ignore_ascii_case(&topic.id) && t.files.is_empty() && t.children.is_empty();
+            if let Some(j) = parent.children.iter().position(notes_only) {
+                topic.notes = parent.children.remove(j).notes;
+            }
+            parent.children.push(topic);
             parent.children.sort_by(|a, b| a.id.cmp(&b.id));
         }
     }

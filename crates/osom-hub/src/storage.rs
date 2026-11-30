@@ -473,7 +473,17 @@ mod imp {
                     .and_then(|s| margin_core::dates::parse_tz_offset(&s))
                     .unwrap_or(0)
             }
-            #[cfg(not(all(unix, not(target_os = "ios"))))]
+            // An iPhone app can't run `date`: ask the C library.
+            #[cfg(target_os = "ios")]
+            {
+                // SAFETY: `time` and `localtime_r` only write to the values passed in.
+                unsafe {
+                    let now = libc::time(std::ptr::null_mut());
+                    let mut tm: libc::tm = std::mem::zeroed();
+                    if libc::localtime_r(&now, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
+                }
+            }
+            #[cfg(not(unix))]
             {
                 0
             }

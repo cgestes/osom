@@ -55,6 +55,11 @@ impl Live {
 /// Concurrent requests the loader keeps in flight at once (matches `osom-hub`'s pool).
 const WORKERS: usize = 8;
 
+/// The notes of each topic read for their title and first line, newest
+/// first. The Mac reads its own copy; a browser asks the server for each, so
+/// it reads the latest only, and older notes are titled after their names.
+const NOTES_READ: usize = if cfg!(target_arch = "wasm32") { 100 } else { usize::MAX };
+
 /// Everything read from the space.
 #[derive(Default)]
 struct SpaceData {
@@ -103,7 +108,7 @@ async fn load_space(space: &Space) -> Result<SpaceData, String> {
     model::promote_routed_pages(&mut topics, &routes);
     let wanted: Vec<String> = model::all(&topics)
         .into_iter()
-        .flat_map(|t| t.files.iter().cloned())
+        .flat_map(|t| t.files.iter().chain(t.notes.iter().take(NOTES_READ)).cloned())
         .filter(|f| f.ends_with(".md"))
         .collect();
     pages.extend(read_all(space, wanted).await);
@@ -310,6 +315,7 @@ pub(super) fn new_topic_view(id: &str, title: &str) -> TopicView {
         subtitle: String::new(),
         kind: Kind::Folder,
         files: vec![format!("{id}/README.md")],
+        notes: Vec::new(),
         children: Vec::new(),
     };
     let (icon, hue) = icon_for(&topic, "");
@@ -436,6 +442,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         agenda,
         threads,
         docs,
+        notes: note_rows(t, &d.pages, &dates::iso_date(cx.now)),
         lists,
         questions,
         vault_path,
@@ -444,6 +451,26 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         children: t.children.iter().map(|c| live_topic(c, cx)).collect(),
         ..Default::default()
     }
+}
+
+/// A topic's notes, newest first: each titled by its first line, else by
+/// its file's name when it was not read or has nothing in it yet.
+fn note_rows(t: &Topic, pages: &HashMap<String, Page>, today: &str) -> Vec<NoteRow> {
+    t.notes
+        .iter()
+        .map(|path| {
+            let name = model::note_name(path);
+            let text = pages.get(path).map(|p| p.text.clone()).unwrap_or_default();
+            let (title, snippet) = model::note_summary(&text);
+            NoteRow {
+                path: path.clone(),
+                title: if title.is_empty() { name.title() } else { title },
+                snippet,
+                when: name.when(today),
+                text,
+            }
+        })
+        .collect()
 }
 
 /// The first line of some Markdown as plain text, at most `n` characters.

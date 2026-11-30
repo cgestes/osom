@@ -34,6 +34,8 @@ pub struct PageState {
     pub saving: bool,
     /// The last save's outcome: "Saved", or why it failed.
     pub note: String,
+    /// The last save failed: its reason stays in the bar, over "Edited".
+    pub failed: bool,
 }
 
 impl Writing {
@@ -72,8 +74,12 @@ impl Writing {
                         s.etag = etag;
                         s.saved_rev = rev;
                         s.note = "Saved".into();
+                        s.failed = false;
                     }
-                    Err(e) => s.note = e.to_string(),
+                    Err(e) => {
+                        s.note = e.to_string();
+                        s.failed = true;
+                    }
                 }
             }
             // Anchors describe the saved text: refresh them only if nothing
@@ -96,7 +102,7 @@ pub(crate) fn PageBar(writing: Writing) -> Element {
     let state = writing.page_state.read();
     let note = if state.saving {
         "Saving…".to_string()
-    } else if dirty {
+    } else if dirty && !state.failed {
         "Edited".to_string()
     } else {
         state.note.clone()

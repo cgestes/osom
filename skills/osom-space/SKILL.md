@@ -1,6 +1,6 @@
 ---
 name: osom-space
-description: How an Osom space is laid out and written. Covers where topics, reminders, questions, people and key dates go, and how to name files, write dates and sources, link pages and record facts that disagree. Read it before you create or edit any file in a space.
+description: How an Osom space is laid out and written. Covers where topics, notes, reminders, questions, people and key dates go, and how to name files, write dates and sources, link pages and record facts that disagree. Read it before you create or edit any file in a space.
 always: true
 ---
 
@@ -30,6 +30,7 @@ people/        one page per person, and an index (README.md)
   questions.md  open questions (create it with the first one)
   reminders.md  its deadlines (create it with the first one)
   log.md        what happened, one dated row per event
+  notes/        what someone wrote down, one page per note (see Notes)
   <page>.md     more content as it grows: list.md, appointments.md, maintenance.md…
   _agent.md     how you handle this topic: its chats, jobs, privacy, data sources
 ```
@@ -47,6 +48,7 @@ people/        one page per person, and an index (README.md)
 
 - **Files and folders:** lowercase ASCII, with words joined by `-`: `car/mazda-3/`, `trips/antalya-2026/`.
 - **Collection items:** name each by what it is: a car's model, a job's employer, a trip's place and year.
+- **Notes:** `<topic>/notes/<YYYY-MM-DD>-<HHMM>-<title>.md` (see Notes).
 - **People:** `people/<firstname>-<lastname>.md`.
 - **Reminder IDs:** `<topic>-<what>`, such as `car-ct-2027` or `wedding-nz-flights`. An ID is unique in the space; never reuse or rename one.
 
@@ -74,6 +76,17 @@ people/        one page per person, and an index (README.md)
 - **A correction:** when someone corrects a fact, replace it. Keep `(was X until 2026-11-27)` only when someone may still come across the old value, such as an old phone number or chat.
 - **Two sources that disagree:** when you cannot tell which is right, keep both, each with its source, under `⚠️ Conflict:`, and add a question to settle it. Never pick one silently.
 - **Once settled:** keep the right fact, remove the conflict, and record the answer in `questions.md`.
+
+## Notes
+
+A note is what someone wrote down at the time: a call, an idea, what was said in a meeting. People write them in the app; you write one when someone asks you to note something.
+
+- **Where:** one page per note in the topic's `notes/` folder. A person's notes go in `people/<firstname>-<lastname>/notes/`.
+- **Name:** `<YYYY-MM-DD>-<HHMM>-<title>.md`, with the local day and time it was written and its title as a file name: `car/notes/2026-11-30-1432-call-the-garage.md`. The app lists notes newest first by this name, so never rename one.
+- **Content:** the first line is the title, as a `# ` heading. The note follows. The app shows the title, the date from the name, and the first line under the title.
+- **Not a sub-topic, not a doc:** a `notes/` folder inside a topic is never a sub-topic, so never name a sub-topic `notes`. The app does not list notes under Docs, and their checklists don't roll up into Lists.
+- **Keep it as written:** don't rewrite someone's note. When it holds a fact, a deadline or a question, also put that where it belongs (the README, `reminders.md`, `questions.md`) with the note as its source: `[note](/car/notes/2026-11-30-1432-call-the-garage.md)`.
+- **Never an empty one:** the app does not keep a note with nothing in it, and neither do you.
 
 ## Questions
 

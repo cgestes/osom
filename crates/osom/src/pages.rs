@@ -1,6 +1,7 @@
 //! A document or a stored conversation, opened in its own pane.
 use super::*;
-use margin_editor::{Note, NoteStore, PageSource, Store};
+use margin_editor::{Note, NoteStore, PageFiles, PageSource, Store};
+use margin_core::files::{FileFuture, Versioned, WriteError};
 
 /// Where a pane's back button returns to.
 pub(super) fn back_label(ui: &Ui) -> &'static str {
@@ -10,6 +11,7 @@ pub(super) fn back_label(ui: &Ui) -> &'static str {
         (Place::Topic(_), Tab::Overview) => "Overview",
         (Place::Topic(_), Tab::Discussions) => "Discussions",
         (Place::Topic(_), Tab::Lists) => "Lists",
+        (Place::Topic(_), Tab::Notes) => "Notes",
         (Place::Topic(_), Tab::Procedures) => "Procedures",
         (Place::Topic(_), _) => "Docs",
     }
@@ -54,14 +56,76 @@ fn use_page(path: String) -> Signal<Option<Result<Page, String>>> {
 }
 
 /// Opens a linked page in a pane of its own.
-fn use_open_page(ui: Ui) -> Callback<String> {
+pub(super) fn use_open_page(ui: Ui) -> Callback<String> {
     use_callback(move |path: String| ui.open(Pane::Doc(path)))
 }
 
-/// The editor on an opened page, in Rich view: it saves through the space
-/// (unless `read_only`), the comment agent answers its comments, and its
-/// links open pages in the app.
-fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, read_only: bool, anchor: Option<String>) -> Element {
+/// The saves of a pane's page: (started, finished).
+pub(super) type Saves = watch::Sender<(u64, u64)>;
+
+/// What a pane's editor writes through: after each save of its page, the
+/// window rereads the space, so the topic around the pane shows what was
+/// saved (a note's title in the Notes list, a list's ticked items).
+pub(super) struct Rereading {
+    files: Arc<dyn PageFiles>,
+    page: String,
+    saves: Saves,
+}
+
+impl Rereading {
+    pub(super) fn new(files: Arc<dyn PageFiles>, page: &str, saves: Saves) -> Self {
+        Self { files, page: page.into(), saves }
+    }
+}
+
+impl PageFiles for Rereading {
+    fn read(&self, path: String) -> FileFuture<Result<Option<Versioned>, String>> {
+        self.files.read(path)
+    }
+
+    fn write(&self, path: String, text: String, etag: Option<String>) -> FileFuture<Result<Option<String>, WriteError>> {
+        let page = path == self.page;
+        if page {
+            self.saves.send_if_modified(|(started, _)| {
+                *started += 1;
+                false
+            });
+        }
+        let (written, saves) = (self.files.write(path, text, etag), self.saves.clone());
+        Box::pin(async move {
+            let result = written.await;
+            if page {
+                saves.send_modify(|(_, finished)| *finished += 1);
+            }
+            result
+        })
+    }
+}
+
+/// Reread the space after each save the returned sender counts
+/// (`Rereading`). The window listens, not the pane, until the pane and its
+/// saves are gone; then once more if a save was cut short by closing the
+/// pane, as it may have reached the space all the same.
+pub(super) fn use_reread_on_save(ui: Ui) -> Saves {
+    use_hook(move || {
+        let (saves, mut seen) = watch::channel((0u64, 0u64));
+        ui.spawn_refresh(async move {
+            while seen.changed().await.is_ok() {
+                ui.reload_space.call(());
+            }
+            let (started, finished) = *seen.borrow();
+            if started > finished {
+                ui.reload_space.call(());
+            }
+        });
+        saves
+    })
+}
+
+/// The editor on an opened page, in Rich view: it saves through `files`
+/// (the space when `None`) unless `options` make it read-only, the comment
+/// agent answers its comments, and its links open pages in the app.
+pub(super) fn page_editor(ui: &Ui, page: Page, files: Option<Arc<dyn PageFiles>>, bar: HostBar, open_page: Callback<String>, options: NotebookOptions) -> Element {
     let pair_hint = if cfg!(target_arch = "wasm32") {
         "Osom is not paired with ZeroClaw: enter a pairing code in the chat panel."
     } else {
@@ -72,11 +136,15 @@ fn page_editor(ui: &Ui, page: Page, bar: HostBar, open_page: Callback<String>, r
         Some(live) => Comments::Agent(CommentAgent::unavailable(&live.endpoints.comment_agent, pair_hint)),
         None => Comments::Empty,
     };
-    let source = ui.live().and_then(|live| live.space).map(|space| PageSource { path: page.path.clone(), files: Arc::new(space), etag: page.etag.clone() });
+    let files = files.or_else(|| ui.live().and_then(|live| live.space).map(|space| Arc::new(space) as Arc<dyn PageFiles>));
+    let source = files.map(|files| PageSource { path: page.path.clone(), files, etag: page.etag.clone() });
     let key = format!("{}@{}", page.path, page.etag.clone().unwrap_or_default());
-    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, read_only, anchor, ..Default::default() };
+    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, ..options };
     rsx! { PageEditor { key: "{key}", text: page.text, source, options } }
 }
+
+/// Where a page's editor sits below the topic's header.
+pub(super) const DOC_PANE: &str = "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]";
 
 /// A page in the editor, below the topic's header.
 #[component]
@@ -89,6 +157,7 @@ pub(super) fn DocPane(path: String) -> Element {
     };
     let opened = use_page(path.clone());
     let open_page = use_open_page(ui);
+    let saves = use_reread_on_save(ui);
     let back_to = back_label(&ui);
     let onback = use_callback(move |_| ui.open(Pane::Tab));
     let host = HostBar {
@@ -99,11 +168,14 @@ pub(super) fn DocPane(path: String) -> Element {
     match opened() {
         None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.open(Pane::Tab) } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
-        Some(Ok(page)) => rsx! {
-            div { class: "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]",
-                {page_editor(&ui, page, host, open_page, false, anchor.clone())}
+        Some(Ok(page)) => {
+            let files = ui.live().and_then(|l| l.space).map(|space| Arc::new(Rereading::new(Arc::new(space), &page.path, saves)) as Arc<dyn PageFiles>);
+            rsx! {
+                div { class: DOC_PANE,
+                    {page_editor(&ui, page, files, host, open_page, NotebookOptions { anchor: anchor.clone(), ..Default::default() })}
+                }
             }
-        },
+        }
     }
 }
 
@@ -126,7 +198,7 @@ pub(super) fn OverviewPage(path: String) -> Element {
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
             div { class: "[&_.notebook]:min-h-0 [&_#mode-bar]:bg-surface [&_#mode-bar]:-mt-1 [&_.paper]:mt-3 [&_.paper]:pb-2 [&_footer]:hidden [&_#comments-pane]:fixed [&_#comments-pane]:top-0 [&_#comments-pane]:right-0 [&_#comments-pane]:h-screen [&_#comments-pane]:z-[16] [&_#comments-pane]:max-h-none [&_#comments-pane]:shadow-side",
-                {page_editor(&ui, page, bar, open_page, true, None)}
+                {page_editor(&ui, page, None, bar, open_page, NotebookOptions { read_only: true, ..Default::default() })}
             }
         },
     }

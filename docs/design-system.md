@@ -119,7 +119,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 
 | Component | Used by |
 | --- | --- |
-| `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, Note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →", a transcript's "Open in Telegram") |
+| `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, New note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →", a transcript's "Open in Telegram") |
 | `Menu` / `MenuItem` / `MenuSeparator` / `MenuRow` | Slash menu (listbox), block menu, table column menu (alignment row + actions), table row menu |
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
@@ -131,13 +131,13 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Tabs` | Topic page |
 | `NavItem` | Topics sidebar (Today, Inbox, topics, sub-topics) |
 | `TextField` | Topics search; inside every `Field` and `Composer` |
-| `Field` | New topic, space creation and editing, pairing codes, the gateway URL, Telegram identity, bot tokens and Google client JSON |
+| `Field` | New topic, space creation and editing, pairing codes, the gateway URL, Telegram identity, bot tokens and Google client JSON, a topic's note search |
 | `Composer` | Topics chat, new comment, comment reply |
 | `Checkbox` | Inside `CheckItem`; its `.marker-face` look is also the editor's own checkbox |
 | `CheckItem` | Topics procedures, lists, Today's shopping |
 | `CheckOption` | A space's Google access, in the new-space wizard and Space settings |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
-| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action` |
+| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action` |
 | `Message` | Topics chat panel, transcripts, comment threads |
 | `MarkdownView` | Topic overview page, Today's key dates; chat replies, transcripts and comment bodies (as a `Message`'s `rich` body) |
 | `Icon` | Everywhere |

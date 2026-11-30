@@ -5,6 +5,7 @@ pub(super) fn tabs(t: &TopicView) -> Vec<(Tab, &'static str, usize)> {
     let open_q = t.questions.iter().filter(|q| q.open).count();
     [
         (Tab::Overview, "Overview", 0),
+        (Tab::Notes, "Notes", t.notes.len()),
         (Tab::Discussions, "Discussions", t.threads.len()),
         (Tab::Calendar, "Calendar", t.agenda.len()),
         (Tab::Questions, "Questions", open_q),
@@ -56,6 +57,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
                 h1 { class: PAGE_H1, "{t.title}" }
                 div { class: PAGE_META, "{meta} · vault " span { class: "font-mono text-label leading-[normal] font-normal text-faint", "{t.vault_path}" } }
             }
+            NewNoteButton { topic: t.id.clone() }
         }
         div { class: "my-4", Tabs { items, selected, onselect: move |i: usize| ui.set_tab(keys[i]) } }
         TopicTelegram {
@@ -69,6 +71,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
         match (ui.pane)() {
         Pane::Doc(path) => rsx! { DocPane { key: "{path}", path } },
         Pane::Thread(key, title) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
+        Pane::NewNote(topic, n) => rsx! { NewNotePane { key: "{n}", topic } },
         Pane::Tab => match tab {
             Tab::Overview => rsx! { Overview { topic: t.clone() } },
             Tab::Discussions => rsx! { Discussions { topic: t.clone() } },
@@ -78,6 +81,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
                 } }
             },
             Tab::Questions => rsx! { Questions { topic: t.clone() } },
+            Tab::Notes => rsx! { TopicNotes { notes: t.notes.clone() } },
             Tab::Docs => rsx! { div { class: "flex flex-wrap gap-2.5", for d in t.docs.iter() { DocEntry { doc: d.clone(), tile: true } } } },
             Tab::Procedures => rsx! { div { class: TWO_COL, for (i, p) in t.procedures.iter().enumerate() { ChecklistCard { list: p.clone(), topic: t.id.clone(), index: i, procedure: true } } } },
             Tab::Lists => rsx! { div { class: TWO_COL, for (i, l) in t.lists.iter().enumerate() { ChecklistCard { list: l.clone(), topic: t.id.clone(), index: i, procedure: false } } } },
@@ -117,6 +121,7 @@ pub(super) fn Overview(topic: TopicView) -> Element {
                         Rows { for th in t.threads.iter().take(3) { ThreadItem { key: "{th.key}", thread: th.clone(), topic_title: None } } }
                     }
                 }
+                RecentNotes { notes: t.notes.clone() }
                 if !t.procedures.is_empty() {
                     Card {
                         CardTitle { text: "Procedures", icon: Icon::Book, action: "Open →", onaction: go(Tab::Procedures) }
