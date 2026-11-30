@@ -199,9 +199,8 @@ fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramLink>, reque
             meta: "Chats linked to a topic file their conversations under it.",
             width: "max-w-[560px]",
             onclose: close,
-            footer: rsx! {
-                span {}
-                Button { label: "Close", id: "link-telegram-close", variant: Variant::Ghost, disabled: busy(), onclick: move |_| close(()) }
+            action: rsx! {
+                Button { label: "Close", id: "link-telegram-close", icon: Icon::Close, variant: Variant::Icon, disabled: busy(), onclick: move |_| close(()) }
             },
             if let Some(text) = notice.read().clone() {
                 Banner { text, tone: Tone::Alert }

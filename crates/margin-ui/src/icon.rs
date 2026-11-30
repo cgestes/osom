@@ -74,11 +74,13 @@ pub enum Icon {
     Refresh,
     Square,
     ArrowDown,
+    /// Close a dialog or a panel.
+    Close,
 }
 
 impl Icon {
     /// Every icon, for the gallery.
-    pub const ALL: [Icon; 65] = [
+    pub const ALL: [Icon; 66] = [
         Icon::Bold,
         Icon::Italic,
         Icon::Strike,
@@ -144,6 +146,7 @@ impl Icon {
         Icon::Refresh,
         Icon::Square,
         Icon::ArrowDown,
+        Icon::Close,
     ];
 
     /// The glyph of a conversation's channel.
@@ -243,6 +246,7 @@ impl Icon {
             Self::Refresh => "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5",
             Self::Square => "M7 7.5A1.5 1.5 0 0 1 8.5 6h7A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 14.5Z",
             Self::ArrowDown => "M12 5v14M18 13l-6 6-6-6",
+            Self::Close => "M6 6l12 12M18 6 6 18",
         }
     }
 

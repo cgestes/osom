@@ -233,9 +233,9 @@ pub(super) fn ConnectionDialog() -> Element {
             action: rsx! {
                 Button {
                     id: "osom-connection-close".to_string(),
-                    label: "Close",
-                    text: "Close",
-                    variant: Variant::Ghost,
+                    label: "Close connection settings",
+                    icon: Icon::Close,
+                    variant: Variant::Icon,
                     onclick: move |_| ui.close_connection(),
                 }
             },

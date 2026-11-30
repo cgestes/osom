@@ -390,9 +390,10 @@ pub(super) fn SpacesDialog() -> Element {
                     title: "Spaces", crumb: "Osom · Isolation",
                     description: "Each space has its own isolated git repository, agent, and read-only review agent.",
                     Button {
-                        label: "Close",
-                        text: "Close",
-                        variant: Variant::Ghost,
+                        id: "spaces-dialog-close",
+                        label: "Close spaces",
+                        icon: Icon::Close,
+                        variant: Variant::Icon,
                         disabled: busy(), onclick: move |_| close(()),
                     }
                 }
