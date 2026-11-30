@@ -25,6 +25,8 @@ mod space_settings;
 mod status_menu;
 mod today;
 mod topic;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_support;
 use margin_editor::CommentAgent;
 use crate::live::{Chats, Live, load, new_topic_view, sync_warning};
 use crate::view::*;
@@ -1426,10 +1428,7 @@ mod tests {
     #[ignore = "writes screenshots; live mode needs the tailnet"]
     fn topics_shots() {
         use blitz_dom::Document;
-        use blitz_traits::shell::Viewport;
-        use dioxus_native::DioxusDocument;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/<name> sits two levels below the workspace").join("target/topics-shots");
-        std::fs::create_dir_all(&dir).unwrap();
         let views: &[(&str, &str, &str, &str)] = &[
             ("live-today", "today", "", ""),
             ("live-car", "car", "", ""),
@@ -1438,15 +1437,7 @@ mod tests {
             ("live-doc", "car", "", "car/maintenance.md"),
         ];
         for (name, open, tab, doc) in views {
-            let start = Start::new(Some(open), Some(tab), Some(doc));
-            let (w, h) = (1320u32, 860u32);
-            let config = dioxus_native::DocumentConfig {
-                font_ctx: Some(margin_ui::typefaces::fonts()),
-                viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
-                ..Default::default()
-            };
-            let mut doc = DioxusDocument::new(VirtualDom::new_with_props(Shell, ShellProps { start }), config);
-            doc.initial_build();
+            let mut doc = test_support::window(Start::new(Some(open), Some(tab), Some(doc)), (1320, 860));
             let settle = Duration::from_millis(4000);
             let started = std::time::Instant::now();
             while started.elapsed() < settle {
@@ -1454,17 +1445,7 @@ mod tests {
                 doc.inner.borrow_mut().resolve(0.0);
                 std::thread::sleep(Duration::from_millis(40));
             }
-            let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-                |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
-                w,
-                h,
-            );
-            let path = dir.join(format!("{name}.png"));
-            let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&pixels).unwrap();
-            println!("{}", path.display());
+            margin_ui::testing::write_png(&doc, dir.join(format!("{name}.png")));
         }
     }
 
@@ -2081,9 +2062,7 @@ mod tests {
 
     #[test]
     fn a_topic_lists_its_telegram_chats_and_links_a_group_the_bot_is_in() {
-        use blitz_traits::shell::Viewport;
-        use dioxus_native::{DioxusDocument, DocumentConfig};
-        use margin_editor::testing::{attribute, bounds, click_at, has, press, render, tap, text};
+        use margin_editor::testing::{attribute, bounds, click_at, has, press, tap, text};
 
         let workspace = || Workspace {
             topics: vec![TopicView {
@@ -2102,20 +2081,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let show = |width: u32| {
-            let viewport = Viewport { window_size: (width, 860), ..Default::default() };
-            let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
-            let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
-            doc.initial_build();
-            doc.vdom.in_scope(ScopeId::APP, || {
-                let mut ui = consume_context::<Ui>();
-                ui.live.set(None);
-                ui.error.set(None);
-                ui.ws.set(Some(workspace()));
-            });
-            render(&mut doc);
-            doc
-        };
+        let show = |width| test_support::window_showing(Start::new(Some("car"), None, None), (width, 860), workspace());
         let mut doc = show(1320);
 
         // The header has a button with the count, not a row of its own.
@@ -2340,8 +2306,7 @@ mod tests {
     #[test]
     #[ignore = "writes screenshots"]
     fn ux_rework_preview_shots() {
-        use blitz_traits::shell::Viewport;
-        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use dioxus_native::DioxusDocument;
         use margin_editor::testing::{render, tap};
 
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2349,19 +2314,8 @@ mod tests {
             .nth(2)
             .expect("workspace root")
             .join("target/ux-preview");
-        std::fs::create_dir_all(&dir).unwrap();
 
-        let (w, h) = (1320u32, 860u32);
-        let config = DocumentConfig {
-            font_ctx: Some(margin_ui::typefaces::fonts()),
-            viewport: Some(Viewport { window_size: (w, h), ..Default::default() }),
-            ..Default::default()
-        };
-        let mut doc = DioxusDocument::new(
-            VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("today"), None, None) }),
-            config,
-        );
-        doc.initial_build();
+        let mut doc = test_support::window(Start::new(Some("today"), None, None), (1320, 860));
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
             ui.live.set(None);
@@ -2434,17 +2388,7 @@ mod tests {
 
         let snap = |doc: &mut DioxusDocument, name: &str| {
             render(doc);
-            let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-                |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
-                w,
-                h,
-            );
-            let path = dir.join(format!("{name}.png"));
-            let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&pixels).unwrap();
-            println!("{}", path.display());
+            margin_ui::testing::write_png(doc, dir.join(format!("{name}.png")));
         };
 
         snap(&mut doc, "01-default-shell");

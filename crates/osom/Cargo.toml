@@ -35,7 +35,3 @@ web-sys = { version = "0.3", features = ["Window", "Location", "Storage"] }
 tempfile = "3"
 blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
 blitz-traits = "=0.3.0-beta.4"
-blitz-paint = { version = "=0.3.0-beta.4", default-features = false }
-anyrender = "=0.14.0"
-anyrender_vello_cpu = { version = "=0.18.0", default-features = false }
-png = "0.18"

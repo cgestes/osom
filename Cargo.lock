@@ -5548,10 +5548,7 @@ dependencies = [
 name = "osom"
 version = "0.1.0"
 dependencies = [
- "anyrender",
- "anyrender_vello_cpu",
  "blitz-dom",
- "blitz-paint",
  "blitz-traits",
  "clap",
  "dioxus",
@@ -5564,7 +5561,6 @@ dependencies = [
  "margin-ui",
  "osom-hub",
  "osom-topics",
- "png 0.18.1",
  "tempfile",
  "tokio",
  "web-sys",

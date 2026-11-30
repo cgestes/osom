@@ -3291,11 +3291,7 @@ impl PageFiles for ChangedPages {
 
 #[test]
 fn a_save_the_server_refuses_says_why_in_the_bar() {
-    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(ChangedPages), etag: Some("1".into()) };
-    let mut doc = open(VirtualDom::new_with_props(
-        |props: NotebookWithProps| notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(props.store), ..Default::default() }),
-        NotebookWithProps { store: Store::new(OnServer(source)) },
-    ));
+    let mut doc = on_server("# Log\n\nTyres.", "car/log.md", ChangedPages, Some("1"));
     click(&mut doc, "note-body");
     commit_text(&mut doc, "Front left. ");
     click(&mut doc, "save-page");
@@ -3317,14 +3313,20 @@ impl NoteStore for OnServer {
     }
 }
 
+/// A notebook in the Rich view showing `md`, the page at `path` of `files`
+/// read at version `etag`.
+fn on_server(md: &'static str, path: &str, files: impl PageFiles + 'static, etag: Option<&str>) -> DioxusDocument {
+    let source = PageSource { path: path.into(), files: std::sync::Arc::new(files), etag: etag.map(Into::into) };
+    open(VirtualDom::new_with_props(
+        move |props: NotebookWithProps| notebook_view(md, NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
+        NotebookWithProps { store: Store::new(OnServer(source)) },
+    ))
+}
+
 #[test]
 fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
     let pages = ServerPages::default();
-    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(pages.clone()), etag: Some("1".into()) };
-    let mut doc = open(VirtualDom::new_with_props(
-        |props: NotebookWithProps| notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
-        NotebookWithProps { store: Store::new(OnServer(source)) },
-    ));
+    let mut doc = on_server("# Log\n\nTyres.", "car/log.md", pages.clone(), Some("1"));
     assert_eq!(attribute(&doc, "save-page", "aria-disabled").as_deref(), Some("true"), "nothing to save yet");
     click(&mut doc, "note-body");
     select(&doc, "note-body", ["Tyres.".len(); 2]);
@@ -3344,11 +3346,7 @@ fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
     assert_eq!(pages.0.lock().unwrap().get("car/log.md").map(String::as_str), Some("# Log\n\nTyres. Front left. Rear too."));
 
     // A new page, typed into from its title.
-    let source = PageSource { path: "car/new.md".into(), files: std::sync::Arc::new(pages.clone()), etag: None };
-    let mut doc = open(VirtualDom::new_with_props(
-        |props: NotebookWithProps| notebook_view("# ", NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
-        NotebookWithProps { store: Store::new(OnServer(source)) },
-    ));
+    let mut doc = on_server("# ", "car/new.md", pages.clone(), None);
     click(&mut doc, "note-title");
     commit_text(&mut doc, "Tyres");
     assert!(text(&doc, "mode-bar").contains("Edited"), "an edit of the title alone: {}", text(&doc, "mode-bar"));

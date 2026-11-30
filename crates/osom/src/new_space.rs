@@ -699,10 +699,8 @@ fn Summary(
 mod tests {
     use super::*;
     use dioxus_native::DioxusDocument;
+    use crate::test_support::{Server, serve};
     use margin_editor::testing::{attribute, commit_text, has, open, press, render, select, settle, tap, text, value};
-    use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-    use std::net::TcpListener;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -731,81 +729,21 @@ mod tests {
 
     /// A gateway that creates the space `family` and reports it has no
     /// connections yet, with a Google client of its own.
-    struct Gateway {
-        url: String,
-        stop: Arc<AtomicBool>,
-        thread: Option<std::thread::JoinHandle<()>>,
-    }
-
-    impl Gateway {
-        fn start(log: Log) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            let stop = Arc::new(AtomicBool::new(false));
-            let stopped = stop.clone();
-            let thread = std::thread::spawn(move || {
-                while !stopped.load(Ordering::Relaxed) {
-                    let stream = match listener.accept() {
-                        Ok((stream, _)) => stream,
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(2));
-                            continue;
-                        }
-                        Err(e) => panic!("{e}"),
-                    };
-                    stream.set_nonblocking(false).unwrap();
-                    let mut reader = BufReader::new(&stream);
-                    let mut request = String::new();
-                    reader.read_line(&mut request).unwrap();
-                    let mut length = 0;
-                    loop {
-                        let mut line = String::new();
-                        reader.read_line(&mut line).unwrap();
-                        if line.trim().is_empty() {
-                            break;
-                        }
-                        if let Some((name, value)) = line.split_once(':')
-                            && name.eq_ignore_ascii_case("content-length")
-                        {
-                            length = value.trim().parse().unwrap();
-                        }
-                    }
-                    let mut body = vec![0; length];
-                    reader.read_exact(&mut body).unwrap();
-                    let mut words = request.split_whitespace();
-                    let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-                    log.push(format!("{method} {target} {}", String::from_utf8_lossy(&body)));
-                    let (status, reply) = match (method, target) {
-                        ("POST", "/api/spaces") => (
-                            "201 Created",
-                            r#"{"id":"family","agent":"family","review_agent":"scribe_family","title":"Family","enabled":true}"#,
-                        ),
-                        ("GET", "/api/spaces/family/connections") => (
-                            "200 OK",
-                            r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null}"#,
-                        ),
-                        _ => ("404 Not Found", r#"{"error":"not here"}"#),
-                    };
-                    let mut stream = &stream;
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                        reply.len()
-                    );
-                }
-            });
-            Self { url, stop, thread: Some(thread) }
-        }
-    }
-
-    impl Drop for Gateway {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
+    fn gateway(log: Log) -> Server {
+        serve(move |method, target, body| {
+            log.push(format!("{method} {target} {body}"));
+            match (method, target) {
+                ("POST", "/api/spaces") => (
+                    "201 Created",
+                    r#"{"id":"family","agent":"family","review_agent":"scribe_family","title":"Family","enabled":true}"#,
+                ),
+                ("GET", "/api/spaces/family/connections") => (
+                    "200 OK",
+                    r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null}"#,
+                ),
+                _ => ("404 Not Found", r#"{"error":"not here"}"#),
             }
-        }
+        })
     }
 
     /// The wizard in the Spaces dialog's frame, paired with `url`.
@@ -851,7 +789,7 @@ mod tests {
     #[test]
     fn the_wizard_creates_the_space_then_offers_each_connection_and_sums_up() {
         let log = Log::default();
-        let gateway = Gateway::start(log.clone());
+        let gateway = gateway(log.clone());
         let mut doc = wizard(&gateway.url, vec![space("work", "work", true)], &log);
 
         let start = text(&doc, "new-space-wizard");
@@ -964,50 +902,39 @@ mod tests {
     #[ignore = "writes screenshots"]
     fn new_space_shots() {
         use blitz_traits::shell::Viewport;
-        let dir =std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("target/topics-shots");
-        std::fs::create_dir_all(&dir).unwrap();
-        let paint = |doc: &mut DioxusDocument, (w, h): (u32, u32), name: &str| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("target/topics-shots");
+        let paint = |doc: &mut DioxusDocument, name: &str| {
             render(doc);
-            let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-                |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
-                w,
-                h,
-            );
-            let path = dir.join(format!("new-space-{name}.png"));
-            let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&pixels).unwrap();
-            println!("{}", path.display());
+            margin_ui::testing::write_png(doc, dir.join(format!("new-space-{name}.png")));
         };
         for (size, tag) in [((1180u32, 820u32), "mac"), ((390, 844), "phone")] {
             let log = Log::default();
-            let gateway = Gateway::start(log.clone());
+            let gateway = gateway(log.clone());
             let mut doc = wizard(&gateway.url, vec![space("work", "work", true)], &log);
             doc.inner.borrow_mut().set_viewport(Viewport { window_size: size, ..Default::default() });
-            paint(&mut doc, size, &format!("{tag}-1-start"));
+            paint(&mut doc, &format!("{tag}-1-start"));
             tap(&mut doc, "new-space-next");
             tap(&mut doc, "new-space-title");
             commit_text(&mut doc, "Family");
-            paint(&mut doc, size, &format!("{tag}-2-name"));
+            paint(&mut doc, &format!("{tag}-2-name"));
             tap(&mut doc, "new-space-next");
-            paint(&mut doc, size, &format!("{tag}-3-create"));
+            paint(&mut doc, &format!("{tag}-3-create"));
             tap(&mut doc, "new-space-create");
             settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "new-space-bot"));
             render(&mut doc);
-            paint(&mut doc, size, &format!("{tag}-4-telegram"));
+            paint(&mut doc, &format!("{tag}-4-telegram"));
             tap(&mut doc, "new-space-bot");
-            paint(&mut doc, size, &format!("{tag}-4b-bot-guide"));
+            paint(&mut doc, &format!("{tag}-4b-bot-guide"));
             press(&mut doc, Key::Named(NamedKey::Escape), false);
             tap(&mut doc, "new-space-later");
             settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-choices"));
             render(&mut doc);
             tap(&mut doc, "space-read-Drive");
-            paint(&mut doc, size, &format!("{tag}-5-google"));
+            paint(&mut doc, &format!("{tag}-5-google"));
             tap(&mut doc, "new-space-later");
             settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "new-space-done"));
             std::thread::sleep(Duration::from_millis(200));
-            paint(&mut doc, size, &format!("{tag}-6-done"));
+            paint(&mut doc, &format!("{tag}-6-done"));
         }
     }
 

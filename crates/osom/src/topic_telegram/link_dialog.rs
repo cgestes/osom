@@ -316,8 +316,8 @@ fn GroupRow(choice: GroupChoice, busy: bool, working: bool, onlink: EventHandler
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use blitz_traits::shell::Viewport;
-    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use crate::test_support::window_showing;
+    use dioxus_native::DioxusDocument;
     use margin_editor::testing::{attribute, bounds, has, render, tap, text};
 
     fn link(chat: &str, label: &str) -> TelegramLink {
@@ -398,21 +398,8 @@ mod tests {
 
     /// The window `width` wide, showing Car with `ws` and Telegram's `names`.
     fn window(width: u32, ws: Workspace, names: Vec<(String, TelegramChat)>) -> DioxusDocument {
-        let viewport = Viewport { window_size: (width, 860), ..Default::default() };
-        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(Some("car"), None, None) });
-        let mut doc = DioxusDocument::new(dom, DocumentConfig {
-            font_ctx: Some(margin_ui::typefaces::fonts()),
-            viewport: Some(viewport),
-            ..Default::default()
-        });
-        doc.initial_build();
-        doc.vdom.in_scope(ScopeId::APP, || {
-            let mut ui = consume_context::<Ui>();
-            ui.live.set(None);
-            ui.error.set(None);
-            ui.ws.set(Some(ws));
-            NAMES.write().extend(names);
-        });
+        let mut doc = window_showing(Start::new(Some("car"), None, None), (width, 860), ws);
+        doc.vdom.in_scope(ScopeId::APP, || NAMES.write().extend(names));
         render(&mut doc);
         doc
     }
@@ -456,27 +443,15 @@ mod tests {
     #[ignore = "writes screenshots"]
     fn topics_shots_link_telegram() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("target/topics-shots");
-        std::fs::create_dir_all(&dir).unwrap();
         let names = || vec![named("-1001", "Car family"), named("-1002", "Book club"), named("-1003", "Wedding planning")];
         let car = TopicView { id: "car".into(), title: "Car".into(), vault_path: "car/".into(), ..Default::default() };
         let empty = Workspace { topics: vec![car], ..Default::default() };
         for (name, w, ws) in [("link-telegram", 1320, space()), ("link-telegram-phone", 390, space()), ("link-telegram-empty", 1320, empty)] {
-            let h = 860;
             let mut doc = window(w, ws, names());
             tap(&mut doc, "topic-telegram");
             tap(&mut doc, "topic-telegram-link");
             doc.inner.borrow_mut().resolve(0.0);
-            let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-                |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, w, h, 0, 0),
-                w,
-                h,
-            );
-            let path = dir.join(format!("{name}.png"));
-            let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&pixels).unwrap();
-            println!("{}", path.display());
+            margin_ui::testing::write_png(&doc, dir.join(format!("{name}.png")));
         }
     }
 
