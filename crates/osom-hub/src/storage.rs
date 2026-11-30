@@ -702,6 +702,96 @@ mod imp {
 pub use imp::config_dir;
 #[cfg(target_arch = "wasm32")]
 pub use imp::{copy_to_clipboard, copy_to_clipboard_confirmed};
+
+/// Gateways this device has paired with, so Connection can list them again
+/// ("Used before"). Token stores are keyed by a digest of the gateway URL and
+/// cannot name their gateways. The browser keeps no list: it reaches another
+/// gateway through that gateway's own site.
+pub(crate) mod known {
+    use crate::Result;
+    #[cfg(not(target_arch = "wasm32"))]
+    use std::path::{Path, PathBuf};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn path() -> PathBuf {
+        super::imp::config_dir().join("known-gateways-v2.json")
+    }
+
+    /// The gateway accounts (full URLs) paired on this device, oldest first.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn list() -> Vec<String> {
+        list_at(&path())
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn list() -> Vec<String> {
+        Vec::new()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn remember(account: &str) -> Result<()> {
+        remember_at(&path(), account)
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn remember(_: &str) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn forget(account: &str) -> Result<()> {
+        forget_at(&path(), account)
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn forget(_: &str) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn list_at(path: &Path) -> Vec<String> {
+        std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_at(path: &Path, accounts: &[String]) -> Result<()> {
+        let text = serde_json::to_string_pretty(accounts).map_err(|e| e.to_string())?;
+        crate::spaces::write_atomic(path, (text + "\n").as_bytes())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn remember_at(path: &Path, account: &str) -> Result<()> {
+        let mut accounts = list_at(path);
+        if accounts.iter().any(|known| known == account) {
+            return Ok(());
+        }
+        accounts.push(account.to_owned());
+        write_at(path, &accounts)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn forget_at(path: &Path, account: &str) -> Result<()> {
+        let mut accounts = list_at(path);
+        let before = accounts.len();
+        accounts.retain(|known| known != account);
+        if accounts.len() == before {
+            return Ok(());
+        }
+        write_at(path, &accounts)
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[test]
+    fn a_gateway_is_listed_once_until_it_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known.json");
+        assert!(list_at(&path).is_empty());
+        remember_at(&path, "https://home.test:8444").unwrap();
+        remember_at(&path, "https://work.test").unwrap();
+        remember_at(&path, "https://home.test:8444").unwrap();
+        assert_eq!(list_at(&path), ["https://home.test:8444", "https://work.test"]);
+        forget_at(&path, "https://home.test:8444").unwrap();
+        forget_at(&path, "https://never.test").unwrap();
+        assert_eq!(list_at(&path), ["https://work.test"]);
+    }
+}
 pub use imp::{local_tz_offset_secs, token};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -118,6 +118,30 @@ impl Endpoints {
         token::clear(&account)
     }
 
+    /// Record this gateway among those this device has paired with
+    /// (`known_gateways`), when it holds a token for it.
+    pub fn remember(&self) -> Result<()> {
+        let account = self.account()?;
+        match token::load(&account) {
+            Some(_) => storage::known::remember(&account),
+            None => Ok(()),
+        }
+    }
+
+    /// The gateways this device has paired with, as full URLs, oldest first.
+    /// Always empty in a browser.
+    pub fn known_gateways() -> Vec<String> {
+        storage::known::list()
+    }
+
+    /// Forget a gateway: its pairing token, and its place in
+    /// `known_gateways`. Its offline copies stay on the device.
+    pub fn forget_gateway(gateway: &str) -> Result<()> {
+        let account = gateway_identity(gateway)?;
+        token::clear(&account)?;
+        storage::known::forget(&account)
+    }
+
     /// Whether this device already has a stored pairing token for `gateway`.
     pub fn has_token_for(gateway: &str) -> bool {
         gateway_identity(gateway)
@@ -419,6 +443,8 @@ pub async fn pair(endpoints: &Endpoints, code: &str) -> Result<ZeroClaw> {
     let account = endpoints.account()?;
     let token = ZeroClaw::new(&endpoints.zeroclaw, None).pair_code(code).await?;
     token::store(&account, &token)?;
+    // A failed note only leaves this gateway out of "Used before".
+    let _ = storage::known::remember(&account);
     Ok(ZeroClaw::new(&endpoints.zeroclaw, Some(token)))
 }
 
