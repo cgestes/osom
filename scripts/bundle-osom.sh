@@ -47,6 +47,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <!-- osom://go/<space>/<path> opens that place (crates/osom/src/link.rs). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>dev.margin.osom</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>osom</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST

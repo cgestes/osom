@@ -3,7 +3,7 @@
 #[cfg(target_arch = "wasm32")]
 mod page {
     use margin_ui::prelude::*;
-    use osom::{Shell, Start};
+    use osom::{Link, Shell, Start};
 
     fn percent_decode(input: &str) -> String {
         let bytes = input.as_bytes();
@@ -40,14 +40,22 @@ mod page {
 
     fn app() -> Element {
         let start = use_hook(|| {
-            let query = web_sys::window()
-                .and_then(|w| w.location().search().ok())
-                .unwrap_or_default();
+            let location = web_sys::window().map(|w| w.location());
+            let query = location.as_ref().and_then(|l| l.search().ok()).unwrap_or_default();
+            let hash = location.as_ref().and_then(|l| l.hash().ok()).unwrap_or_default();
+            // osom-server sends a link, `/go/<space>/<path>`, here as
+            // `?go=<space>/<path>`, still percent-encoded.
+            let link = query
+                .trim_start_matches('?')
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("go="))
+                .and_then(|go| Link::parse(&format!("/go/{go}{query}{hash}")));
             Start::for_web(
                 query_param(&query, "open").as_deref(),
                 query_param(&query, "tab").as_deref(),
                 query_param(&query, "doc").as_deref(),
             )
+            .with_link(link)
         });
         rsx! { Shell { start } }
     }

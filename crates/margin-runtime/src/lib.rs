@@ -1,7 +1,8 @@
 //! What an app runs around its interface: the window it opens (`launch`),
 //! blocking work and agent turns off the UI thread (`worker`), the restart
-//! into a newer build (`restart`), and where a native text field draws its
-//! text (`field`). Nothing here knows the notebook.
+//! into a newer build (`restart`), where a native text field draws its
+//! text (`field`), and the links the system opens the app with (`opened`).
+//! Nothing here knows the notebook.
 use margin_ui::prelude::*;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -17,6 +18,7 @@ pub mod field;
 mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
+pub mod opened;
 pub mod worker;
 
 /// In a browser, restarting into a newer build is the reload button.

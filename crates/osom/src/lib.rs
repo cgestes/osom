@@ -10,6 +10,7 @@
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod commands;
+pub mod link;
 mod live;
 mod view;
 mod chat;
@@ -25,6 +26,7 @@ mod topic;
 use margin_editor::CommentAgent;
 use crate::live::{Chats, Live, load, new_topic_view, sync_warning};
 use crate::view::*;
+pub use link::Link;
 use chat::*;
 use connection_settings::ConnectionDialog;
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,13 +94,15 @@ pub(crate) enum ChatScope {
 // ── Start ───────────────────────────────────────────────────────────────────
 
 /// Where the window opens:
-/// `osom [--open <topic|today|inbox|spaces>] [--tab <name>] [--doc <path>]`.
+/// `osom [--open <topic|today|inbox|spaces>] [--tab <name>] [--doc <path>]`,
+/// or a link it was opened with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Start {
     place: Place,
     tab: Tab,
     doc: Option<String>,
     spaces_open: bool,
+    link: Option<Link>,
 }
 
 impl Start {
@@ -127,7 +131,13 @@ impl Start {
             tab,
             doc: doc.filter(|d| !d.is_empty()).map(String::from),
             spaces_open,
+            link: None,
         }
+    }
+
+    /// Then open `link`, once its space is read.
+    pub fn with_link(self, link: Option<Link>) -> Self {
+        Self { link, ..self }
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -160,6 +170,20 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// What `parse` reads back.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Discussions => "discussions",
+            Self::Calendar => "calendar",
+            Self::Questions => "questions",
+            Self::Docs => "docs",
+            Self::Procedures => "procedures",
+            Self::Lists => "lists",
+            Self::Code => "code",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "overview" => Some(Self::Overview),
@@ -284,6 +308,11 @@ struct Ui {
     agent_model: Signal<Option<(String, String)>>,
     /// Whether the New topic dialog is open on top of the window.
     new_topic_modal: Signal<bool>,
+    /// A link to open once its space is shown and read (`follow_link`).
+    link: Signal<Option<Link>>,
+    /// In a browser opened by a link: that link in the apps' scheme, offered
+    /// until it is used or set aside (`OpenInApp`).
+    app_link: Signal<Option<String>>,
     /// A message for the agent waiting for the chat panel to show its session.
     queued_ask: Signal<Option<QueuedAsk>>,
 }
@@ -626,6 +655,44 @@ impl Ui {
         self.switch_space_inner(target, true);
     }
 
+    /// Open the waiting link: switch to its space when another is shown,
+    /// then, once the space is read, go where the link points.
+    fn follow_link(mut self) {
+        let Some(link) = self.link.peek().clone() else { return };
+        let Some(live) = self.live() else { return };
+        if live.endpoints.space != link.space() {
+            let target = self.spaces.peek().iter().find(|s| s.enabled && s.id == link.space()).cloned();
+            match target {
+                Some(target) => {
+                    self.switch_space(target);
+                    if self.live.peek().as_ref().is_none_or(|l| l.endpoints.space != link.space()) {
+                        self.link.set(None);
+                    }
+                }
+                // The list of spaces is not read yet.
+                None if self.spaces.peek().is_empty() => {}
+                None => {
+                    self.link.set(None);
+                    self.error.set(Some(format!(
+                        "This link is to the space “{}”, which this gateway does not have.",
+                        link.space()
+                    )));
+                }
+            }
+            return;
+        }
+        let Some((place, tab, pane)) = self.ws.peek().as_ref().map(|ws| link.destination(ws)) else {
+            return;
+        };
+        self.link.set(None);
+        self.close_spaces();
+        self.go(place);
+        self.tab.set(tab);
+        if pane != Pane::Tab {
+            self.open(pane);
+        }
+    }
+
     fn switch_space_inner(mut self, target: hub::SpaceInfo, close_and_go: bool) {
         let Some(current) = self.live() else { return };
         let next_endpoints = current.endpoints.with_space(&target);
@@ -686,6 +753,26 @@ impl From<&TopicView> for TopicTag {
 }
 
 // ── Root ────────────────────────────────────────────────────────────────────
+
+/// In a browser opened by a link: open it in the Osom app instead, once or
+/// from now on (`link::open_in_app`).
+#[component]
+fn OpenInApp() -> Element {
+    let mut ui = use_context::<Ui>();
+    let Some(url) = ui.app_link.read().clone() else { return rsx! {} };
+    let always = url.clone();
+    rsx! {
+        div { id: "osom-open-in-app", class: "ui-banner flex flex-wrap items-center gap-2 py-2.5 px-3 border border-solid rounded-md font-sans text-[12.5px] leading-[1.45] font-normal border-info-wash bg-info-wash text-info",
+            span { class: "flex-auto min-w-0", "This link also opens in the Osom app." }
+            Button { id: "osom-open-in-app-once", label: "Open this link in the Osom app", text: "Open in Osom", variant: Variant::Primary,
+                onclick: move |_| { ui.app_link.set(None); link::open_in_app(&url, false) } }
+            Button { id: "osom-open-in-app-always", label: "Open links in the Osom app on this device from now on", text: "Always on this device",
+                onclick: move |_| { ui.app_link.set(None); link::open_in_app(&always, true) } }
+            Button { id: "osom-open-in-app-dismiss", label: "Stay in the browser", text: "Not now", variant: Variant::Ghost,
+                onclick: move |_| ui.app_link.set(None) }
+        }
+    }
+}
 
 #[component]
 pub fn Shell(start: Start) -> Element {
@@ -765,6 +852,8 @@ pub fn Shell(start: Start) -> Element {
         agent_model: use_signal(|| None),
         new_topic_modal: use_signal(|| false),
         queued_ask: use_signal(|| None),
+        link: use_signal(|| start.link.clone()),
+        app_link: use_signal(|| start.link.as_ref().filter(|_| cfg!(target_arch = "wasm32")).map(Link::app_url)),
     };
     use_context_provider(|| ui);
     use_hook(move || {
@@ -792,6 +881,20 @@ pub fn Shell(start: Start) -> Element {
     });
     use_future(move || ui.load_workspaces(refreshes.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
+    // A link opens when its space is shown and read; it may switch spaces.
+    use_effect(move || {
+        let _ = (ui.link.read(), ui.live.read(), ui.spaces.read(), ui.ws.read());
+        ui.follow_link();
+    });
+    // The links the system opens the app with, the first one included.
+    use_future(move || async move {
+        let Some(mut urls) = margin_runtime::opened::take() else { return };
+        while let Some(url) = futures_util::StreamExt::next(&mut urls).await {
+            if let Some(link) = Link::parse(&url) {
+                ui.link.set(Some(link));
+            }
+        }
+    });
     // The chat panel follows the current place and scope, and sends what was
     // asked in its chat (`QueuedAsk`). A turn started here belongs to the
     // window, so closing the dialog that asked does not end it.
@@ -920,6 +1023,7 @@ pub fn Shell(start: Start) -> Element {
                         Banner { text: e, tone: Tone::Alert }
                     }
                     if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
+                    OpenInApp {}
                     Center {}
                 }
                 ChatPanel {}
@@ -1762,6 +1866,87 @@ mod tests {
         tap(&mut doc, "osom-connection-signout");
         assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_some());
         assert!(!Endpoints::has_token_for(&next.zeroclaw));
+    }
+
+    #[test]
+    fn a_link_switches_to_its_space_and_opens_its_page() {
+        use margin_editor::testing::{open, render, settle};
+        use std::process::Command;
+
+        // Isolate the device settings and pairing store from other tests and the user's profile.
+        if std::env::var_os("OSOM_TEST_LINK").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::a_link_switches_to_its_space_and_opens_its_page"])
+                .env("OSOM_TEST_LINK", "1")
+                .env("OSOM_CONFIG", dir.path().join("config.json"))
+                .env("HOME", dir.path())
+                .env_remove("ZEROCLAW_TOKEN")
+                .env_remove("OSOM_ZEROCLAW_URL")
+                .env_remove("MARGIN_ZEROCLAW_URL")
+                .env_remove("OSOM_SPACE")
+                .env_remove("MARGIN_SPACE")
+                .output().unwrap();
+            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+
+        let endpoints = Endpoints::new("personal", "https://links.invalid", "");
+        endpoints.save().unwrap();
+        let space = |id: &str| hub::SpaceInfo { id: id.into(), enabled: true, ..Default::default() };
+        hub::SpaceRegistry::for_endpoints(&endpoints).unwrap().save_cache(&[space("personal"), space("family")]).unwrap();
+
+        let link = Link::parse("https://links.invalid/go/family/reminders.md#june");
+        let start = Start::new(None, None, None).with_link(link);
+        let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start }));
+        let space_of = |doc: &dioxus_native::DioxusDocument| {
+            doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().live().map(|l| l.endpoints.space))
+        };
+        settle(&mut doc, Duration::from_secs(10), |doc| space_of(doc).as_deref() == Some("family"));
+
+        // The page opens once the space is read.
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            if ui.ws.peek().is_none() {
+                ui.ws.set(Some(Workspace::default()));
+            }
+        });
+        render(&mut doc);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            assert_eq!(*ui.link.peek(), None);
+            assert_eq!(*ui.place.peek(), Place::Today);
+            assert_eq!(*ui.pane.peek(), Pane::Doc("reminders.md#june".into()));
+            ui.link.set(Link::parse("osom://go/elsewhere/car"));
+        });
+        render(&mut doc);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            assert_eq!(*ui.link.peek(), None);
+            assert_eq!(ui.live().map(|l| l.endpoints.space).as_deref(), Some("family"));
+            let error = ui.error.peek().clone().unwrap_or_default();
+            assert!(error.contains("“elsewhere”"), "{error}");
+        });
+    }
+
+    #[test]
+    fn a_browser_opened_by_a_link_offers_the_app_until_set_aside() {
+        use margin_editor::testing::{has, open, render, tap, text};
+
+        let mut doc = open(VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) }));
+        assert!(!has(&doc, "osom-open-in-app"), "a window the system opened has no app to offer");
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.live.set(None);
+            ui.error.set(None);
+            ui.ws.set(Some(Workspace::default()));
+            ui.app_link.set(Some("osom://go/personal/car".into()));
+        });
+        render(&mut doc);
+        let bar = text(&doc, "osom-open-in-app");
+        assert!(bar.contains("Open in Osom") && bar.contains("Always on this device"), "{bar}");
+        tap(&mut doc, "osom-open-in-app-dismiss");
+        assert!(!has(&doc, "osom-open-in-app"));
     }
 
     #[test]

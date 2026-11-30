@@ -86,13 +86,15 @@ The Mac reads devices and named services from Tailscale. It can still check an e
 
 Older versions sometimes paired a device without saving a gateway URL, particularly on iPhone. Open **Connection settings** and enter the original URL, including HTTP or HTTPS and any explicit port. When Osom finds earlier device data, choose **Recover for this URL** to reconnect the pairing and queued edits. If you cannot identify the original URL, you can pair another gateway separately. An upgrade that finds two independent copies of a replica reports both paths and preserves both copies. In a browser, importing an old absolute gateway pairing requires Web Locks. A pairing for a relative address on the same site carries forward directly.
 
+**Links to a place.** `https://<server>/go/<space>/<path>` opens a topic (`/go/personal/car`, `/go/personal/people/nikki`), a page (`/go/personal/car/log.md#2026-04`) or, with no path, the space's Today. `?tab=questions` opens that tab of a topic. The link opens in the browser, in `osom-web`, which offers **Open in Osom** and **Always on this device**. After **Always**, that browser hands every link straight to the app; **Open links in the browser instead**, on the page it shows meanwhile, undoes it. The app opens `osom://go/<space>/<path>`, the same link, switching to that space first. Opening an https link directly in the app would need Universal Links, which only a paid Apple Developer membership allows. [Link format](crates/osom/src/link.rs)
+
 ## Run the server beside ZeroClaw
 
 `osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus five commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)), built with our features by `scripts/osom-server-zeroclaw.sh`. The spaces are no longer part of it. The server is one process:
 
 - It serves the spaces at `/api/spaces` ([protocol](docs/spaces-protocol.md)).
 - It commits the agents' edits, as the agent that made them, and pushes when a remote is set.
-- It serves `osom-web` at `/`.
+- It serves `osom-web` at `/`, and the page that opens a link to a place in a space (`/go/…`) in the app or in `osom-web`.
 - It forwards ZeroClaw's client API (`/api/*`, `/ws/*`, `POST /pair`) under `/_zeroclaw` and at the root, so the browser and the Mac app use one address.
 - It starts ZeroClaw when no ZeroClaw answers, restarts it if it exits, and stops it when it stops.
 

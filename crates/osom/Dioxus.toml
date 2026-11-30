@@ -7,3 +7,7 @@ publisher = "Osom"
 
 [ios]
 deployment_target = "17.0"
+
+# osom://go/<space>/<path> opens that place (src/link.rs).
+[deep_links]
+schemes = ["osom"]

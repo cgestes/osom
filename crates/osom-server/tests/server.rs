@@ -796,6 +796,10 @@ async fn osom_web_is_served_with_its_routes_and_defaults() {
     assert_eq!(info["gateway"], "/_zeroclaw");
     assert!(info["name"].as_str().is_some_and(|n| !n.is_empty()));
     assert!(info.get("spaces").is_none());
+    let (s, h, b) = call(&f.app, get_req("/go/home/car/log.md?tab=docs")).await;
+    assert_eq!(s, StatusCode::OK, "a link gets the page that opens it");
+    assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(b, osom_server::web::LINK_PAGE.as_bytes());
 }
 
 #[tokio::test]

@@ -5553,6 +5553,7 @@ dependencies = [
  "png 0.18.1",
  "tempfile",
  "tokio",
+ "web-sys",
 ]
 
 [[package]]

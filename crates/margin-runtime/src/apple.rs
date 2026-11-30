@@ -9,6 +9,11 @@ use dioxus_native::{
 };
 use std::sync::mpsc::Receiver;
 
+unsafe extern "C" {
+    /// Hands the links the app is opened with to `crate::opened` (`apple_links.m`).
+    fn margin_install_links();
+}
+
 /// A window's document and the event loop that will run it, before the
 /// window opens: the platform can still share the document and the proxy.
 pub(crate) struct Native {
@@ -22,6 +27,8 @@ impl Native {
     /// `config` adds the platform's providers; the typefaces are the bundled ones.
     pub fn new(vdom: VirtualDom, config: DocumentConfig) -> Self {
         let events = create_default_event_loop();
+        // The event loop has created the application, which takes the delegate.
+        unsafe { margin_install_links() };
         let (proxy, queue) = BlitzShellProxy::new(events.create_proxy());
         #[cfg(debug_assertions)]
         {

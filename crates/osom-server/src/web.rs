@@ -3,13 +3,19 @@
 //! get `index.html`, so the app's own routes load. `config.json`, which the
 //! app reads for its defaults, is generated from the spaces when the bundle
 //! has none.
+//!
+//! A link to a place in a space, `/go/<space>/<path>`, gets a small page
+//! ([`LINK_PAGE`]): in a browser told to, it hands the link to the Mac or
+//! iPhone app (`osom://go/<space>/<path>`); otherwise it opens osom-web at
+//! `/?go=<space>/<path>`, which opens the same place. The link format is in
+//! `crates/osom/src/link.rs`.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use serde_json::json;
 
 use crate::AppState;
@@ -66,8 +72,57 @@ impl WebSource {
     }
 }
 
-/// The fallback route: a file of the bundle, `config.json`, or `index.html`.
+/// The page of every link (`/go/…`). Where `localStorage` says `osom.links`
+/// is `app` (set by osom-web's "Always on this device"), it opens the link in
+/// the app and offers the browser instead; elsewhere it goes on to osom-web.
+/// It reads the link from its own address, so the page is the same for all.
+pub const LINK_PAGE: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Osom</title>
+<style>
+body { margin: 0; padding: 48px 24px; font: 15px/1.5 -apple-system, system-ui, sans-serif; color: #2b2a27; background: #faf9f6; }
+main { max-width: 28rem; margin: 0 auto; }
+a { color: #125066; }
+</style>
+</head>
+<body>
+<main>
+<p id="status">Opening…</p>
+<p><a id="browser" href="/">Open links in the browser instead</a></p>
+</main>
+<script>
+const link = location.pathname.slice("/go/".length);
+const query = location.search.slice(1);
+const web = "/?go=" + link.replace(/&/g, "%26").replace(/\+/g, "%2B") + (query ? "&" + query : "") + location.hash;
+const browser = document.getElementById("browser");
+browser.href = web;
+browser.onclick = () => { try { localStorage.removeItem("osom.links"); } catch (e) {} };
+let inApp = false;
+try { inApp = localStorage.getItem("osom.links") === "app"; } catch (e) {}
+if (inApp) {
+    document.getElementById("status").textContent = "Opening Osom…";
+    location.href = "osom://go/" + link + location.search + location.hash;
+} else {
+    location.replace(web);
+}
+</script>
+</body>
+</html>
+"#;
+
+/// The fallback route: a link's page, a file of the bundle, `config.json`,
+/// or `index.html`.
 pub async fn serve(State(state): State<AppState>, uri: Uri) -> Response {
+    if uri.path().starts_with("/go/") {
+        let mut r = Html(LINK_PAGE).into_response();
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        return r;
+    }
     let raw = uri.path().trim_start_matches('/');
     let rel = if raw.is_empty() { "index.html" } else { raw };
     let Ok(rel) = percent_encoding::percent_decode_str(rel).decode_utf8() else {
