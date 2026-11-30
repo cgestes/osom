@@ -110,32 +110,46 @@ pub(super) fn StatusMenu() -> Element {
                     keep_focus: false,
                     div { class: "flex flex-col gap-1.5 px-2 py-1.5",
                         if let Some(l) = live.as_ref() {
-                            div { class: "flex items-center justify-between gap-2",
-                                div { class: "flex items-center gap-2 min-w-0",
-                                    span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.space_dot}" }
-                                    span { class: "font-medium text-ink truncate",
-                                        if l.endpoints.space.is_empty() {
-                                            "Space · none"
-                                        } else {
-                                            "Space · {l.endpoints.space}"
+                            {
+                                // The space and its agent, then the gateway that serves them.
+                                let host = gateway_display_host(&l.endpoints.zeroclaw);
+                                let gateway_name = host.split('.').next().unwrap_or(&host).to_owned();
+                                let space_title = ui.active_space_title();
+                                let space_name = if l.endpoints.space.is_empty() {
+                                    "No space".to_string()
+                                } else if space_title.is_empty() {
+                                    l.endpoints.space.clone()
+                                } else {
+                                    space_title
+                                };
+                                rsx! {
+                                    div { id: "osom-status-space", class: "flex flex-col gap-0.5",
+                                        div { class: "flex items-center justify-between gap-2",
+                                            div { class: "flex items-center gap-2 min-w-0",
+                                                span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.space_dot}" }
+                                                span { class: "font-medium text-ink truncate", "{space_name}" }
+                                            }
+                                            span { class: "flex-none font-mono text-label text-faint", "{view.space_state}" }
+                                        }
+                                        if !l.endpoints.agent.is_empty() {
+                                            div { class: "pl-[15px] font-mono text-label text-faint truncate",
+                                                "Space · @{l.endpoints.agent}"
+                                                if let Some(model) = ui.model_of(&l.endpoints.agent) { " · {model}" }
+                                            }
                                         }
                                     }
-                                }
-                                span { class: "flex-none font-mono text-label text-faint", "{view.space_state}" }
-                            }
-                            div { class: "flex flex-col gap-0.5",
-                                div { class: "flex items-center justify-between gap-2",
-                                    div { class: "flex items-center gap-2 min-w-0",
-                                        span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
-                                        span { class: "font-medium text-ink truncate", "ZeroClaw" }
+                                    div { id: "osom-status-gateway", class: "flex flex-col gap-0.5",
+                                        div { class: "flex items-center justify-between gap-2",
+                                            div { class: "flex items-center gap-2 min-w-0",
+                                                span { class: "inline-block w-[7px] h-[7px] flex-none rounded-full {view.zc_dot}" }
+                                                span { class: "font-medium text-ink truncate", "{gateway_name}" }
+                                            }
+                                            span { class: "flex-none font-mono text-label text-faint",
+                                                if paired { "Paired" } else { "Unpaired" }
+                                            }
+                                        }
+                                        div { class: "pl-[15px] font-mono text-label text-faint truncate", "Gateway · {host}" }
                                     }
-                                    span { class: "flex-none font-mono text-label text-faint",
-                                        if paired { "Paired" } else { "Unpaired" }
-                                    }
-                                }
-                                div { class: "pl-[15px] font-mono text-label text-faint truncate",
-                                    "{gateway_display_host(&l.endpoints.zeroclaw)}"
-                                    if let Some(model) = ui.model_of(&l.endpoints.agent) { " · {model}" }
                                 }
                             }
                         } else {

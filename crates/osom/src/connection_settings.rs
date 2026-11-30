@@ -463,6 +463,8 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 configured: live.is_some(),
                 paired,
                 active_url: active_url.clone(),
+                spaces: ui.spaces.read().iter().filter(|s| s.enabled).count(),
+                clipboard_handle,
                 verify: verify.read().clone(),
                 ontest: move |url| test_url.call(url),
                 onsignout: sign_out,
@@ -528,6 +530,9 @@ fn CurrentGatewayCard(
     configured: bool,
     paired: bool,
     active_url: String,
+    /// The gateway's active spaces this device knows of.
+    spaces: usize,
+    clipboard_handle: Signal<Option<ui::ScrollHandle>>,
     verify: VerifyState,
     ontest: EventHandler<String>,
     onsignout: EventHandler<()>,
@@ -540,7 +545,9 @@ fn CurrentGatewayCard(
     let url_text = display_gateway_url(&active_url);
     let checking = verify == VerifyState::Checking;
     let mut confirming = use_signal(|| false);
+    let mut copied = use_signal(|| false);
     let device = device_noun();
+    let address = active_url.clone();
     let unpair_label = format!("Unpair {device}");
 
     rsx! {
@@ -567,6 +574,11 @@ fn CurrentGatewayCard(
                             }
                         }
                         div { class: "mt-0.5 font-mono text-mono text-faint break-all", "{url_text}" }
+                        if paired && spaces > 0 {
+                            div { id: "osom-connection-spaces", class: "mt-0.5 text-small text-muted",
+                                if spaces == 1 { "1 space" } else { "{spaces} spaces" }
+                            }
+                        }
                     }
                     if let Some(ms) = verified_info.and_then(|v| v.latency_ms) {
                         span { class: "flex-none font-mono text-mono text-faint", "{ms} ms" }
@@ -581,6 +593,20 @@ fn CurrentGatewayCard(
                             variant: Variant::Ghost,
                             disabled: checking,
                             onclick: move |_| ontest.call(active_url.clone()),
+                        }
+                        if !address.starts_with('/') {
+                            Button {
+                                id: "osom-connection-copy".to_string(),
+                                label: "Copy the gateway address",
+                                text: if copied() { "Copied" } else { "Copy address" },
+                                icon: if copied() { Icon::Check } else { Icon::Copy },
+                                variant: Variant::Ghost,
+                                onclick: move |_| {
+                                    if copy_command(clipboard_handle.peek().as_ref(), address.clone()) {
+                                        copied.set(true);
+                                    }
+                                },
+                            }
                         }
                         if paired && !confirming() {
                             Button {
