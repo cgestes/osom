@@ -26,12 +26,12 @@ These follow the product principles in `crates/margin-editor/SPEC.md` §1.
 | Tile hues | `--hue-{slate,rose,clay,ochre,plum,pine}` and their `-wash` | A topic's mark (`Tile`, `ui::Hue`) |
 | Shape | `--radius-s` 4, `--radius` 7, `--radius-l` 10, `--radius-pill` | Badges; buttons and fields; cards; chips |
 | Space | `--space-1` … `--space-5` (4, 8, 12, 16, 24) | Gaps and padding |
-| Type scale | `--text-display` 34, `--text-title` 20, `--text-heading` 15, `--text-control` 12.5, `--text-body` 13, `--text-small` 11.5, `--text-label` 10.5, `--text-mono` 11; families `--sans`, `--display`, `--mono`, `--body` | Page titles; briefs; card headings; buttons; UI text; hints; small caps labels; metadata |
+| Type scale | `--text-display` 34, `--text-title` 20, `--text-heading` 15, `--text-control` 12.5, `--text-body` 13, `--text-small` 11.5, `--text-label` 10.5, `--text-mono` 11; families `--sans`, `--display`, `--mono`, `--body` | Page titles; briefs and dialog titles; card headings; buttons; UI text; hints; small caps labels; metadata. Each size is also a size-only utility (`text-display`, `text-title`, `text-heading`, `text-body`, `text-control`, `text-small`, `text-mono`, `text-label`) that combines with any weight, family or line height (`text-small/[1.45]`). |
 | Headings | `--font-h1` … `--font-h6` (34 / 24 / 19 / 16.5 / 15 / 13.5, weight 600) with `--track-h1` … `--track-h6` | The editor's title and heading fields **and** every read-only page (`.ui-md`): a page reads the same edited and rendered |
 | Prose | `--font-prose` (Rich and read-only pages, 15.5/26), `--font-prose-mono` (Live, 14/25), `--font-source` (Source, code blocks, 13.5/22), `--text-code` | Body text in each mode |
-| Interface roles | `--font-ui` (menu items, fields, ghost buttons), `--font-control` (buttons), `--font-hint` (hints, status bar), `--font-label` + `--track-label` (uppercase section labels), `--font-mono-ui` (shortcuts, cell addresses, counts) | Every control and its text |
+| Interface roles | `--font-ui` (menu items, fields, ghost buttons), `--font-control` (buttons), `--font-hint` (hints, status bar), `--font-label` + `--track-label` (uppercase section labels), `--font-mono-ui` (shortcuts, cell addresses, counts), `--font-title` (a dialog's title) | Every control and its text, through `type-ui`, `type-control`, `type-hint`, `type-label`, `type-mono-ui`, `type-title` |
 | Tables | `--font-table`, `--font-table-head`, `--font-table-label`, `--font-table-number`; `--ledger-*` in `table.css` derive from the accent ramp | A light header (`--wash`, `--muted` 600 labels, a `--line-strong` rule), rows divided by `--line`, accent only for focus and selection |
-| Elevation | `--shadow-pop` (popovers), `--shadow-menu`, `--shadow-bar` (the floating toolbar), `--shadow-side` (the comments drawer on narrow windows) | Anything above the page |
+| Elevation | `--shadow-pop` (popovers), `--shadow-menu`, `--shadow-bar` (the floating toolbar), `--shadow-side` (the comments drawer on narrow windows), `--scrim` (`bg-scrim`, behind a dialog) | Anything above the page |
 | Editor | `--toolbar*`, `--selected-text`, `--ink-strong`, `--punct`, `--accent-soft`, `--accent-ring`, `--accent-a08/28` | The format bar, text selection, bold, Markdown punctuation, cell selection, focus rings, resolved comment ink |
 
 ## Components
@@ -44,9 +44,17 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | --- | --- | --- |
 | `Button` | Any action. `Default` for secondary actions, `Primary` for the one main action of a place (Save, Post, Pair), `Ghost` for quiet toolbar actions (Back, Resolve, Refresh), `Icon` for icon-only buttons (the editor's dock, table menus, toolbars), `Link` for "All →", "Open in editor →" and the status bar's "Edit as text". `Bare` has no look of its own (menu items, the comment quote). | `Button { label, text?, icon?, badge?, hint?, variant?, class?, id?, tip?, selected?, expanded?, controls?, disabled?, danger?, role?, stop?, keep_focus?, focusable?, onhover?, onclick }`. `label` is the accessible name and, without `text`, `icon` or `badge`, the caption. Enter (on press) and Space (on release) activate it. `stop` keeps the click from the parent; `keep_focus` keeps a press from taking focus from the text; `danger` turns its hover to `--alert`. |
 | `Chip` | A filter (Discussions by source) or a quick reply (chat suggestions, "Shorten" in a comment) | `Chip { label, icon?, selected?, id?, stop?, onclick }` |
+| `Tag` | A pill naming one thing, with one action at its end: a topic's linked chat and its Unlink | `Tag { label, tip?, action?: Element }` |
 | `Segmented` | Mutually exclusive modes side by side | `Segmented { label, items: Vec<Segment { id, label, tip, selected }>, onselect(index) }` |
 | `Tabs` | Views of one place, with counts | `Tabs { items: Vec<TabItem { label, count }>, selected, onselect(index) }` |
 | `NavItem` | An entry of a side navigation | `NavItem { label, hint?, leading?, count?: (n, Tone), dot?, selected?, indent?, onclick }` |
+
+### Dialogs
+
+| Component | When | API |
+| --- | --- | --- |
+| `Dialog` | A task over the window: New topic, Link to Telegram, Connection. A header (crumb, title in `type-title`, meta line, an action such as Close), a body that scrolls, an optional footer. | `Dialog { id, label, title, crumb?, meta?, width? = "max-w-[520px]", action?: Element, footer?: Element, onclose, children }` |
+| `DialogFrame` | A dialog that lays out its own panel (Spaces, which switches between a list and a space's settings). The backdrop (`bg-scrim`) and the focused panel; Escape and a click outside call `onclose`. | `DialogFrame { id, label, sizing? = "max-w-[520px] max-h-[85vh]", inset? = "p-5", labelledby?, onclose, onescape?, children }` |
 
 ### Popovers, menus, toolbars
 
@@ -63,7 +71,8 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 
 | Component | When | API |
 | --- | --- | --- |
-| `TextField` | A field outside the notebook's text. Blitz draws no placeholder, so it overlays one while empty. Keys stay inside the field. | `TextField { value: Signal<String>, placeholder, multiline?, id?, onenter?, onescape? }` |
+| `TextField` | A field outside the notebook's text, without a frame (inside a `Composer`, the sidebar search). Blitz draws no placeholder, so it overlays one while empty. Keys stay inside the field. | `TextField { value: Signal<String>, placeholder, multiline?, id?, onenter?, onescape? }` |
+| `Field` | A text field in a form: a `TextField` in the one framed look, accent while focused, 44 px tall on narrow windows. `mono` for URLs, codes and ids. | `Field { value, placeholder, id?, mono?, multiline?, class? (layout only), onenter?, onescape? }` |
 | `Composer` | A message box: field plus send. Holds its own draft, so typing re-renders only it. | `Composer { placeholder, onsend(String), multiline?, send_label?, field_id?, send_id?, onescape? }`. Without `send_label` the button is an arrow. |
 | `Checkbox` | The notebook's 15px box (`.marker-face`), anywhere a checkbox is drawn | `Checkbox { checked }` |
 | `CheckItem` | A checklist line outside the notebook (procedures, lists, shopping) | `CheckItem { text, checked, tag?, onclick }` |
@@ -86,7 +95,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Icon` / `icon()` | Every glyph: the editor's tools and the Topics marks | `Icon::X.draw()` (14px, in buttons), `icon(Icon::X)` (16px `svg.i`), `Icon::X.svg(class)`; `Icon::ALL`, `Icon::for_channel` |
 | `Tile` | A topic's mark: an icon on a tinted square | `Tile { icon, hue: Hue, size?: Small \| Medium \| Large }` |
 | `Badge` | A count, a kind (`PDF`), an id (`Q1`), the agent's name | `Badge { text, tone?: Tone }` |
-| `Banner` | A message across a place: an error, a note | `Banner { text, tone? }` (`Alert` is announced) |
+| `Banner` | A message across a place: an error, a note, an offer ("This link also opens in the Osom app") | `Banner { text, tone?, id?, actions?: Element }` (`Alert` is announced). `actions` are the buttons that answer it; they wrap under the text when narrow. |
 | `DateBox` | A calendar entry's date | `DateBox { top, day }`; `dates::chip(iso, today)` gives both |
 | `ChannelGlyph` | Where a conversation comes from (the app maps its sources onto `Channel`) | `ChannelGlyph { channel }` |
 | `Avatar` | Who wrote a comment | `Avatar { ai?, initial? }` (used by `Message` in thread style) |
@@ -101,10 +110,13 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Menu` / `MenuItem` / `MenuSeparator` / `MenuRow` | Slash menu (listbox), block menu, table column menu (alignment row + actions), table row menu |
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
+| `Tag` | A topic's linked Telegram chats |
+| `Dialog` / `DialogFrame` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`) |
 | `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All) |
 | `Tabs` | Topic page |
 | `NavItem` | Topics sidebar (Today, Inbox, topics, sub-topics) |
-| `TextField` | Topics search, pairing code; inside every `Composer` |
+| `TextField` | Topics search; inside every `Field` and `Composer` |
+| `Field` | New topic, new space and its options, pairing codes, the gateway URL |
 | `Composer` | Topics chat, new comment, comment reply |
 | `Checkbox` | Inside `CheckItem`; its `.marker-face` look is also the editor's own checkbox |
 | `CheckItem` | Topics procedures, lists, Today's shopping |
@@ -115,7 +127,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `Icon` | Everywhere |
 | `Tile`, `DateBox`, `ChannelGlyph` | Topics |
 | `Badge` | Topics (counts, doc kinds, question ids), comments (open count, agent name) |
-| `Banner` | Topics errors, comment file errors, tool approvals |
+| `Banner` | Topics errors, comment file errors, tool approvals, opening a link in the app, recovering a gateway's earlier data |
 
 Still custom: the block drag handle (`⋮⋮`), whose press starts a drag rather than a click, and the inspector overlay's layout (a debugging tool). Everything else in the editor's chrome is built from these components.
 

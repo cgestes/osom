@@ -22,6 +22,7 @@ pub mod prelude {
 mod button;
 mod combobox;
 mod content;
+mod dialog;
 mod field;
 pub mod gallery;
 mod icon;
@@ -32,8 +33,9 @@ pub mod typefaces;
 
 pub use button::{Button, Chip, Segment, Segmented, TabItem, Tabs, Variant};
 pub use combobox::{Combobox, ComboboxItem, focus_mounted};
-pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, Rows, SubItem, Tile, TileSize};
-pub use field::{CheckItem, Checkbox, Composer, TextField};
+pub use content::{Avatar, Badge, Banner, Card, CardTitle, Channel, ChannelGlyph, DateBox, NavItem, Row, Rows, SubItem, Tag, Tile, TileSize};
+pub use dialog::{Dialog, DialogFrame};
+pub use field::{CheckItem, Checkbox, Composer, Field, TextField};
 pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle};

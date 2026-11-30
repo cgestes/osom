@@ -208,9 +208,16 @@ pub fn Badge(text: String, #[props(default)] tone: Tone) -> Element {
     }
 }
 
-/// A message across the top of a place: an error, a note.
+/// A message across the top of a place: an error, a note. `actions`, at its
+/// end, are the buttons that answer it; they wrap under the text when the
+/// place is narrow.
 #[component]
-pub fn Banner(text: String, #[props(default)] tone: Tone) -> Element {
+pub fn Banner(
+    text: String,
+    #[props(default)] tone: Tone,
+    #[props(default)] id: Option<String>,
+    #[props(default)] actions: Option<Element>,
+) -> Element {
     let tone_cls = match tone {
         Tone::Alert => "border-alert-line bg-alert-wash text-alert",
         Tone::Warn => "border-warn-line bg-warn-wash text-warn-ink",
@@ -219,9 +226,28 @@ pub fn Banner(text: String, #[props(default)] tone: Tone) -> Element {
     };
     rsx! {
         div {
-            class: "ui-banner py-2.5 px-3 border border-solid rounded-md font-sans text-[12.5px] leading-[1.45] font-normal {tone_cls}",
+            id,
+            class: "ui-banner flex flex-wrap items-center gap-2 py-2.5 px-3 border border-solid rounded-md font-sans text-control leading-[1.45] font-normal break-words {tone_cls}",
             role: if tone == Tone::Alert { "alert" } else { "status" },
-            "{text}"
+            span { class: "flex-auto min-w-0", "{text}" }
+            if let Some(actions) = actions {
+                span { class: "flex flex-wrap items-center gap-2", {actions} }
+            }
+        }
+    }
+}
+
+/// A pill naming one thing, with one action at its end: a linked chat and
+/// its Unlink. `tip` shows on hover (the chat's id).
+#[component]
+pub fn Tag(label: String, #[props(default)] tip: Option<String>, #[props(default)] action: Option<Element>) -> Element {
+    let pad = if action.is_some() { "pl-2.5 pr-0.5" } else { "px-2.5" };
+    rsx! {
+        span { class: "inline-flex items-center gap-1 {pad} h-7 border border-solid border-line rounded-full bg-surface text-ink type-ui",
+            span { title: tip, "{label}" }
+            if let Some(action) = action {
+                {action}
+            }
         }
     }
 }

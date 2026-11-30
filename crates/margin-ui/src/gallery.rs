@@ -28,6 +28,9 @@ pub fn Gallery(children: Element) -> Element {
     let mut tab = use_signal(|| 1usize);
     let mut segment = use_signal(|| 1usize);
     let mut checked = use_signal(|| true);
+    let url = use_signal(|| "https://osom.tailnet.ts.net".to_string());
+    let about = use_signal(String::new);
+    let mut dialog_open = use_signal(|| false);
     let mut combo_open = use_signal(|| false);
     let mut combo_lang = use_signal(|| "rust".to_string());
     let combo_items = vec![
@@ -72,6 +75,11 @@ pub fn Gallery(children: Element) -> Element {
                     Chip { label: "Summarize this week", onclick: noop }
                 }
                 div { class: ROW,
+                    Tag { label: "Telegram · Car club", tip: "-1001234567890".to_string(),
+                        action: rsx! { Button { label: "Unlink Car club", text: "Unlink", variant: Variant::Ghost, onclick: noop } } }
+                    Tag { label: "No action" }
+                }
+                div { class: ROW,
                     Segmented { label: "Markdown view", items: segments, onselect: move |i| segment.set(i) }
                 }
                 Tabs { items: vec![
@@ -88,6 +96,11 @@ pub fn Gallery(children: Element) -> Element {
                     Composer { placeholder: "Ask about Car…", onsend: move |_| {} }
                     Composer { placeholder: "Streaming reply…", busy: true, onstop: move |_| {}, onsend: move |_| {} }
                     Composer { placeholder: "Comment or ask the agent to edit…", send_label: "Post".to_string(), onsend: move |_| {} }
+                }
+                div { class: GRID,
+                    Field { value: text, placeholder: "Topic name" }
+                    Field { value: url, placeholder: "https://osom.tailnet.ts.net", mono: true }
+                    Field { value: about, placeholder: "What it is about (optional)", multiline: true }
                 }
                 div { class: ROW,
                     Checkbox { checked: false }
@@ -146,6 +159,11 @@ pub fn Gallery(children: Element) -> Element {
                 div { class: GRID,
                     Banner { text: "SilverBullet: HTTP 502", tone: Tone::Alert }
                     Banner { text: "Comment file saved with the page.", tone: Tone::Info }
+                    Banner { text: "This link also opens in the Osom app.", tone: Tone::Info,
+                        actions: rsx! {
+                            Button { label: "Open in Osom", variant: Variant::Primary, onclick: noop }
+                            Button { label: "Not now", variant: Variant::Ghost, onclick: noop }
+                        } }
                 }
             })}
             {section("Messages", rsx! {
@@ -161,6 +179,22 @@ pub fn Gallery(children: Element) -> Element {
                         Message { author: "scribe", ai: true, body: "The rest of the bullet gives the context, so the lead-in only names the part.", style: MessageStyle::Thread, tools: vec!["file_read".to_string()] }
                         Message { author: "scribe", ai: true, pending: true, body: "The rest of the bullet gives", style: MessageStyle::Thread }
                         Message { author: "agent", ai: true, body: "A transcript turn on its own card.", at: "2026-11-24 14:56".to_string(), style: MessageStyle::Card }
+                    }
+                }
+            })}
+            {section("Dialogs", rsx! {
+                div { class: ROW,
+                    Button { label: "Open a dialog", onclick: move |_| dialog_open.set(true) }
+                }
+                if dialog_open() {
+                    Dialog { id: "gallery-dialog", label: "New topic", crumb: "Personal", title: "New topic",
+                        meta: "A folder and its README in the space.",
+                        onclose: move |_| dialog_open.set(false),
+                        footer: rsx! {
+                            span {}
+                            Button { label: "Create", variant: Variant::Primary, onclick: move |_| dialog_open.set(false) }
+                        },
+                        Field { value: text, placeholder: "Topic name" }
                     }
                 }
             })}

@@ -101,11 +101,26 @@
   --font-display: "Geist", -apple-system, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
+  /* Type scale (theme.css): size-only utilities (`text-small`, `text-body`…)
+     that combine with any weight, family or line height. The `type-*` roles
+     below set the whole font instead. */
+  --text-display: 34px;
+  --text-title: 20px;
+  --text-heading: 15px;
+  --text-body: 13px;
+  --text-control: 12.5px;
+  --text-small: 11.5px;
+  --text-mono: 11px;
+  --text-label: 10.5px;
+
   /* Radii (use standard Tailwind sm/md/lg/full names to avoid colliding with rounded-l) */
   --radius-sm: 4px;
   --radius-md: 7px;
   --radius-lg: 10px;
   --radius-full: 999px;
+
+  /* Behind a dialog */
+  --color-scrim: #0f0e0c6b;
 
   /* Shadows */
   --shadow-pop: 0 6px 20px rgba(22, 21, 44, .14);
@@ -130,6 +145,10 @@
 }
 @utility type-mono-ui {
   font: var(--font-mono-ui);
+}
+@utility type-title {
+  font: var(--font-title);
+  letter-spacing: var(--track-h3);
 }
 @utility type-h1 {
   font: var(--font-h1);

@@ -61,6 +61,31 @@ pub fn TextField(
     }
 }
 
+/// A text field in its frame: the one look for a field in a form. `mono`
+/// for URLs, codes and ids; `multiline` for a short paragraph. The frame
+/// takes the accent while its field has the focus, and grows to a 44 px
+/// touch target on narrow windows. `class` adds layout only (`flex-auto`,
+/// a width).
+#[component]
+pub fn Field(
+    value: Signal<String>,
+    placeholder: String,
+    #[props(default)] id: Option<String>,
+    #[props(default)] mono: bool,
+    #[props(default)] multiline: bool,
+    #[props(default)] class: String,
+    #[props(default)] onenter: Option<EventHandler<()>>,
+    #[props(default)] onescape: Option<EventHandler<()>>,
+) -> Element {
+    let font = if mono { "font-mono text-body" } else { "type-ui" };
+    let size = if multiline { "min-h-[52px] py-1.5" } else { "h-8 max-sm:h-11 items-center" };
+    rsx! {
+        div { class: "flex {size} px-2.5 min-w-0 overflow-hidden border border-solid border-line-strong rounded-md bg-surface focus-within:border-accent {font} {class}",
+            TextField { value, placeholder, multiline, id, onenter, onescape }
+        }
+    }
+}
+
 /// A message box: a field and its send button. Holds its own draft, so
 /// typing re-renders only this. `onsend` receives the text and the field
 /// clears. Without `send_label` the button is an arrow.

@@ -33,6 +33,7 @@
   --shadow-menu: 0 8px 26px rgba(22, 21, 44, .15);
   --shadow-bar: 0 4px 14px rgba(22, 21, 44, .2);
   --shadow-side: -8px 0 24px rgba(22, 21, 44, .12);
+  --scrim: #0f0e0c6b;
   --alert: #944a34;
   --alert-wash: #f9eee8;
   --sans: "Geist", -apple-system, system-ui, sans-serif;
@@ -123,6 +124,9 @@
   --track-h4: -0.015em;
   --track-h5: -0.01em;
   --track-h6: 0;
+
+  /* A dialog's title (`type-title`). */
+  --font-title: 400 var(--text-title)/1.2 var(--display);
 
   /* Prose: Rich and read-only pages; Live keeps Markdown in mono. */
   --font-prose: 400 15.5px/26px var(--body);
