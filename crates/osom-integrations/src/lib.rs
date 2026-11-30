@@ -141,6 +141,19 @@ pub struct TelegramChannel {
     /// Only the agent binding was visible. The gateway could not confirm the channel itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unconfirmed: bool,
+    /// Who may chat with the bot: Telegram usernames and numeric user IDs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<String>,
+}
+
+/// How to name one of a bot's people: `@name`, or a numeric user ID.
+pub fn telegram_person(identity: &str) -> String {
+    let identity = identity.trim().trim_start_matches('@');
+    if !identity.is_empty() && identity.bytes().all(|b| b.is_ascii_digit()) {
+        format!("Telegram ID {identity}")
+    } else {
+        format!("@{identity}")
+    }
 }
 
 impl TelegramChannel {

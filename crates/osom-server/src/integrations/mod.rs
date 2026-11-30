@@ -89,6 +89,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(telegram::disconnect),
         )
         .route(
+            "/api/spaces/{id}/connections/telegram/people/remove",
+            post(telegram::remove_person),
+        )
+        .route(
             "/api/spaces/{id}/connections/google/start",
             post(google::start),
         )

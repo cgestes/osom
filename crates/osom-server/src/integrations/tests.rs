@@ -1053,3 +1053,29 @@ async fn a_start_link_gives_the_bot_to_the_first_person_who_taps_start() {
     // person is added by username instead.
     assert_eq!(f.request(claim, "device-a", Some(json!({"token": TOKEN}))).await.0, 409);
 }
+
+#[tokio::test]
+async fn a_bots_people_are_listed_and_one_can_be_removed() {
+    let f = fixture().await;
+    let connect = "/api/spaces/family/connections/telegram";
+    for person in ["@sam_k", "4242"] {
+        let (s, b) = f.request(connect, "device-a", Some(json!({"token":TOKEN,"identity":person}))).await;
+        assert_eq!(s, 200, "{b}");
+    }
+    let people = |c: Connections| c.telegram.into_iter().find(|b| b.channel == "telegram.osom_bot_12345").unwrap().people;
+    assert_eq!(people(f.status("family", "device-a").await), ["4242", "sam_k"]);
+
+    let remove = "/api/spaces/family/connections/telegram/people/remove";
+    let body = |person: &str| Some(json!({"channel":"telegram.osom_bot_12345","person":person}));
+    assert_eq!(f.request(remove, "device-a", body("SAM_K")).await.0, 200, "usernames match without case");
+    assert_eq!(people(f.status("family", "device-a").await), ["4242"]);
+    assert_eq!(f.request(remove, "device-a", body("nobody")).await.0, 404);
+    assert_eq!(
+        f.request("/api/spaces/other/connections/telegram/people/remove", "device-a", body("4242")).await.0,
+        404,
+        "another space can't edit this bot's people"
+    );
+    assert_eq!(f.request(remove, "wrong", body("4242")).await.0, 401);
+    assert_eq!(osom_integrations::telegram_person("4242"), "Telegram ID 4242");
+    assert_eq!(osom_integrations::telegram_person("@sam_k"), "@sam_k");
+}

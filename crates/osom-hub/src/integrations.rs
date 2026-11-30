@@ -168,6 +168,12 @@ impl ZeroClaw {
             .await
     }
 
+    /// Stop `person` (a username or numeric ID) from chatting with a bot.
+    pub async fn remove_telegram_person(&self, id: &str, channel: &str, person: &str) -> Result<()> {
+        self.connection_action(id, "telegram/people/remove", json!({ "channel": channel, "person": person }))
+            .await
+    }
+
     pub async fn disconnect_telegram(&self, id: &str, channel: &str) -> Result<()> {
         self.connection_action(id, "telegram/disconnect", json!({ "channel": channel }))
             .await

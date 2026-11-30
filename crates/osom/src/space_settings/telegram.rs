@@ -11,6 +11,9 @@ const GUIDE_TEXT: &str = "m-0 text-muted type-ui leading-relaxed";
 #[derive(Clone, PartialEq)]
 pub(super) enum BotEntry {
     New,
+    /// Let someone else chat with a bot the space has: its token again,
+    /// then their username.
+    Person,
     Test(TelegramChannel),
 }
 
@@ -330,6 +333,7 @@ pub(super) fn TelegramOnboarding(
 ) -> Element {
     let mut step = use_signal(|| match entry {
         BotEntry::New => Step::Create,
+        BotEntry::Person => Step::Token { existing: true },
         BotEntry::Test(bot) => Step::Test(bot),
     });
     let mut token = use_signal(String::new);
@@ -391,6 +395,7 @@ pub(super) fn TelegramOnboarding(
                         peer.set(identity.clone());
                         onconnected.call(());
                         Step::Test(TelegramChannel {
+                            people: Vec::new(),
                             channel: connected.channel,
                             username: Some(connected.username),
                             bot_id: None,

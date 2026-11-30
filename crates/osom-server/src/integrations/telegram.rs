@@ -63,6 +63,25 @@ fn implicit_owner(cfg: &Value) -> Option<&str> {
         })
 }
 
+/// The peer groups that let people chat with `channel`: its own
+/// `telegram_<alias>` group, and any other group naming the channel.
+fn peer_groups<'a>(cfg: &'a Value, channel: &'a str) -> impl Iterator<Item = (&'a String, &'a Value)> + 'a {
+    let own = format!("telegram_{}", channel.trim_start_matches("telegram."));
+    cfg["peer_groups"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(move |(key, row)| row["channel"] == channel || **key == own)
+}
+
+/// Who may chat with `channel`, as written in its peer groups.
+fn people(cfg: &Value, channel: &str) -> Vec<String> {
+    let mut people: Vec<String> = peer_groups(cfg, channel).flat_map(|(_, row)| strings(&row["external_peers"])).collect();
+    people.sort();
+    people.dedup();
+    people
+}
+
 pub(super) fn inventory(
     cfg: &Value,
     agent: &str,
@@ -113,6 +132,7 @@ pub(super) fn inventory(
             let key = bot_id.map(|id| format!("telegram.osom_bot_{id}"));
             TelegramChannel {
                 username: usernames.get(key.as_ref().unwrap_or(&channel)).cloned(),
+                people: people(cfg, &channel),
                 channel,
                 bot_id,
                 enabled,
@@ -539,6 +559,43 @@ pub(super) async fn disconnect(
         s.connections.telegram = !s.telegram_usernames.is_empty();
     })
     .await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+pub(super) struct RemovePerson {
+    channel: String,
+    person: String,
+}
+
+/// `POST …/telegram/people/remove`: stop one person from chatting with one
+/// of the space's bots. The bot and everyone else stay.
+pub(super) async fn remove_person(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(body): Json<RemovePerson>,
+) -> ApiResult<Json<Value>> {
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
+    let registry = gateway(&state, &device, Method::GET, "/api/channels", None).await?;
+    if !inventory(&cfg, &agent, &registry, &BTreeMap::new()).iter().any(|bot| bot.channel == body.channel) {
+        return Err(fail(StatusCode::NOT_FOUND, "This bot is not connected to this space."));
+    }
+    let mut ops = Vec::new();
+    for (key, row) in peer_groups(&cfg, &body.channel) {
+        let peers = strings(&row["external_peers"]);
+        let kept: Vec<_> = peers.iter().filter(|p| !p.eq_ignore_ascii_case(&body.person)).cloned().collect();
+        if kept.len() != peers.len() {
+            let path = format!("/peer_groups/{key}/external_peers");
+            ops.push(json!({"op":"test","path":&path,"value":peers}));
+            ops.push(field(path, kept));
+        }
+    }
+    if ops.is_empty() {
+        return Err(fail(StatusCode::NOT_FOUND, "This person can't chat with this bot."));
+    }
+    apply(&state, &device, ops).await?;
     Ok(Json(json!({})))
 }
 
