@@ -126,7 +126,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, New note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →", a transcript's "Open in Telegram", a topic's Telegram button and its chats' Open, Send test and Unlink) |
 | `Menu` / `MenuItem` / `MenuSeparator` / `MenuRow` | Slash menu (listbox), block menu, table column menu (alignment row + actions), table row menu |
 | `Popover` | Inside `MenuButton` and `Combobox`; the link preview card |
-| `MenuButton` | The status menu; a topic's Telegram menu, with a `MenuSection` heading, its chats as `Rows` and **Link Telegram…** as a `MenuItem` |
+| `MenuButton` | The status menu; a topic's Telegram menu, with a `MenuSection` heading, its chats as `Rows`, **Link Telegram…** as a `MenuItem`, and **Reminders go to** as `MenuItem` options in a `listbox`, the chosen one with a check |
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
 | `Tag` | The people who can chat with a space's Telegram bot |
@@ -142,6 +142,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Checkbox` | Inside `CheckItem`; its `.marker-face` look is also the editor's own checkbox |
 | `CheckItem` | Topics procedures, lists, Today's shopping |
 | `CheckOption` | A space's Google access, in the new-space wizard and Space settings |
+| `Combobox` | A code block's language; in Space settings, the chat a space's reminders go to by default |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
 | `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action`; the chats in a topic's Telegram menu |
 | `Message` | Topics chat panel, transcripts, comment threads |

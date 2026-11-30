@@ -62,6 +62,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
                 title: t.title.clone(),
                 links: t.telegram.clone(),
                 requested: t.telegram_requested,
+                reminders: t.reminders_to.clone(),
             }
             NewNoteButton { topic: t.id.clone() }
         }

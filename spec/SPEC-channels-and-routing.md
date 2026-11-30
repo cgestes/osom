@@ -125,7 +125,7 @@ Resolution order for a reminder written in folder `F` of Space `S` (`osom_topics
 3. The table's `/` row: the space's default.
 4. The Telegram DM of the person who connected the space's bot.
 
-The table has its own columns so it is never read as a channel map. It names no bot: the space's bot sends. Each topic's Calendar shows where each reminder goes.
+The table has its own columns so it is never read as a channel map. It names no bot: the space's bot sends. A `Chat ID` of `DM` is the DM of the person who connected the bot, so the app can choose it without knowing their Telegram ID. Each topic's Calendar shows where each reminder goes. A topic's Telegram menu (**Reminders go to**) writes or removes the topic's row, and Space settings (**Reminders**) writes or removes the `/` row, through the copy of the space open in the window.
 
 ## Code Style
 

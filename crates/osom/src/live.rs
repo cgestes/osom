@@ -618,6 +618,11 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         vault_path,
         telegram: telegram_links(&d.routes, &t.id),
         telegram_requested: d.requests.iter().any(|r| r.topic == t.id),
+        reminders_to: (t.kind == Kind::Folder).then(|| ReminderChats {
+            automatic: cx.destinations.automatic(&t.id).label,
+            chosen: cx.destinations.chosen(&t.id).map(|c| c.chat.clone()),
+            choices: cx.destinations.choices(),
+        }),
         children: t.children.iter().map(|c| live_topic(c, cx)).collect(),
         ..Default::default()
     }

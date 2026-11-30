@@ -2,7 +2,10 @@
 //! each with Open in Telegram, Send test and Unlink, and the dialog that
 //! links one. A link is a row of the space README's channel map
 //! (`osom_topics::routes`). A new group goes through the agent's bot
-//! (`osom_topics::telegram`), and `live::link_groups` finishes it.
+//! (`osom_topics::telegram`), and `live::link_groups` finishes it. Under
+//! **Reminders go to**, the menu picks the chat the topic's reminders are
+//! sent to: Automatic, or a chat of its own, a row of the README's
+//! "Reminders → chat" table (`osom_topics::delivery`).
 use super::*;
 use margin_ui::{Align, MenuButton, MenuItem, MenuSection, MenuSeparator};
 use std::future::Future;
@@ -18,7 +21,7 @@ pub(super) struct QueuedAsk {
 
 /// Change the space README and save it on the version read; `edit` returns
 /// `None` when there is nothing to change.
-async fn edit_readme(space: &hub::Space, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
+pub(crate) async fn edit_readme(space: &hub::Space, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
     let page = space.read_optional("README.md").await?;
     let (text, etag) = page.map(|p| (p.text, p.etag)).unwrap_or_default();
     if let Some(changed) = edit(&text) {
@@ -109,7 +112,13 @@ fn telegram_tip(links: usize, requested: bool) -> String {
 /// to the topic. Its menu lists them, each with Open in Telegram, Send test
 /// and Unlink, then a pending group request with Cancel, and Link Telegram….
 #[component]
-pub(super) fn TopicTelegram(id: String, title: String, links: Vec<TelegramLink>, requested: bool) -> Element {
+pub(super) fn TopicTelegram(
+    id: String,
+    title: String,
+    links: Vec<TelegramLink>,
+    requested: bool,
+    #[props(default)] reminders: Option<ReminderChats>,
+) -> Element {
     let ui = use_context::<Ui>();
     let busy = use_signal(|| false);
     let notice = use_signal(|| None::<String>);
@@ -226,9 +235,58 @@ pub(super) fn TopicTelegram(id: String, title: String, links: Vec<TelegramLink>,
                     linking.set(true);
                 },
             }
+            if let Some(reminders) = reminders {
+                MenuSeparator {}
+                RemindersTo { topic: id.clone(), reminders, busy: busy(),
+                    onchoose: move |(topic, to): (String, Option<model::ChatChoice>)| {
+                        change_readme(ui, busy, notice, move |text| {
+                            let to = to.as_ref().map(|c| (c.label.as_str(), c.chat.as_str()));
+                            let changed = model::set_reminder_chat(text, &topic, to);
+                            (changed != text).then_some(changed)
+                        }, || {});
+                    },
+                }
+            }
         }
         if linking() {
             LinkTelegramDialog { id, title, links, requested, onclose: move |()| linking.set(false) }
+        }
+    }
+}
+
+/// The chat a topic's reminders go to, in its Telegram menu: Automatic (its
+/// linked chat, a parent's, or the space's default), or one of the chats
+/// it can choose. The chosen one has a check.
+#[component]
+fn RemindersTo(
+    topic: String,
+    reminders: ReminderChats,
+    busy: bool,
+    /// The topic, and the chat it chose; `None` for Automatic.
+    onchoose: EventHandler<(String, Option<model::ChatChoice>)>,
+) -> Element {
+    let automatic = reminders.chosen.is_none();
+    let mark = |chosen: bool| chosen.then_some(Icon::Check);
+    rsx! {
+        MenuSection { label: "Reminders go to" }
+        div { id: "topic-reminders-to", role: "listbox", aria_label: "Where this topic's reminders go",
+            MenuItem { id: "topic-reminders-automatic", label: format!("Automatic · {}", reminders.automatic),
+                icon: mark(automatic), option: true, selected: automatic, disabled: busy,
+                onclick: {
+                    let topic = topic.clone();
+                    move |_| if !automatic { onchoose.call((topic.clone(), None)) }
+                } }
+            for choice in reminders.choices {
+                {
+                    let chosen = reminders.chosen.as_deref() == Some(choice.chat.as_str());
+                    let topic = topic.clone();
+                    rsx! {
+                        MenuItem { key: "{choice.chat}", id: format!("topic-reminders-{}", choice.chat), label: choice.label.clone(),
+                            icon: mark(chosen), option: true, selected: chosen, disabled: busy,
+                            onclick: move |_| if !chosen { onchoose.call((topic.clone(), Some(choice.clone()))) } }
+                    }
+                }
+            }
         }
     }
 }

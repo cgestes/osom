@@ -5,6 +5,7 @@ mod fields;
 mod google;
 mod group_privacy;
 mod people;
+mod reminders;
 mod telegram;
 
 use super::*;
@@ -20,6 +21,7 @@ use hub::{
 };
 use hub::GoogleService;
 use people::BotPeople;
+use reminders::SpaceReminders;
 pub(crate) use telegram::{BotEntry, TelegramOnboarding};
 
 /// What a finished sign-in asked Google for. An older gateway does not say,
@@ -438,7 +440,7 @@ pub(super) fn SpaceSettings(
                         if data.telegram.is_empty() {
                             p { class: "m-0 type-ui text-muted", "Chat with this space’s agent in Telegram." }
                         }
-                        for bot in data.telegram {
+                        for bot in data.telegram.clone() {
                             BotRow { key: "{bot.channel}", bot, busy: busy(), gateway: ui.live, space_id: space.id.clone(),
                                 ontest: move |bot| wizard.set(Some(BotEntry::Test(bot))),
                                 onremove: move |channel| action.call(Action::RemoveBot(channel)),
@@ -447,6 +449,9 @@ pub(super) fn SpaceSettings(
                                 onlookup: move |(channel, token)| action.call(Action::LookUpNames(channel, token)),
                             }
                         }
+                    }
+                    if !data.telegram.is_empty() {
+                        SpaceReminders { space_id: space.id.clone(), bots: data.telegram.clone() }
                     }
                     Card { class: "flex flex-col gap-2",
                         div { class: "flex flex-wrap items-center justify-between gap-2 [&>h3]:mb-0",

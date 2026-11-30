@@ -8,6 +8,9 @@
 //! 3. the space's default: the table's `/` row;
 //! 4. the Telegram DM of the person who connected the space's bot.
 //!
+//! A `Chat ID` of `DM` is the DM of the person who connected the bot,
+//! whoever that is: the app needn't know their Telegram ID to choose it.
+//!
 //! The table has its own columns (`Folder`, `Send reminders to`, `Chat ID`),
 //! so it is never read as a channel map: it says where reminders are sent,
 //! not where a chat's messages are filed. Which bot sends them is not
@@ -24,6 +27,9 @@ const LABEL: &str = "Send reminders to";
 const CHAT_ID: &str = "Chat ID";
 /// What a row's `Deliver to` says, and what Osom calls the DM.
 pub const DM: &str = "Telegram DM";
+/// The `Chat ID` that stands for the DM of the person who connected the
+/// space's bot.
+pub const OWNER_DM: &str = "DM";
 
 /// One row of the "Reminders → chat" table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +40,16 @@ pub struct ReminderChat {
     /// How the chat is called: `Telegram · Car`, `Telegram DM · Cedric`.
     pub label: String,
     /// Its Telegram chat id: a group's (`-100…`), a forum topic's
-    /// (`-100…:2`), or a person's for their DM.
+    /// (`-100…:2`), or a person's for their DM; [`OWNER_DM`] for the DM of
+    /// the person who connected the bot.
+    pub chat: String,
+}
+
+/// A chat reminders can be sent to, as a picker offers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatChoice {
+    pub label: String,
+    /// A Telegram chat id, or [`OWNER_DM`].
     pub chat: String,
 }
 
@@ -68,8 +83,9 @@ pub fn reminder_chats(readme: &str) -> Vec<ReminderChat> {
         .iter()
         .filter_map(|r| {
             let chat = t.get(r, CHAT_ID).trim().to_owned();
+            let chat = if chat.eq_ignore_ascii_case(OWNER_DM) { OWNER_DM.to_owned() } else { chat };
             let folder = folder_cell(t.column(FOLDER).and_then(|c| r.get(c))?)?;
-            is_telegram_chat(&chat).then(|| ReminderChat { folder, label: t.get(r, LABEL).trim().to_owned(), chat })
+            (chat == OWNER_DM || is_telegram_chat(&chat)).then(|| ReminderChat { folder, label: t.get(r, LABEL).trim().to_owned(), chat })
         })
         .collect()
 }
@@ -198,37 +214,86 @@ impl Destinations {
         self.chats.iter().find(|c| c.folder == folder)
     }
 
+    /// The chat id `chat` (a table's or a map's) stands for: [`OWNER_DM`]
+    /// is the owner's, while known.
+    fn chat_of(&self, chat: &str) -> Option<String> {
+        if chat == OWNER_DM { self.owner.clone() } else { Some(chat.to_owned()) }
+    }
+
+    fn sent_to(&self, label: &str, chat: &str, why: Why) -> Delivery {
+        Delivery { label: label.to_owned(), chat: self.chat_of(chat), why }
+    }
+
+    fn owners_dm(&self, why: Why) -> Delivery {
+        Delivery { label: DM.into(), chat: self.owner.clone(), why }
+    }
+
     /// The space's default: the `/` row, else the owner's DM.
     pub fn default(&self) -> Delivery {
         match self.set("") {
-            Some(c) => Delivery { label: c.label.clone(), chat: Some(c.chat.clone()), why: Why::Default },
-            None => Delivery { label: DM.into(), chat: self.owner.clone(), why: Why::Owner },
+            Some(c) => self.sent_to(&c.label, &c.chat, Why::Default),
+            None => self.owners_dm(Why::Owner),
         }
     }
 
     /// The DM a row's `Telegram DM` means: the default's when it is a DM,
     /// else the owner's.
     fn dm(&self) -> Delivery {
-        match self.default() {
-            d @ Delivery { chat: Some(_), .. } if d.chat.as_deref().is_some_and(is_dm) => Delivery { why: Why::Row, ..d },
-            _ => Delivery { label: DM.into(), chat: self.owner.clone(), why: Why::Row },
+        match self.set("") {
+            Some(c) if c.chat == OWNER_DM || is_dm(&c.chat) => self.sent_to(&c.label, &c.chat, Why::Row),
+            _ => self.owners_dm(Why::Row),
         }
     }
 
     /// Where the reminders of `folder` (`car/mazda-3`, `""` for the space)
     /// go when their row doesn't say.
     pub fn folder(&self, folder: &str) -> Delivery {
+        self.walk(folder, true)
+    }
+
+    /// Where `folder`'s reminders would go without its own row in the
+    /// table: its linked chat, a parent's, or the default. For the space
+    /// itself (`""`), the owner's DM.
+    pub fn automatic(&self, folder: &str) -> Delivery {
+        match folder.trim_matches('/') {
+            "" => self.owners_dm(Why::Owner),
+            folder => self.walk(folder, false),
+        }
+    }
+
+    /// The chat `folder`'s own row in the table names, if it has one.
+    pub fn chosen(&self, folder: &str) -> Option<&ReminderChat> {
+        self.set(folder.trim_matches('/'))
+    }
+
+    fn walk(&self, folder: &str, own_row: bool) -> Delivery {
         let mut at = folder.trim_matches('/');
+        let mut own = true;
         while !at.is_empty() {
-            if let Some(c) = self.set(at) {
-                return Delivery { label: c.label.clone(), chat: Some(c.chat.clone()), why: Why::Set(at.into()) };
+            if let Some(c) = self.set(at).filter(|_| own_row || !own) {
+                return self.sent_to(&c.label, &c.chat, Why::Set(at.into()));
             }
             if let Some(r) = self.routes.iter().find(|r| r.target == at) {
-                return Delivery { label: r.label.clone(), chat: Some(r.channel.clone()), why: Why::Linked(at.into()) };
+                return self.sent_to(&r.label, &r.channel, Why::Linked(at.into()));
             }
+            own = false;
             at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
         self.default()
+    }
+
+    /// The chats a picker offers: the DM of the person who connected the
+    /// bot, then the chats the table names, then the Telegram chats the
+    /// channel map links, each once.
+    pub fn choices(&self) -> Vec<ChatChoice> {
+        let mut out = vec![ChatChoice { label: DM.into(), chat: OWNER_DM.into() }];
+        let table = self.chats.iter().map(|c| (&c.label, &c.chat));
+        for (label, chat) in table.chain(self.routes.iter().map(|r| (&r.label, &r.channel))) {
+            if !out.iter().any(|c| c.chat == *chat) {
+                out.push(ChatChoice { label: label.clone(), chat: chat.clone() });
+            }
+        }
+        out
     }
 
     /// Where a reminder written in `folder`, whose row's `Deliver to` says
@@ -243,7 +308,7 @@ impl Destinations {
         }
         let named = |label: &str| label.trim().eq_ignore_ascii_case(&asked);
         if let Some(c) = self.chats.iter().find(|c| named(&c.label)) {
-            return Delivery { label: c.label.clone(), chat: Some(c.chat.clone()), why: Why::Row };
+            return self.sent_to(&c.label, &c.chat, Why::Row);
         }
         if let Some(r) = self.routes.iter().find(|r| named(&r.label)) {
             return Delivery { label: r.label.clone(), chat: Some(r.channel.clone()), why: Why::Row };
@@ -343,6 +408,38 @@ mod tests {
         assert_eq!(to(&Destinations::new(&nikki, Some(CEDRIC)).deliver("car", "telegram dm")), ("Telegram DM · Nikki", Some("4242")));
         let group = set_reminder_chat(README, "", Some(("Telegram · Pregnancy", "-5562609658")));
         assert_eq!(to(&Destinations::new(&group, Some(CEDRIC)).deliver("car", "Telegram DM")), (DM, Some(CEDRIC)));
+    }
+
+    #[test]
+    fn dm_in_the_table_is_whoever_connected_the_bot() {
+        let set = set_reminder_chat(README, "wedding", Some((DM, OWNER_DM)));
+        assert!(set.contains("| `wedding/` | Telegram DM | DM |"), "{set}");
+        assert_eq!(reminder_chats(&set)[0].chat, OWNER_DM);
+        let wedding = Destinations::new(&set, Some(CEDRIC)).folder("wedding");
+        assert_eq!((to(&wedding), wedding.why.clone()), ((DM, Some(CEDRIC)), Why::Set("wedding".into())));
+        assert_eq!(to(&Destinations::new(&set, None).folder("wedding")), (DM, None), "known once the gateway says who");
+        let lower = set.replace("| DM |", "| dm |");
+        assert_eq!(reminder_chats(&lower)[0].chat, OWNER_DM, "any case");
+    }
+
+    #[test]
+    fn a_picker_offers_automatic_and_each_chat_once() {
+        let set = set_reminder_chat(README, "trips/antalya-2026", Some(("Telegram \"Tui\" group", "-1005709073161")));
+        let at = Destinations::new(&set, Some(CEDRIC));
+        assert_eq!(at.chosen("trips/antalya-2026").map(|c| c.chat.as_str()), Some("-1005709073161"));
+        assert_eq!(at.chosen("trips"), None);
+        let auto = at.automatic("trips/antalya-2026");
+        assert_eq!((to(&auto), auto.why.clone()), (("Telegram trips topic", Some("-1005750174301:2")), Why::Linked("trips/antalya-2026".into())), "without its own row");
+        assert_eq!(at.automatic("").why, Why::Owner, "the space's own automatic is the DM");
+
+        let choices: Vec<(String, String)> = at.choices().into_iter().map(|c| (c.label, c.chat)).collect();
+        let labels: Vec<&str> = choices.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(
+            labels,
+            [DM, "Telegram \"Tui\" group", "Telegram car / Mazda group", "Telegram car group (old)", "Telegram Nikki group", "Telegram trips topic"],
+            "the DM first, a chat linked twice once, and no Slack channel"
+        );
+        assert_eq!(choices[0].1, OWNER_DM);
     }
 
     #[test]

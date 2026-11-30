@@ -767,6 +767,54 @@ fn a_topic_lists_its_telegram_chats_and_links_a_group_the_bot_is_in() {
 }
 
 #[test]
+fn a_topics_telegram_menu_picks_where_its_reminders_go() {
+    use margin_editor::testing::{attribute, bounds, has, tap, text};
+
+    let workspace = |chosen: Option<&str>| Workspace {
+        topics: vec![TopicView {
+            id: "wedding".into(),
+            title: "Wedding".into(),
+            vault_path: "wedding/".into(),
+            telegram: vec![TelegramLink { chat_id: "-5358038143".into(), label: "Telegram Nikki group".into() }],
+            reminders_to: Some(ReminderChats {
+                automatic: "Telegram Nikki group".into(),
+                chosen: chosen.map(Into::into),
+                choices: vec![
+                    osom_topics::ChatChoice { label: "Telegram DM".into(), chat: "DM".into() },
+                    osom_topics::ChatChoice { label: "Telegram Nikki group".into(), chat: "-5358038143".into() },
+                    osom_topics::ChatChoice { label: "Telegram · Car".into(), chat: "-1001".into() },
+                ],
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let show = |width, chosen| test_support::window_showing(Start::new(Some("wedding"), None, None), (width, 860), workspace(chosen));
+    let mut doc = show(1320, None);
+    tap(&mut doc, "topic-telegram");
+    let picker = text(&doc, "topic-reminders-to");
+    assert!(picker.contains("Automatic · Telegram Nikki group") && picker.contains("Telegram DM") && picker.contains("Telegram · Car"), "{picker}");
+    assert_eq!(attribute(&doc, "topic-reminders-automatic", "aria-selected").as_deref(), Some("true"), "no row of its own: Automatic");
+    assert_eq!(attribute(&doc, "topic-reminders-DM", "aria-selected").as_deref(), Some("false"));
+    tap(&mut doc, "topic-reminders-DM");
+    assert!(has(&doc, "topic-telegram-menu"), "choosing keeps the menu open while the README is saved");
+
+    let mut doc = show(390, Some("DM"));
+    tap(&mut doc, "topic-telegram");
+    assert_eq!(attribute(&doc, "topic-reminders-DM", "aria-selected").as_deref(), Some("true"), "its row names the DM");
+    assert_eq!(attribute(&doc, "topic-reminders-automatic", "aria-selected").as_deref(), Some("false"));
+    let [x, _, w, _] = bounds(&doc, "topic-telegram-menu");
+    assert!(x >= 0.0 && x + w <= 390.0, "menu at {x} wide {w}");
+
+    // A page topic's reminders go with its folder: no picker.
+    let mut page = workspace(None);
+    page.topics[0].reminders_to = None;
+    let mut doc = test_support::window_showing(Start::new(Some("wedding"), None, None), (1320, 860), page);
+    tap(&mut doc, "topic-telegram");
+    assert!(!has(&doc, "topic-reminders-to"));
+}
+
+#[test]
 fn the_status_menu_hangs_on_screen_and_closes_itself() {
     use blitz_traits::shell::Viewport;
     use dioxus_native::{DioxusDocument, DocumentConfig};

@@ -140,7 +140,22 @@ pub struct TopicView {
     /// Osom asked the bot for this topic's Telegram group, and the user has
     /// not chosen it yet.
     pub telegram_requested: bool,
+    /// Where a folder's reminders go, and the choices its Telegram menu
+    /// offers; `None` for a page topic, whose reminders go with its folder.
+    pub reminders_to: Option<ReminderChats>,
     pub children: Vec<TopicView>,
+}
+
+/// Where a topic's reminders go: Automatic, or the chat its row in the
+/// space README's "Reminders → chat" table names (`osom_topics::Destinations`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReminderChats {
+    /// The chat Automatic gives: its linked chat, a parent's, or the
+    /// space's default.
+    pub automatic: String,
+    /// The chat its own row names (a chat id, or `DM`); `None` for Automatic.
+    pub chosen: Option<String>,
+    pub choices: Vec<osom_topics::ChatChoice>,
 }
 
 impl TopicView {

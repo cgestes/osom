@@ -298,4 +298,12 @@ fn the_calendar_says_which_chat_each_reminder_goes_to() {
         "a blank row goes to the topic's chat, `Telegram DM` to the default DM"
     );
     assert_eq!(sent_to("house"), ["Telegram DM · Sam"], "a topic with no chat gets the space's default");
+
+    // The Telegram menu's picker: Automatic is what the topic gets without a row of its own.
+    let picker = |id: &str| live_topic(data.topics.iter().find(|t| t.id == id).unwrap(), &cx).reminders_to.unwrap();
+    let car = picker("car");
+    assert_eq!((car.automatic.as_str(), car.chosen), ("Telegram · Car", None));
+    let labels: Vec<String> = car.choices.into_iter().map(|c| c.label).collect();
+    assert_eq!(labels, ["Telegram DM", "Telegram DM · Sam", "Telegram · Car"]);
+    assert_eq!(picker("house").automatic, "Telegram DM · Sam");
 }
