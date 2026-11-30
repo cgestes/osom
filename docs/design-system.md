@@ -55,7 +55,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | Component | When | API |
 | --- | --- | --- |
 | `Dialog` | A task over the window: New topic, Link to Telegram, Connection. A header (crumb, title in `type-title`, meta line, an action such as Close), a body that scrolls, an optional footer. | `Dialog { id, label, title, crumb?, meta?, width? = "max-w-[520px]", action?: Element, footer?: Element, onclose, children }` |
-| `DialogFrame` | A dialog that lays out its own panel (Spaces, which switches between a list and a space's settings). The backdrop (`bg-scrim`) and the focused panel; Escape and a click outside call `onclose`. | `DialogFrame { id, label, sizing? = "max-w-[520px] max-h-[85vh]", inset? = "p-5", labelledby?, onclose, onescape?, children }` |
+| `DialogFrame` | A dialog that lays out its own panel (Spaces, which switches between a list and a space's settings). The backdrop (`bg-scrim`) and the focused panel; Escape and a click outside call `onclose`. On a phone-width window every dialog is a full-screen sheet with 44 px buttons. | `DialogFrame { id, label, sizing? = "max-w-[520px] max-h-[85vh]", inset? = "p-5", labelledby?, onclose, onescape?, children }` |
 
 ### Popovers, menus, toolbars
 

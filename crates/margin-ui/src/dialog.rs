@@ -6,8 +6,10 @@ use crate::prelude::*;
 /// when it opens, so Escape reaches it wherever the focus was. Escape and a
 /// click outside the panel call `onclose` (`onescape`, when given, takes
 /// Escape), which decides whether the dialog may close. `sizing` bounds the
-/// panel; `inset` is the room left around it. The panel lays out its own
-/// children: `Dialog` gives it a header, a body and a footer.
+/// panel; `inset` is the room left around it. On a phone-width window the
+/// panel fills the screen as a sheet and its buttons grow to 44 px touch
+/// targets. The panel lays out its own children: `Dialog` gives it a header,
+/// a body and a footer.
 #[component]
 pub fn DialogFrame(
     id: &'static str,
@@ -23,7 +25,7 @@ pub fn DialogFrame(
     rsx! {
         div {
             id: "{id}-backdrop",
-            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center {inset} bg-scrim",
+            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center {inset} max-sm:p-0 bg-scrim",
             onclick: move |_| onclose.call(()),
             onkeydown: move |e| {
                 if e.key() == Key::Named(NamedKey::Escape) {
@@ -37,7 +39,7 @@ pub fn DialogFrame(
                 aria_modal: "true",
                 aria_label: "{label}", aria_labelledby: labelledby,
                 tabindex: "-1",
-                class: "w-full {sizing} flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden outline-none",
+                class: "w-full {sizing} flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden outline-none max-sm:max-w-none max-sm:max-h-none max-sm:h-full max-sm:rounded-none max-sm:border-0 max-sm:[&_button]:min-h-11",
                 onmounted: move |e| focus_mounted(&e),
                 onclick: move |e| e.stop_propagation(),
                 {children}
