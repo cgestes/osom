@@ -41,7 +41,7 @@ use topic::*;
 use margin_ui as ui;
 use margin_ui::{
     self, Badge, Banner, Button, Card, CardTitle, Channel, CheckItem, CheckOption, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
-    Field, Message, MessageStyle, NavItem, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
+    Field, Message, MessageStyle, NavItem, QrCode, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
     Tone, Variant,
 };
 use margin_runtime::worker::{ApprovalReply, batch, turn_with_approval};

@@ -122,6 +122,12 @@ fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
             CopyLine { label: "When it asks for a name", value: name }
             CopyLine { label: "When it asks for a username", value: suggested_username(&space.id) }
         }
+        if !cfg!(target_os = "ios") {
+            div { class: "flex items-center gap-3",
+                QrCode { text: BOTFATHER_CREATE, label: "QR code that opens BotFather", size: 112 }
+                span { class: "type-hint text-muted", "Telegram on your phone? Scan this to open BotFather there." }
+            }
+        }
         p { class: "m-0 text-small leading-relaxed text-muted", "You can change the suggested names. If the username is taken, add a number before “bot”. Copy the token from BotFather’s last reply." }
         div { class: STEP_FOOTER, Button { id: "telegram-have-token", label: "I have a bot token", text: "I have a bot token", icon: Icon::Arrow, class: "ml-auto flex-row-reverse",
             variant: if opened() { Variant::Primary } else { Variant::Default }, onclick: move |_| onnext.call(false) } }
@@ -253,7 +259,13 @@ fn StartTap(
             Button { id: "telegram-open-start", label: format!("Open @{} in Telegram", bot.username), text: "Open the bot and tap Start", icon: Icon::Open,
                 variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&open) }
         }
-        Rows { CopyLine { label: "Telegram on another device? Open this link there", value: link.clone() } }
+        if !cfg!(target_os = "ios") {
+            div { class: "flex items-center gap-3",
+                QrCode { text: link.clone(), label: "QR code with the bot's one-time Start link", size: 128 }
+                span { class: "type-hint text-muted", "Telegram on your phone? Scan this with it, then tap Start." }
+            }
+        }
+        Rows { CopyLine { label: "Or copy the link to another device", value: link.clone() } }
         match status {
             Ok(waiting) => rsx! { div { id: "telegram-start-status", role: "status", class: "type-hint text-muted", "{waiting}" } },
             Err(problem) => rsx! {
