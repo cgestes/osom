@@ -212,6 +212,24 @@ fn a_sent_entry_is_never_rewritten() {
 }
 
 #[test]
+fn this_devices_own_edit_coming_back_is_not_pulled() {
+    let server = Fake::with(&[("a.md", "1\n"), ("b.md", "b\n")]);
+    let (_t, r) = replica();
+    r.sync(&server).unwrap();
+    write(&r, "a.md", "1\n2\n");
+    let stamp = |r: &Replica| r.list().unwrap().into_iter().find(|f| f.path == "a.md").unwrap().stamp;
+    let before = stamp(&r);
+    let rep = r.sync(&server).unwrap();
+    assert_eq!((rep.sent, rep.pulled.len()), (1, 0), "{rep:?}");
+    assert_eq!(stamp(&r), before, "the copy's file is left as it was");
+    // The pull noted the server's blob: another device's later edit still comes.
+    server.server_edit("a.md", Some("1\n2\n3\n"));
+    assert_eq!(r.sync(&server).unwrap().pulled, ["a.md"]);
+    assert_eq!(text(&r, "a.md").as_deref(), Some("1\n2\n3\n"));
+    assert_ne!(stamp(&r), before);
+}
+
+#[test]
 fn a_pull_brings_others_edits_and_deletions() {
     let server = Fake::with(&[("a.md", "1\n"), ("b.md", "b\n")]);
     let (_t, r) = replica();

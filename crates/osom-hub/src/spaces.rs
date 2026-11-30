@@ -167,6 +167,24 @@ impl State {
 pub struct LocalFile {
     pub path: String,
     pub size: u64,
+    /// Changes whenever the file's bytes do, read without them ([`stamp`]).
+    pub stamp: String,
+}
+
+/// A file's stamp: its modification time, inode and size. Every write puts
+/// a new file in place ([`write_atomic`]), with a new inode, so a file's
+/// stamp never comes back once its bytes change.
+fn stamp(meta: &std::fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}.{:09}-{}-{}", meta.mtime(), meta.mtime_nsec(), meta.ino(), meta.len())
+    }
+    #[cfg(not(unix))]
+    {
+        let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+        format!("{}.{:09}-{}", modified.as_secs(), modified.subsec_nanos(), meta.len())
+    }
 }
 
 /// The version of a file's bytes: what a write must match to go through.
@@ -326,6 +344,7 @@ impl Replica {
                     out.push(LocalFile {
                         path: slash_path(rel),
                         size: meta.len(),
+                        stamp: stamp(&meta),
                     });
                 }
             }
@@ -615,7 +634,14 @@ impl Replica {
         }
         for (path, file) in fetched {
             let target = self.dir.join("files").join(&path);
+            // A file the copy already holds as the server does (this
+            // device's own edit, coming back) is left as it is: nothing
+            // changed, so nothing was pulled.
+            let unchanged = file
+                .as_ref()
+                .is_some_and(|(_, bytes)| read_file(&target).ok().flatten().as_deref() == Some(bytes.as_slice()));
             let applied = crash_point("pull: file").and_then(|()| match &file {
+                _ if unchanged => Ok(()),
                 Some((_, bytes)) => write_atomic(&target, bytes),
                 None => remove_file(&target),
             });
@@ -628,7 +654,9 @@ impl Replica {
                 Some((blob, _)) => state.blobs.insert(path.clone(), blob),
                 None => state.blobs.remove(&path),
             };
-            report.pulled.push(path);
+            if !unchanged {
+                report.pulled.push(path);
+            }
         }
         for path in gone {
             if complete {

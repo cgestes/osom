@@ -1,7 +1,6 @@
 //! A document or a stored conversation, opened in its own pane.
 use super::*;
 use margin_editor::{Note, NoteStore, PageFiles, PageSource, Store};
-use margin_core::files::{FileFuture, Versioned, WriteError};
 
 /// Where a pane's back button returns to.
 pub(super) fn back_label(ui: &Ui) -> &'static str {
@@ -60,71 +59,12 @@ pub(super) fn use_open_page(ui: Ui) -> Callback<String> {
     use_callback(move |path: String| ui.open(Pane::Doc(path)))
 }
 
-/// The saves of a pane's page: (started, finished).
-pub(super) type Saves = watch::Sender<(u64, u64)>;
-
-/// What a pane's editor writes through: after each save of its page, the
-/// window rereads the space, so the topic around the pane shows what was
-/// saved (a note's title in the Notes list, a list's ticked items).
-pub(super) struct Rereading {
-    files: Arc<dyn PageFiles>,
-    page: String,
-    saves: Saves,
-}
-
-impl Rereading {
-    pub(super) fn new(files: Arc<dyn PageFiles>, page: &str, saves: Saves) -> Self {
-        Self { files, page: page.into(), saves }
-    }
-}
-
-impl PageFiles for Rereading {
-    fn read(&self, path: String) -> FileFuture<Result<Option<Versioned>, String>> {
-        self.files.read(path)
-    }
-
-    fn write(&self, path: String, text: String, etag: Option<String>) -> FileFuture<Result<Option<String>, WriteError>> {
-        let page = path == self.page;
-        if page {
-            self.saves.send_if_modified(|(started, _)| {
-                *started += 1;
-                false
-            });
-        }
-        let (written, saves) = (self.files.write(path, text, etag), self.saves.clone());
-        Box::pin(async move {
-            let result = written.await;
-            if page {
-                saves.send_modify(|(_, finished)| *finished += 1);
-            }
-            result
-        })
-    }
-}
-
-/// Reread the space after each save the returned sender counts
-/// (`Rereading`). The window listens, not the pane, until the pane and its
-/// saves are gone; then once more if a save was cut short by closing the
-/// pane, as it may have reached the space all the same.
-pub(super) fn use_reread_on_save(ui: Ui) -> Saves {
-    use_hook(move || {
-        let (saves, mut seen) = watch::channel((0u64, 0u64));
-        ui.spawn_refresh(async move {
-            while seen.changed().await.is_ok() {
-                ui.reload_space.call(());
-            }
-            let (started, finished) = *seen.borrow();
-            if started > finished {
-                ui.reload_space.call(());
-            }
-        });
-        saves
-    })
-}
-
 /// The editor on an opened page, in Rich view: it saves through `files`
 /// (the space when `None`) unless `options` make it read-only, the comment
-/// agent answers its comments, and its links open pages in the app.
+/// agent answers its comments, and its links open pages in the app. The
+/// space tells the window of each save (`hub::Changed::Saved`), and the
+/// window reads the saved page again, so the topic around the pane shows
+/// it: a note's title in the Notes list, a list's ticked items.
 pub(super) fn page_editor(ui: &Ui, page: Page, files: Option<Arc<dyn PageFiles>>, bar: HostBar, open_page: Callback<String>, options: NotebookOptions) -> Element {
     let pair_hint = if cfg!(target_arch = "wasm32") {
         "Osom is not paired with ZeroClaw: enter a pairing code in the chat panel."
@@ -146,7 +86,7 @@ pub(super) fn page_editor(ui: &Ui, page: Page, files: Option<Arc<dyn PageFiles>>
 /// Where a page's editor sits below the topic's header.
 pub(super) const DOC_PANE: &str = "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]";
 
-/// A page in the editor, below the topic's header.
+/// A page in the editor, below the topic's header. It saves to the space.
 #[component]
 pub(super) fn DocPane(path: String) -> Element {
     let ui = use_context::<Ui>();
@@ -157,7 +97,6 @@ pub(super) fn DocPane(path: String) -> Element {
     };
     let opened = use_page(path.clone());
     let open_page = use_open_page(ui);
-    let saves = use_reread_on_save(ui);
     let back_to = back_label(&ui);
     let onback = use_callback(move |_| ui.open(Pane::Tab));
     let host = HostBar {
@@ -168,14 +107,11 @@ pub(super) fn DocPane(path: String) -> Element {
     match opened() {
         None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.open(Pane::Tab) } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
-        Some(Ok(page)) => {
-            let files = ui.live().and_then(|l| l.space).map(|space| Arc::new(Rereading::new(Arc::new(space), &page.path, saves)) as Arc<dyn PageFiles>);
-            rsx! {
-                div { class: DOC_PANE,
-                    {page_editor(&ui, page, files, host, open_page, NotebookOptions { anchor: anchor.clone(), ..Default::default() })}
-                }
+        Some(Ok(page)) => rsx! {
+            div { class: DOC_PANE,
+                {page_editor(&ui, page, None, host, open_page, NotebookOptions { anchor: anchor.clone(), ..Default::default() })}
             }
-        }
+        },
     }
 }
 
@@ -388,5 +324,60 @@ mod tests {
         assert!(!reply.body.contains(file::request::FENCE), "the edit block never shows");
         let on_server = file::Sidecar::parse(&on_server.expect("comment file on the server").text).unwrap();
         assert_eq!(on_server.threads[0].messages.len(), 2, "your comment and the answer");
+    }
+
+    /// A page saved in its pane shows in the topic's Docs and Lists: the
+    /// space tells the window of the save, and the window reads the page.
+    #[test]
+    fn a_saved_page_shows_in_docs_and_lists() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{click, commit_text, has, select, tap, text, value};
+        use osom_hub::{SpaceApi, spaces::Replica};
+
+        let dir = tempfile::tempdir().unwrap();
+        let space = Space::with(Replica::open(dir.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+        hub::block_on(async {
+            space.write("car/README.md", "# Car\n", None).await.unwrap();
+            space.write("car/todo.md", "# Todo\n\n- [ ] Tyres\n", None).await.unwrap();
+        });
+        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::for_web(Some("car"), Some("lists"), None) });
+        let config = DocumentConfig { viewport: Some(viewport), font_ctx: Some(margin_ui::typefaces::fonts()), ..Default::default() };
+        let mut doc = DioxusDocument::new(dom, config);
+        doc.initial_build();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.error.set(None);
+            ui.live.set(Some(Live {
+                endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
+                space: Some(space.clone()),
+                zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
+            }));
+            ui.start_sync.call(Some(space.clone()));
+            ui.refresh.call(());
+        });
+        // (Docs row, Lists title) of the page, as the window shows them.
+        let shown = |doc: &DioxusDocument| {
+            doc.vdom.in_scope(ScopeId::APP, || {
+                let ws = consume_context::<Ui>().ws.peek().clone()?;
+                let car = ws.find("car")?;
+                Some((car.docs.iter().find(|d| d.name == "todo.md")?.meta.clone(), car.lists.first()?.title.clone()))
+            })
+        };
+        settle(&mut doc, Duration::from_secs(10), |doc| shown(doc).is_some());
+        assert_eq!(shown(&doc), Some(("Todo · 1 KB".into(), "Todo".into())));
+
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().open(Pane::Doc("car/todo.md".into())));
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "note-title"));
+        click(&mut doc, "note-title");
+        let end = value(&doc, "note-title").len();
+        select(&doc, "note-title", [end; 2]);
+        commit_text(&mut doc, " list");
+        tap(&mut doc, "save-page");
+        settle(&mut doc, Duration::from_secs(10), |doc| shown(doc).is_some_and(|(_, title)| title == "Todo list"));
+        assert!(text(&doc, "mode-bar").contains("Saved"), "{}", text(&doc, "mode-bar"));
+        assert_eq!(hub::block_on(space.read("car/todo.md")).unwrap().text, "# Todo list\n\n- [ ] Tyres\n");
+        assert_eq!(shown(&doc), Some(("Todo list · 1 KB".into(), "Todo list".into())));
     }
 }

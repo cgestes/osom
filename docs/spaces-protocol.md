@@ -107,6 +107,7 @@ POST /api/spaces/home/commits
 - An entry leaves the outbox only on `200`. A retry reuses its `change_id`.
 - After the outbox is flushed, the client applies `changes?since=` to every file with no pending entry.
 - The client follows `events` to know when to sync. Browsers read SSE through `fetch()`.
+- A client that keeps what it read rereads a file only when its `blob` in `/tree` changed.
 
 ## 5. Merge rules
 

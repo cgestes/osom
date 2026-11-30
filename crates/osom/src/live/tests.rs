@@ -76,7 +76,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &str) -> (tempfile::Te
         loading.join().unwrap().unwrap()
     });
     assert_eq!(synced.offline.is_some(), failed.is_some());
-    let loaded = osom_hub::block_on(load(&live, None)).unwrap();
+    let loaded = osom_hub::block_on(load(&live, None, &Snapshot::default())).unwrap();
     let space = live.space.as_ref().unwrap();
     let warning = sync_warning(&space.status(), space.rejected_dir().as_deref());
     (tmp, loaded, warning)
@@ -100,10 +100,10 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
         space: Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))),
         zc: Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)),
     };
-    let offline = osom_hub::block_on(load(&offline_live, None)).expect("offline boot from replica");
+    let offline = osom_hub::block_on(load(&offline_live, None, &Snapshot::default())).expect("offline boot from replica");
     assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 2);
     // An edit of the space reloads only the space, with the conversations it had.
-    let again = osom_hub::block_on(load(&offline_live, Some(offline.chats.clone()))).unwrap();
+    let again = osom_hub::block_on(load(&offline_live, Some(offline.chats.clone()), &offline.read)).unwrap();
     assert!(again.turns.is_none() && Arc::ptr_eq(&again.chats, &offline.chats));
     assert_eq!(again.ws.find("house").unwrap().agenda.len(), 2);
     assert_eq!(offline.ws.key_dates.len(), 1);
@@ -141,7 +141,7 @@ fn a_new_topic_asks_for_a_telegram_group_and_links_the_one_shared() {
         let asked = model::request_group(&readme.text, "boat", dates::now(), "telegram.home", 1);
         space.write("README.md", &asked, readme.etag.as_deref()).await.unwrap();
 
-        let mut data = load_space(&space).await.unwrap();
+        let mut data = load_space(&space, &Snapshot::default()).await.unwrap();
         assert_eq!(model::group_requests(&data.readme.as_ref().unwrap().text)[0].topic, "boat");
         let dm = "telegram_home_1000000001_cgestes";
         let shared = ChatLine {
@@ -169,4 +169,128 @@ fn a_new_topic_asks_for_a_telegram_group_and_links_the_one_shared() {
         link_groups(&space, "luc", &mut data, &chats).await.unwrap();
         assert_eq!(space.read("README.md").await.unwrap().etag, version);
     });
+}
+
+/// A space on this Mac, counting what a load reads through it.
+struct Counted {
+    space: Space,
+    reads: std::sync::Mutex<Vec<String>>,
+    lists: std::sync::atomic::AtomicUsize,
+}
+
+impl Counted {
+    /// A copy with a topic, its log, its reminders and a note.
+    fn new(dir: &Path) -> Self {
+        let space = Space::with(Replica::open(dir, "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+        osom_hub::block_on(async {
+            for (path, text) in [
+                ("README.md", "# Home\n"),
+                ("car/README.md", "# Car\n"),
+                ("car/log.md", "# Log\n"),
+                ("car/reminders.md", "| ID | What | Deadline |\n|---|---|---|\n| tyres | Tyres | 2031-05-01 |"),
+                ("car/notes/2020-01-02-0900-tyres.md", "# Tyres\n"),
+            ] {
+                space.write(path, text, None).await.unwrap();
+            }
+        });
+        Self { space, reads: Default::default(), lists: Default::default() }
+    }
+
+    /// The pages read, sorted, and the listings made since the last call.
+    fn take(&self) -> (Vec<String>, usize) {
+        let mut reads = std::mem::take(&mut *self.reads.lock().unwrap());
+        reads.sort();
+        (reads, self.lists.swap(0, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        osom_hub::block_on(self.space.write(path, text, None)).unwrap();
+    }
+}
+
+impl ReadSpace for Counted {
+    async fn list(&self) -> Result<Vec<SpaceFile>, String> {
+        self.lists.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.space.list().await
+    }
+
+    async fn read_optional(&self, path: &str) -> Result<Option<Page>, String> {
+        self.reads.lock().unwrap().push(path.into());
+        self.space.read_optional(path).await
+    }
+
+    fn never_synced(&self) -> bool {
+        ReadSpace::never_synced(&self.space)
+    }
+}
+
+fn notes(data: &SpaceData, topic: &str) -> Vec<String> {
+    data.topics.iter().find(|t| t.id == topic).unwrap().notes.clone()
+}
+
+#[test]
+fn a_second_load_reads_only_the_pages_that_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let space = Counted::new(tmp.path());
+    let first = osom_hub::block_on(load_space(&space, &Snapshot::default())).unwrap();
+    let (reads, lists) = space.take();
+    assert_eq!((reads.len(), lists), (5, 1), "every page, once: {reads:?}");
+
+    let same = osom_hub::block_on(load_space(&space, &first.read)).unwrap();
+    assert_eq!(space.take(), (vec![], 1), "nothing changed: only the listing");
+    assert_eq!(same.page("car/log.md").unwrap().text, "# Log\n");
+    assert_eq!(same.reminders.len(), 1);
+
+    space.write("car/log.md", "# Log\n\n- Oil changed\n");
+    let changed = osom_hub::block_on(load_space(&space, &same.read)).unwrap();
+    assert_eq!(space.take(), (vec!["car/log.md".into()], 1));
+    assert_eq!(changed.page("car/log.md").unwrap().text, "# Log\n\n- Oil changed\n");
+    assert_eq!(changed.sizes["car/log.md"], 21);
+
+    // A new note shows and a deleted one goes; only the new one is read.
+    let brakes = "car/notes/2020-01-03-0900-brakes.md";
+    space.write(brakes, "# Brakes\n");
+    osom_hub::block_on(space.space.delete("car/notes/2020-01-02-0900-tyres.md")).unwrap();
+    let moved = osom_hub::block_on(load_space(&space, &changed.read)).unwrap();
+    assert_eq!(space.take(), (vec![brakes.into()], 1));
+    assert_eq!(notes(&moved, "car"), [brakes]);
+    assert!(moved.page("car/notes/2020-01-02-0900-tyres.md").is_none());
+}
+
+#[test]
+fn a_save_rereads_the_saved_page_and_lists_only_for_a_new_or_gone_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let space = Counted::new(tmp.path());
+    let first = osom_hub::block_on(load_space(&space, &Snapshot::default())).unwrap();
+    space.take();
+
+    // A new note: the listing first, then the note.
+    let brakes = "car/notes/2020-01-03-0900-brakes.md";
+    space.write(brakes, "# Brakes\n");
+    let added = osom_hub::block_on(refresh_space(&space, &first.read, &[brakes.into()])).unwrap();
+    assert_eq!(space.take(), (vec![brakes.into()], 1));
+    assert_eq!(notes(&added, "car").len(), 2);
+
+    // A page already listed: read again, and nothing else.
+    space.write("car/log.md", "# Log\n\n- Oil changed\n");
+    let saved = osom_hub::block_on(refresh_space(&space, &added.read, &["car/log.md".into()])).unwrap();
+    assert_eq!(space.take(), (vec!["car/log.md".into()], 0));
+    assert_eq!(saved.page("car/log.md").unwrap().text, "# Log\n\n- Oil changed\n");
+    assert_eq!(saved.sizes["car/log.md"], 21);
+    space.write(brakes, "# Brakes\n\nPads at 3 mm.\n");
+    let again = osom_hub::block_on(refresh_space(&space, &saved.read, &[brakes.into()])).unwrap();
+    assert_eq!(space.take(), (vec![brakes.into()], 0), "the page saved before is kept");
+    assert_eq!(again.page("car/log.md").unwrap().text, "# Log\n\n- Oil changed\n");
+
+    // No listing gave the saved pages' versions: the next one reads them once more.
+    let listed = osom_hub::block_on(load_space(&space, &again.read)).unwrap();
+    assert_eq!(space.take(), (vec!["car/log.md".into(), brakes.into()], 1));
+    osom_hub::block_on(load_space(&space, &listed.read)).unwrap();
+    assert_eq!(space.take(), (vec![], 1));
+
+    // A page gone: the listing says so.
+    osom_hub::block_on(space.space.delete(brakes)).unwrap();
+    let gone = osom_hub::block_on(refresh_space(&space, &listed.read, &[brakes.into()])).unwrap();
+    assert_eq!(space.take(), (vec![brakes.into()], 1));
+    assert_eq!(notes(&gone, "car").len(), 1);
 }

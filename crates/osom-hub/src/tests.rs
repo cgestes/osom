@@ -393,3 +393,29 @@ fn safe_external_gateway_url_rejects_non_http_and_credentialed_urls() {
         assert_eq!(safe_external_gateway_url(bad), None, "must reject {bad}");
     }
 }
+
+#[test]
+fn a_write_or_a_delete_tells_the_listener_which_file_but_a_comment_file_does_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let space = Space::with(
+        spaces::Replica::open(tmp.path(), "Osom (test)").unwrap(),
+        SpaceApi::new("http://127.0.0.1:1", "home", None),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _sync = space.start_sync(move |_, files| {
+        if *files != Changed::Nothing {
+            let _ = tx.send(files.clone());
+        }
+    });
+    let saved = |path: &str| Changed::Saved(vec![path.into()]);
+    block_on(async {
+        space.write("car/log.md", "# Log\n", None).await.unwrap();
+        // Told before the write returns.
+        assert_eq!(rx.try_recv(), Ok(saved("car/log.md")));
+        space.write(&comment_file::sidecar_path("car/log.md"), "{}", None).await.unwrap();
+        space.delete("car/log.md").await.unwrap();
+        assert_eq!(rx.try_recv(), Ok(saved("car/log.md")), "a comment file shows in no list");
+    });
+    // The sync can't reach the server: it pulls nothing.
+    assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+}

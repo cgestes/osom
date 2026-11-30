@@ -74,9 +74,8 @@ pub(super) fn NewTopicDialog() -> Element {
         let (title, about, parent, ask) = (title.peek().trim().to_string(), about.peek().trim().to_string(), parent.peek().clone(), ask.clone());
         let created = async move {
             let id = create_topic(&space, parent.as_deref(), &title, &about).await?;
-            // Shown at once; the reload reads it from the space.
+            // Shown at once, until the window reads the README just written.
             ui.show_topic(new_topic_view(&id, &title));
-            ui.reload_space.call(());
             let Some(dm) = ask else {
                 ui.go(Place::Topic(id));
                 return Ok(());
@@ -186,7 +185,7 @@ mod tests {
     use super::*;
 
     fn files(names: &[&str]) -> Vec<osom_topics::SpaceFile> {
-        names.iter().map(|n| osom_topics::SpaceFile { name: n.to_string(), size: 0 }).collect()
+        names.iter().map(|n| osom_topics::SpaceFile { name: n.to_string(), ..Default::default() }).collect()
     }
 
     #[test]

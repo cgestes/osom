@@ -2,7 +2,7 @@
 //! written without the network, and kept in step with `/api/spaces/{id}` by
 //! one background sync ([`Space::start_sync`]).
 use crate::api::SpaceApi;
-use crate::{Endpoints, Page, Result, Status, config_dir, encode, spaces, sse, token, ws};
+use crate::{Changed, Endpoints, Page, Result, Status, config_dir, encode, spaces, sse, token, ws};
 use margin_core::comments as comment_file;
 use margin_core::files::{FileFuture, PageFiles, Versioned, WriteError};
 use osom_topics::SpaceFile;
@@ -16,7 +16,7 @@ use std::time::Duration;
 #[derive(Default)]
 struct Shared {
     status: Mutex<Status>,
-    on_update: Mutex<Option<Box<dyn Fn(&Status, bool) + Send>>>,
+    on_update: Mutex<Option<Box<dyn Fn(&Status, &Changed) + Send>>>,
     wake: Mutex<bool>,
     woken: Condvar,
 }
@@ -109,9 +109,9 @@ impl Space {
     /// Send pending edits, then pull, on this thread. Offline is not an
     /// error: the status records it and the outbox waits.
     pub fn sync_now(&self) -> Result<spaces::Report> {
-        self.update(|s| s.syncing = true, false);
+        self.update(|s| s.syncing = true, Changed::Nothing);
         let result = self.replica.sync(self.api.as_ref());
-        let changed = result.as_ref().is_ok_and(|r| !r.pulled.is_empty());
+        let changed = if result.as_ref().is_ok_and(|r| !r.pulled.is_empty()) { Changed::Pulled } else { Changed::Nothing };
         self.update(
             |s| {
                 s.syncing = false;
@@ -147,8 +147,9 @@ impl Space {
     /// Sync in the background until the handle drops: now, after each
     /// write, when the server announces a commit, and every minute while
     /// edits wait or the last sync stopped early. `on_update` gets each new
-    /// status, with `true` when the copy's files changed.
-    pub fn start_sync(&self, on_update: impl Fn(&Status, bool) + Send + 'static) -> SyncHandle {
+    /// status, with what changed in the copy's files: a pull, or a write or
+    /// delete made on this Mac (told before it returns).
+    pub fn start_sync(&self, on_update: impl Fn(&Status, &Changed) + Send + 'static) -> SyncHandle {
         *lock(&self.shared.on_update) = Some(Box::new(on_update));
         let stop = Arc::new(AtomicBool::new(false));
         std::thread::spawn({
@@ -204,12 +205,12 @@ impl Space {
 
     /// Change the status, refresh what the copy says, and tell the
     /// listener, in order.
-    fn update(&self, change: impl FnOnce(&mut Status), files_changed: bool) {
+    fn update(&self, change: impl FnOnce(&mut Status), files: Changed) {
         let mut s = lock(&self.shared.status);
         change(&mut s);
         self.count(&mut s);
         if let Some(tell) = lock(&self.shared.on_update).as_ref() {
-            tell(&s, files_changed);
+            tell(&s, &files);
         }
     }
 
@@ -221,6 +222,7 @@ impl Space {
             .map(|f| SpaceFile {
                 name: f.path,
                 size: f.size,
+                version: Some(f.stamp),
             })
             .collect())
     }
@@ -238,14 +240,14 @@ impl Space {
 
     fn write_now(&self, path: &str, text: &str, etag: Option<&str>) -> std::result::Result<String, WriteError> {
         let version = self.replica.write(path, text.as_bytes(), etag)?;
-        self.update(|_| {}, false);
+        self.update(|_| {}, Changed::saved(path));
         self.wake();
         Ok(version)
     }
 
     fn delete_now(&self, path: &str) -> Result<()> {
         self.replica.delete(path)?;
-        self.update(|_| {}, false);
+        self.update(|_| {}, Changed::saved(path));
         self.wake();
         Ok(())
     }

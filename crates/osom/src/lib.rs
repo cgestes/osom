@@ -26,7 +26,7 @@ mod status_menu;
 mod today;
 mod topic;
 use margin_editor::CommentAgent;
-use crate::live::{Chats, Live, load, new_topic_view, sync_warning};
+use crate::live::{Chats, Live, Snapshot, load, load_saved, new_topic_view, sync_warning};
 use crate::view::*;
 pub use link::Link;
 use chat::*;
@@ -54,7 +54,7 @@ use margin_core::dates;
 use osom_hub::{self as hub, Ask, ChatEvent, Endpoints, Page};
 use osom_topics as model;
 use osom_topics::calendar;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::time::Duration;
@@ -261,11 +261,25 @@ struct ChatState {
 }
 
 /// What the window was asked to reload: counters, so requests made during
-/// a load merge into one more. A space-only request never hides a full one.
+/// a load merge into one more. A save never hides a full reload.
 #[derive(Clone, Copy, Debug, Default)]
 struct Reloads {
     full: u64,
-    space: u64,
+    /// Saves made on this device; their paths wait in `SavedPaths`.
+    saved: u64,
+}
+
+/// The files this device saved that the window has not read again yet
+/// (`hub::Changed::Saved`).
+type SavedPaths = Arc<std::sync::Mutex<BTreeSet<String>>>;
+
+/// What the last load of a space read, for the next one to start from.
+struct LastLoad {
+    endpoints: Endpoints,
+    /// The full reload it answered: a later one reads the conversations too.
+    full: u64,
+    chats: Arc<Chats>,
+    read: Snapshot,
 }
 
 #[derive(Clone, Copy)]
@@ -283,8 +297,6 @@ struct Ui {
     error: Signal<Option<String>>,
     /// Reload the space and the agent's conversations.
     refresh: Callback<()>,
-    /// Reload only the space, after an edit of it from this window.
-    reload_space: Callback<()>,
     chat: Signal<ChatState>,
     /// The agent's reply while it streams in.
     pending: Signal<Option<ChatLine>>,
@@ -517,38 +529,56 @@ impl Ui {
         }
     }
 
-    /// Load the workspace on each request. A load that only the space asked
-    /// for reuses the conversations of the last load of the same space.
-    async fn load_workspaces(mut self, mut requests: watch::Receiver<Reloads>) {
+    /// Load the workspace on each request, reading again only what changed
+    /// since the last load of the same space: after a save on this device,
+    /// the pages it saved (`load_saved`); otherwise the pages whose listing
+    /// entry changed, and the agent's conversations (`load`).
+    async fn load_workspaces(mut self, mut requests: watch::Receiver<Reloads>, saved: SavedPaths) {
         requests.mark_changed(); // Load once when the window opens.
-        let mut last: Option<(Endpoints, u64, Arc<Chats>)> = None;
+        let mut last: Option<LastLoad> = None;
+        // Transcripts read by a load whose workspace was never shown.
+        let mut unshown = None;
         while requests.changed().await.is_ok() {
-            let wanted = *requests.borrow_and_update();
+            let asked = *requests.borrow_and_update();
+            let paths: Vec<String> = std::mem::take(&mut *saved.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
             let Some(live) = self.live() else { continue };
             if live.space.is_none() {
                 self.ws.set(None);
                 self.turns.set(HashMap::new());
                 continue;
             }
-            let reuse = last
-                .as_ref()
-                .filter(|(endpoints, full, _)| *endpoints == live.endpoints && *full == wanted.full)
-                .map(|(_, _, chats)| chats.clone());
-            let result = load(&live, reuse).await;
-            // Requests received during the read become one follow-up load.
-            if requests.has_changed().unwrap_or(true) || !self.is_current(&live) {
+            let result = match last.as_ref().filter(|l| l.endpoints == live.endpoints) {
+                Some(l) if l.full == asked.full => load_saved(&live, l.chats.clone(), &l.read, &paths).await,
+                Some(l) => load(&live, None, &l.read).await,
+                None => load(&live, None, &Snapshot::default()).await,
+            };
+            if !self.is_current(&live) {
                 continue;
             }
+            // Requests received during the read become one follow-up load,
+            // which starts from this one.
+            let shown = !requests.has_changed().unwrap_or(true);
             match result {
                 Ok(loaded) => {
-                    last = Some((live.endpoints.clone(), wanted.full, loaded.chats));
+                    last = Some(LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read });
+                    let turns = loaded.turns.or_else(|| unshown.take());
+                    if !shown {
+                        unshown = turns;
+                        continue;
+                    }
                     self.ws.set(Some(loaded.ws));
-                    if let Some(turns) = loaded.turns {
+                    if let Some(turns) = turns {
                         self.turns.set(turns);
                     }
                     self.error.set(loaded.warning);
                 }
-                Err(e) => self.error.set(Some(e)),
+                Err(e) => {
+                    // For the next load to read again.
+                    saved.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+                    if shown {
+                        self.error.set(Some(e));
+                    }
+                }
             }
         }
     }
@@ -814,24 +844,33 @@ pub fn Shell(start: Start) -> Element {
     });
     let (request, refreshes) = use_hook(|| watch::channel(Reloads::default()));
     let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
-    let pulled = request.clone();
+    let saved = use_hook(SavedPaths::default);
+    let changed = request.clone();
     let mut syncing = use_signal(|| None::<hub::SyncHandle>);
-    let start_sync = use_callback(move |space: Option<hub::Space>| {
-        syncing.set(space.map(|space| {
-            let (status_tx, pulled) = (status_tx.clone(), pulled.clone());
-            space.start_sync(move |status, files_changed| {
-                status_tx.send_if_modified(|seen| {
-                    let new = seen != status;
-                    if new {
-                        *seen = status.clone();
+    let start_sync = use_callback({
+        let saved = saved.clone();
+        move |space: Option<hub::Space>| {
+            syncing.set(space.map(|space| {
+                let (status_tx, changed, saved) = (status_tx.clone(), changed.clone(), saved.clone());
+                space.start_sync(move |status, files| {
+                    status_tx.send_if_modified(|seen| {
+                        let new = seen != status;
+                        if new {
+                            *seen = status.clone();
+                        }
+                        new
+                    });
+                    match files {
+                        hub::Changed::Nothing => {}
+                        hub::Changed::Pulled => changed.send_modify(|r| r.full += 1),
+                        hub::Changed::Saved(paths) => {
+                            saved.lock().unwrap_or_else(|e| e.into_inner()).extend(paths.iter().cloned());
+                            changed.send_modify(|r| r.saved += 1);
+                        }
                     }
-                    new
-                });
-                if files_changed {
-                    pulled.send_modify(|r| r.full += 1);
-                }
-            })
-        }));
+                })
+            }));
+        }
     });
     let mut ui = Ui {
         ws: use_signal(|| None),
@@ -844,11 +883,7 @@ pub fn Shell(start: Start) -> Element {
         column: use_signal(|| Column::Workspace),
         filter: use_signal(|| None),
         filed: use_signal(HashMap::new),
-        refresh: use_callback({
-            let request = request.clone();
-            move |()| request.send_modify(|r| r.full += 1)
-        }),
-        reload_space: use_callback(move |()| request.send_modify(|r| r.space += 1)),
+        refresh: use_callback(move |()| request.send_modify(|r| r.full += 1)),
         chat: use_signal(ChatState::default),
         pending: use_signal(|| None),
         turns: use_signal(HashMap::new),
@@ -893,7 +928,7 @@ pub fn Shell(start: Start) -> Element {
             });
         }
     });
-    use_future(move || ui.load_workspaces(refreshes.clone()));
+    use_future(move || ui.load_workspaces(refreshes.clone(), saved.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
     // A link opens when its space is shown and read; it may switch spaces.
     use_effect(move || {
