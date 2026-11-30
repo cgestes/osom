@@ -56,7 +56,10 @@ xcrun devicectl device info details --device "$device" --timeout 30 >/dev/null |
 
 if [[ -z "$build" ]]; then
   build="$target/dx/osom/release/ios/Osom.app"
-  (cd "$root" && RUSTC_WRAPPER= dx build --locked --release --ios --renderer native --package osom \
+  # shellcheck source=lib/dx.sh
+  . "$root/scripts/lib/dx.sh"
+  dx="$(osom_dx "$root")"
+  (cd "$root" && RUSTC_WRAPPER= "$dx" build --locked --release --ios --renderer native --package osom \
     --target aarch64-apple-ios --device "$device" --codesign true)
 fi
 ditto "$build" "$app"

@@ -33,16 +33,17 @@ if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
 fi
 
 echo "Using dev config: $OSOM_CONFIG" >&2
+if [[ "${1:-}" == "--web" || "${1:-}" == "--hot" ]]; then
+  # shellcheck source=lib/dx.sh
+  . scripts/lib/dx.sh
+  dx="$(osom_dx "$PWD")"
+fi
 if [[ "${1:-}" == "--web" ]]; then
   shift
-  exec node scripts/lib/dev-osom-web.mjs "$@"
+  OSOM_DX="$dx" exec node scripts/lib/dev-osom-web.mjs "$@"
 fi
 if [[ "${1:-}" == "--hot" ]]; then
   shift
-  if ! command -v dx >/dev/null 2>&1; then
-    echo "dev-osom --hot: the Dioxus CLI (dx) is not installed or not on PATH" >&2
-    exit 1
-  fi
   dx_args=(serve --desktop --renderer native --package osom --hot-patch --cargo-args=--locked)
   if [[ $# -gt 0 ]]; then
     app_args=""
@@ -52,6 +53,6 @@ if [[ "${1:-}" == "--hot" ]]; then
     done
     dx_args+=("--args=$app_args")
   fi
-  exec dx "${dx_args[@]}"
+  exec "$dx" "${dx_args[@]}"
 fi
 exec cargo run --locked -p osom -- "$@"

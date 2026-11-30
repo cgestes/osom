@@ -148,8 +148,9 @@ server.listen(port, "127.0.0.1", async () => {
   console.log("  building osom-web with dx; the page is ready when dx says it is serving.\n");
 });
 
+// scripts/dev-osom passes the dx at Cargo.lock's Dioxus revision (scripts/lib/dx.sh).
 const dx = spawn(
-  "dx",
+  process.env.OSOM_DX || "dx",
   ["serve", "--web", "--package", "osom-web", "--port", String(dxPort), "--interactive", "false", "--open", "false"],
   { stdio: "inherit" },
 );
