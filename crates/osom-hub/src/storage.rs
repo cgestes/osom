@@ -209,6 +209,13 @@ mod imp {
             super::migration::can_recover(&config_dir(), super::legacy_account(&self.zeroclaw), &account)
         }
 
+        /// The earlier replica and this URL's own, when the URL already has
+        /// one: recovery keeps both rather than choosing, so it can't run.
+        pub fn gateway_recovery_conflict(&self) -> Result<Option<(PathBuf, PathBuf)>> {
+            let account = self.account()?;
+            super::migration::recovery_conflict(&config_dir(), super::legacy_account(&self.zeroclaw), &account)
+        }
+
         /// Called only after the user identifies the original URL in settings.
         pub fn recover_gateway(&self) -> Result<Self> {
             let account = self.account()?;

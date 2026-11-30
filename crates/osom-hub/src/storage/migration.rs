@@ -174,6 +174,26 @@ pub(super) fn can_recover(root: &Path, old: &str, account: &str) -> Result<bool>
     }
 }
 
+/// The earlier replica and this URL's own, when both exist apart: recovery
+/// would stop at `link_replicas` to keep both copies, so the apps name the
+/// two folders instead of offering it.
+pub(super) fn recovery_conflict(root: &Path, old: &str, account: &str) -> Result<Option<(PathBuf, PathBuf)>> {
+    if !can_recover(root, old, account)? {
+        return Ok(None);
+    }
+    let previous = root.join("spaces").join(crate::space::safe_dir_segment(old)?);
+    let to = spaces(root, account);
+    // A dangling link counts too: `link_replicas` cannot replace it either.
+    if !exists(&previous)? || to.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    let same = fs::canonicalize(&to)
+        .ok()
+        .zip(fs::canonicalize(&previous).ok())
+        .is_some_and(|(to, previous)| to == previous);
+    Ok((!same).then_some((previous, to)))
+}
+
 pub(super) fn confirm_owner(root: &Path, old: &str, account: &str) -> Result<()> {
     let segment = crate::space::safe_dir_segment(old)?;
     if can_recover(root, old, account)? {
@@ -293,6 +313,29 @@ mod tests {
         assert!(migrate_files(&root, &margin, "other", "http://other").is_err());
         assert!(alternate.exists());
         assert_eq!(fs::read(next.join("new-edit")).unwrap(), b"local");
+    }
+
+    #[test]
+    fn recovery_is_not_offered_over_a_replica_the_new_url_already_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, margin) = (dir.path().join("osom"), dir.path().join("margin"));
+        let (old, account) = ("box", "https://box");
+        let earlier = root.join("spaces").join(encode(old));
+        fs::create_dir_all(earlier.join("family/outbox")).unwrap();
+        assert!(can_recover(&root, old, account).unwrap());
+        assert_eq!(recovery_conflict(&root, old, account).unwrap(), None, "nothing in the way yet");
+
+        // Pairing again first gives the URL its own replica.
+        let own = spaces(&root, account);
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("index.json"), b"[]").unwrap();
+        assert_eq!(recovery_conflict(&root, old, account).unwrap(), Some((earlier.clone(), own.clone())));
+        assert!(migrate_files(&root, &margin, old, account).is_err(), "recovery keeps both copies");
+
+        // Once the URL's replica is the earlier one, there is nothing to report.
+        fs::remove_dir_all(&own).unwrap();
+        migrate_files(&root, &margin, old, account).unwrap();
+        assert_eq!(recovery_conflict(&root, old, account).unwrap(), None);
     }
 
     #[test]

@@ -919,6 +919,14 @@ fn gateway_recovery(
         return rsx! {};
     }
     let url = next.account().unwrap_or_default();
+    if let Ok(Some((earlier, own))) = next.gateway_recovery_conflict() {
+        let (earlier, own) = (earlier.display().to_string(), own.display().to_string());
+        return rsx! {
+            div { class: "flex flex-col gap-1.5 p-2.5 border border-solid border-warn-line rounded-md bg-warn-wash text-warn-ink text-[11.5px]",
+                p { class: "m-0 break-all", "Older data exists for this host, but {url} already has its own offline copy. Osom keeps both rather than choose. Earlier copy: {earlier}. This URL's copy: {own}." }
+            }
+        };
+    }
     rsx! {
         div { class: "flex flex-col gap-1.5 p-2.5 border border-solid border-warn-line rounded-md bg-warn-wash text-warn-ink text-[11.5px]",
             p { class: "m-0 break-all", "Older data exists for this host. Recover its pairing and queued edits only if {url} is the original gateway URL." }

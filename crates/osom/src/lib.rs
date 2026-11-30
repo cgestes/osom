@@ -784,7 +784,9 @@ pub fn Shell(start: Start) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     let (initial, boot_error) = use_hook(|| {
         match Endpoints::load().and_then(Live::new) {
-            Ok(live) if live.endpoints.can_recover_gateway().unwrap_or(false) => (
+            // With a conflict there is nothing to confirm; settings name both copies.
+            Ok(live) if live.endpoints.can_recover_gateway().unwrap_or(false)
+                && matches!(live.endpoints.gateway_recovery_conflict(), Ok(None)) => (
                 Some(live), Some("Previous device data is available. Open Connection settings to confirm its original gateway URL.".into())
             ),
             Ok(live) => (Some(live), None),
