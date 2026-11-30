@@ -403,6 +403,21 @@ pub enum TelegramClaim {
     Failed { message: String },
 }
 
+/// A Telegram group as the space's bots see it, from Telegram's `getChat`.
+/// Only its title leaves the gateway, never a bot's token.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelegramChat {
+    pub chat_id: String,
+    /// The group's name in Telegram; `None` when Telegram couldn't be asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Telegram says none of the space's bots is in it: one was removed,
+    /// or the group is gone (a basic group that became a supergroup gets a
+    /// new id).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TelegramHealth {

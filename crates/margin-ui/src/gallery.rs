@@ -156,6 +156,17 @@ pub fn Gallery(children: Element) -> Element {
                             Row { title: "maintenance.md", leading: rsx! { Badge { text: "MD", tone: Tone::Accent } }, snippet: "Car · 4 KB".to_string() }
                         }
                     }
+                    Card {
+                        CardTitle { text: "Rows with an action", icon: Icon::Telegram }
+                        Rows {
+                            Row { title: "Car family", leading: rsx! { ChannelGlyph { channel: Channel::Telegram } },
+                                sub: rsx! { SubItem { icon: Icon::Check, text: "Linked here" } SubItem { text: "2 h ago" } },
+                                action: rsx! { Button { label: "Unlink Car family", text: "Unlink", variant: Variant::Ghost, danger: true, onclick: noop } } }
+                            Row { title: "Wedding planning", leading: rsx! { ChannelGlyph { channel: Channel::Telegram } },
+                                sub: rsx! { SubItem { icon: Icon::Folder, text: "Wedding" } SubItem { text: "3 days ago" } },
+                                action: rsx! { Button { label: "Link Wedding planning", text: "Link", onclick: noop } } }
+                        }
+                    }
                 }
             })}
             {section("Marks", rsx! {

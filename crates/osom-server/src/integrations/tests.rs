@@ -1,5 +1,6 @@
 mod people_names;
 mod reconnect;
+mod telegram_chats;
 
 use super::*;
 use crate::config::{ConfigStore, ServerConfig, SpaceConfig, Workspaces};

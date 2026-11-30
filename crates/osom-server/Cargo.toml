@@ -18,6 +18,8 @@ osom-spaces = { path = "../osom-spaces" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
 bytes = "1"
+# Opens a bot token ZeroClaw encrypted in its config, to ask Telegram for group names.
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"

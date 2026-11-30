@@ -641,6 +641,8 @@ pub use osom_integrations::{Access, ConnectionChoices, Connections, GatewayGmail
 pub use osom_integrations::{GooglePermission, GoogleService, ScopeState};
 pub use osom_integrations::{TelegramName, is_telegram_id};
 mod integrations;
+pub use osom_integrations::TelegramChat;
+mod telegram_chats;
 
 impl ZeroClaw {
     /// `base` comes from `Endpoints`, without a trailing `/`.
