@@ -42,3 +42,7 @@ objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIPaste
 
 [build-dependencies]
 cc = "1"
+
+[dev-dependencies]
+# Reads the apps' Dioxus.toml in a test (`opened.rs`).
+toml = "1"

@@ -16,6 +16,7 @@ extern void margin_edit_key(void *context, unsigned char key);
 extern void margin_keyboard_settled(void *context);
 extern void margin_drop_input(void *context);
 extern void margin_ios_theme_changed(bool dark);
+extern void margin_ios_register_window(UIWindow *window);
 
 // Each grip has a finger-sized hit area around the dot. Its stem follows the
 // actual line height, including when the two ends are on different lines.
@@ -102,12 +103,15 @@ static void apply_ios_theme(MarginInputView *host) {
     if (host.surface) host.surface.backgroundColor = bg;
 }
 
+// Applies the chosen theme, and tells Rust whether the system is dark.
+static void refresh_theme(MarginInputView *host) {
+    apply_ios_theme(host);
+    margin_ios_theme_changed(ios_system_is_dark(host));
+}
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (self.window) {
-        apply_ios_theme(self);
-        margin_ios_theme_changed(ios_system_is_dark(self));
-    }
+    if (self.window) refresh_theme(self);
 }
 
 - (void)systemStyleDidChange {
@@ -347,6 +351,9 @@ void margin_update_handles(void *rawHost) {
 void margin_install_input(void *rawView, void *rawController, void *context) {
     UIView *surface = (__bridge UIView *)rawView;
     UIViewController *controller = (__bridge UIViewController *)rawController;
+    // Register winit's window now, so MarginSceneDelegate can attach it as
+    // soon as UIKit connects the scene.
+    margin_ios_register_window(surface.window);
     // UIKit owns the hierarchy; winit keeps its original surface and controller.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (controller.view != surface) {
@@ -373,12 +380,13 @@ void margin_install_input(void *rawView, void *rawController, void *context) {
         host.endHandle = [host addHandle:NO];
         margin_input_ready(context, (__bridge void *)host);
         g_theme_host = host;
+        // In case the surface had no window yet when it was installed.
+        margin_ios_register_window(host.window);
         if (@available(iOS 17.0, *)) {
             [host registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
                                withAction:@selector(systemStyleDidChange)];
         }
-        apply_ios_theme(host);
-        margin_ios_theme_changed(ios_system_is_dark(host));
+        refresh_theme(host);
         [NSNotificationCenter.defaultCenter addObserver:host selector:@selector(keyboardDidShow:)
             name:UIKeyboardDidShowNotification object:nil];
         [host addTextGesture:[[UILongPressGestureRecognizer alloc] initWithTarget:host action:@selector(textGesture:)]];
@@ -391,6 +399,10 @@ void margin_install_input(void *rawView, void *rawController, void *context) {
             previous = tap;
         }
     });
+}
+
+void margin_ios_refresh_theme(void) {
+    if (NSThread.isMainThread && g_theme_host) refresh_theme(g_theme_host);
 }
 
 bool margin_ios_system_is_dark(void) {

@@ -10,3 +10,11 @@ publisher = "Margin"
 
 [ios]
 deployment_target = "17.0"
+
+# UIKit runs the app in one scene, whose delegate (margin-runtime's
+# apple_links.m) shows winit's window and receives the links.
+[ios.plist.UIApplicationSceneManifest]
+UIApplicationSupportsMultipleScenes = false
+UISceneConfigurations = { UIWindowSceneSessionRoleApplication = [
+    { UISceneConfigurationName = "Default Configuration", UISceneDelegateClassName = "MarginSceneDelegate" },
+] }

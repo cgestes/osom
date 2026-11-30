@@ -54,4 +54,22 @@ mod tests {
         assert_eq!(urls.try_recv().ok().as_deref(), Some("osom://go/home"));
         assert_eq!(urls.try_recv().ok().as_deref(), Some("osom://go/work"));
     }
+
+    /// On iOS, links reach the delegate of the scene each app declares: it
+    /// must be the class `apple_links.m` implements, or the app shows nothing.
+    #[test]
+    fn each_app_runs_in_the_scene_whose_delegate_receives_its_links() {
+        let delegate = "MarginSceneDelegate";
+        assert!(include_str!("apple_links.m").contains(&format!("@implementation {delegate}\n")));
+        for (app, manifest) in [
+            ("margin", include_str!("../../margin/Dioxus.toml")),
+            ("osom", include_str!("../../osom/Dioxus.toml")),
+        ] {
+            let manifest: toml::Table = manifest.parse().unwrap();
+            let scene = &manifest["ios"]["plist"]["UIApplicationSceneManifest"];
+            assert_eq!(scene["UIApplicationSupportsMultipleScenes"].as_bool(), Some(false), "{app}");
+            let application = &scene["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"][0];
+            assert_eq!(application["UISceneDelegateClassName"].as_str(), Some(delegate), "{app}");
+        }
+    }
 }

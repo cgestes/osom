@@ -8,6 +8,14 @@ publisher = "Osom"
 [ios]
 deployment_target = "17.0"
 
+# UIKit runs the app in one scene, whose delegate (margin-runtime's
+# apple_links.m) shows winit's window and receives the links.
+[ios.plist.UIApplicationSceneManifest]
+UIApplicationSupportsMultipleScenes = false
+UISceneConfigurations = { UIWindowSceneSessionRoleApplication = [
+    { UISceneConfigurationName = "Default Configuration", UISceneDelegateClassName = "MarginSceneDelegate" },
+] }
+
 # osom://go/<space>/<path> opens that place (src/link.rs).
 [deep_links]
 schemes = ["osom"]

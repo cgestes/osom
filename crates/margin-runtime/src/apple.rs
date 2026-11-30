@@ -10,7 +10,10 @@ use dioxus_native::{
 use std::sync::mpsc::Receiver;
 
 unsafe extern "C" {
-    /// Hands the links the app is opened with to `crate::opened` (`apple_links.m`).
+    /// Hands the links the app is opened with to `crate::opened`
+    /// (`apple_links.m`): on macOS through the application's delegate; on iOS
+    /// through the scene delegate each app's Dioxus.toml names, which this
+    /// only keeps linked.
     fn margin_install_links();
 }
 
@@ -27,7 +30,7 @@ impl Native {
     /// `config` adds the platform's providers; the typefaces are the bundled ones.
     pub fn new(vdom: VirtualDom, config: DocumentConfig) -> Self {
         let events = create_default_event_loop();
-        // The event loop has created the application, which takes the delegate.
+        // The event loop has created the application, which takes the macOS delegate.
         unsafe { margin_install_links() };
         let (proxy, queue) = BlitzShellProxy::new(events.create_proxy());
         #[cfg(debug_assertions)]
