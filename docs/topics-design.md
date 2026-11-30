@@ -260,7 +260,8 @@ single hue, used only on its icon tile.
   facts. Quick actions: *Summarize this week*, *Add reminder*, *What's next?*, *File into…*.
 - **Discussions.** One thread list across sources, with filter chips (All · Telegram · Slack ·
   Chat) and a source glyph on each row. Opening a thread shows the original turns; there's no
-  replying to Telegram from Margin in v1.
+  replying to Telegram from Margin in v1, so a Telegram thread offers *Open in Telegram*, at its
+  forum topic.
 - **Inbox.** Unfiled turns, each with up to three suggested topics as one-click buttons, plus
   *Not a topic*.
 - **Keys.** `⌘O` switches topic, `⌘⇧F` searches everything, `⌘L` focuses the topic chat.

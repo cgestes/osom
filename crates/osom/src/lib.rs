@@ -2102,6 +2102,35 @@ mod tests {
     }
 
     #[test]
+    fn a_telegram_transcript_offers_to_open_it_in_telegram() {
+        use blitz_traits::shell::Viewport;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use margin_editor::testing::{attribute, has, render, text};
+
+        let viewport = Viewport { window_size: (1320, 860), ..Default::default() };
+        let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+        let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        let show = |doc: &mut DioxusDocument, key: &str| {
+            doc.vdom.in_scope(ScopeId::APP, || {
+                let mut ui = consume_context::<Ui>();
+                ui.live.set(None);
+                ui.error.set(None);
+                ui.ws.set(Some(Workspace::default()));
+                ui.turns.write().insert(key.into(), vec![ChatLine { from_user: true, text: "Tyres on Friday?".into(), ..Default::default() }]);
+                ui.open(Pane::Thread(key.into(), "Telegram · Car".into()));
+            });
+            render(doc);
+        };
+
+        show(&mut doc, "telegram_osom_bot_8123456789_-1009000000001_14_14_cgestes");
+        assert!(text(&doc, "transcript-open-telegram").contains("Open in Telegram"));
+        assert_eq!(attribute(&doc, "transcript-open-telegram", "title").as_deref(), Some("https://t.me/c/9000000001/14"), "at its forum topic");
+        show(&mut doc, "gw_topic-car");
+        assert!(!has(&doc, "transcript-open-telegram"), "a Margin chat is not in Telegram");
+    }
+
+    #[test]
     fn spaces_dialog_closes_on_escape_and_a_new_topic_shows_before_the_reload() {
         use dioxus_native::DioxusDocument;
         use margin_editor::testing::{has, press, render};

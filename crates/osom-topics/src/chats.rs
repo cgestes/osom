@@ -35,8 +35,9 @@ pub enum Origin {
     General,
     /// A comment thread on a page (`margin-comment-<thread>`).
     Comment(String),
-    /// `telegram_<alias>_<chat>_<user>`.
-    Telegram { chat: String },
+    /// `telegram_<alias>_<chat>_<user>`, or `telegram_<alias>_<chat>_<topic>_<topic>_<user>`
+    /// in a forum topic.
+    Telegram { chat: String, topic: Option<String> },
     /// `slack_<alias>_<channel>_<thread ts>_<user>`; each thread is a session.
     Slack { channel: String, thread: String },
     /// A ZeroClaw dashboard chat.
@@ -87,9 +88,7 @@ pub fn origin(key: &str) -> Origin {
     }
     let mut parts = key.split('_');
     match parts.next() {
-        Some("telegram") => Origin::Telegram {
-            chat: parts.find(|p| p.parse::<i64>().is_ok()).unwrap_or_default().into(),
-        },
+        Some("telegram") => telegram_origin(parts.collect()),
         Some("slack") => {
             let slack_id = |p: &&str| {
                 p.len() >= 9
@@ -106,6 +105,28 @@ pub fn origin(key: &str) -> Origin {
         Some("gw") => Origin::Gateway,
         _ => Origin::Other,
     }
+}
+
+/// A Telegram key's parts after `telegram`: the bot's alias, the chat, and
+/// in a forum topic its id twice (ZeroClaw's reply target `<chat>:<topic>`,
+/// then the thread), then the sender. A group whose sessions are shared
+/// (`per_user_session = false`) has no sender, so there a lone number after
+/// the chat could be a topic or a sender: it is taken for neither.
+fn telegram_origin(parts: Vec<&str>) -> Origin {
+    let number = |p: &&str| p.parse::<i64>().is_ok();
+    // Osom names the bots it adds `osom_bot_<bot id>`: that number is no chat.
+    let skip = match parts.as_slice() {
+        ["osom", "bot", id, _, ..] if number(id) => 3,
+        _ => 0,
+    };
+    let Some(at) = parts.iter().skip(skip).position(|p| number(p)).map(|i| i + skip) else {
+        return Origin::Telegram { chat: String::new(), topic: None };
+    };
+    let topic = match &parts[at + 1..] {
+        [a, b, _, ..] if a == b && a.bytes().all(|c| c.is_ascii_digit()) => Some(a.to_string()),
+        _ => None,
+    };
+    Origin::Telegram { chat: parts[at].into(), topic }
 }
 
 impl Session {
@@ -187,7 +208,7 @@ pub fn unfiled(topics: &[Topic], routes: &[Route], sessions: &[Session]) -> Vec<
             let origin = s.origin();
             let label = match &origin {
                 _ if origin.margin() => return None,
-                Origin::Telegram { chat } if chat.starts_with('-') => "Telegram group".into(),
+                Origin::Telegram { chat, .. } if chat.starts_with('-') => "Telegram group".into(),
                 Origin::Telegram { .. } => "Telegram DM".into(),
                 Origin::Slack { channel, .. } if channel.starts_with('D') => "Slack DM".into(),
                 Origin::Slack { .. } => "Slack".into(),

@@ -109,7 +109,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 
 | Component | Used by |
 | --- | --- |
-| `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, Note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →") |
+| `Button` | Editor dock (insert table, undo, redo, comments, debug, restart), `PageBar` (Save), status bar ("Edit as text" / "Keep literal"), table header and row menu buttons, the table selection bar (Clear, Del rows, Del cols), the Split preview's add/delete edges, the inspector's Save report, comments pane (close, jump, resolve, delete, apply, undo, ask again, cancel), Topics (SilverBullet, Note, Reminder, Back, Refresh, Approve/Deny, Pair, inbox filing, "Open in editor →", a transcript's "Open in Telegram") |
 | `Menu` / `MenuItem` / `MenuSeparator` / `MenuRow` | Slash menu (listbox), block menu, table column menu (alignment row + actions), table row menu |
 | `Toolbar` / `ToolbarSep` | Format bar (`Floating`), empty-line tools and a table's selection bar (`Inline`) |
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |

@@ -17,18 +17,52 @@ const SHARED: &str = "[Shared chat · chat_id ";
 /// The Telegram chat of a session: its bot's channel key (`telegram.home`)
 /// and the chat id. Keys are `telegram_<alias>_<chat>_…`.
 fn telegram_chat(s: &Session) -> Option<(String, String)> {
-    let Origin::Telegram { chat } = s.origin() else { return None };
+    let Origin::Telegram { chat, .. } = s.origin() else { return None };
     if chat.is_empty() {
         return None;
     }
-    let bot = s.channel_id.clone().filter(|c| c.starts_with("telegram")).unwrap_or_else(|| {
-        let alias: Vec<&str> = s.key().split('_').skip(1).take_while(|p| *p != chat).collect();
-        match alias.join("_") {
-            a if a.is_empty() => "telegram".into(),
-            a => format!("telegram.{a}"),
-        }
-    });
+    let bot = s.channel_id.clone().filter(|c| c.starts_with("telegram")).unwrap_or_else(|| key_bot(s.key(), &chat));
     Some((bot, chat))
+}
+
+/// The bot's channel key read from a session key: the parts between
+/// `telegram` and the chat.
+fn key_bot(key: &str, chat: &str) -> String {
+    let alias: Vec<&str> = key.split('_').skip(1).take_while(|p| *p != chat).collect();
+    match alias.join("_") {
+        a if a.is_empty() => "telegram".into(),
+        a => format!("telegram.{a}"),
+    }
+}
+
+/// Where Telegram opens a session's chat.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TelegramOpen {
+    /// A link to a supergroup: at the session's forum topic, or at message 1,
+    /// which in a group with Topics on is its General topic.
+    Group(String),
+    /// The user's private chat with the bot of this channel
+    /// (`telegram.home`). Its link needs the bot's username:
+    /// [`bot_link`].
+    Bot(String),
+}
+
+/// Where Telegram opens the chat of the session `key`. A basic group has
+/// no link, so it has none.
+pub fn telegram_open(key: &str) -> Option<TelegramOpen> {
+    let Origin::Telegram { chat, topic } = crate::chats::origin(key) else { return None };
+    let id: i64 = chat.parse().ok()?;
+    if id > 0 {
+        return Some(TelegramOpen::Bot(key_bot(key, &chat)));
+    }
+    // The Bot API writes a supergroup's id as -(10^12 + its id in links).
+    let channel = id.checked_neg()?.checked_sub(1_000_000_000_000).filter(|c| *c > 0)?;
+    Some(TelegramOpen::Group(format!("https://t.me/c/{channel}/{}", topic.as_deref().unwrap_or("1"))))
+}
+
+/// The link to a bot's private chat.
+pub fn bot_link(username: &str) -> String {
+    format!("https://t.me/{}", username.trim_start_matches('@'))
 }
 
 /// The Telegram sessions `agent` answers (all of them where ZeroClaw does

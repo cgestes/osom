@@ -62,7 +62,7 @@ Every external conversation carries a structured `ChannelRef`:
 - **Slack channel / thread:** `{ kind: "slack", channel_id: "C0CLHUN1UQ1", thread_ts: Option<String> }`
 
 `osom_topics::chats::origin(key)` parses ZeroClaw session keys deterministically:
-- `telegram_<alias>_<chat_id>_t<thread_id>_<user>` (or `telegram_<alias>_<chat_id>_<user>` without topic) → `Origin::Telegram { chat, thread }`
+- `telegram_<alias>_<chat_id>_<topic>_<topic>_<user>` (or `telegram_<alias>_<chat_id>_<user>` without topic) → `Origin::Telegram { chat, topic }`. The bots Osom adds have the alias `osom_bot_<bot id>`, whose number is not the chat. `osom_topics::telegram_open(key)` turns the chat into the link **Open in Telegram** uses: `https://t.me/c/<id>/<topic>` for a supergroup (message 1, its General topic, without a topic), the bot's `https://t.me/<username>` for a private chat.
 - `slack_<alias>_<channel_id>_<thread_ts>_<user>` → `Origin::Slack { channel, thread }`
 - `gw_osom-space-<space>` / `gw_osom-topic-<space>-<topic>` → `Origin::Space` / `Origin::Topic`
 - `gw_osom-comment-<space>-<thread>` / `gw_margin-comment-<thread>` → `Origin::Comment` (hidden from Discussions & Inbox)

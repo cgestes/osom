@@ -132,11 +132,35 @@ pub(super) fn OverviewPage(path: String) -> Element {
     }
 }
 
+/// Where Telegram opens the conversation of session `key`, if it is one of
+/// Telegram's. A group's link is in the key; a private chat's needs its
+/// bot's username, which the space's connections give.
+fn use_telegram_link(ui: Ui, key: &str) -> Option<String> {
+    let open = model::telegram_open(key);
+    let bot = match &open {
+        Some(model::TelegramOpen::Bot(channel)) => Some(channel.clone()),
+        _ => None,
+    };
+    let username = use_resource(move || {
+        let (live, bot) = (ui.live(), bot.clone());
+        async move {
+            let (live, bot) = (live?, bot?);
+            let connections = live.zc.space_connections(&live.endpoints.space).await.ok()?;
+            connections.telegram.into_iter().find(|t| t.channel == bot)?.username
+        }
+    });
+    match open? {
+        model::TelegramOpen::Group(url) => Some(url),
+        model::TelegramOpen::Bot(_) => username.read().clone().flatten().map(|u| model::bot_link(&u)),
+    }
+}
+
 /// A stored conversation: the transcript read with the workspace, or read
-/// now when it was not. Keyed by session.
+/// now when it was not. Keyed by session. A Telegram one opens in Telegram.
 #[component]
 pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
     let ui = use_context::<Ui>();
+    let telegram = use_telegram_link(ui, &session_key);
     let known = ui.turns.read().get(&session_key).cloned();
     let mut fetched = use_signal(|| None::<Result<Vec<ChatLine>, String>>);
     {
@@ -162,7 +186,11 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
             Button { label: back_label(&ui), icon: Icon::Back, text: back_label(&ui), variant: Variant::Ghost, onclick: move |_| ui.open(Pane::Tab) }
             span { class: PANEBAR_CRUMB, "{title}" }
             span { class: "flex-auto" }
-            span { class: "text-faint type-mono-ui", "{session_key}" }
+            span { class: "min-w-0 overflow-hidden text-faint type-mono-ui whitespace-nowrap text-ellipsis", "{session_key}" }
+            if let Some(url) = telegram {
+                Button { id: "transcript-open-telegram", label: "Open in Telegram", text: "Open in Telegram", icon: Icon::Open,
+                    variant: Variant::Ghost, tip: url.clone(), onclick: move |_| margin_editor::open_url(&url) }
+            }
         }
         match turns {
             None => rsx! { div { class: "py-6 text-faint", "Loading the conversation…" } },

@@ -181,7 +181,22 @@ fn questions_split_open_and_answered() {
 fn session_keys_parse_to_their_origin() {
     assert_eq!(
         origin("telegram_telegram_-1001000001_cgestes"),
-        Origin::Telegram { chat: "-1001000001".into() }
+        Origin::Telegram { chat: "-1001000001".into(), topic: None }
+    );
+    assert_eq!(
+        origin("telegram_home_bot_-1009000000001_14_14_cgestes_2"),
+        Origin::Telegram { chat: "-1009000000001".into(), topic: Some("14".into()) },
+        "a forum topic, from a sender whose username has an underscore"
+    );
+    assert_eq!(
+        origin("telegram_osom_bot_8123456789_-1009000000001_1000000001"),
+        Origin::Telegram { chat: "-1009000000001".into(), topic: None },
+        "the bot id in the alias Osom gives its bots is not the chat"
+    );
+    assert_eq!(
+        origin("telegram_osom_bot_8123456789_1000000001_1000000001"),
+        Origin::Telegram { chat: "1000000001".into(), topic: None },
+        "a private chat, with a sender who has no username"
     );
     assert_eq!(
         origin("slack_main_C0CAR000001_1795508185_314769_U0CKVEP9VQW"),
@@ -522,4 +537,41 @@ fn the_agents_bot_chats_give_the_dm_its_shared_chats_and_its_groups() {
     assert_eq!(found, [("-1003", "telegram.home_bot", 1)]);
     let ask = group_ask("Boat", "boat/README.md", &dm, 4821);
     assert!(ask.contains("channel `telegram.home_bot`") && ask.contains("invites [\"1000000001\"]") && ask.contains("request_id 4821"));
+}
+
+#[test]
+fn a_bot_osom_added_gives_its_groups_and_dm_their_own_chats() {
+    let session = |key: &str, at: &str| Session {
+        session_id: key.into(),
+        session_key: key.into(),
+        last_activity: at.into(),
+        message_count: 2,
+        channel_id: Some("telegram.osom_bot_8123456789".into()),
+        ..Default::default()
+    };
+    let sessions = [
+        session("telegram_osom_bot_8123456789_1000000001_cgestes", "2026-11-29T18:00:00Z"),
+        session("telegram_osom_bot_8123456789_-1001000001_cgestes", "2026-11-30T18:00:00Z"),
+    ];
+    let dm = telegram_dm(&sessions, "luc").unwrap();
+    assert_eq!(dm.user, "1000000001", "the user's chat, not the bot's id");
+    let groups: Vec<_> = telegram_groups(&sessions, "luc").into_iter().map(|g| g.chat_id).collect();
+    assert_eq!(groups, ["-1001000001"]);
+}
+
+#[test]
+fn a_telegram_session_opens_at_its_chat_in_telegram() {
+    let group = |url: &str| Some(TelegramOpen::Group(url.into()));
+    assert_eq!(telegram_open("telegram_home_-1009000000001_14_14_cgestes"), group("https://t.me/c/9000000001/14"), "its forum topic");
+    assert_eq!(telegram_open("telegram_home_-1009000000001_cgestes"), group("https://t.me/c/9000000001/1"), "the General topic");
+    assert_eq!(
+        telegram_open("telegram_osom_bot_8123456789_-1001234567890_1000000001"),
+        group("https://t.me/c/1234567890/1")
+    );
+    assert_eq!(telegram_open("telegram_home_-4012345678_cgestes"), None, "a basic group has no link");
+    assert_eq!(telegram_open("telegram_osom_bot_8123456789_1000000001_cgestes"), Some(TelegramOpen::Bot("telegram.osom_bot_8123456789".into())));
+    assert_eq!(telegram_open("telegram_1000000001_cgestes"), Some(TelegramOpen::Bot("telegram".into())));
+    assert_eq!(telegram_open("slack_main_C0CAR000001_1795508185_314769_U0CKVEP9VQW"), None);
+    assert_eq!(telegram_open("gw_topic-car"), None);
+    assert_eq!(bot_link("@family_osom_bot"), "https://t.me/family_osom_bot");
 }

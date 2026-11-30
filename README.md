@@ -55,6 +55,8 @@ Use `margin-vault compact NOTE_ID` to request compaction immediately. `revoke --
 
 Under each topic's header, a Telegram row lists the chats the channel map routes to it. **Unlink** takes a chat's row out of the map; the group itself stays as it is. **Link Telegram…** asks the bot for a group the same way, or links a group the bot already talks in.
 
+A Telegram conversation, opened from Discussions, Today or the Inbox, has **Open in Telegram** in its bar. A group opens at the conversation's forum topic, or at its first message when there is none (the General topic, in a group with Topics on); a private chat opens at the bot. A basic group (one never upgraded to a supergroup) has no link, so it has no button.
+
 On **Today**, **Key dates** shows the next three weeks of entries from the `Key dates` section of `_planning/README.md`. Give each list entry an ISO date such as `2031-04-08`. **Open Planning** opens the source for editing. **Coming up** shows open items from every topic's `reminders.md` (and the space-wide `reminders.md` of older spaces) by their next ping, or their deadline when no ping is set. Returning to Today or clicking **Refresh** rereads the space. ZeroClaw runs the notification jobs.
 
 | Command | What it does |
