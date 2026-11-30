@@ -85,7 +85,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | --- | --- | --- |
 | `Card` | A surface grouping one kind of content | `Card { class?, id?, onclick?, children }`. With `onclick` the card is a target and shows it on hover. |
 | `CardTitle` | A card's small caps heading, with a note or an action at the end | `CardTitle { text, icon?, note?, action?, onaction? }` |
-| `Rows` / `Row` | A list of items separated by rules | `Row { title, leading?, snippet?, sub?, trailing?, onclick?, dot?, children }`. With `onclick` the row is a button; children go under the text. |
+| `Rows` / `Row` | A list of items separated by rules; a list to act on item by item (the groups in Link to Telegram) | `Row { title, leading?, snippet?, sub?, trailing?, action?: Element, onclick?, dot?, children }`. With `onclick` the row is a button; children go under the text. `action` is a control at the row's end, centred on it (Link, Unlink), for a row without `onclick`. |
 | `SubItem` | One fact on a row's `sub` line | `SubItem { text, icon? }` |
 | `Message` | One turn of a conversation: the chat panel (`Bubble`), a transcript (`Card`), a comment thread (`Thread`) | `Message { author, body, ai?, pending?, failed?, tools?, at?, style?, rich?, children }`. `body` is plain text. A finished message shows `rich` in its place: the body as the caller draws it, `rsx! { MarkdownView { text, compact: true } }` in a chat or a thread. While `pending`, the plain text is shown ("Thinking…" when empty), so a stream is never parsed as Markdown; `failed` shows it as an error. |
 | `MarkdownView` (in `margin-editor`) | Read-only Markdown | `MarkdownView { text, compact? }`. `page` (default) uses exactly the editor's heading, prose and mark styles, so a topic's README reads like the page in Rich mode; `compact` scales the same roles down for message bodies. Tables use the editor's `.ledger` markup; task boxes are the editor's checkbox. |
@@ -126,7 +126,7 @@ Each is a Dioxus component (or a function) exported from `ui`. Props not listed 
 | `CheckItem` | Topics procedures, lists, Today's shopping |
 | `CheckOption` | A new space's connections, a space's Google access |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
-| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, procedures, inbox |
+| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, procedures, inbox; the groups in Link to Telegram, each with its Link or Unlink as the row's `action` |
 | `Message` | Topics chat panel, transcripts, comment threads |
 | `MarkdownView` | Topic overview page, Today's key dates; chat replies, transcripts and comment bodies (as a `Message`'s `rich` body) |
 | `Icon` | Everywhere |

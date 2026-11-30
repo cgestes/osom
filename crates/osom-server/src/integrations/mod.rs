@@ -3,6 +3,8 @@ mod gateway_gmail;
 mod google;
 mod telegram;
 mod tools;
+// The names of the groups a space's bots are in.
+mod telegram_chats;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -83,6 +85,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/claim/cancel",
             post(telegram::cancel_claim),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/chats",
+            post(telegram_chats::chats),
         )
         .route(
             "/api/spaces/{id}/connections/telegram/disconnect",

@@ -59,7 +59,9 @@ pub fn Rows(children: Element) -> Element {
 /// A list item: something at the start (a date, a glyph, a tile), a title,
 /// an optional one-line snippet, a line of small facts (`sub`), and a quiet
 /// value at the end. With `onclick` the whole row is a button. Children go
-/// under the text (an expanded conversation, say).
+/// under the text (an expanded conversation, say). `action` is a control at
+/// the row's very end (Link, Unlink), centred on it; a row with one has no
+/// `onclick`.
 #[component]
 pub fn Row(
     title: String,
@@ -67,6 +69,7 @@ pub fn Row(
     #[props(default)] snippet: Option<String>,
     #[props(default)] sub: Option<Element>,
     #[props(default)] trailing: Option<String>,
+    #[props(default)] action: Option<Element>,
     #[props(default)] onclick: Option<EventHandler<()>>,
     #[props(default)] dot: bool,
     #[props(default)] children: Element,
@@ -89,6 +92,9 @@ pub fn Row(
         }
         if let Some(t) = trailing {
             span { class: "flex-none text-faint font-mono text-[11px] font-normal whitespace-nowrap", "{t}" }
+        }
+        if let Some(action) = action {
+            div { class: "flex-none self-center flex items-center gap-1.5", {action} }
         }
     };
     match onclick {
