@@ -10,6 +10,7 @@ The real setup already had most of the plan's pieces, so the implementation is s
 - **Reminders** come from `reminders.md` (the agent's single deadline table, pinged by its sweeper crons), not from per-reminder cron jobs.
 - **Tailscale:** nothing to set up. ZeroClaw's `[tunnel] tunnel_provider = "tailscale"` (`funnel = false`) runs `tailscale serve --https=443 42617` itself; SilverBullet is a persistent `serve` on `:8443`.
 - **Questions** (`questions.md`) became their own facet; **Known facts** (memory) and **Code** are rendered when present but not yet read from the live space.
+- **Notes** are their own facet too, so the app can stand in for a notes app. A note is one page in the topic's `notes/` folder, named `YYYY-MM-DD-HHMM-<slug>.md` after the local time it was started and its title (its first line). **New note** in the topic header opens one in the editor with the caret in its title, and Today's **New note…** asks for the topic first. The note is written on its first save, so an abandoned or empty one leaves nothing in the space. The Notes tab lists them newest first, with their date and the line under the title, and the Overview shows the latest three. A `notes/` folder is never a sub-topic, and notes are not docs. Code: `crates/osom-topics/src/notes.rs` (naming, listing, order), `crates/osom/src/topic_notes.rs` (the UI).
 - **Code:** `crates/osom-topics` (parsing, no I/O), `crates/osom-hub/src/lib.rs` (SilverBullet, ZeroClaw REST + `/ws/chat`, Keychain), `crates/osom/src/` (window, CLI, live adapter, `view.rs` the shared view model, `demo.rs` the mockup's sample data).
 
 **Later: anchored comments on the real backend.** Main has anchored AI comment threads (`crates/margin-editor/src/comments/mod.rs`) answered by `mock_llm_reply`, which returns a reply and an optional before/after edit proposal. Once vault docs open in the editor here, comments can go to the agent instead. To decide then:
@@ -175,7 +176,8 @@ content is hidden.
 | Overview | brief block in `topic.md` + memory `category=topic:<slug>` + top items of every facet | agent (brief, facts), you |
 | Discussions | hub timeline, filed to this topic — Telegram, Slack, Margin chat | hub |
 | Calendar | cron jobs named `[<slug>] …` + `dates:` in front matter | you (from Margin), agent |
-| Docs | `docs/**` files and loose `*.md` notes | you, agent |
+| Notes | `notes/*.md`, one page per note, newest first (§0) | you (New note), agent |
+| Docs | `docs/**` files and loose `*.md` pages | you, agent |
 | Procedures | `procedures/*.md` — Markdown checklists, run in place with Margin checkboxes | you, agent |
 | Lists | `lists/*.md` (groceries, wishlist, to-buy). `kind: groceries` lists roll up into one shopping list | you, agent |
 | Code | `code/**` and repo links (e.g. Home Assistant automations) | you, agent |
@@ -253,7 +255,7 @@ single hue, used only on its icon tile.
   (e.g. `WOF · 14 Dec`) and an unread dot. The connection status sits at the bottom: host,
   latency, paired device name. When offline, it shows *read-only, last synced …*.
 - **Topic page.** The header holds the icon tile, serif title, source counts, and *+ Reminder* /
-  *+ Note*. Facet tabs sit below it. Docs and procedures open in the existing Live editor, so a
+  *+ Note* (built as **New note**, §0). Facet tabs sit below it. Docs and procedures open in the existing Live editor, so a
   procedure's checkboxes are real Markdown tasks.
 - **Chat panel.** Bound to `session_id = topic-<slug>`. On a fresh session (`message_count == 0`),
   Margin sends a context message, shown collapsed: the topic, its vault path, the brief and the

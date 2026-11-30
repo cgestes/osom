@@ -575,3 +575,107 @@ fn a_telegram_session_opens_at_its_chat_in_telegram() {
     assert_eq!(telegram_open("gw_topic-car"), None);
     assert_eq!(bot_link("@family_osom_bot"), "https://t.me/family_osom_bot");
 }
+
+#[test]
+fn a_topics_notes_are_its_own_newest_first_and_never_a_sub_topic() {
+    let readme = "| Chat | Channel ID | Folder |\n|---|---|---|\n| Telegram boiler | -1009 | `house/boiler.md` |\n";
+    let mut t = topics(&files(&[
+        "car/README.md",
+        "car/log.md",
+        "car/notes/2026-11-29-0900-tyres.md",
+        "car/notes/ideas.md",
+        "car/notes/Another.md",
+        "car/notes/2026-11-30-0815-insurance.md",
+        "car/notes/2026-11-30-1432-call-the-garage.md",
+        "car/notes/_template.md",
+        "car/notes/photo.jpg",
+        "car/mazda/README.md",
+        "car/mazda/notes/2025-06-01-wof.md",
+        "people/nikki-sample.md",
+        "people/Nikki-Sample/Notes/2026-11-30-1000-gift.md",
+        "house/README.md",
+        "house/boiler.md",
+        "house/boiler/notes/2026-11-30-0900-pressure.md",
+        "notes/README.md",
+        "notes/notes/2026-11-30-1200-a-note.md",
+    ]));
+    promote_routed_pages(&mut t, &routes(readme));
+    let car = find(&t, "car").unwrap();
+    assert_eq!(
+        car.notes,
+        [
+            "car/notes/2026-11-30-1432-call-the-garage.md",
+            "car/notes/2026-11-30-0815-insurance.md",
+            "car/notes/2026-11-29-0900-tyres.md",
+            "car/notes/Another.md",
+            "car/notes/ideas.md",
+        ],
+        "newest first, undated last by name; templates and attachments are not notes"
+    );
+    assert_eq!(car.docs().collect::<Vec<_>>(), ["car/log.md"], "notes are not docs");
+    assert!(find(&t, "car/notes").is_none(), "a notes folder is not a sub-topic");
+    assert_eq!(find(&t, "car/mazda").unwrap().notes, ["car/mazda/notes/2025-06-01-wof.md"], "a sub-topic keeps its own");
+    let nikki = find(&t, "people/nikki-sample").unwrap();
+    assert_eq!(nikki.kind, Kind::Page);
+    assert_eq!(nikki.notes, ["people/Nikki-Sample/Notes/2026-11-30-1000-gift.md"], "a person's, whatever the case");
+    assert_eq!(find(&t, "people").unwrap().children.len(), 1);
+    let house = find(&t, "house").unwrap();
+    assert_eq!(house.children.len(), 1, "a routed page and its notes are one topic");
+    assert_eq!((house.children[0].kind, house.children[0].notes.len()), (Kind::Page, 1));
+    assert_eq!(find(&t, "notes").unwrap().notes, ["notes/notes/2026-11-30-1200-a-note.md"], "a top-level notes folder is a topic");
+}
+
+#[test]
+fn a_note_name_says_when_it_was_written() {
+    let n = note_name("car/notes/2026-11-30-1432-call-the-garage.md");
+    assert_eq!((n.date.as_str(), n.time.as_str(), n.slug.as_str()), ("2026-11-30", "14:32", "call-the-garage"));
+    assert_eq!(n.when("2026-12-02"), "30 Nov · 14:32");
+    assert_eq!(n.when("2027-01-02"), "30 Nov 2026 · 14:32", "another year says which");
+    assert_eq!(n.title(), "Call the garage");
+    let n = note_name("car/notes/2026-11-30-tyres.md");
+    assert_eq!((n.date.as_str(), n.time.as_str(), n.slug.as_str()), ("2026-11-30", "", "tyres"));
+    assert_eq!(n.when("2026-11-30"), "30 Nov");
+    assert_eq!(note_name("car/notes/2026-11-30-2475-budget.md").slug, "2475-budget", "not a time");
+    assert_eq!(note_name("car/notes/2026-11-30-1432.md").time, "14:32");
+    let n = note_name("car/notes/ideas.md");
+    assert_eq!((n.date.as_str(), n.slug.as_str(), n.when("2026-11-30")), ("", "ideas", String::new()));
+    assert_eq!(note_name("car/notes/2026-11-30.md").title(), "Untitled note");
+}
+
+#[test]
+fn a_note_reads_as_its_first_line_and_the_line_under_it() {
+    let s = |md: &str| note_summary(md);
+    assert_eq!(s("# Call the garage\n\nAsk about the **tyres**.\nAnd more.\n"), ("Call the garage".into(), "Ask about the tyres.".into()));
+    assert_eq!(s("---\nid: 01jd\n---\n# Gift\n\n- [ ] Book [the spa](https://example.com)\n"), ("Gift".into(), "Book the spa".into()));
+    assert_eq!(s("Just a thought\n```\ncode\n```\n> quoted\n"), ("Just a thought".into(), "code".into()));
+    assert_eq!(s("# Pressure\n\n1. Check the gauge\n"), ("Pressure".into(), "Check the gauge".into()));
+    assert_eq!(s("# Title only\n"), ("Title only".into(), String::new()));
+    let long = format!("# T\n\n{}\n", "word ".repeat(80));
+    assert!(s(&long).1.ends_with('…') && s(&long).1.chars().count() <= 201);
+    for blank in ["", "#", "# ", "# \n\n", "#\n\n  \n", "---\nid: x\n---\n"] {
+        assert!(is_blank_note(blank), "{blank:?}");
+    }
+    assert!(!is_blank_note("# \n\nbody only"));
+}
+
+#[test]
+fn a_new_note_is_named_after_when_and_what_and_never_replaces_one() {
+    let none = |_: &str| false;
+    assert_eq!(
+        new_note_path("car/notes", "2026-11-30 14:32", "# Call the garage\n\nTyres.", none),
+        "car/notes/2026-11-30-1432-call-the-garage.md"
+    );
+    assert_eq!(
+        new_note_path("car/notes", "2026-11-30 14:32", "# \n\nRéunion à Lyon", none),
+        "car/notes/2026-11-30-1432-reunion-a-lyon.md",
+        "no title: the first line"
+    );
+    assert_eq!(new_note_path("car/notes", "2026-11-30 14:32", "# 🚗\n\n", none), "car/notes/2026-11-30-1432-note.md");
+    let long = new_note_path("car/notes", "2026-11-30 14:32", "# A very long title that goes on and on about the car", none);
+    assert_eq!(long, "car/notes/2026-11-30-1432-a-very-long-title-that-goes-on-and-on.md", "cut at a word");
+    let taken = ["car/notes/2026-11-30-1432-tyres.md", "car/notes/2026-11-30-1432-tyres-2.md"];
+    let taken = |p: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(p));
+    assert_eq!(new_note_path("car/notes", "2026-11-30 14:32", "# TYRES", taken), "car/notes/2026-11-30-1432-tyres-3.md");
+    assert_eq!(notes_folder(&files(&["car/README.md", "car/Notes/2026-11-29-x.md"]), "car"), "car/Notes", "the Mac's spelling");
+    assert_eq!(notes_folder(&files(&["car/README.md", "carnotes/x.md"]), "car"), "car/notes");
+}

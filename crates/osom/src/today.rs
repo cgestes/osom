@@ -110,7 +110,7 @@ pub(super) fn Today() -> Element {
                 if !d.reminders_unavailable { "{d.agenda.len()} reminders in the next three weeks · " }
                 "{d.threads.len()} recent discussions · across {d.topics} topics"
             }
-        } }
+        } QuickNote {} }
         div { class: "flex flex-row items-start gap-3.5 mt-4 max-[1080px]:flex-col max-[1080px]:items-stretch",
             div { class: "flex flex-col gap-3.5 min-w-0 flex-[1.25_1_0]",
                 if !d.key_dates.is_empty() {

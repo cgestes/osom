@@ -117,7 +117,11 @@ impl Link {
                 let file = page.split('#').next().unwrap_or_default();
                 let place = ws
                     .all()
-                    .filter(|t| t.vault_path == file || (t.vault_path.ends_with('/') && file.starts_with(&t.vault_path)))
+                    .filter(|t| {
+                        t.vault_path == file
+                            || (t.vault_path.ends_with('/') && file.starts_with(&t.vault_path))
+                            || t.notes.iter().any(|n| n.path == file)
+                    })
                     .max_by_key(|t| t.vault_path.len())
                     .map_or(Place::Today, |t| Place::Topic(t.id.clone()));
                 (place, tab, Pane::Doc(page.clone()))
@@ -247,7 +251,10 @@ mod tests {
         let ws = Workspace {
             topics: vec![
                 topic("car", "car/", vec![topic("car/insurance", "car/insurance/", vec![])]),
-                topic("people/nikki", "people/nikki.md", vec![]),
+                TopicView {
+                    notes: vec![NoteRow { path: "people/nikki/notes/2026-11-30-1000-gift.md".into(), ..Default::default() }],
+                    ..topic("people/nikki", "people/nikki.md", vec![])
+                },
             ],
             ..Default::default()
         };
@@ -263,6 +270,11 @@ mod tests {
         assert_eq!(
             open("/go/home/people/nikki.md"),
             (Place::Topic("people/nikki".into()), Tab::Overview, Pane::Doc("people/nikki.md".into()))
+        );
+        assert_eq!(
+            open("/go/home/people/nikki/notes/2026-11-30-1000-gift.md?tab=notes"),
+            (Place::Topic("people/nikki".into()), Tab::Notes, Pane::Doc("people/nikki/notes/2026-11-30-1000-gift.md".into())),
+            "a person's note, under the person"
         );
         assert_eq!(open("/go/home/reminders.md"), (Place::Today, Tab::Overview, Pane::Doc("reminders.md".into())));
         assert_eq!(

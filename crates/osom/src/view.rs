@@ -62,6 +62,21 @@ pub struct DocRow {
     pub path: Option<String>,
 }
 
+/// A note of the topic (`<topic>/notes/…`), as its list shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteRow {
+    /// Space path: `car/notes/2026-11-30-1432-call-the-garage.md`.
+    pub path: String,
+    /// Its first line.
+    pub title: String,
+    /// The line under it.
+    pub snippet: String,
+    /// When it was written: `30 Nov · 14:32`.
+    pub when: String,
+    /// Its Markdown, to search; empty when it was not read.
+    pub text: String,
+}
+
 /// A procedure or a list: Markdown tasks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Checklist {
@@ -101,6 +116,8 @@ pub struct TopicView {
     pub agenda: Vec<Agenda>,
     pub threads: Vec<ThreadRow>,
     pub docs: Vec<DocRow>,
+    /// Newest first.
+    pub notes: Vec<NoteRow>,
     pub procedures: Vec<Checklist>,
     pub lists: Vec<Checklist>,
     pub questions: Vec<QuestionRow>,

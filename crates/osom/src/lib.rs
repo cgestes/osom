@@ -4,8 +4,8 @@
 //! `osom` reads the space and the agent's conversations (ZeroClaw) into a
 //! `view::Workspace`, and the views render it from `ui` components. The window,
 //! its state and the sidebar are here; `today` has Today and the Inbox, `topic`
-//! a topic's page, `pages` a document or transcript in its own pane, and `chat`
-//! the agent's chat and pairing.
+//! a topic's page, `topic_notes` its notes, `pages` a document or transcript
+//! in its own pane, and `chat` the agent's chat and pairing.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,6 +17,7 @@ mod chat;
 mod connection_settings;
 mod new_topic;
 mod topic_telegram;
+mod topic_notes;
 mod pages;
 mod spaces_ui;
 mod space_settings;
@@ -33,6 +34,7 @@ use connection_settings::ConnectionDialog;
 use connection_settings::ConnectionOnboarding;
 use new_topic::*;
 use topic_telegram::*;
+use topic_notes::*;
 use pages::*;
 use spaces_ui::*;
 use status_menu::*;
@@ -167,6 +169,7 @@ pub enum Tab {
     Procedures,
     Lists,
     Code,
+    Notes,
 }
 
 impl Tab {
@@ -181,6 +184,7 @@ impl Tab {
             Self::Procedures => "procedures",
             Self::Lists => "lists",
             Self::Code => "code",
+            Self::Notes => "notes",
         }
     }
 
@@ -194,6 +198,7 @@ impl Tab {
             "procedures" => Some(Self::Procedures),
             "lists" => Some(Self::Lists),
             "code" => Some(Self::Code),
+            "notes" => Some(Self::Notes),
             _ => None,
         }
     }
@@ -204,6 +209,8 @@ enum Pane {
     Tab,
     Doc(String),
     Thread(String, String),
+    /// A new note of a topic, not saved yet; the number tells one from the next.
+    NewNote(String, u64),
 }
 
 /// The pane a phone shows; a wider window shows all three.
@@ -1078,6 +1085,7 @@ fn Titlebar() -> Element {
     let doc_crumb = match (ui.pane)() {
         Pane::Doc(path) => Some(model::basename(path.split('#').next().unwrap_or_default()).to_string()),
         Pane::Thread(_, title) => Some(title),
+        Pane::NewNote(..) => Some("New note".into()),
         Pane::Tab => None,
     };
     let bar_pad = if integrated { "h-[34px] pb-[1px] pl-[82px] pr-2.5" } else { "h-10 px-2.5" };
