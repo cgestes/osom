@@ -70,7 +70,7 @@ Each space keeps `reminders.md` at its root with the standard Markdown table:
   - `YYYY-MM-DD`: date-based reminder; fires at the space's configured default morning hour (default `10:00` in space timezone).
   - `YYYY-MM-DD HH:MM`: exact time-of-day reminder; fires at that exact local minute.
 - **`Status` values:** `open`, `booked`, `done`, `cancelled` (case-insensitive).
-- **`Deliver to`:** Optional explicit override (e.g., `Telegram DM`, channel label, or `chat_id:thread_id`). When blank or `—`, falls back to the owning topic's resolved `DeliveryTarget` from `channels-and-routing`.
+- **`Deliver to`:** Optional explicit override (e.g., `Telegram DM`, channel label, or `chat_id:thread_id`). When blank or `—`, the reminder goes to its folder's chat for reminders, as `channels-and-routing` resolves it (its "Reminders → chat" row, its linked chat, a parent's, the space's default, the owner's DM).
 - **Literal-preserving mutations (`crates/osom-topics/src/reminders.rs`):** Adding a row or updating `Status` / `Next ping` / `Last ping` / `Notes` modifies only the targeted row (or appends one row to `## Active items`) without reformatting surrounding prose, headers, or other rows.
 
 ### 2. Pure Cadence & Lifecycle Rules (`crates/osom-topics/src/reminders.rs`)

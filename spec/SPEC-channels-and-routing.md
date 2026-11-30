@@ -119,10 +119,13 @@ pub struct DeliveryTarget {
     pub thread_id: Option<String>, // Telegram message_thread_id or Slack thread_ts
 }
 ```
-Resolution order for a topic `T` in Space `S`:
-1. Explicit `deliver_to` override on a specific reminder row (if present),
-2. Topic `T`'s primary Telegram channel binding (`chat_id` + `thread_id`), else Slack binding,
-3. Space `S`'s default Telegram container / DM fallback.
+Resolution order for a reminder written in folder `F` of Space `S` (`osom_topics::Destinations`, `crates/osom-topics/src/delivery.rs`):
+1. Its row's `Deliver to`: a chat's label (from the channel map or the "Reminders → chat" table), a Telegram chat id (`chat_id` or `chat_id:thread_id`), or `Telegram DM`. A label no table knows goes to the space's default, and the Calendar says so.
+2. `F`'s row in the space README's `## Reminders → chat` table (`| Folder | Send reminders to | Chat ID |`), else the first Telegram chat the channel map routes to `F`. Then the same for each parent folder of `F`. A page route (`people/nikki-kergozou.md`) never counts: a reminder's folder is the folder of the page it is written on.
+3. The table's `/` row: the space's default.
+4. The Telegram DM of the person who connected the space's bot.
+
+The table has its own columns so it is never read as a channel map. It names no bot: the space's bot sends. Each topic's Calendar shows where each reminder goes.
 
 ## Code Style
 

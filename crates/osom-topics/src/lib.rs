@@ -8,12 +8,14 @@
 //! holds open questions. This crate only parses; `osom-hub` does the I/O.
 //!
 //! `space` has the topics, `routes` the channels that feed them, `planning`
-//! reminders, key dates and questions, `chats` the agent's conversations,
+//! reminders, key dates and questions, `delivery` the chat each reminder is
+//! sent to, `chats` the agent's conversations,
 //! `page` what is read from a page, `telegram` a topic's own Telegram group
 //! and the chats the bot is in, `notes` a topic's notes, and `calendar` how
 //! a date is written.
 pub mod calendar;
 mod chats;
+mod delivery;
 mod notes;
 mod page;
 mod planning;
@@ -24,6 +26,7 @@ mod telegram;
 mod tests;
 
 pub use chats::*;
+pub use delivery::*;
 pub use notes::*;
 pub use page::*;
 pub use planning::*;

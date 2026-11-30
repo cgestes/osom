@@ -69,7 +69,7 @@ people/        one page per person, and an index (README.md)
 - **Another space:** name it in words, without a link: "in the family space: `/car/mazda-3/`".
 - **A reminder:** write its ID in backticks: `car-ct-2027`.
 - **Sources:** link the email, document or Drive folder they come from.
-- **Chat IDs** belong in the README's channel map or a topic's `_agent.md`, not in content pages.
+- **Chat IDs** belong in the README's channel map, its "Reminders → chat" table or a topic's `_agent.md`, not in content pages.
 
 ## When facts disagree
 
@@ -129,8 +129,8 @@ Every deadline is one row in the `reminders.md` of the topic it belongs to: `/ca
 
 - **Linking:** the page the deadline comes from names its reminder ID, and the reminder's `Notes` can link back to that page.
 - **`Deliver to`:** the chat that gets the pings.
-  - Leave it blank to use the topic's own chat: the one the channel map routes to this topic, or to its nearest parent folder.
-  - Otherwise write a chat's label exactly as in the space README's channel map, or `Telegram DM`.
+  - Leave it blank to use the topic's chat for reminders. That is the topic's row in the space README's "Reminders → chat" table, else the chat the channel map routes to the topic. Failing both, the same for its nearest parent folder, then the table's `/` row (the space's default). With no `/` row, it is the DM of the person who connected the space's bot.
+  - Otherwise write a chat's label exactly as in the channel map or that table, or `Telegram DM`.
 - **`Start`:** the deadline minus a lead time that depends on how often the thing happens. The person can override it.
 
   | Recurrence | Lead time |
@@ -169,6 +169,7 @@ Key dates live in `_planning/README.md`, under `## Key dates ⭐`. Write one lis
 ## Chats and privacy
 
 - **The channel map:** the space README maps each chat to a folder in a table: `| Chat | Channel ID | Folder |`.
+- **Where reminders go:** the space README's `## Reminders → chat` table, `| Folder | Send reminders to | Chat ID |`, sends a folder's reminders to a chat other than its own; its `/` row is the space's default. The app writes it: change it only when the person asks.
 - **Where to write:** a message from a chat edits only the folder its row names, plus `people/`, which any chat may update. If a chat has no row, ask where it belongs, then add the row.
 - **Privacy:** nothing moves between spaces without asking. Nothing leaves a private topic without asking either; its `_agent.md` says when a topic is private.
 

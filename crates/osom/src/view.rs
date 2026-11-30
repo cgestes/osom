@@ -18,7 +18,8 @@ pub fn channel(source: Source) -> Channel {
 pub struct Agenda {
     pub title: String,
     pub repeats: bool,
-    /// Where the ping goes: `Telegram › House`.
+    /// The chat the pings go to: `Telegram · Car`, `Telegram DM`
+    /// (`osom_topics::Destinations`).
     pub deliver_to: String,
     /// Schedule or state: `cron 0 9 14 12 *`, `pending · next ping 2026-11-26`.
     pub detail: String,

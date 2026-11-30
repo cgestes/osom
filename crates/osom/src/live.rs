@@ -493,7 +493,31 @@ struct Cx<'a> {
     chats: &'a Chats,
     /// The topic each reminder belongs to, by index.
     owners: Vec<Option<&'a str>>,
+    /// Where reminders go, from the README's channel map and its
+    /// "Reminders → chat" table.
+    destinations: model::Destinations,
     now: i64,
+}
+
+impl<'a> Cx<'a> {
+    fn new(data: &'a SpaceData, chats: &'a Chats, now: i64) -> Self {
+        Self {
+            data,
+            chats,
+            owners: data.reminders.iter().map(|r| r.owner(&data.topics)).collect(),
+            destinations: model::Destinations::new(data.readme.as_ref().map_or("", |p| p.text.as_str()), None),
+            now,
+        }
+    }
+
+    /// Where `r`'s pings go, as the Calendar says it.
+    fn delivery(&self, r: &Reminder) -> String {
+        let d = self.destinations.deliver(model::reminder_folder(&r.source), &r.deliver_to);
+        match d.why {
+            model::Why::Unknown(asked) => format!("{} · “{asked}” is not a known chat", d.label),
+            _ => d.label,
+        }
+    }
 }
 
 fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
@@ -517,7 +541,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         .map(|&(i, r)| Agenda {
             title: r.what.clone(),
             repeats: r.repeats(),
-            deliver_to: r.deliver_to.clone(),
+            deliver_to: cx.delivery(r),
             detail: format!("{} · deadline {}", r.status, r.deadline),
             tag: r.id.clone(),
             sort: r.due().into(),
@@ -665,12 +689,7 @@ fn thread_row(th: &model::Thread, now: i64, turns: Option<&Vec<ChatLine>>) -> Th
 }
 
 fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Workspace {
-    let cx = Cx {
-        data: d,
-        chats,
-        owners: d.reminders.iter().map(|r| r.owner(&d.topics)).collect(),
-        now,
-    };
+    let cx = Cx::new(d, chats, now);
     let inbox = model::unfiled(&d.topics, &d.routes, &chats.sessions)
         .iter()
         .map(|th| {

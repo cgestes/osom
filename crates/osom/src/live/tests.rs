@@ -267,3 +267,35 @@ fn a_save_rereads_the_saved_page_and_lists_only_for_a_new_or_gone_one() {
     assert_eq!(space.take(), (vec![brakes.into()], 1));
     assert_eq!(notes(&gone, "car").len(), 1);
 }
+
+#[test]
+fn the_calendar_says_which_chat_each_reminder_goes_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    let space = Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+    let readme = "# Home\n\n| Chat | Channel ID | Folder |\n|---|---|---|\n| Telegram · Car | -1001 | `car/` |\n\n## Reminders → chat\n\n| Folder | Send reminders to | Chat ID |\n|---|---|---|\n| `/` | Telegram DM · Sam | 42 |\n";
+    let rows = "| ID | What | Deadline | Deliver to |\n|---|---|---|---|\n";
+    let data = osom_hub::block_on(async {
+        for (path, text) in [
+            ("README.md", readme.to_string()),
+            ("car/README.md", "# Car\n".into()),
+            ("car/reminders.md", format!("{rows}| car-tyres | Tyres | 2031-05-01 | |\n| car-gift | Gift | 2031-05-02 | Telegram DM |\n| car-moon | Moon | 2031-05-03 | Moon group |\n")),
+            ("house/README.md", "# House\n".into()),
+            ("house/reminders.md", format!("{rows}| house-roof | Roof | 2031-05-01 | — |\n")),
+        ] {
+            space.write(path, &text, None).await.unwrap();
+        }
+        load_space(&space, &Snapshot::default()).await.unwrap()
+    });
+    let chats = Chats::default();
+    let cx = Cx::new(&data, &chats, 0);
+    let sent_to = |id: &str| {
+        let topic = data.topics.iter().find(|t| t.id == id).unwrap();
+        live_topic(topic, &cx).agenda.into_iter().map(|a| a.deliver_to).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        sent_to("car"),
+        ["Telegram · Car", "Telegram DM · Sam", "Telegram DM · Sam · “Moon group” is not a known chat"],
+        "a blank row goes to the topic's chat, `Telegram DM` to the default DM"
+    );
+    assert_eq!(sent_to("house"), ["Telegram DM · Sam"], "a topic with no chat gets the space's default");
+}
