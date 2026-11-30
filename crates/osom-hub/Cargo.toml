@@ -9,6 +9,7 @@ publish = false
 # agent, on one async transport (`reqwest` and the shared `/ws/chat` loop) on
 # both native and wasm32.
 [dependencies]
+osom-discovery = { path = "../osom-discovery" }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 margin-core = { path = "../margin-core" }
 osom-topics = { path = "../osom-topics" }

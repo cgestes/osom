@@ -26,6 +26,9 @@ use margin_editor::CommentAgent;
 use crate::live::{Chats, Live, load, new_topic_view, sync_warning};
 use crate::view::*;
 use chat::*;
+use connection_settings::ConnectionDialog;
+#[cfg(not(target_arch = "wasm32"))]
+use connection_settings::ConnectionOnboarding;
 use modal::*;
 use new_topic::*;
 use topic_telegram::*;
@@ -275,6 +278,8 @@ struct Ui {
     chat_scope: Signal<ChatScope>,
     /// Whether the "Manage & create spaces" dialog is open on top of the window.
     spaces_modal: Signal<bool>,
+    /// Whether the Connection settings & pairing dialog is open on top of the window.
+    connection_modal: Signal<bool>,
     /// The model the window's agent answers with, as `(alias, model)`.
     agent_model: Signal<Option<(String, String)>>,
     /// Whether the New topic dialog is open on top of the window.
@@ -399,9 +404,15 @@ impl Ui {
     }
 
     fn open_pairing(mut self) {
-        self.chat_open.set(true);
-        self.column.set(Column::Chat);
-        self.save_layout();
+        self.connection_modal.set(true);
+    }
+
+    fn open_connection(mut self) {
+        self.connection_modal.set(true);
+    }
+
+    fn close_connection(mut self) {
+        self.connection_modal.set(false);
     }
 
     /// The current topic's title and chat context (or `None` when pinned to General).
@@ -750,6 +761,7 @@ pub fn Shell(start: Start) -> Element {
         status_menu_open: use_signal(|| false),
         chat_scope: use_signal(|| ChatScope::Context),
         spaces_modal: use_signal(|| start.spaces_open),
+        connection_modal: use_signal(|| false),
         agent_model: use_signal(|| None),
         new_topic_modal: use_signal(|| false),
         queued_ask: use_signal(|| None),
@@ -873,6 +885,11 @@ pub fn Shell(start: Start) -> Element {
                     return;
                 }
                 let mods = e.modifiers();
+                if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.connection_modal.peek() {
+                    e.prevent_default();
+                    ui.close_connection();
+                    return;
+                }
                 if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.status_menu_open.peek() {
                     e.prevent_default();
                     ui.status_menu_open.set(false);
@@ -897,7 +914,11 @@ pub fn Shell(start: Start) -> Element {
             div { id: "osom-panes", class: "flex flex-row flex-auto min-h-0 overflow-hidden",
                 Sidebar {}
                 main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
-                    if let Some(e) = ui.error.read().clone() { Banner { text: e, tone: Tone::Alert } }
+                    if let Some(e) = ui.error.read().clone()
+                        && (ui.live().is_some() || ui.ws.read().is_some())
+                    {
+                        Banner { text: e, tone: Tone::Alert }
+                    }
                     if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
                     Center {}
                 }
@@ -908,6 +929,9 @@ pub fn Shell(start: Start) -> Element {
             }
             if (ui.new_topic_modal)() {
                 NewTopicDialog {}
+            }
+            if (ui.connection_modal)() {
+                ConnectionDialog {}
             }
         }
     }
@@ -1201,7 +1225,30 @@ fn Sidebar() -> Element {
 fn Center() -> Element {
     let ui = use_context::<Ui>();
     if ui.ws.read().is_none() {
-        if ui.live().is_some_and(|l| l.space.is_none()) {
+        let live = ui.live();
+        if live.is_none() {
+            #[cfg(not(target_arch = "wasm32"))]
+            return rsx! { ConnectionOnboarding {} };
+            #[cfg(target_arch = "wasm32")]
+            return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
+        }
+        if let Some(l) = live.as_ref()
+            && l.space.is_none()
+        {
+            if !l.paired() {
+                return rsx! {
+                    div { class: "{EMPTY} flex flex-col items-center gap-2.5",
+                        div { "No space configured yet. Pair this device with your gateway to load spaces." }
+                        Button {
+                            label: "Connect & pair",
+                            text: "Connect & pair",
+                            icon: Icon::Spark,
+                            variant: Variant::Primary,
+                            onclick: move |_| ui.open_connection(),
+                        }
+                    }
+                };
+            }
             return rsx! {
                 div { class: "{EMPTY} flex flex-col items-center gap-2.5",
                     div { "No space configured yet." }
@@ -1635,28 +1682,29 @@ mod tests {
         assert_eq!(width(&doc, "#osom-chat"), 380.0);
         assert_eq!(width(&doc, "#osom-panes > main"), 660.0);
 
-        // Open the titlebar status & settings menu and switch into connection settings.
+        // Open the titlebar status & settings menu and open the Connection dialog.
         tap(&mut doc, "osom-status-trigger");
         assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_some());
         assert!(doc.inner.borrow().query_selector("#osom-menu-refresh").unwrap().is_some());
         tap(&mut doc, "osom-menu-settings");
-        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+        assert!(doc.inner.borrow().query_selector("#osom-connection-dialog").unwrap().is_some());
         assert!(doc.inner.borrow().query_selector("#osom-settings-save").unwrap().is_some());
-        assert!(doc.inner.borrow().query_selector("#osom-menu-refresh").unwrap().is_none());
         {
             let dom = doc.inner.borrow();
-            let inputs = dom.query_selector_all("#osom-status-menu input").unwrap();
-            assert_eq!(inputs.len(), 1, "connection settings only edit the gateway");
+            let inputs = dom.query_selector_all("#osom-connection-dialog input").unwrap();
+            assert_eq!(inputs.len(), 1, "unconfigured connection settings only edit the gateway");
+            assert!(dom.query_selector("#osom-gateway-url").unwrap().is_some());
             assert!(dom.query_selector("#osom-find-gateways").unwrap().is_some());
         }
-        // Clicking outside dismisses the menu.
-        tap(&mut doc, "osom-panes");
-        assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+        // Close button dismisses the connection dialog.
+        tap(&mut doc, "osom-connection-close");
+        assert!(doc.inner.borrow().query_selector("#osom-connection-dialog").unwrap().is_none());
     }
 
     #[cfg(all(debug_assertions, not(target_os = "ios")))]
     #[test]
-    fn saving_a_gateway_loads_its_cached_spaces_after_settings_closes() {
+    fn saving_a_gateway_loads_its_cached_spaces_and_shows_inline_pairing() {
         use margin_editor::testing::{commit_text, open, select, tap};
         use std::process::Command;
 
@@ -1664,7 +1712,7 @@ mod tests {
         if std::env::var_os("OSOM_TEST_SETTINGS_SAVE").is_none() {
             let dir = tempfile::tempdir().unwrap();
             let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tests::saving_a_gateway_loads_its_cached_spaces_after_settings_closes"])
+                .args(["--exact", "tests::saving_a_gateway_loads_its_cached_spaces_and_shows_inline_pairing"])
                 .env("OSOM_TEST_SETTINGS_SAVE", "1")
                 .env("OSOM_CONFIG", dir.path().join("config.json"))
                 .env("HOME", dir.path())
@@ -1693,11 +1741,27 @@ mod tests {
         tap(&mut doc, "osom-settings-save");
 
         assert!(doc.inner.borrow().query_selector("#osom-status-menu").unwrap().is_none());
+        assert!(doc.inner.borrow().query_selector("#osom-connection-dialog").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-pair-code").unwrap().is_some());
         doc.vdom.in_scope(ScopeId::APP, || {
             let ui = consume_context::<Ui>();
             assert_eq!(ui.live().unwrap().endpoints.zeroclaw, next.zeroclaw);
             assert_eq!(&*ui.spaces.read(), &[cached]);
         });
+
+        // Pairing a gateway and then signing out clears the token and restores inline pairing.
+        hub::token::store(&next.account().unwrap(), "test-token").unwrap();
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            ui.apply_live(Live::new(next.clone()).unwrap(), false);
+        });
+        margin_editor::testing::render(&mut doc);
+        assert!(doc.inner.borrow().query_selector("#osom-connection-signout").unwrap().is_some());
+        assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_none());
+        tap(&mut doc, "osom-connection-signout");
+        assert!(doc.inner.borrow().query_selector("#osom-inline-pairing").unwrap().is_some());
+        assert!(!Endpoints::has_token_for(&next.zeroclaw));
     }
 
     #[test]

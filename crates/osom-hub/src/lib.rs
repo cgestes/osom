@@ -111,6 +111,21 @@ impl Endpoints {
         ZeroClaw::new(&self.zeroclaw, token)
     }
 
+    /// Forget this device's stored pairing token for this gateway without
+    /// deleting local offline space replicas.
+    pub fn clear_token(&self) -> Result<()> {
+        let account = self.account()?;
+        token::clear(&account)
+    }
+
+    /// Whether this device already has a stored pairing token for `gateway`.
+    pub fn has_token_for(gateway: &str) -> bool {
+        gateway_identity(gateway)
+            .ok()
+            .and_then(|account| token::load(&account))
+            .is_some()
+    }
+
     /// Return a copy of `self` bound to `space`'s isolated id, primary agent,
     /// and review agent (falling back to the current comment agent if unset).
     pub fn with_space(&self, space: &SpaceInfo) -> Self {
@@ -498,6 +513,34 @@ pub(crate) fn resolve_url(url: &str) -> String {
     url.to_string()
 }
 
+/// The browser page's `host` (e.g. `ctankerbook.tail9a2f.ts.net`), for showing
+/// a readable server address instead of raw `/_zeroclaw`.
+#[cfg(target_arch = "wasm32")]
+pub fn browser_origin_host() -> Option<String> {
+    web_sys::window()?
+        .location()
+        .host()
+        .ok()
+        .filter(|h| !h.is_empty())
+}
+
+/// Validate that an external gateway URL returned by discovery is strictly an
+/// absolute `http://` or `https://` origin without credentials, query, or fragment.
+pub fn safe_external_gateway_url(raw: &str) -> Option<String> {
+    gateway_url(raw, false).ok().map(str::to_owned)
+}
+
+/// Navigate the browser tab to another Osom gateway's validated web origin.
+#[cfg(target_arch = "wasm32")]
+pub fn navigate_to_url(url: &str) -> bool {
+    let Some(safe) = safe_external_gateway_url(url) else {
+        return false;
+    };
+    web_sys::window()
+        .and_then(|w| w.location().assign(&safe).ok())
+        .is_some()
+}
+
 pub(crate) async fn request(
     client: &reqwest::Client,
     method: Method,
@@ -644,6 +687,29 @@ impl ZeroClaw {
             "/api/spaces"
         };
         self.get::<Vec<SpaceInfo>>(path).await
+    }
+
+    /// Ask this paired gateway for reachable Osom gateways on its tailnet
+    /// (`GET /api/tailnet/gateways`). Useful on browsers (`osom-web`) and iOS
+    /// where the client cannot run the local `tailscale` CLI.
+    pub async fn tailnet_gateways(&self, refresh: bool) -> Result<discovery::TailnetDiscovery> {
+        let path = if refresh {
+            "/api/tailnet/gateways?refresh=true"
+        } else {
+            "/api/tailnet/gateways"
+        };
+        let mut found: discovery::TailnetDiscovery = self.get(path).await?;
+        found.gateways.retain_mut(|gw| {
+            let Some(clean) = safe_external_gateway_url(&gw.url) else {
+                return false;
+            };
+            gw.url = clean;
+            gw.paired = Endpoints::has_token_for(&gw.url);
+            true
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        discovery::save_cached_tailnet(&found);
+        Ok(found)
     }
 
     /// The model agent `alias` answers with, as ZeroClaw resolves it

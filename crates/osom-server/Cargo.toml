@@ -12,6 +12,7 @@ description = "Osom's server beside ZeroClaw: the spaces, their committer, osom-
 embed-web = ["dep:include_dir"]
 
 [dependencies]
+osom-discovery = { path = "../osom-discovery" }
 osom-spaces = { path = "../osom-spaces" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"

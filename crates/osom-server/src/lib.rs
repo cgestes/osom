@@ -16,6 +16,7 @@ pub mod committer;
 pub mod config;
 pub mod proxy;
 pub mod supervisor;
+pub mod tailnet;
 pub mod web;
 pub mod zeroclaw;
 
@@ -44,6 +45,7 @@ pub struct AppState {
     /// forwards nothing (tests, or no ZeroClaw at all).
     pub zeroclaw: Option<ZeroClaw>,
     pub web: Arc<WebSource>,
+    pub tailnet: tailnet::TailnetCache,
 }
 
 /// The spaces API, each route behind [`api::require_token`].
@@ -66,6 +68,7 @@ fn spaces_routes(state: &AppState) -> Router<AppState> {
             "/api/spaces/{id}/commits",
             post(api::handle_commit).layer(DefaultBodyLimit::max(api::COMMIT_BODY_CEILING_BYTES)),
         )
+        .route("/api/tailnet/gateways", get(tailnet::handle_gateways))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             api::require_token,
@@ -80,6 +83,7 @@ pub fn router(state: AppState) -> Router {
         .merge(spaces_routes(&state))
         .nest("/_zeroclaw", spaces_routes(&state))
         .route("/_osom/health", get(|| async { "ok" }))
+        .route("/_osom/discover", get(tailnet::handle_discover))
         .fallback(dispatch)
         .with_state(state)
 }

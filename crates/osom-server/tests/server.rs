@@ -217,6 +217,7 @@ fn fixture(zeroclaw: Option<&str>, web: bool) -> Fixture {
     };
     let zc = zeroclaw.map(ZeroClaw::new);
     let state = AppState {
+        tailnet: Default::default(),
         config: ConfigStore::in_memory(config),
         workspaces: Arc::new(Workspaces::new(zc_dir.clone())),
         bus: committer::bus(),
@@ -777,12 +778,32 @@ async fn osom_web_is_served_with_its_routes_and_defaults() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _, b) = call(&f.app, get_req("/config.json")).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(
-        json_of(&b),
-        json!({"space": "home", "zeroclaw": "/_zeroclaw", "agent": "luc", "comment_agent": "scribe"})
-    );
+    let defaults = json_of(&b);
+    assert_eq!(defaults["zeroclaw"], "/_zeroclaw");
+    assert!(defaults["name"].as_str().is_some_and(|n| !n.is_empty()));
+    assert!(defaults.get("space").is_none());
+    assert!(defaults.get("agent").is_none());
+    assert!(defaults.get("comment_agent").is_none());
     let (s, _, _) = call(&f.app, get_req("/%2E%2E/zeroclaw/config.toml")).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _, b) = call(&f.app, get_req("/_osom/health")).await;
     assert_eq!((s, b.as_slice()), (StatusCode::OK, b"ok".as_slice()));
+    let (s, h, b) = call(&f.app, get_req("/_osom/discover")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h[header::CACHE_CONTROL], "no-store");
+    let info = json_of(&b);
+    assert_eq!(info["osom"], true);
+    assert_eq!(info["gateway"], "/_zeroclaw");
+    assert!(info["name"].as_str().is_some_and(|n| !n.is_empty()));
+    assert!(info.get("spaces").is_none());
+}
+
+#[tokio::test]
+async fn tailnet_gateways_endpoint_requires_a_valid_device_token() {
+    let (zc, _seen) = fake_zeroclaw().await;
+    let f = fixture(Some(&zc), false);
+    let (s, _, _) = call(&f.app, get_req("/api/tailnet/gateways")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = call(&f.app, get_req("/_zeroclaw/api/tailnet/gateways")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
 }

@@ -5556,6 +5556,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osom-discovery"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "osom-hub"
 version = "0.1.0"
 dependencies = [
@@ -5565,6 +5577,7 @@ dependencies = [
  "js-sys",
  "libc",
  "margin-core",
+ "osom-discovery",
  "osom-topics",
  "percent-encoding",
  "rand 0.8.8",
@@ -5595,6 +5608,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "include_dir",
+ "osom-discovery",
  "osom-spaces",
  "percent-encoding",
  "rustix",

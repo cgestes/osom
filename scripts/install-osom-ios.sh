@@ -109,17 +109,17 @@ info["NSLocalNetworkUsageDescription"] = "Osom connects to your space and agent 
 (app / "Info.plist").write_bytes(plistlib.dumps(info))
 if config.is_file():
     settings = json.loads(config.read_text())
-    # The fields of `Endpoints`. The pairing token stays on each device.
-    keys = ("space", "zeroclaw", "agent", "comment_agent")
-    endpoints = {"gateway_storage_version": 2, **{key: settings[key] for key in keys if key in settings}}
-    if endpoints.get("zeroclaw"):
-        url = urlsplit(endpoints["zeroclaw"])
+    # Only the gateway URL belongs in connection settings; spaces and agents come from the server.
+    endpoints = {"gateway_storage_version": 2}
+    if settings.get("zeroclaw"):
+        url = urlsplit(settings["zeroclaw"])
         if not url.hostname or url.scheme not in ("http", "https") or url.username is not None or url.query or url.fragment:
             raise SystemExit("zeroclaw must be a base URL without credentials, a query, or a fragment")
+        endpoints["zeroclaw"] = settings["zeroclaw"]
     (app / "config.json").write_text(json.dumps(endpoints, indent=2) + "\n")
 
 # iOS cannot run the Tailscale CLI. Supply DNS names from the installing Mac
-# so the phone can check Osom's health endpoint itself, even before pairing.
+# so the phone can check Osom's discovery/health endpoint itself, even before pairing.
 cli = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 def tailscale(*args):
     return json.loads(subprocess.check_output([cli, *args, "--json"], timeout=5,
@@ -127,17 +127,30 @@ def tailscale(*args):
 
 names = set()
 services = []
+serve_urls = []
 try:
     status = tailscale("status")
     if status.get("BackendState") == "Running":
         peers = [status.get("Self"), *(status.get("Peer") or {}).values()]
         names.update(p.get("DNSName", "") for p in peers if p)
-        services = [{"Hostname": s["Hostname"], "Ports": s.get("Ports", [])}
-                    for s in tailscale("service", "list") if s.get("Hostname", "").endswith(".ts.net")]
+        try:
+            services = [{"Hostname": s["Hostname"], "Ports": s.get("Ports", [])}
+                        for s in tailscale("service", "list") if s.get("Hostname", "").endswith(".ts.net")]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        try:
+            serve = tailscale("serve", "status")
+            for host_port in (serve.get("Web") or {}).keys():
+                host, _, port = host_port.rpartition(":")
+                if host.endswith(".ts.net") and port.isdigit() and int(port) > 0:
+                    url = f"https://{host}" if int(port) == 443 else f"https://{host}:{port}"
+                    serve_urls.append([url, host])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
 except (OSError, ValueError, subprocess.SubprocessError):
-    pass  # No CLI, disconnected, or an older CLI without "service list".
+    pass  # No CLI or disconnected.
 hosts = sorted({name.rstrip(".") for name in names if name and name.rstrip(".").endswith(".ts.net")})
-(app / "tailnet-hosts.json").write_text(json.dumps({"hosts": hosts, "services": services}) + "\n")
+(app / "tailnet-hosts.json").write_text(json.dumps({"hosts": hosts, "services": services, "serve_urls": serve_urls}) + "\n")
 PY
 
 codesign --force --sign "$identity" --entitlements "$stage/entitlements.plist" \

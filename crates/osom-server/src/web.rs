@@ -102,27 +102,13 @@ pub async fn serve(State(state): State<AppState>, uri: Uri) -> Response {
     (StatusCode::NOT_FOUND, "not found").into_response()
 }
 
-/// What the browser app starts on: the gateway on this origin and the first
-/// space.
+/// What the browser app starts on: the gateway on this origin. Space and agent
+/// choices are discovered via `/api/spaces` after pairing, never baked into
+/// connection settings.
 pub fn web_defaults(config: &ServerConfig) -> serde_json::Value {
-    let first = config.spaces.iter().find(|(_, s)| s.enabled);
-    let (space, agent, comment_agent) = match first {
-        Some((id, s)) => (
-            id.as_str(),
-            s.agent.as_str(),
-            if s.review_agent.is_empty() {
-                "scribe"
-            } else {
-                s.review_agent.as_str()
-            },
-        ),
-        None => ("", "", "scribe"),
-    };
     json!({
-        "space": space,
         "zeroclaw": "/_zeroclaw",
-        "agent": agent,
-        "comment_agent": comment_agent,
+        "name": crate::tailnet::server_name(config),
     })
 }
 
@@ -187,17 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn the_app_starts_on_the_first_enabled_space() {
-        let mut config = ServerConfig::default();
-        assert_eq!(web_defaults(&config)["space"], "");
-        config.spaces.insert(
-            "family".into(),
-            crate::config::SpaceConfig {
-                enabled: false,
-                agent: "fam".into(),
-                ..Default::default()
-            },
-        );
+    fn web_defaults_advertises_only_the_gateway_and_server_name() {
+        let mut config = ServerConfig {
+            name: Some("studio-mac".into()),
+            ..Default::default()
+        };
         config.spaces.insert(
             "personal".into(),
             crate::config::SpaceConfig {
@@ -207,9 +187,10 @@ mod tests {
             },
         );
         let d = web_defaults(&config);
-        assert_eq!(d["space"], "personal");
-        assert_eq!(d["agent"], "luc");
-        assert_eq!(d["comment_agent"], "scribe-personal");
         assert_eq!(d["zeroclaw"], "/_zeroclaw");
+        assert_eq!(d["name"], "studio-mac");
+        assert!(d.get("space").is_none());
+        assert!(d.get("agent").is_none());
+        assert!(d.get("comment_agent").is_none());
     }
 }

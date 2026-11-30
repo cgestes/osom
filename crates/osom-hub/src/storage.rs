@@ -347,6 +347,25 @@ mod imp {
             super::super::migration::write_private(&file(account), token.trim().as_bytes(), true)
         }
 
+        pub fn clear(account: &str) -> Result<()> {
+            if account.is_empty() { return Ok(()); }
+            #[cfg(target_os = "macos")]
+            if KEYCHAIN {
+                use security_framework_sys::base::errSecItemNotFound;
+                let key = super::super::migration::filename(account);
+                return match security_framework::passwords::delete_generic_password(SERVICE, &key) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.code() == errSecItemNotFound => Ok(()),
+                    Err(e) => Err(e.to_string()),
+                };
+            }
+            match std::fs::remove_file(file(account)) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+
         #[cfg(target_os = "macos")]
         fn pending_keychain(account: &str) -> std::path::PathBuf {
             super::config_dir().join("keychain-upgrades-v2").join(super::super::migration::filename(account))
@@ -623,6 +642,20 @@ mod imp {
             if account.is_empty() { return Err("Missing gateway account.".into()); }
             let s = storage().ok_or_else(|| "browser storage is unavailable".to_string())?;
             s.set_item(&key(account), token.trim()).map_err(js_err)
+        }
+
+        pub fn clear(account: &str) -> Result<()> {
+            if account.is_empty() { return Ok(()); }
+            let Some(s) = storage() else { return Ok(()) };
+            let _ = s.remove_item(&key(account));
+            let _ = s.remove_item(&format!("osom.v2.adopted.{}", crate::encode(account)));
+            if let Ok(url) = reqwest::Url::parse(account)
+                && let Some(origin) = web_sys::window().and_then(|w| w.location().origin().ok())
+                && url.origin().ascii_serialization() == origin
+            {
+                let _ = s.remove_item(&format!("osom.token.{}", crate::encode(url.path().trim_end_matches('/'))));
+            }
+            Ok(())
         }
 
         pub fn location(_account: &str) -> String {

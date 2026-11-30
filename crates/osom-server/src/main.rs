@@ -151,6 +151,7 @@ async fn serve(
     ));
 
     let state = AppState {
+        tailnet: Default::default(),
         config: store.clone(),
         workspaces,
         bus,

@@ -1,0 +1,532 @@
+//! Tailscale CLI queries (`status`, `service list`, `serve status`) and
+//! deterministic candidate planning shared by `osom-hub` and `osom-server`.
+
+use crate::{
+    Candidate, GatewayKind, TailnetDiscovery, TailscaleState, discovery_client, probe_candidate,
+    sort_gateways,
+};
+use futures_util::{StreamExt, stream};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+
+pub struct Plan {
+    pub tailnet: Option<String>,
+    pub state: TailscaleState,
+    pub message: Option<String>,
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Clone, Default)]
+pub struct PeerHint {
+    pub dns_name: String,
+    pub host_name: String,
+    pub os: Option<String>,
+    pub is_self: bool,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ServiceHint {
+    pub hostname: String,
+    #[serde(default)]
+    pub ports: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct TailnetHints {
+    pub tailnet: Option<String>,
+    pub peers: Vec<PeerHint>,
+    pub services: Vec<ServiceHint>,
+    pub serve_urls: Vec<(String, String)>,
+    pub extra_urls: Vec<(String, String, GatewayKind, Option<String>)>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ServeStatus {
+    #[serde(default)]
+    web: BTreeMap<String, serde_json::Value>,
+}
+
+pub fn magic_name(host: &str) -> Option<&str> {
+    let host = host.trim_end_matches('.');
+    (host.ends_with(".ts.net")
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        }))
+    .then_some(host)
+}
+
+pub fn short_label(dns: &str, host_name: &str) -> String {
+    let trimmed = host_name.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_owned();
+    }
+    dns.trim_end_matches('.')
+        .split('.')
+        .next()
+        .unwrap_or(dns)
+        .to_owned()
+}
+
+pub fn parse_serve_urls(bytes: &[u8]) -> Vec<(String, String)> {
+    let Ok(serve) = serde_json::from_slice::<ServeStatus>(bytes) else {
+        return Vec::new();
+    };
+    serve
+        .web
+        .keys()
+        .filter_map(|key| {
+            let (raw_host, raw_port) = key.rsplit_once(':')?;
+            let host = magic_name(raw_host)?;
+            let port = raw_port.parse::<u16>().ok().filter(|&p| p > 0)?;
+            let url = if port == 443 {
+                format!("https://{host}")
+            } else {
+                format!("https://{host}:{port}")
+            };
+            Some((url, host.to_owned()))
+        })
+        .collect()
+}
+
+pub fn parse_status(
+    bytes: &[u8],
+) -> Result<(Option<String>, Vec<PeerHint>), (TailscaleState, String)> {
+    #[derive(Deserialize)]
+    struct Peer {
+        #[serde(rename = "DNSName", default)]
+        dns_name: String,
+        #[serde(rename = "HostName", default)]
+        host_name: String,
+        #[serde(rename = "OS", default)]
+        os: String,
+        #[serde(rename = "Online", default)]
+        online: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Status {
+        backend_state: String,
+        current_tailnet: Option<Tailnet>,
+        #[serde(rename = "Self")]
+        this_device: Option<Peer>,
+        peer: Option<BTreeMap<String, Peer>>,
+    }
+    #[derive(Deserialize)]
+    struct Tailnet {
+        #[serde(rename = "MagicDNSSuffix", default)]
+        suffix: String,
+    }
+
+    let status: Status = serde_json::from_slice(bytes).map_err(|_| {
+        (
+            TailscaleState::Unavailable,
+            "Could not read the device list from Tailscale.".into(),
+        )
+    })?;
+    if status.backend_state != "Running" {
+        return Err((
+            TailscaleState::Stopped,
+            "Connect Tailscale on this device, then try again.".into(),
+        ));
+    }
+    let to_hint = |p: Peer, is_self: bool| PeerHint {
+        dns_name: p.dns_name,
+        host_name: p.host_name,
+        os: (!p.os.trim().is_empty()).then(|| p.os.trim().to_owned()),
+        is_self,
+    };
+    let tailnet = status
+        .current_tailnet
+        .map(|net| net.suffix)
+        .filter(|s| !s.is_empty());
+    let peers = status
+        .this_device
+        .into_iter()
+        .map(|p| to_hint(p, true))
+        .chain(
+            status
+                .peer
+                .unwrap_or_default()
+                .into_values()
+                .filter(|p| p.online)
+                .map(|p| to_hint(p, false)),
+        )
+        .collect();
+    Ok((tailnet, peers))
+}
+
+fn insert_candidate(map: &mut HashMap<String, Candidate>, candidate: Candidate) {
+    if map
+        .get(&candidate.url)
+        .is_some_and(|existing| existing.priority <= candidate.priority)
+    {
+        return;
+    }
+    map.insert(candidate.url.clone(), candidate);
+}
+
+fn insert_default_ports(
+    map: &mut HashMap<String, Candidate>,
+    host: &str,
+    fallback_name: &str,
+    kind: GatewayKind,
+    os: Option<String>,
+    is_self: bool,
+    priority: u8,
+) {
+    for url in [format!("https://{host}"), format!("https://{host}:8444")] {
+        insert_candidate(
+            map,
+            Candidate {
+                url,
+                fallback_name: fallback_name.to_owned(),
+                kind,
+                os: os.clone(),
+                is_self,
+                priority,
+            },
+        );
+    }
+}
+
+fn add_serve_urls(
+    map: &mut HashMap<String, Candidate>,
+    serve_urls: Vec<(String, String)>,
+    self_peer: Option<&PeerHint>,
+) {
+    let self_dns = self_peer
+        .and_then(|p| magic_name(&p.dns_name))
+        .map(str::to_ascii_lowercase);
+    for (url, host) in serve_urls {
+        let is_self = self_dns
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&host));
+        let fallback_name = self_peer
+            .filter(|_| is_self)
+            .map(|p| short_label(&p.dns_name, &p.host_name))
+            .unwrap_or_else(|| short_label(&host, ""));
+        insert_candidate(
+            map,
+            Candidate {
+                url,
+                fallback_name,
+                kind: GatewayKind::Host,
+                os: self_peer.filter(|_| is_self).and_then(|p| p.os.clone()),
+                is_self,
+                priority: 0,
+            },
+        );
+    }
+}
+
+fn add_services(map: &mut HashMap<String, Candidate>, services: Vec<ServiceHint>) {
+    for service in services {
+        let Some(host) = magic_name(&service.hostname) else {
+            continue;
+        };
+        let osom = host.starts_with("osom.") || host.starts_with("osom-");
+        for entry in service.ports {
+            let Ok(port) = entry.strip_prefix("tcp:").unwrap_or(&entry).parse::<u16>() else {
+                continue;
+            };
+            let url = if port == 443 {
+                format!("https://{host}")
+            } else if port == 8444 || (osom && port > 0) {
+                format!("https://{host}:{port}")
+            } else {
+                continue;
+            };
+            insert_candidate(
+                map,
+                Candidate {
+                    url,
+                    fallback_name: short_label(host, ""),
+                    kind: GatewayKind::Service,
+                    os: None,
+                    is_self: false,
+                    priority: if osom { 1 } else { 2 },
+                },
+            );
+        }
+    }
+}
+
+fn add_configured(map: &mut HashMap<String, Candidate>, url: reqwest::Url) {
+    if let Some(host) = url.host_str().and_then(magic_name) {
+        let name = short_label(host, "");
+        insert_default_ports(map, host, &name, GatewayKind::Host, None, false, 2);
+    }
+    let base = url.as_str().trim_end_matches('/');
+    if let Some(origin) = base.strip_suffix("/_zeroclaw") {
+        map.remove(origin);
+    }
+    let fallback_name = url
+        .host_str()
+        .map(|h| short_label(h, ""))
+        .unwrap_or_else(|| base.to_owned());
+    insert_candidate(
+        map,
+        Candidate {
+            url: base.to_owned(),
+            fallback_name,
+            kind: GatewayKind::Saved,
+            os: None,
+            is_self: false,
+            priority: 0,
+        },
+    );
+}
+
+pub fn build_plan(
+    hints_res: Result<TailnetHints, (TailscaleState, String)>,
+    configured: Option<reqwest::Url>,
+) -> Result<Plan, (TailscaleState, String)> {
+    let configured = configured.filter(|url| {
+        url.scheme() == "https" && url.host_str().and_then(magic_name).is_some()
+    });
+    let (hints, state, message) = match hints_res {
+        Ok(h) => (h, TailscaleState::Running, None),
+        Err((st, msg)) if configured.is_some() => (TailnetHints::default(), st, Some(msg)),
+        Err(err) => return Err(err),
+    };
+
+    let mut map = HashMap::new();
+    let self_peer = hints.peers.iter().find(|p| p.is_self).cloned();
+    add_serve_urls(&mut map, hints.serve_urls, self_peer.as_ref());
+
+    for (url, name, kind, os) in hints.extra_urls {
+        insert_candidate(
+            &mut map,
+            Candidate { url, fallback_name: name, kind, os, is_self: false, priority: 1 },
+        );
+    }
+
+    add_services(&mut map, hints.services);
+
+    if let Some(ref suffix) = hints.tailnet
+        && !suffix.is_empty()
+    {
+        let host = format!("osom.{}", suffix.trim_matches('.'));
+        if let Some(valid) = magic_name(&host) {
+            insert_default_ports(&mut map, valid, "osom", GatewayKind::Service, None, false, 1);
+        }
+    }
+
+    for peer in hints.peers {
+        if let Some(host) = magic_name(&peer.dns_name) {
+            let name = short_label(host, &peer.host_name);
+            let priority = if peer.is_self { 1 } else { 3 };
+            insert_default_ports(&mut map, host, &name, GatewayKind::Host, peer.os, peer.is_self, priority);
+        }
+    }
+
+    if let Some(url) = configured {
+        add_configured(&mut map, url);
+    }
+
+    #[cfg(target_os = "ios")]
+    if map.is_empty() {
+        return Err((
+            TailscaleState::Stopped,
+            "No Osom host found. Connect Tailscale or enter a gateway URL.".into(),
+        ));
+    }
+
+    let mut candidates: Vec<_> = map.into_values().collect();
+    candidates.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.url.cmp(&b.url)));
+
+    Ok(Plan {
+        tailnet: hints.tailnet,
+        state,
+        message,
+        candidates,
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+async fn tailscale_cli(args: &'static [&'static str]) -> Result<Vec<u8>, (TailscaleState, String)> {
+    use std::time::Duration;
+    use tokio::process::Command;
+
+    let mut cli = Command::new("tailscale");
+    #[cfg(target_os = "macos")]
+    {
+        // Finder-launched apps do not inherit a shell's PATH.
+        let app_cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+        if std::path::Path::new(app_cli).is_file() {
+            cli = Command::new(app_cli);
+            cli.env("TAILSCALE_BE_CLI", "1");
+        }
+    }
+    let output = tokio::time::timeout(
+        Duration::from_secs(5),
+        cli.args(args).kill_on_drop(true).output(),
+    )
+    .await
+    .map_err(|_| {
+        (
+            TailscaleState::Unavailable,
+            "Tailscale took too long to respond. Try again.".into(),
+        )
+    })?
+    .map_err(|_| {
+        (
+            TailscaleState::Unavailable,
+            "Could not open the Tailscale CLI. Open Tailscale or enter a gateway URL.".into(),
+        )
+    })?;
+    if !output.status.success() {
+        return Err((
+            TailscaleState::Stopped,
+            "Could not read Tailscale status. Connect Tailscale and try again.".into(),
+        ));
+    }
+    Ok(output.stdout)
+}
+
+#[cfg(not(target_os = "ios"))]
+pub async fn cli_hints() -> Result<TailnetHints, (TailscaleState, String)> {
+    let (status, services, serve) = futures_util::future::join3(
+        tailscale_cli(&["status", "--json"]),
+        tailscale_cli(&["service", "list", "--json"]),
+        tailscale_cli(&["serve", "status", "--json"]),
+    )
+    .await;
+    let (tailnet, peers) = parse_status(&status?)?;
+    Ok(TailnetHints {
+        tailnet,
+        peers,
+        services: services
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default(),
+        serve_urls: serve
+            .ok()
+            .map(|bytes| parse_serve_urls(&bytes))
+            .unwrap_or_default(),
+        extra_urls: Vec::new(),
+    })
+}
+
+/// Discover all reachable Osom gateways on this machine's tailnet (used by `osom-server`).
+#[cfg(not(target_os = "ios"))]
+pub async fn discover_tailnet() -> TailnetDiscovery {
+    let plan = match build_plan(cli_hints().await, None) {
+        Ok(p) => p,
+        Err((state, message)) => {
+            return TailnetDiscovery {
+                tailnet: None,
+                state,
+                message: Some(message),
+                gateways: Vec::new(),
+            };
+        }
+    };
+    let Ok(client) = discovery_client() else {
+        return TailnetDiscovery {
+            tailnet: plan.tailnet,
+            state: plan.state,
+            message: Some("Could not initialize HTTP client for discovery.".into()),
+            gateways: Vec::new(),
+        };
+    };
+    let mut gateways: Vec<_> = stream::iter(plan.candidates)
+        .map(|c| {
+            let client = client.clone();
+            async move { probe_candidate(&client, c, str::to_owned).await }
+        })
+        .buffer_unordered(12)
+        .filter_map(|g| async { g })
+        .collect()
+        .await;
+    sort_gateways(&mut gateways);
+    TailnetDiscovery {
+        tailnet: plan.tailnet,
+        state: plan.state,
+        message: plan.message,
+        gateways,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_known_gateway_can_still_be_checked_when_tailscale_cannot_list_peers() {
+        let unavailable = || Err((TailscaleState::Unavailable, "Tailscale unavailable".to_string()));
+        let url = reqwest::Url::parse("https://mac.net.ts.net:9443").unwrap();
+        let plan = build_plan(unavailable(), Some(url)).unwrap();
+        assert!(plan.candidates.iter().any(|c| c.url == "https://mac.net.ts.net:9443"));
+        assert_eq!(plan.state, TailscaleState::Unavailable);
+        assert!(build_plan(unavailable(), None).is_err());
+    }
+
+    #[test]
+    fn only_online_magicdns_hosts_serve_urls_and_configured_gateway_are_candidates() {
+        let status = br#"{"BackendState":"Running","CurrentTailnet":{"MagicDNSSuffix":"net.ts.net"},"Self":{"DNSName":"mac.net.ts.net.","HostName":"mac","OS":"macOS"},"Peer":{
+          "1":{"DNSName":"home.net.ts.net.","HostName":"home","OS":"linux","Online":true},
+          "2":{"DNSName":"down.net.ts.net.","HostName":"down","Online":false},
+          "3":{"DNSName":"home.net.ts.net.","HostName":"home","Online":true},
+          "4":{"DNSName":"bad/path.ts.net","Online":true}}}"#;
+        let (tailnet, peers) = parse_status(status).unwrap();
+        let serve_urls = parse_serve_urls(br#"{"Web":{"mac.net.ts.net:9444":{},"bad.example:443":{}}}"#);
+        let plan = build_plan(
+            Ok(TailnetHints {
+                tailnet,
+                peers,
+                serve_urls,
+                ..Default::default()
+            }),
+            Some(reqwest::Url::parse("https://home.net.ts.net:9443/_zeroclaw").unwrap()),
+        )
+        .unwrap();
+        assert_eq!(plan.candidates[0].url, "https://home.net.ts.net:9443/_zeroclaw");
+        let mut urls: Vec<_> = plan.candidates.into_iter().map(|c| c.url).collect();
+        urls.sort();
+        assert_eq!(
+            urls,
+            [
+                "https://home.net.ts.net",
+                "https://home.net.ts.net:8444",
+                "https://home.net.ts.net:9443/_zeroclaw",
+                "https://mac.net.ts.net",
+                "https://mac.net.ts.net:8444",
+                "https://mac.net.ts.net:9444",
+                "https://osom.net.ts.net",
+                "https://osom.net.ts.net:8444",
+            ]
+        );
+        assert!(parse_status(br#"{"BackendState":"Stopped","Peer":null}"#).is_err());
+        assert!(parse_status(br#"{"BackendState":"Running","Peer":null}"#).unwrap().1.is_empty());
+        assert!(
+            build_plan(
+                Ok(TailnetHints::default()),
+                Some(reqwest::Url::parse("https://other.example/").unwrap())
+            )
+            .unwrap()
+            .candidates
+            .is_empty()
+        );
+        let services: Vec<ServiceHint> = serde_json::from_slice(
+            br#"[
+                {"Hostname":"osom-work.net.ts.net","Ports":["tcp:9443","udp:9000","tcp:8000-8999"]},
+                {"Hostname":"db.net.ts.net","Ports":["tcp:5432"]}]"#,
+        )
+        .unwrap();
+        let plan = build_plan(Ok(TailnetHints { services, ..Default::default() }), None).unwrap();
+        assert_eq!(
+            plan.candidates.into_iter().map(|c| c.url).collect::<Vec<_>>(),
+            ["https://osom-work.net.ts.net:9443"]
+        );
+    }
+}

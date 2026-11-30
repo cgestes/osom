@@ -1,0 +1,371 @@
+//! Shared Osom gateway discovery types, bounded `/_osom/discover` + `/_osom/health`
+//! probing, and (on native targets) Tailscale candidate planning.
+
+use futures_util::StreamExt;
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tailscale;
+
+pub const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+pub const MAX_DISCOVER_BYTES: usize = 8192;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoverInfo {
+    pub osom: bool,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub gateway: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayKind {
+    Site,
+    Host,
+    Service,
+    Saved,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TailscaleState {
+    #[default]
+    Unknown,
+    Running,
+    Stopped,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredGateway {
+    pub url: String,
+    pub name: String,
+    pub kind: GatewayKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    pub paired: bool,
+    #[serde(default)]
+    pub is_self: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TailnetDiscovery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tailnet: Option<String>,
+    pub state: TailscaleState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub gateways: Vec<DiscoveredGateway>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub url: String,
+    pub fallback_name: String,
+    pub kind: GatewayKind,
+    pub os: Option<String>,
+    pub is_self: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub priority: u8,
+}
+
+fn now_ms() -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now().max(0.0) as u64
+    }
+}
+
+pub fn discovery_client() -> Result<Client, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(Client::new())
+    }
+}
+
+enum DiscoverOutcome {
+    Found(DiscoverInfo),
+    /// Peer answered HTTP (e.g. 404 on older `osom-server`), so `/_osom/health` may still answer.
+    FallbackHealth,
+    /// Network/TLS failure or timeout — do not spend another timeout probing `/_osom/health`.
+    Unreachable,
+}
+
+/// Probe one candidate gateway: prefers `/_osom/discover` (bounded 8 KiB JSON),
+/// falling back to `/_osom/health` (exact 2-byte `text/plain` `"ok"`) only when
+/// the host answered HTTP (e.g. an older `osom-server` without `/_osom/discover`).
+/// Never sends credentials or follows redirects.
+pub async fn probe_candidate(
+    client: &Client,
+    candidate: Candidate,
+    resolve_url: impl Fn(&str) -> String,
+) -> Option<DiscoveredGateway> {
+    let base = candidate
+        .url
+        .strip_suffix("/_zeroclaw")
+        .unwrap_or(&candidate.url)
+        .trim_end_matches('/');
+
+    let discover_url = resolve_url(&format!("{base}/_osom/discover"));
+    let started = now_ms();
+    let (found_name, latency_ms) = match fetch_discover(client, &discover_url).await {
+        DiscoverOutcome::Found(info) => {
+            let name = if info.name.trim().is_empty() {
+                candidate.fallback_name
+            } else {
+                info.name.trim().to_owned()
+            };
+            (name, now_ms().saturating_sub(started))
+        }
+        DiscoverOutcome::FallbackHealth => {
+            let health_url = resolve_url(&format!("{base}/_osom/health"));
+            let health_started = now_ms();
+            if !answers_health(client, &health_url).await {
+                return None;
+            }
+            (candidate.fallback_name, now_ms().saturating_sub(health_started))
+        }
+        DiscoverOutcome::Unreachable => return None,
+    };
+
+    Some(DiscoveredGateway {
+        url: candidate.url,
+        name: found_name,
+        kind: candidate.kind,
+        os: candidate.os,
+        latency_ms: Some(latency_ms),
+        paired: false,
+        is_self: candidate.is_self,
+    })
+}
+
+pub fn sort_gateways(gateways: &mut [DiscoveredGateway]) {
+    gateways.sort_by(|a, b| {
+        b.paired
+            .cmp(&a.paired)
+            .then_with(|| b.is_self.cmp(&a.is_self))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| a.url.cmp(&b.url))
+    });
+}
+
+fn content_type_is(reply: &reqwest::Response, expected: &str) -> bool {
+    reply
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case(expected))
+}
+
+async fn fetch_discover(client: &Client, url: &str) -> DiscoverOutcome {
+    let request = client.get(url).timeout(PROBE_TIMEOUT);
+    #[cfg(target_arch = "wasm32")]
+    let request = request.fetch_credentials_omit().fetch_cache_no_store();
+    let Ok(reply) = request.send().await else {
+        return DiscoverOutcome::Unreachable;
+    };
+    if reply.status() != StatusCode::OK
+        || reply.url().as_str() != url
+        || reply
+            .content_length()
+            .is_some_and(|n| n as usize > MAX_DISCOVER_BYTES)
+        || !content_type_is(&reply, "application/json")
+    {
+        return DiscoverOutcome::FallbackHealth;
+    }
+    let mut buf = Vec::new();
+    let mut chunks = std::pin::pin!(reply.bytes_stream());
+    while let Some(chunk) = chunks.next().await {
+        let Ok(bytes) = chunk else {
+            return DiscoverOutcome::Unreachable;
+        };
+        if buf.len().saturating_add(bytes.len()) > MAX_DISCOVER_BYTES {
+            return DiscoverOutcome::FallbackHealth;
+        }
+        buf.extend_from_slice(&bytes);
+    }
+    match serde_json::from_slice::<DiscoverInfo>(&buf) {
+        Ok(info) if info.osom => DiscoverOutcome::Found(info),
+        _ => DiscoverOutcome::FallbackHealth,
+    }
+}
+
+async fn answers_health(client: &Client, health: &str) -> bool {
+    let request = client.get(health).timeout(PROBE_TIMEOUT);
+    #[cfg(target_arch = "wasm32")]
+    let request = request.fetch_credentials_omit().fetch_cache_no_store();
+    let Ok(reply) = request.send().await else {
+        return false;
+    };
+    // Osom serves exactly two bytes, as text/plain. A login page, redirect
+    // or a site's default index.html must never be offered as a gateway.
+    if reply.status() != StatusCode::OK
+        || reply.url().as_str() != health
+        || reply.content_length().is_some_and(|n| n != 2)
+        || !content_type_is(&reply, "text/plain")
+    {
+        return false;
+    }
+    let mut expected = b"ok".as_slice();
+    let mut chunks = std::pin::pin!(reply.bytes_stream());
+    while let Some(chunk) = chunks.next().await {
+        let Ok(bytes) = chunk else { return false };
+        let Some(rest) = expected.strip_prefix(bytes.as_ref()) else {
+            return false;
+        };
+        expected = rest;
+    }
+    expected.is_empty()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[tokio::test]
+    async fn only_the_public_osom_health_response_identifies_a_gateway() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let health = format!("http://{}/_osom/health", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (status, mime, framing, body) in [
+                ("200 OK", "text/plain; charset=utf-8", "Content-Length: 2", "ok"),
+                ("200 OK", "text/html", "Content-Length: 2", "ok"),
+                ("200 OK", "text/plain", "Content-Length: 2", "no"),
+                ("401 Unauthorized", "text/plain", "Content-Length: 2", "ok"),
+                ("200 OK", "text/plain", "Transfer-Encoding: chunked", "1\r\no\r\n1\r\nk\r\n0\r\n\r\n"),
+                ("200 OK", "text/plain", "Transfer-Encoding: chunked", "2\r\nok\r\n1\r\n!\r\n0\r\n\r\n"),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(|l| l.unwrap());
+                assert_eq!(lines.next().unwrap(), "GET /_osom/health HTTP/1.1");
+                for header in lines.take_while(|l| !l.is_empty()) {
+                    let name = header.split(':').next().unwrap().to_ascii_lowercase();
+                    assert!(!matches!(&*name, "authorization" | "cookie" | "x-pairing-code"));
+                }
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\n{framing}\r\nConnection: close\r\n\r\n{body}").unwrap();
+            }
+        });
+        let client = Client::new();
+        for expected in [true, false, false, false, true, false] {
+            assert_eq!(answers_health(&client, &health).await, expected);
+        }
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetch_discover_rejects_oversized_and_non_json_replies() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/_osom/discover", listener.local_addr().unwrap());
+        let huge = format!("{{\"osom\":true,\"name\":\"{}\"}}", "a".repeat(MAX_DISCOVER_BYTES + 64));
+        let server = std::thread::spawn(move || {
+            for (mime, body) in [
+                ("application/json; charset=utf-8", r#"{"osom":true,"name":"mac"}"#.to_string()),
+                ("text/html", r#"{"osom":true,"name":"mac"}"#.to_string()),
+                ("application/json", r#"{"osom":false,"name":"mac"}"#.to_string()),
+                ("application/json", huge),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(|l| l.unwrap());
+                assert_eq!(lines.next().unwrap(), "GET /_osom/discover HTTP/1.1");
+                for _ in lines.take_while(|l| !l.is_empty()) {}
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let client = Client::new();
+        assert!(matches!(
+            fetch_discover(&client, &url).await,
+            DiscoverOutcome::Found(info) if info.name == "mac"
+        ));
+        assert!(matches!(fetch_discover(&client, &url).await, DiscoverOutcome::FallbackHealth));
+        assert!(matches!(fetch_discover(&client, &url).await, DiscoverOutcome::FallbackHealth));
+        assert!(matches!(fetch_discover(&client, &url).await, DiscoverOutcome::FallbackHealth));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn probe_candidate_reads_discover_metadata_and_falls_back_to_health() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(&sock).lines().map(|l| l.unwrap());
+            assert_eq!(lines.next().unwrap(), "GET /_osom/discover HTTP/1.1");
+            for _ in lines.take_while(|l| !l.is_empty()) {}
+            let body = r#"{"osom":true,"name":"studio-box","version":"0.4.0","gateway":"/_zeroclaw"}"#;
+            write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(&sock).lines().map(|l| l.unwrap());
+            assert_eq!(lines.next().unwrap(), "GET /_osom/discover HTTP/1.1");
+            for _ in lines.take_while(|l| !l.is_empty()) {}
+            write!(sock, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(&sock).lines().map(|l| l.unwrap());
+            assert_eq!(lines.next().unwrap(), "GET /_osom/health HTTP/1.1");
+            for _ in lines.take_while(|l| !l.is_empty()) {}
+            write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+        });
+
+        let client = Client::new();
+        let cand = Candidate {
+            url: base.clone(),
+            fallback_name: "fallback".into(),
+            kind: GatewayKind::Host,
+            os: Some("macOS".into()),
+            is_self: false,
+            priority: 1,
+        };
+        let first = probe_candidate(&client, cand.clone(), str::to_owned).await.unwrap();
+        assert_eq!(first.name, "studio-box");
+        assert!(first.latency_ms.is_some());
+
+        let second = probe_candidate(&client, cand, str::to_owned).await.unwrap();
+        assert_eq!(second.name, "fallback");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetch_discover_marks_connection_failure_unreachable_without_fallback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_addr = listener.local_addr().unwrap();
+        drop(listener);
+        let client = Client::new();
+        let url = format!("http://{dead_addr}/_osom/discover");
+        assert!(matches!(
+            fetch_discover(&client, &url).await,
+            DiscoverOutcome::Unreachable
+        ));
+    }
+}

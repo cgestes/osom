@@ -9,7 +9,10 @@ use osom_hub::{self as hub, Ask, CreateSpaceRequest, Endpoints, Space, UpdateSpa
 /// Run a command that needs no window. Returns an exit code when one ran.
 pub fn run(cli: &Cli) -> Option<i32> {
     let result = match &cli.command {
-        Some(Command::Setup { space, zeroclaw, agent }) => setup(space, zeroclaw, agent),
+        Some(Command::Setup { gateway, legacy_url, .. }) => {
+            setup(legacy_url.as_deref().unwrap_or(gateway))
+        }
+        Some(Command::Discover) => discover(),
         Some(Command::Pair { code }) => pair(code),
         Some(Command::CommentTest { page, quote, request }) => comment_test(page, quote, request),
         Some(Command::Space { action }) => space_cmd(action),
@@ -25,9 +28,39 @@ pub fn run(cli: &Cli) -> Option<i32> {
     })
 }
 
-fn setup(space: &str, zeroclaw: &str, agent: &str) -> Result<(), String> {
-    Endpoints::new(space, zeroclaw, agent).save()?;
-    println!("Saved {}", Endpoints::path().display());
+fn setup(gateway: &str) -> Result<(), String> {
+    let base = Endpoints::load().unwrap_or_default();
+    let next = base.with_gateway(gateway)?;
+    next.save()?;
+    println!("Saved gateway {} to {}", next.zeroclaw, Endpoints::path().display());
+    Ok(())
+}
+
+fn discover() -> Result<(), String> {
+    let current = Endpoints::load().map(|e| e.zeroclaw).unwrap_or_default();
+    let found = hub::block_on(hub::discovery::discover_stream(&current, |_| {}));
+    if found.gateways.is_empty() {
+        if let Some(msg) = found.message {
+            return Err(msg);
+        }
+        println!("No Osom gateways answered on Tailscale.");
+        return Ok(());
+    }
+    for gw in found.gateways {
+        let paired = if gw.paired { "paired" } else { "unpaired" };
+        let latency = gw
+            .latency_ms
+            .map(|ms| format!("{ms}ms"))
+            .unwrap_or_else(|| "-".into());
+        let kind = match gw.kind {
+            hub::discovery::GatewayKind::Service => "service",
+            hub::discovery::GatewayKind::Host => "host",
+            hub::discovery::GatewayKind::Site => "site",
+            hub::discovery::GatewayKind::Saved => "saved",
+        };
+        let active = if !current.is_empty() && gw.url == current { "*" } else { " " };
+        println!("{active} {:<18} {:<44} {:<8} {:<8} {latency}", gw.name, gw.url, kind, paired);
+    }
     Ok(())
 }
 

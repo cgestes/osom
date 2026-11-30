@@ -370,3 +370,25 @@ fn agent_model_asks_zeroclaw_for_that_agents_resolved_model() {
     let seen = server.join().unwrap();
     assert!(seen[0].starts_with("GET /api/status?agent=family "), "{seen:?}");
 }
+
+#[test]
+fn safe_external_gateway_url_rejects_non_http_and_credentialed_urls() {
+    assert_eq!(
+        safe_external_gateway_url("https://mac.tail9a2f.ts.net/"),
+        Some("https://mac.tail9a2f.ts.net".into())
+    );
+    assert_eq!(
+        safe_external_gateway_url("https://mac.tail9a2f.ts.net:8444"),
+        Some("https://mac.tail9a2f.ts.net:8444".into())
+    );
+    for bad in [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "https://user:pass@mac.tail9a2f.ts.net",
+        "/_zeroclaw",
+        "https://mac.tail9a2f.ts.net?next=evil",
+        "",
+    ] {
+        assert_eq!(safe_external_gateway_url(bad), None, "must reject {bad}");
+    }
+}

@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
+    /// Optional human-readable display name advertised by `/_osom/discover`
+    /// (defaults to the machine's short hostname).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Address to listen on. Default `127.0.0.1:8445`; `tailscale serve`
     /// puts HTTPS in front of it.
     pub listen: String,
@@ -34,6 +38,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            name: None,
             listen: "127.0.0.1:8445".into(),
             web_dir: None,
             zeroclaw: ZeroClawConfig::default(),

@@ -30,7 +30,10 @@ pub fn is_forwarded(method: &Method, path: &str) -> bool {
 }
 
 fn is_spaces(path: &str) -> bool {
-    path == "/api/spaces" || path.starts_with("/api/spaces/")
+    path == "/api/spaces"
+        || path.starts_with("/api/spaces/")
+        || path == "/api/tailnet"
+        || path.starts_with("/api/tailnet/")
 }
 
 /// The ZeroClaw path a request asks for: its path without a leading

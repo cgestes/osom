@@ -60,7 +60,8 @@ On **Today**, **Key dates** shows the next three weeks of entries from the `Key 
 | Command | What it does |
 | --- | --- |
 | `cargo run --locked -p osom` | Launch the Osom workspace window. |
-| `osom setup <space> <zeroclaw-url> <agent>` | Writes `~/.config/osom/config.json`. |
+| `osom setup <gateway-url>` | Saves the gateway URL to `~/.config/osom/config.json`. |
+| `osom discover` | Lists reachable Osom gateways on your Tailscale tailnet. |
 | `osom pair <code>` | Exchanges a code from `zeroclaw gateway get-paircode --new` on the agent's host for a device token. A release Mac uses Keychain. A development Mac uses a private file under `~/.config/osom/tokens-v2/`. `ZEROCLAW_TOKEN` applies to the gateway configured at startup. |
 | `osom` (or `osom topics`) | The live window. `--open <topic\|today\|inbox>`, `--tab <name>` and `--doc <path>` choose where it starts. |
 | `osom comment-test <page> "<quote>" "<request>"` | Asks the comment agent about a passage of a page, as a new comment thread would, and prints its reply and proposed edit. Uses a throwaway session. |

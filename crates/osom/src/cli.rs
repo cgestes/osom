@@ -25,15 +25,20 @@ pub enum Command {
     /// Open the Topics window (the same flags as `osom` itself).
     Topics(TopicsArgs),
 
-    /// Configure the ZeroClaw Space id, gateway URL, and agent name.
+    /// Configure the Osom gateway URL.
     Setup {
-        /// Space id declared on the gateway (e.g. `personal` or `home`).
-        space: String,
-        /// ZeroClaw gateway base URL.
-        zeroclaw: String,
-        /// Agent name used for topic chats.
-        agent: String,
+        /// Gateway base URL (e.g. `https://osom.tailnet.ts.net`).
+        gateway: String,
+        /// Legacy positional gateway URL when called with the old 3-arg `<space> <url> <agent>` form.
+        #[arg(hide = true)]
+        legacy_url: Option<String>,
+        /// Legacy positional agent alias (ignored; agents belong to spaces on the server).
+        #[arg(hide = true)]
+        legacy_agent: Option<String>,
     },
+
+    /// Discover reachable Osom gateways on Tailscale.
+    Discover,
 
     /// Pair this device with ZeroClaw using a one-time paircode.
     Pair {
@@ -162,8 +167,16 @@ mod tests {
         assert!(parse(&["osom", "--print"]).unwrap().topics_args().print);
 
         assert!(matches!(
-            parse(&["osom", "setup", "https://s", "https://z", "agent"]).unwrap().command,
-            Some(Command::Setup { .. })
+            parse(&["osom", "setup", "https://osom.tailnet.ts.net"]).unwrap().command,
+            Some(Command::Setup { gateway, legacy_url: None, .. }) if gateway == "https://osom.tailnet.ts.net"
+        ));
+        assert!(matches!(
+            parse(&["osom", "setup", "personal", "https://osom.tailnet.ts.net", "luc"]).unwrap().command,
+            Some(Command::Setup { legacy_url: Some(_), .. })
+        ));
+        assert!(matches!(
+            parse(&["osom", "discover"]).unwrap().command,
+            Some(Command::Discover)
         ));
         assert!(matches!(
             parse(&["osom", "space", "list", "--archived"]).unwrap().command,
