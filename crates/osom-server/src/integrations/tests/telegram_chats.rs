@@ -21,49 +21,30 @@ fn sealed(token: &str, key: &[u8; 32]) -> String {
     format!("enc2:{}", hex(&blob))
 }
 
-/// Telegram's `getChat`: the Osom bot is in -1001, the home bot in -1003,
-/// neither in -1002, and Telegram is busy for the home bot's -1004.
-async fn get_chat(req: Request) -> axum::response::Response {
-    let path = req.uri().path().to_owned();
-    let body: Value = serde_json::from_slice(&to_bytes(req.into_body(), 4096).await.unwrap()).unwrap();
-    let chat = body["chat_id"].as_i64().expect("the chat id goes as a number");
-    let found = |title: &str| Json(json!({"ok":true,"result":{"id":chat,"type":"supergroup","title":title}})).into_response();
-    let refused = |code: StatusCode| (code, Json(json!({"ok":false,"description":"chat not found"}))).into_response();
-    match (path.as_str(), chat) {
-        (p, -1001) if p == format!("/bot{TOKEN}/getChat") => found("Car family"),
-        (p, -1003) if p == format!("/bot{HOME}/getChat") => found(" Book club "),
-        (p, -1004) if p == format!("/bot{HOME}/getChat") => refused(StatusCode::TOO_MANY_REQUESTS),
-        (p, _) if p == format!("/bot{HOME}/getChat") => refused(StatusCode::FORBIDDEN),
-        (p, _) if p == format!("/bot{TOKEN}/getChat") => refused(StatusCode::BAD_REQUEST),
-        _ => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
 /// The fixture's family agent with two bots: the one Osom added, whose
-/// token ZeroClaw encrypted, and `telegram.home`, written in plain. Its
-/// Telegram answers `getChat`.
+/// token ZeroClaw encrypted, and `telegram.home`, written in plain. In
+/// Telegram, the Osom bot is in -1001, the home bot in -1003, neither in
+/// -1002, and Telegram is busy for the home bot's -1004.
 async fn two_bots() -> Fixture {
-    let Fixture { _tmp, state, provider, .. } = fixture().await;
+    let f = fixture().await;
     {
-        let mut cfg = provider.cfg.lock().unwrap();
+        let mut cfg = f.provider.cfg.lock().unwrap();
         cfg["agents"]["family"]["channels"] = json!(["slack.main", "telegram.osom_bot_12345", "telegram.home"]);
         cfg["channels"]["telegram"]["osom_bot_12345"] = json!({"enabled":true,"bot_token":"***MASKED***"});
         cfg["channels"]["telegram"]["home"] = json!({"enabled":true,"bot_token":"***MASKED***"});
     }
-    provider.telegram_rows.lock().unwrap().push(json!({"name":"telegram.home","enabled":true,"status":"active"}));
-    let dir = state.config.get().zeroclaw.dir();
-    std::fs::write(dir.join(".secret_key"), hex(&KEY)).unwrap();
-    let config = format!(
-        "[channels.telegram.osom_bot_12345]\nbot_token = \"{}\"\n\n[channels.telegram.home]\nbot_token = \"{HOME}\"\n",
-        sealed(TOKEN, &KEY)
-    );
-    std::fs::write(dir.join("config.toml"), config).unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let telegram = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, Router::new().fallback(any(get_chat))).await.unwrap() });
-    let mut state = state.clone();
-    state.integrations.telegram_api = telegram;
-    Fixture { _tmp, app: crate::router(state.clone()), state, provider }
+    f.provider.telegram_rows.lock().unwrap().push(json!({"name":"telegram.home","enabled":true,"status":"active"}));
+    std::fs::write(f.state.config.get().zeroclaw.dir().join(".secret_key"), hex(&KEY)).unwrap();
+    f.zeroclaw_token("osom_bot_12345", &sealed(TOKEN, &KEY));
+    f.zeroclaw_token("home", HOME);
+    let telegram = &f.provider;
+    let group = |chat: i64, title: &str| json!({"id":chat,"type":"supergroup","title":title});
+    telegram.bot(HOME, 777, "home_bot");
+    telegram.sees(TOKEN, group(-1001, "Car family"));
+    telegram.sees(HOME, group(-1003, " Book club "));
+    telegram.refuses(HOME, -1002, StatusCode::FORBIDDEN);
+    telegram.refuses(HOME, -1004, StatusCode::TOO_MANY_REQUESTS);
+    f
 }
 
 #[tokio::test]
@@ -90,7 +71,17 @@ async fn group_names_come_from_telegram_through_each_of_the_spaces_bots() {
     assert_eq!(status, 400, "a person's private chat is not looked up");
     let (status, body) = f.request(&path.replace("family", "other"), "device-a", Some(json!({"chats":["-1001"]}))).await;
     assert_eq!(status, 409, "another space has none of these bots: {body}");
+    assert!(body.contains("no Telegram bot"), "{body}");
     assert_eq!(f.request(path, "wrong", Some(json!({"chats":["-1001"]}))).await.0, 401);
+
+    // With its bots turned off, the space says so rather than that it has none.
+    for alias in ["osom_bot_12345", "home"] {
+        f.provider.cfg.lock().unwrap()["channels"]["telegram"][alias]["enabled"] = json!(false);
+    }
+    f.provider.telegram_rows.lock().unwrap().clear();
+    let (status, body) = f.request(path, "device-a", Some(json!({"chats":["-1001"]}))).await;
+    assert_eq!(status, 409);
+    assert!(body.contains("turned off in ZeroClaw"), "{body}");
 }
 
 #[test]

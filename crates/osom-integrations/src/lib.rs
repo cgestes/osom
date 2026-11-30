@@ -477,9 +477,14 @@ pub struct TelegramChannel {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<String>,
     /// What Telegram calls the numeric `people`, by ID. Telegram tells only
-    /// the bot, so the gateway asks while it holds the bot's token.
+    /// the bot, so the gateway asks with the bot's token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, TelegramName>,
+    /// The gateway can read the bot's token in ZeroClaw's config, so it asks
+    /// Telegram as the bot without being given the token. Otherwise asking
+    /// takes the token pasted; an older gateway never says it can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub token_readable: bool,
 }
 
 /// A Telegram account as Telegram shows it: the name its owner chose, and
@@ -750,6 +755,7 @@ mod tests {
             unconfirmed: false,
             people: vec!["1789202166".into(), "4242".into(), "sam_k".into()],
             names: BTreeMap::new(),
+            token_readable: false,
         };
         assert!(bot.has_unnamed_ids());
         bot.names.insert("1789202166".into(), name("Zoë", "Kim", Some("zoe_k")));

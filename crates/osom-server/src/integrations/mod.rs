@@ -371,6 +371,7 @@ async fn status(
         &space.telegram_usernames,
     );
     telegram_names::attach(&mut telegram, &telegram_names::read(&state.config, &id));
+    telegram_names::mark_readable(&config.zeroclaw.dir(), &mut telegram);
     let saved = google::read_grant(&state.config, &id)?;
     let current_grant = saved.as_ref().filter(|g| g.agent == agent);
     let gateway_client = google::client_config(&state.config).ok();

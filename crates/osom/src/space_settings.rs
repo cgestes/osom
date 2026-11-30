@@ -241,9 +241,9 @@ enum Action {
     /// Stop one person (channel, identity, their name as shown) from
     /// chatting with a bot.
     RemovePerson(String, String, String),
-    /// Ask Telegram, with the bot's token (channel, token), what its people
-    /// are called.
-    LookUpNames(String, String),
+    /// Ask Telegram what the bot's people are called (channel, and the
+    /// bot's token when the gateway can't read it).
+    LookUpNames(String, Option<String>),
     Start(GoogleAccess, Option<GoogleSetup>),
     /// Confirm the account Google returned, with the access it granted.
     Confirm(String, GoogleAccess),
@@ -260,7 +260,7 @@ fn BotRow(
     onremove: EventHandler<String>,
     onaddperson: EventHandler<()>,
     onremoveperson: EventHandler<(String, String, String)>,
-    onlookup: EventHandler<(String, String)>,
+    onlookup: EventHandler<(String, Option<String>)>,
 ) -> Element {
     let test_bot = bot.clone();
     let people = bot.clone();
@@ -392,7 +392,7 @@ pub(super) fn SpaceSettings(
                     .map(|_| format!("{name} can no longer chat with this bot.")),
                 Action::LookUpNames(channel, token) => live
                     .zc
-                    .look_up_telegram_names(&id, &channel, &token)
+                    .look_up_telegram_names(&id, &channel, token.as_deref())
                     .await
                     .map(|found| {
                         if found.is_empty() {

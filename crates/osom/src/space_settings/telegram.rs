@@ -610,6 +610,7 @@ mod tests {
             unconfirmed: false,
             people: vec!["4242".into()],
             names: Default::default(),
+            token_readable: false,
         };
         assert_eq!(test_account(&bot, "4242"), "the account with Telegram ID 4242");
         assert_eq!(test_account(&bot, ""), "the account with Telegram ID 4242", "the bot's only person");

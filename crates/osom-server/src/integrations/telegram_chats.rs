@@ -41,7 +41,7 @@ pub(super) async fn chats(
         }
     }
     let bots = bot_api::space_bots(&state, &id, &device).await?;
-    let channels: Vec<&str> = bots.iter().filter(|bot| bot.enabled).map(|bot| bot.channel.as_str()).collect();
+    let channels = bot_api::enabled_channels(&bots)?;
     if channels.is_empty() {
         return Err(fail(StatusCode::CONFLICT, "This space has no Telegram bot."));
     }

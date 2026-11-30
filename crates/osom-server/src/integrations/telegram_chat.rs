@@ -42,7 +42,7 @@ pub(super) async fn test_chat(
     if bots.is_empty() {
         return Err(fail(StatusCode::NOT_FOUND, "This space has no Telegram bot. Add one in Spaces."));
     }
-    let enabled: Vec<&str> = bots.iter().filter(|bot| bot.enabled).map(|bot| bot.channel.as_str()).collect();
+    let enabled = bot_api::enabled_channels(&bots)?;
     let ready: Vec<(&TelegramChannel, String)> = bot_api::bot_tokens(&state.config.get().zeroclaw.dir(), &enabled)
         .into_iter()
         .filter_map(|(channel, token)| Some((bots.iter().find(|bot| bot.channel == channel)?, token)))

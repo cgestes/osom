@@ -1,99 +1,31 @@
 //! What the people who can chat with a bot are called: asked of Telegram
-//! while the gateway holds the bot's token, kept beside the settings.
+//! as the bot, kept beside the settings.
 use super::*;
 use crate::integrations::telegram_names::name_of;
+use osom_integrations::TelegramChannel;
 use std::collections::BTreeMap;
 
-/// Telegram's bot API for the fixture's bot. `named` are the people who
-/// started the bot, so `getChat` names them; anyone else is "chat not found".
-#[derive(Clone, Default)]
-struct TelegramApi {
-    named: Arc<Mutex<BTreeMap<u64, Value>>>,
-    asked: Arc<Mutex<Vec<u64>>>,
-    updates: Arc<Mutex<Vec<Value>>>,
+const NAMES: &str = "/api/spaces/family/connections/telegram/people/names";
+
+/// Sam Kim, who started the fixture's bot, as Telegram's `getChat` gives
+/// him to it.
+fn sam() -> Value {
+    json!({"id": 4242, "type": "private", "first_name": "Sam", "last_name": "Kim", "username": "sam_k"})
 }
 
-async fn telegram_api(State(t): State<TelegramApi>, req: Request) -> axum::response::Response {
-    let path = req.uri().path().to_owned();
-    let body: Value = serde_json::from_slice(&to_bytes(req.into_body(), 1 << 20).await.unwrap())
-        .unwrap_or_default();
-    let Some(method) = path.strip_prefix(&format!("/bot{TOKEN}/")) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let reply = match method {
-        "getMe" => {
-            json!({"ok": true, "result": {"id": 12345, "is_bot": true, "username": "fixture_bot"}})
-        }
-        "getChat" => {
-            let id = body["chat_id"].as_u64().expect("a numeric chat");
-            t.asked.lock().unwrap().push(id);
-            let Some(user) = t.named.lock().unwrap().get(&id).cloned() else {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({"ok": false, "description": "Bad Request: chat not found"})),
-                )
-                    .into_response();
-            };
-            json!({"ok": true, "result": user})
-        }
-        "getUpdates" => {
-            let offset = body["offset"].as_i64().unwrap_or(0);
-            let unread: Vec<Value> = t
-                .updates
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|u| u["update_id"].as_i64().unwrap() >= offset)
-                .cloned()
-                .collect();
-            json!({"ok": true, "result": unread})
-        }
-        "sendMessage" => json!({"ok": true, "result": {}}),
-        _ => return StatusCode::NOT_FOUND.into_response(),
-    };
-    Json(reply).into_response()
+fn bot(c: Connections, channel: &str) -> TelegramChannel {
+    c.telegram.into_iter().find(|b| b.channel == channel).expect("the space's bot")
 }
 
-/// The fixture, with its bot API answered by a `TelegramApi`.
-async fn with_telegram() -> (Fixture, TelegramApi) {
-    let Fixture {
-        _tmp,
-        mut state,
-        provider,
-        ..
-    } = fixture().await;
-    let api = TelegramApi::default();
-    api.named.lock().unwrap().insert(
-        4242,
-        json!({"id": 4242, "type": "private", "first_name": "Sam", "last_name": "Kim", "username": "sam_k"}),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    state.integrations.telegram_api = format!("http://{}", listener.local_addr().unwrap());
-    let served = Router::new()
-        .fallback(any(telegram_api))
-        .with_state(api.clone());
-    tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
-    (
-        Fixture {
-            _tmp,
-            app: crate::router(state.clone()),
-            state,
-            provider,
-        },
-        api,
-    )
-}
-
-fn the_bot(c: Connections) -> osom_integrations::TelegramChannel {
-    c.telegram
-        .into_iter()
-        .find(|b| b.channel == "telegram.osom_bot_12345")
-        .expect("the space's bot")
+fn the_bot(c: Connections) -> TelegramChannel {
+    bot(c, "telegram.osom_bot_12345")
 }
 
 #[tokio::test]
-async fn telegram_names_a_bots_people_while_the_gateway_holds_its_token() {
-    let (f, telegram) = with_telegram().await;
+async fn telegram_names_a_bots_people_as_the_bot() {
+    let f = fixture().await;
+    let telegram = &f.provider;
+    telegram.sees(TOKEN, sam());
     let connect = "/api/spaces/family/connections/telegram";
     let (status, body) = f
         .request(
@@ -125,10 +57,10 @@ async fn telegram_names_a_bots_people_while_the_gateway_holds_its_token() {
             "{identity} has no name yet"
         );
     }
-    let asked = telegram.asked.lock().unwrap().len();
+    let asked = telegram.asked(TOKEN).len();
     let bot = the_bot(f.status("family", "device-a").await);
     assert_eq!(
-        telegram.asked.lock().unwrap().len(),
+        telegram.asked(TOKEN).len(),
         asked,
         "showing the list asks Telegram nothing"
     );
@@ -147,14 +79,7 @@ async fn telegram_names_a_bots_people_while_the_gateway_holds_its_token() {
         ("@zoe_k".into(), None),
         "a username is not looked up"
     );
-    assert!(
-        telegram
-            .asked
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|id| [4242, 777].contains(id))
-    );
+    assert!(telegram.asked(TOKEN).iter().all(|id| [4242, 777].contains(id)));
 
     // The names live beside the settings, out of git, and the token nowhere.
     let kept = f
@@ -175,45 +100,35 @@ async fn telegram_names_a_bots_people_while_the_gateway_holds_its_token() {
         );
     }
 
-    // 777 taps Start later; Show names asks Telegram again with the token.
-    telegram.named.lock().unwrap().insert(
-        777,
-        json!({"id": 777, "type": "private", "first_name": "Ana"}),
-    );
-    let names = "/api/spaces/family/connections/telegram/people/names";
-    let ask = |channel: &str| Some(json!({"channel": channel, "token": TOKEN}));
+    // 777 taps Start later. Show names asks Telegram as the bot, with the
+    // token in ZeroClaw's config.
+    telegram.sees(TOKEN, json!({"id": 777, "type": "private", "first_name": "Ana"}));
+    let ask = |channel: &str| Some(json!({"channel": channel}));
+    assert_eq!(f.request(NAMES, "wrong", ask("telegram.osom_bot_12345")).await.0, 401);
+    assert_eq!(f.request(NAMES, "device-a", ask("telegram.elsewhere")).await.0, 404);
     assert_eq!(
-        f.request(names, "wrong", ask("telegram.osom_bot_12345"))
+        f.request(&NAMES.replace("family", "other"), "device-a", ask("telegram.osom_bot_12345"))
             .await
             .0,
-        401
-    );
-    assert_eq!(
-        f.request(names, "device-a", ask("telegram.elsewhere"))
-            .await
-            .0,
-        404
-    );
-    assert_eq!(
-        f.request(
-            &names.replace("family", "other"),
-            "device-a",
-            ask("telegram.osom_bot_12345")
-        )
-        .await
-        .0,
         404,
         "another space can't look up this bot's people"
     );
-    let (status, body) = f
-        .request(names, "device-a", ask("telegram.osom_bot_12345"))
-        .await;
+    assert!(!bot.token_readable);
+    let (status, body) = f.request(NAMES, "device-a", ask("telegram.osom_bot_12345")).await;
+    assert_eq!(status, 409, "no token in ZeroClaw's config: {body}");
+    assert!(body.contains("Paste it"), "{body}");
+    f.zeroclaw_token("osom_bot_12345", TOKEN);
+    assert!(the_bot(f.status("family", "device-a").await).token_readable);
+    let asked = telegram.asked(TOKEN).len();
+    let (status, body) = f.request(NAMES, "device-a", ask("telegram.osom_bot_12345")).await;
     assert_eq!(status, 200, "{body}");
-    let found: BTreeMap<String, osom_integrations::TelegramName> =
-        serde_json::from_str(&body).unwrap();
-    assert_eq!(found.keys().collect::<Vec<_>>(), ["4242", "777"]);
+    assert!(!body.contains(TOKEN), "no token leaves the server");
+    let found: BTreeMap<String, osom_integrations::TelegramName> = serde_json::from_str(&body).unwrap();
+    assert_eq!(found.keys().collect::<Vec<_>>(), ["777"]);
+    assert_eq!(telegram.asked(TOKEN)[asked..], [777], "only the ID Telegram hadn't named");
     let bot = the_bot(f.status("family", "device-a").await);
     assert_eq!(bot.person("777"), ("Ana".into(), Some("ID 777".into())));
+    assert_eq!(bot.person("4242").0, "Sam Kim (@sam_k)");
     assert!(!bot.has_unnamed_ids());
 
     // Remove still acts on the ID, and the name goes with the person.
@@ -248,9 +163,53 @@ async fn telegram_names_a_bots_people_while_the_gateway_holds_its_token() {
     );
 }
 
+/// A bot ZeroClaw knows only by an alias it named: no bot ID in its
+/// registry row, its username never seen, and its token in 1Password, which
+/// Osom doesn't read. Beside it, a bot Osom added.
+#[tokio::test]
+async fn show_names_takes_the_token_pasted_for_a_bot_osom_cannot_read() {
+    const OTHER: &str = "999:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    let f = fixture().await;
+    {
+        let mut cfg = f.provider.cfg.lock().unwrap();
+        cfg["agents"]["family"]["channels"] = json!(["telegram.telegram", "telegram.osom_bot_999", "slack.main"]);
+        cfg["channels"]["telegram"]["telegram"] = json!({"enabled":true,"bot_token":"***MASKED***"});
+        cfg["channels"]["telegram"]["osom_bot_999"] = json!({"enabled":true,"bot_token":"***MASKED***"});
+        cfg["peer_groups"]["telegram_telegram"] = json!({"channel":"telegram.telegram","external_peers":["4242"]});
+    }
+    let rows = [
+        json!({"name":"telegram.telegram","owning_agent":"family","enabled":true}),
+        json!({"name":"telegram.osom_bot_999","owning_agent":"family","enabled":true,"telegram_bot_id":999}),
+    ];
+    f.provider.telegram_rows.lock().unwrap().extend(rows);
+    f.zeroclaw_token("telegram", "op://Family/Telegram bot/token");
+    f.provider.bot(OTHER, 999, "other_bot");
+    f.provider.sees(TOKEN, sam());
+    f.provider.sees(OTHER, sam());
+
+    let legacy = bot(f.status("family", "device-a").await, "telegram.telegram");
+    assert!(!legacy.token_readable && legacy.has_unnamed_ids(), "{legacy:?}");
+    let ask = |token: Option<&str>| Some(json!({"channel": "telegram.telegram", "token": token}));
+    let (status, body) = f.request(NAMES, "device-a", ask(None)).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("couldn't read this bot's token"), "{body}");
+
+    let (status, body) = f.request(NAMES, "device-a", ask(Some(OTHER))).await;
+    assert_eq!(status, 400, "another of the space's bots: {body}");
+    assert!(body.contains("belongs to another bot"), "{body}");
+    assert!(f.provider.asked(OTHER).is_empty());
+
+    let (status, body) = f.request(NAMES, "device-a", ask(Some(TOKEN))).await;
+    assert_eq!(status, 200, "its own token names its people: {body}");
+    let legacy = bot(f.status("family", "device-a").await, "telegram.telegram");
+    assert_eq!(legacy.person("4242").0, "Sam Kim (@sam_k)");
+    assert!(!legacy.has_unnamed_ids());
+}
+
 #[tokio::test]
 async fn telegram_start_tap_names_the_person_from_their_own_message() {
-    let (f, telegram) = with_telegram().await;
+    let f = fixture().await;
+    let telegram = &f.provider;
     let claim = "/api/spaces/family/connections/telegram/claim";
     let (status, body) = f
         .request(claim, "device-a", Some(json!({"token": TOKEN})))
@@ -291,7 +250,7 @@ async fn telegram_start_tap_names_the_person_from_their_own_message() {
         ("Léa Marchand (@lea_m)".into(), Some("ID 6060".into()))
     );
     assert!(
-        !telegram.asked.lock().unwrap().contains(&6060),
+        !telegram.asked(TOKEN).contains(&6060),
         "the Start message already said who it was"
     );
 }

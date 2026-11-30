@@ -20,6 +20,7 @@ mod new_topic;
 mod topic_telegram;
 mod topic_notes;
 mod pages;
+mod remembered;
 mod spaces_ui;
 mod space_settings;
 mod status_menu;
@@ -2187,23 +2188,38 @@ mod tests {
         let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
         let mut doc = DioxusDocument::new(dom, DocumentConfig { viewport: Some(viewport), ..Default::default() });
         doc.initial_build();
-        let show = |doc: &mut DioxusDocument, key: &str| {
+        let show = |doc: &mut DioxusDocument, key: &str, ws: Workspace| {
             doc.vdom.in_scope(ScopeId::APP, || {
                 let mut ui = consume_context::<Ui>();
                 ui.live.set(None);
                 ui.error.set(None);
-                ui.ws.set(Some(Workspace::default()));
+                ui.ws.set(Some(ws));
                 ui.turns.write().insert(key.into(), vec![ChatLine { from_user: true, text: "Tyres on Friday?".into(), ..Default::default() }]);
                 ui.open(Pane::Thread(key.into(), "Telegram · Car".into()));
             });
             render(doc);
         };
 
-        show(&mut doc, "telegram_osom_bot_8123456789_-1009000000001_14_14_cgestes");
+        show(&mut doc, "telegram_osom_bot_8123456789_-1009000000001_14_14_cgestes", Workspace::default());
         assert!(text(&doc, "transcript-open-telegram").contains("Open in Telegram"));
         assert_eq!(attribute(&doc, "transcript-open-telegram", "title").as_deref(), Some("https://t.me/c/9000000001/14"), "at its forum topic");
-        show(&mut doc, "gw_topic-car");
+        show(&mut doc, "gw_topic-car", Workspace::default());
         assert!(!has(&doc, "transcript-open-telegram"), "a Margin chat is not in Telegram");
+
+        // A bot whose alias has a number in it: the chat comes after the
+        // alias of the channel ZeroClaw names.
+        let key = "telegram_team_2_-1009000000001_14_14_cgestes";
+        let item = InboxItem {
+            key: key.into(),
+            source: Source::Telegram,
+            place: "Team".into(),
+            text: String::new(),
+            when: String::new(),
+            suggestions: Vec::new(),
+            channel: Some("telegram.team_2".into()),
+        };
+        show(&mut doc, key, Workspace { inbox: vec![item], ..Default::default() });
+        assert_eq!(attribute(&doc, "transcript-open-telegram", "title").as_deref(), Some("https://t.me/c/9000000001/14"));
     }
 
     #[test]

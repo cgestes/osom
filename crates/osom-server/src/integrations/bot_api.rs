@@ -30,6 +30,29 @@ pub(super) async fn space_bots(state: &AppState, id: &str, device: &Token) -> Ap
     Ok(telegram::inventory(&cfg, &agent, &registry, &usernames))
 }
 
+/// The channels of the `bots` that are on in ZeroClaw; none when there is
+/// no bot. When there are bots but each is turned off, an error that says
+/// so and where to turn one on.
+pub(super) fn enabled_channels(bots: &[TelegramChannel]) -> ApiResult<Vec<&str>> {
+    let on: Vec<&str> = bots.iter().filter(|bot| bot.enabled).map(|bot| bot.channel.as_str()).collect();
+    match bots {
+        [] => Ok(on),
+        [bot] if on.is_empty() => Err(fail(
+            StatusCode::CONFLICT,
+            format!(
+                "{} is turned off in ZeroClaw. Turn it on there (enabled = true under [channels.telegram.{}] in its config.toml), then try again.",
+                bot.display_name(),
+                bot.channel.trim_start_matches("telegram."),
+            ),
+        )),
+        _ if on.is_empty() => Err(fail(
+            StatusCode::CONFLICT,
+            "This space's Telegram bots are all turned off in ZeroClaw. Turn one on there (enabled = true under its [channels.telegram.<name>] in its config.toml), then try again.",
+        )),
+        _ => Ok(on),
+    }
+}
+
 /// Each of `channels` (`telegram.<alias>`) with its token in ZeroClaw's
 /// `config.toml` in `dir`: as written, or opened with ZeroClaw's
 /// `.secret_key` beside it when ZeroClaw encrypted them. A channel whose
