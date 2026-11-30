@@ -89,3 +89,23 @@ impl Tone {
         }
     }
 }
+
+#[cfg(test)]
+mod blitz_patch_tests {
+    use blitz_dom::{BaseDocument, DocumentConfig, QualName, local_name, ns};
+
+    /// A form control mounted and removed in one batch of changes, as when
+    /// two renders land in the same frame: Blitz panicked when it flushed
+    /// ("invalid SlotMap key used"). Fixed in `vendor/blitz-dom`.
+    #[test]
+    fn a_form_control_removed_in_the_same_batch_is_forgotten() {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let root = doc.root_node().id;
+        let mut batch = doc.mutate();
+        let input = batch.create_element(QualName::new(None, ns!(html), local_name!("input")), vec![]);
+        batch.append_children(root, &[input]);
+        batch.remove_and_drop_node(input);
+        drop(batch);
+        assert!(doc.get_node(input).is_none());
+    }
+}

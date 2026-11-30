@@ -20,6 +20,8 @@ members = [
     "crates/osom-topics",
     "crates/workspace-hack",
 ]
+# Patched copies of dependencies (see each one's PATCHED.md), not members.
+exclude = ["vendor"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -45,3 +47,8 @@ strip = true
 [profile.wasm-release]
 inherits = "release"
 strip = false
+
+# blitz-dom 0.3.0-beta.4 with a fix Dioxus's pinned release lacks:
+# vendor/blitz-dom/PATCHED.md.
+[patch.crates-io]
+blitz-dom = { path = "vendor/blitz-dom" }
