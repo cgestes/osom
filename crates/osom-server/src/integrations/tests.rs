@@ -1,6 +1,7 @@
 mod group_privacy;
 mod people_names;
 mod reconnect;
+mod reminder_jobs;
 mod telegram_chats;
 mod telegram_test;
 
@@ -48,6 +49,8 @@ struct Mock {
     /// What `getChat` answers a bot (by token) about a chat (by id): the
     /// chat, or a refusal. Any other chat is "chat not found".
     chats: Arc<Mutex<HashMap<(String, i64), Result<Value, StatusCode>>>>,
+    /// ZeroClaw's cron jobs, as `GET /api/cron` lists them.
+    cron: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Mock {
@@ -265,6 +268,13 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             assert_eq!(auth, "Bearer fixture-access");
             json!({"verified_email":true,"email":"family@example.test"})
         }
+        "/api/cron" if method == Method::GET => json!({"jobs": m.cron.lock().unwrap().clone()}),
+        "/api/cron" => reminder_jobs::added(&m, &bytes),
+        _ if path.starts_with("/api/cron/") && method == Method::DELETE => {
+            let id = &path["/api/cron/".len()..];
+            m.cron.lock().unwrap().retain(|j| j["id"] != id);
+            json!({"status":"ok"})
+        }
         _ if path.starts_with("/bot") => return telegram(&m, &path, &bytes),
         _ => {
             assert_eq!(auth, "Bearer fixture-access");
@@ -289,6 +299,7 @@ async fn fixture() -> Fixture {
         token_delay: Default::default(),
         bots: Default::default(),
         chats: Default::default(),
+        cron: Default::default(),
     };
     m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

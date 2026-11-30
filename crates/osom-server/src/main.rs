@@ -183,6 +183,8 @@ async fn serve(
         zeroclaw: Some(zc.clone()),
         web: Arc::new(web.clone()),
     };
+    // The reminder jobs in ZeroClaw follow the spaces' reminders.
+    tokio::spawn(osom_server::integrations::reminder_jobs::run(state.clone(), token_file.clone()));
     eprintln!(
         "osom-server: listening on http://{listen} ({} space(s), osom-web: {}, ZeroClaw: {}, settings: {})",
         config.spaces.values().filter(|s| s.enabled).count(),

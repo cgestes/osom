@@ -15,6 +15,8 @@ embed-web = ["dep:include_dir"]
 osom-discovery = { path = "../osom-discovery" }
 osom-integrations = { path = "../osom-integrations" }
 osom-spaces = { path = "../osom-spaces" }
+# Reads a space's reminders and where each goes, to keep their jobs in ZeroClaw.
+osom-topics = { path = "../osom-topics" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
 bytes = "1"

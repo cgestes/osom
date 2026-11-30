@@ -36,6 +36,8 @@ pub struct ServerConfig {
     pub sync: SyncConfig,
     /// Where the server puts itself on the tailnet (`[tailscale]`).
     pub tailscale: TailscaleConfig,
+    /// The reminder jobs it keeps in ZeroClaw (`[reminders]`).
+    pub reminders: RemindersConfig,
     /// The spaces (`[spaces.<id>]`).
     pub spaces: BTreeMap<String, SpaceConfig>,
 }
@@ -50,8 +52,28 @@ impl Default for ServerConfig {
             zeroclaw: ZeroClawConfig::default(),
             sync: SyncConfig::default(),
             tailscale: TailscaleConfig::default(),
+            reminders: RemindersConfig::default(),
             spaces: BTreeMap::new(),
         }
+    }
+}
+
+/// The reminder jobs the server keeps in ZeroClaw (`[reminders]`): one a
+/// day for each chat a space's open reminders go to.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RemindersConfig {
+    /// Keep the jobs. `false` leaves ZeroClaw's jobs as they are.
+    pub enabled: bool,
+    /// The IANA timezone of `hour`.
+    pub timezone: String,
+    /// The hour (0–23) the pings go out; each chat gets its own minute in it.
+    pub hour: u8,
+}
+
+impl Default for RemindersConfig {
+    fn default() -> Self {
+        Self { enabled: true, timezone: "Europe/Paris".into(), hour: 10 }
     }
 }
 

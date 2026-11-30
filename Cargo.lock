@@ -5634,6 +5634,7 @@ dependencies = [
  "osom-discovery",
  "osom-integrations",
  "osom-spaces",
+ "osom-topics",
  "percent-encoding",
  "rand 0.8.8",
  "reqwest",

@@ -4,6 +4,7 @@ mod gateway_gmail;
 mod google;
 mod group_privacy;
 mod private_store;
+pub mod reminder_jobs;
 mod telegram;
 mod telegram_names;
 mod telegram_chat;
