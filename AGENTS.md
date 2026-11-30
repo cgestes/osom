@@ -1,6 +1,6 @@
 # Working in this repo
 
-Margin (a Markdown notebook) and Osom (an agent's spaces and topics on Mac, iPhone and the web) share one Rust workspace. The README's crate map says what each crate owns.
+Margin (a Markdown notebook) and Osom (an agent's spaces and topics on Mac, iPhone and the web) share one Rust workspace. The root README is Osom's, and its crate map says what each crate owns. Margin's notebook, vault, editor and browser build each have a README in their crate folder.
 
 ## Before you change
 
@@ -18,7 +18,7 @@ Margin (a Markdown notebook) and Osom (an agent's spaces and topics on Mac, iPho
 
 - A bug fix comes with a test that fails without it.
 - Run the tests of each crate you touched, then `cargo check --locked --workspace --all-targets` with no warnings.
-- Update the docs in the same commit as the behaviour: the README's steps and button labels, `docs/` and `spec/`. Search them for every label, command and path you rename.
+- Update the docs in the same commit as the behaviour: the steps and button labels in the README that covers it (the root one for Osom, `crates/<crate>/README.md` for Margin), `docs/` and `spec/`. Search them for every label, command and path you rename.
 
 ## Shared checkouts
 
