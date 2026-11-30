@@ -115,12 +115,14 @@ impl Link {
             Target::Topic(id) => (Place::Topic(id.clone()), tab, Pane::Tab),
             Target::Page(page) => {
                 let file = page.split('#').next().unwrap_or_default();
+                // The Mac's disk ignores case: so does the link.
+                let under = |folder: &str| file.get(..folder.len()).is_some_and(|start| start.eq_ignore_ascii_case(folder));
                 let place = ws
                     .all()
                     .filter(|t| {
-                        t.vault_path == file
-                            || (t.vault_path.ends_with('/') && file.starts_with(&t.vault_path))
-                            || t.notes.iter().any(|n| n.path == file)
+                        t.vault_path.eq_ignore_ascii_case(file)
+                            || (t.vault_path.ends_with('/') && under(&t.vault_path))
+                            || t.notes.iter().any(|n| n.path.eq_ignore_ascii_case(file))
                     })
                     .max_by_key(|t| t.vault_path.len())
                     .map_or(Place::Today, |t| Place::Topic(t.id.clone()));
@@ -276,6 +278,12 @@ mod tests {
             (Place::Topic("people/nikki".into()), Tab::Notes, Pane::Doc("people/nikki/notes/2026-11-30-1000-gift.md".into())),
             "a person's note, under the person"
         );
+        assert_eq!(
+            open("/go/home/People/Nikki/Notes/2026-11-30-1000-gift.md").0,
+            Place::Topic("people/nikki".into()),
+            "a link in another case, as the Mac's disk allows"
+        );
+        assert_eq!(open("/go/home/Car/Insurance/policy.md").0, Place::Topic("car/insurance".into()));
         assert_eq!(open("/go/home/reminders.md"), (Place::Today, Tab::Overview, Pane::Doc("reminders.md".into())));
         assert_eq!(
             open("/go/home/car?tab=lists"),
