@@ -31,21 +31,14 @@ const zeroclaw = String(config.zeroclaw || "").replace(/\/+$/, "");
 if (!/^https?:\/\//i.test(zeroclaw)) fail(`${configPath}: "zeroclaw" must be an http(s) URL, not "${zeroclaw}"`);
 const gateway = new URL(zeroclaw);
 
-// Loading the dev profile also adopts any previously paired v1 gateway. The
-// hub also names the localStorage key each origin of this server reads its
-// token from, so this script never builds one itself.
-const origins = [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
-const [tokenFile, ...keyLines] = execFileSync("cargo", [
+// Loading the dev profile also adopts any previously paired v1 gateway.
+const tokenFile = execFileSync("cargo", [
   "run", "--quiet", "--locked", "-p", "osom-hub", "--example", "dev_gateway", "--", zeroclaw,
-  ...origins,
-], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim().split("\n");
-const tokenKeys = Object.fromEntries(keyLines.map((line) => line.split("\t")));
+], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "";
-const asScript = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
-const signIn = token
-  ? `<script>try{const k=${asScript(tokenKeys)}[location.origin];if(k)localStorage.setItem(k,${asScript(token)})}catch(e){}</script>`
-  : "";
-const pageConfig = JSON.stringify({ ...config, zeroclaw: "/_zeroclaw" });
+// A debug build of the page keeps `dev_token` as its device token for
+// /_zeroclaw, whatever address it is opened at; a release build ignores it.
+const pageConfig = JSON.stringify({ ...config, zeroclaw: "/_zeroclaw", ...(token && { dev_token: token }) });
 
 const dxPort = await new Promise((resolve) => {
   const s = net.createServer().listen(0, "127.0.0.1", () => {
@@ -73,10 +66,7 @@ const isHttps = (u) => u.protocol === "https:";
 const portOf = (u) => Number(u.port || (isHttps(u) ? 443 : 80));
 
 function headersFor(req, backend) {
-  const headers = { ...req.headers, host: backend.host };
-  // Keep dx's pages uncompressed so the sign-in script can go in.
-  if (backend === dxUrl) delete headers["accept-encoding"];
-  return headers;
+  return { ...req.headers, host: backend.host };
 }
 
 const server = http.createServer((req, res) => {
@@ -89,23 +79,8 @@ const server = http.createServer((req, res) => {
   const upstream = (isHttps(backend) ? https : http).request(
     { host: backend.hostname, port: portOf(backend), method: req.method, path: upstreamPath, headers: headersFor(req, backend) },
     (reply) => {
-      const html = backend === dxUrl && signIn && /text\/html/.test(reply.headers["content-type"] || "");
-      if (!html) {
-        res.writeHead(reply.statusCode, reply.statusMessage, reply.rawHeaders);
-        reply.pipe(res);
-        return;
-      }
-      const chunks = [];
-      reply.on("data", (c) => chunks.push(c));
-      reply.on("end", () => {
-        let body = Buffer.concat(chunks).toString("utf8");
-        body = /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + signIn) : signIn + body;
-        const headers = { ...reply.headers };
-        delete headers["content-length"];
-        delete headers["content-encoding"];
-        res.writeHead(reply.statusCode, reply.statusMessage, headers);
-        res.end(body);
-      });
+      res.writeHead(reply.statusCode, reply.statusMessage, reply.rawHeaders);
+      reply.pipe(res);
     },
   );
   upstream.on("error", (err) => {

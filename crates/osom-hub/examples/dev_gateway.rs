@@ -1,12 +1,10 @@
 //! Let the local dev launchers use the same settings migration and token store as the app.
 //!
-//! `dev_gateway GATEWAY [ORIGIN]…` prints where the dev profile keeps its
-//! token for GATEWAY, then, for each ORIGIN, the origin and the
-//! `localStorage` key a page there reads its token from.
-//! `dev_gateway --seed GATEWAY` stores the pairing read from stdin.
+//! `dev_gateway GATEWAY` prints where the dev profile keeps its token for
+//! GATEWAY. `dev_gateway --seed GATEWAY` stores the pairing read from stdin.
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 fn main() -> Result<(), String> {
-    use osom_hub::{Endpoints, token, web_token_key};
+    use osom_hub::{Endpoints, token};
     use std::io::Read;
 
     std::env::var_os("OSOM_CONFIG")
@@ -29,25 +27,14 @@ fn main() -> Result<(), String> {
             endpoints.save()?;
             token::store(&endpoints.account()?, &pairing)?;
         }
-        [gateway, origins @ ..] => {
-            // A page's gateway is `/_zeroclaw` on its own origin.
-            let keys = origins
-                .iter()
-                .map(|origin| {
-                    let site = Endpoints::new("", &format!("{origin}/_zeroclaw"), "").account()?;
-                    Ok(format!("{origin}\t{}", web_token_key(&site)))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
+        [gateway] => {
             let endpoints = Endpoints::load()?;
             if !endpoints.uses_gateway(gateway) {
                 return Err("The configured gateway differs from the dev proxy's gateway".into());
             }
             println!("{}", token::location(&endpoints.account()?));
-            for line in keys {
-                println!("{line}");
-            }
         }
-        _ => return Err("Expected GATEWAY [ORIGIN]… or --seed GATEWAY".into()),
+        _ => return Err("Expected GATEWAY or --seed GATEWAY".into()),
     }
     Ok(())
 }

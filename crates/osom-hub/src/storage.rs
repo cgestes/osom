@@ -563,12 +563,28 @@ mod imp {
             if !response.status().is_success() {
                 return None;
             }
-            let mut site: Self = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
+            let bytes = response.bytes().await.ok()?;
+            let mut site: Self = serde_json::from_slice(&bytes).ok()?;
             if site.zeroclaw.is_empty() {
                 site.zeroclaw = Self::web_defaults().zeroclaw;
             }
             site.zeroclaw = gateway_url(&site.zeroclaw, true).ok()?.into();
-            Some(tidy(site))
+            let site = tidy(site);
+            // `scripts/dev-osom --web` signs its pages in with the dev
+            // profile's device token. A release build never reads it.
+            #[cfg(debug_assertions)]
+            {
+                #[derive(serde::Deserialize)]
+                struct Dev {
+                    dev_token: Option<String>,
+                }
+                if let Ok(Dev { dev_token: Some(dev) }) = serde_json::from_slice(&bytes)
+                    && let Ok(account) = site.account()
+                {
+                    let _ = token::store(&account, &dev);
+                }
+            }
+            Some(site)
         }
 
         pub fn save(&self) -> Result<()> {
@@ -796,9 +812,9 @@ pub(crate) mod known {
 pub use imp::{local_tz_offset_secs, token};
 
 /// Where a browser keeps its device token for the gateway `account`
-/// (`Endpoints::account`), in `localStorage`. The web dev launcher signs
-/// its pages in with it.
-pub fn web_token_key(account: &str) -> String {
+/// (`Endpoints::account`), in `localStorage`.
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_token_key(account: &str) -> String {
     format!("osom.v2.token.{}", crate::encode(account))
 }
 
