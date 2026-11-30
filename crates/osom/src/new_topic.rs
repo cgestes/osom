@@ -9,20 +9,27 @@ fn topic_id(parent: Option<&str>, title: &str) -> Option<String> {
     (!name.is_empty()).then(|| parent.map_or_else(|| name.clone(), |p| format!("{p}/{name}")))
 }
 
+/// Whether `files` already hold topic `id`, as a folder or a page. Case is
+/// ignored on both sides: the Mac's copy is a folder on a disk that ignores
+/// case, so `Library/` already holds `library/README.md`.
+fn topic_taken(files: &[osom_topics::SpaceFile], id: &str) -> bool {
+    let id = id.to_lowercase();
+    let (folder, page) = (format!("{id}/"), format!("{id}.md"));
+    files.iter().any(|f| {
+        let name = f.name.to_lowercase();
+        name.starts_with(&folder) || name == page
+    })
+}
+
 /// Write the topic's README. Returns the topic id.
 pub(super) async fn create_topic(space: &hub::Space, parent: Option<&str>, title: &str, about: &str) -> Result<String, String> {
     let id = topic_id(parent, title).ok_or("Give the topic a name with a letter or a digit in it.")?;
     let page = format!("{id}/README.md");
     // Reading the new page tells a browser the version it is absent at.
-    let (files, _) = futures_util::future::try_join(space.list(), space.read_optional(&page)).await?;
-    // The Mac's copy is a folder on a disk that ignores case: `Library/`
-    // already holds `library/README.md`.
-    let (folder, page_topic) = (format!("{id}/"), format!("{id}.md"));
-    let taken = |f: &osom_topics::SpaceFile| {
-        let name = f.name.to_lowercase();
-        name.starts_with(&folder) || name == page_topic
-    };
-    if files.iter().any(taken) {
+    let (files, existing) = futures_util::future::try_join(space.list(), space.read_optional(&page)).await?;
+    // The Mac writes without a version, so this check is all that keeps an
+    // existing README from being replaced.
+    if existing.is_some() || topic_taken(&files, &id) {
         return Err(format!("The space already has {id}."));
     }
     space.write(&page, &model::topic_readme(title, about), None).await.map_err(|e| e.to_string())?;
@@ -175,5 +182,24 @@ pub(super) fn NewTopicDialog() -> Element {
                 div { class: "pl-[25px] text-faint text-[12px]/[1.45]", "{group_hint(paired, ui.telegram_dm().as_ref())}" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(names: &[&str]) -> Vec<osom_topics::SpaceFile> {
+        names.iter().map(|n| osom_topics::SpaceFile { name: n.to_string(), size: 0 }).collect()
+    }
+
+    #[test]
+    fn an_existing_topic_is_taken_whatever_the_case_of_its_parent() {
+        let id = topic_id(Some("Library"), "Car").unwrap();
+        assert_eq!(id, "Library/car");
+        assert!(topic_taken(&files(&["Library/car/README.md"]), &id));
+        assert!(topic_taken(&files(&["library/CAR/readme.md"]), &id));
+        assert!(topic_taken(&files(&["Library/Car.md"]), &id));
+        assert!(!topic_taken(&files(&["Library/cart/README.md", "Library/README.md"]), &id));
     }
 }
