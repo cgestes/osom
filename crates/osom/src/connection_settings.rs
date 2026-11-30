@@ -72,7 +72,7 @@ fn display_gateway_url(active_url: &str) -> String {
 fn kind_label(kind: GatewayKind) -> Option<&'static str> {
     match kind {
         GatewayKind::Service => Some("Tailscale Service"),
-        GatewayKind::Site => Some("Same origin"),
+        GatewayKind::Site => Some("This site"),
         GatewayKind::Host | GatewayKind::Saved => None,
     }
 }
@@ -138,12 +138,16 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, _draft: String, refresh: bool) {
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| "/_zeroclaw".into());
     spawn(async move {
-        if let Ok(info) = hub::discovery::verify_gateway(&active).await
+        let checked = hub::discovery::verify_gateway(&active).await;
+        if let Ok(info) = &checked
             && *h.scan_seq.peek() == seq
         {
-            h.verify.set(VerifyState::Ok(info));
+            h.verify.set(VerifyState::Ok(info.clone()));
         }
-        let result = if let Some(l) = active_live.filter(Live::paired) {
+        // The site that serves this page is a gateway too: list it, so a
+        // browser using another one can come back to it.
+        let site = if active == "/_zeroclaw" { checked.ok() } else { hub::discovery::verify_gateway("/_zeroclaw").await.ok() };
+        let mut result = if let Some(l) = active_live.filter(Live::paired) {
             l.zc.tailnet_gateways(refresh).await.unwrap_or_else(|why| TailnetDiscovery {
                 state: TailscaleState::Unavailable,
                 message: Some(why),
@@ -152,7 +156,10 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, _draft: String, refresh: bool) {
         } else {
             TailnetDiscovery::default()
         };
+        let others = std::mem::take(&mut result.gateways);
+        hub::discovery::merge_gateways(&mut result.gateways, site.into_iter().chain(others));
         if *h.scan_seq.peek() == seq {
+            h.streamed.set(result.gateways.clone());
             h.scan.set(ScanState::Done(result));
         }
     });
@@ -175,34 +182,25 @@ fn spawn_scan(ui: Ui, mut h: ScanHandles, draft: String, refresh: bool) {
             if *h.scan_seq.peek() != seq {
                 return;
             }
-            let mut list = h.streamed.write();
-            if !list.iter().any(|existing| existing.url == gw.url) {
-                list.push(gw);
-                hub::discovery::sort_gateways(&mut list);
-            }
+            hub::discovery::merge_gateways(&mut h.streamed.write(), [gw]);
         })
         .await;
         #[cfg(target_os = "ios")]
         if let Some(l) = ui.live().filter(Live::paired)
             && let Ok(remote) = l.zc.tailnet_gateways(refresh).await
         {
-            for gw in remote.gateways {
-                if !result.gateways.iter().any(|g| g.url == gw.url) {
-                    result.gateways.push(gw);
-                }
-            }
+            hub::discovery::merge_gateways(&mut result.gateways, remote.gateways);
             for c in remote.checked {
                 if !result.checked.iter().any(|mine| mine.url == c.url) {
                     result.checked.push(c);
                 }
             }
-            hub::discovery::sort_gateways(&mut result.gateways);
             hub::discovery::sort_checked(&mut result.checked);
         }
         if *h.scan_seq.peek() != seq {
             return;
         }
-        if let Some(active) = result.gateways.iter().find(|g| g.url == current) {
+        if let Some(active) = result.gateways.iter().find(|g| g.url == current || g.also.contains(&current)) {
             h.verify.set(VerifyState::Ok(active.clone()));
         }
         h.custom_open.set(result.gateways.is_empty());
@@ -425,6 +423,13 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
         Err(why) => error.set(Some(why)),
     });
 
+    // A row switches gateways. On the web the only row used in place is
+    // this site's own gateway; the others open in their own site.
+    #[cfg(target_arch = "wasm32")]
+    let pick = use_callback(move |_site: String| use_site_gateway(ui, onclose, error));
+    #[cfg(not(target_arch = "wasm32"))]
+    let pick = apply_gateway;
+
     let live = ui.live();
     let paired = live.as_ref().is_some_and(Live::paired);
     let active_url = live.as_ref().map(|l| l.endpoints.zeroclaw.clone()).unwrap_or_default();
@@ -434,14 +439,19 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
         ScanState::Scanning | ScanState::Idle => handles.streamed.read().clone(),
     }
     .into_iter()
-    .filter(|g| !cfg!(target_arch = "wasm32") || !g.is_self)
+    // The web lists the gateway in use only in the card above. The server
+    // that answers the tailnet list marks itself `is_self`.
+    .filter(|g| !cfg!(target_arch = "wasm32") || !(g.is_self || g.url == active_url))
     .collect();
     // Paired before, not current, and not among the gateways that answered.
     let used_before: Vec<String> = known
         .read()
         .iter()
         .filter(|url| !live.as_ref().is_some_and(|l| l.endpoints.uses_gateway(url)))
-        .filter(|url| !tailnet_rows.iter().any(|g| Endpoints::new("", url, "").uses_gateway(&g.url)))
+        .filter(|url| {
+            let saved = Endpoints::new("", url, "");
+            !tailnet_rows.iter().any(|g| std::iter::once(&g.url).chain(&g.also).any(|u| saved.uses_gateway(u)))
+        })
         .cloned()
         .collect();
     let scanned = matches!(scan_state, ScanState::Done(_));
@@ -498,7 +508,7 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 active_url,
                 paired,
                 onrescan: move |()| run_scan.call(true),
-                onselect: apply_gateway,
+                onselect: pick,
             }
 
             if !used_before.is_empty() {
@@ -554,7 +564,7 @@ fn CurrentGatewayCard(
         div { class: "flex flex-col gap-1.5",
             div { class: "flex items-center justify-between gap-2",
                 span { class: "text-faint type-label uppercase",
-                    if cfg!(target_arch = "wasm32") { "This server" } else { "Current gateway" }
+                    "Current gateway"
                 }
                 if !configured {
                     Badge { text: "Not configured".to_string(), tone: Tone::Warn }
@@ -570,7 +580,7 @@ fn CurrentGatewayCard(
                         div { class: "flex items-center gap-1.5 flex-wrap",
                             span { class: "font-semibold text-body text-ink", "{name}" }
                             if cfg!(target_arch = "wasm32") && active_url.starts_with('/') {
-                                Badge { text: "Same origin".to_string(), tone: Tone::Neutral }
+                                Badge { text: "This site".to_string(), tone: Tone::Neutral }
                             }
                         }
                         div { class: "mt-0.5 font-mono text-mono text-faint break-all", "{url_text}" }
@@ -837,28 +847,28 @@ fn TailscaleSection(
                 {
                     CheckedList { checked: d.checked.clone() }
                 }
+            }
 
-                if !rows.is_empty() {
-                    div { class: "flex flex-col border border-solid border-line rounded-lg bg-surface overflow-hidden max-h-[220px] overflow-y-auto",
-                        for gw in rows {
-                            GatewayRow {
-                                key: "{gw.url}",
-                                is_active: !active_url.is_empty() && active_url == gw.url,
-                                active_paired: paired,
-                                gw,
-                                onselect,
-                            }
-                        }
-                        if searching {
-                            div { class: "px-3 py-2 text-faint text-small",
-                                "Checking remaining online peers on Tailscale…"
-                            }
+            if !rows.is_empty() {
+                div { class: "flex flex-col border border-solid border-line rounded-lg bg-surface overflow-hidden max-h-[220px] overflow-y-auto",
+                    for gw in rows {
+                        GatewayRow {
+                            key: "{gw.url}",
+                            is_active: !active_url.is_empty() && (active_url == gw.url || gw.also.contains(&active_url)),
+                            active_paired: paired,
+                            gw,
+                            onselect,
                         }
                     }
-                } else if searching {
-                    div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-faint text-small",
-                        "Scanning Tailscale peers and services…"
+                    if searching {
+                        div { class: "px-3 py-2 text-faint text-small",
+                            "Checking remaining online peers on Tailscale…"
+                        }
                     }
+                }
+            } else if searching {
+                div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-faint text-small",
+                    "Scanning Tailscale peers and services…"
                 }
             }
         }
@@ -1000,27 +1010,46 @@ fn GatewayRow(
                     }
                 }
                 div { class: "mt-0.5 flex items-center gap-1.5 flex-wrap text-mono text-faint",
-                    span { class: "font-mono break-all", "{gw.url}" }
+                    span { class: "font-mono break-all",
+                        if gw.kind == GatewayKind::Site { "{gateway_display_host(&gw.url)}" } else { "{gw.url}" }
+                    }
                     if let Some(ref os) = gw.os { span { "· {os}" } }
                     if let Some(ms) = gw.latency_ms { span { "· {ms} ms" } }
                 }
+                // The same server answered at other addresses too.
+                if !gw.also.is_empty() {
+                    div { class: "mt-0.5 text-small text-faint break-all", "Also at {gw.also.join(\", \")}" }
+                }
             }
             div { class: "flex-none",
-                {gateway_row_action(&gw.name, url, gw.paired, is_active, active_paired, onselect)}
+                {gateway_row_action(&gw.name, gw.kind, url, gw.paired, is_active, active_paired, onselect)}
             }
         }
     }
 }
 
+/// On the web, another gateway opens in its own site; this site's own
+/// gateway is used in place, through `onselect`.
 #[cfg(target_arch = "wasm32")]
 fn gateway_row_action(
     name: &str,
+    kind: GatewayKind,
     url: String,
     _paired: bool,
     _is_active: bool,
     _active_paired: bool,
-    _onselect: EventHandler<String>,
+    onselect: EventHandler<String>,
 ) -> Element {
+    if kind == GatewayKind::Site {
+        return rsx! {
+            Button {
+                id: "osom-use-site".to_string(),
+                label: "Use this site",
+                tip: "Use the gateway of the site serving this page".to_string(),
+                onclick: move |_| onselect.call(url.clone()),
+            }
+        };
+    }
     rsx! {
         Button {
             label: format!("Open {name}"),
@@ -1034,6 +1063,7 @@ fn gateway_row_action(
 #[cfg(not(target_arch = "wasm32"))]
 fn gateway_row_action(
     _name: &str,
+    _kind: GatewayKind,
     url: String,
     paired: bool,
     is_active: bool,
@@ -1072,16 +1102,11 @@ fn ManualGatewaySection(
 
     rsx! {
         div { class: "pt-2 border-0 border-t border-solid border-line flex flex-col gap-2",
-            div { class: "flex items-center justify-between gap-2",
-                div { class: "flex-auto min-w-0",
-                    Disclosure {
-                        id: "osom-custom-url-toggle".to_string(),
-                        label: toggle_text,
-                        expanded: open(),
-                        ontoggle: move |_| open.toggle(),
-                    }
-                }
-                {site_reset(onclose, error)}
+            Disclosure {
+                id: "osom-custom-url-toggle".to_string(),
+                label: toggle_text,
+                expanded: open(),
+                ontoggle: move |_| open.toggle(),
             }
 
             if open() {
@@ -1178,42 +1203,25 @@ fn gateway_recovery(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn site_reset(_: EventHandler<()>, _: Signal<Option<String>>) -> Element {
-    rsx! {}
-}
-
+/// Go back to the gateway of the site serving this page, and forget the
+/// address this browser saved instead.
 #[cfg(target_arch = "wasm32")]
-fn site_reset(onclose: EventHandler<()>, mut error: Signal<Option<String>>) -> Element {
-    let ui = use_context::<Ui>();
-    if Endpoints::load_saved().is_none() {
-        return rsx! {};
-    }
-    rsx! {
-        Button {
-            label: "Use this server",
-            text: "Use this server",
-            tip: "Restore this site's gateway".to_string(),
-            variant: Variant::Ghost,
-            onclick: move |_| {
-                spawn(async move {
-                    let site = Endpoints::site_defaults().await;
-                    let current = ui.live().map(|live| live.endpoints);
-                    let result = if let Some(active) = current.filter(|e| e.uses_gateway(&site.zeroclaw)) {
-                        active.use_site_gateway()
-                    } else {
-                        Live::new(site.clone()).and_then(|live| {
-                            site.use_site_gateway()?;
-                            ui.apply_live(live, true);
-                            Ok(())
-                        })
-                    };
-                    match result {
-                        Ok(()) => onclose.call(()),
-                        Err(why) => error.set(Some(why)),
-                    }
-                });
-            },
+fn use_site_gateway(ui: Ui, onclose: EventHandler<()>, mut error: Signal<Option<String>>) {
+    spawn(async move {
+        let site = Endpoints::site_defaults().await;
+        let current = ui.live().map(|live| live.endpoints);
+        let result = if let Some(active) = current.filter(|e| e.uses_gateway(&site.zeroclaw)) {
+            active.use_site_gateway()
+        } else {
+            Live::new(site.clone()).and_then(|live| {
+                site.use_site_gateway()?;
+                ui.apply_live(live, true);
+                Ok(())
+            })
+        };
+        match result {
+            Ok(()) => onclose.call(()),
+            Err(why) => error.set(Some(why)),
         }
-    }
+    });
 }
