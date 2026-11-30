@@ -20,7 +20,8 @@ function fail(message) {
 }
 
 const portArg = process.argv.indexOf("--port");
-const port = portArg > 0 ? Number(process.argv[portArg + 1]) : 8080;
+const defaultPort = Number(process.env.OSOM_WEB_DEFAULT_PORT || 8080);
+const port = portArg > 0 ? Number(process.argv[portArg + 1]) : defaultPort;
 if (!Number.isInteger(port) || port < 1 || port > 65535) fail("usage: scripts/dev-osom --web [--port N]");
 
 const configPath = process.env.OSOM_CONFIG;
@@ -149,7 +150,9 @@ server.listen(port, "127.0.0.1", async () => {
     if (!health.ok) throw new Error(`HTTP ${health.status}`);
   } catch (err) {
     console.warn(`  warning    ZeroClaw is not answering (${err.cause?.code || err.message}).`);
-    console.warn("             Start the dev stack with scripts/dev-osom-server-zeroclaw.sh.");
+    if (gateway.hostname === "127.0.0.1" || gateway.hostname === "localhost") {
+      console.warn("             Start the dev stack with scripts/dev-osom-server-zeroclaw.sh.");
+    }
   }
   console.log("  building osom-web with dx; the page is ready when dx says it is serving.\n");
 });

@@ -1,49 +1,93 @@
 #!/usr/bin/env bash
 # Launch Osom against the local dev stack that `scripts/dev-osom-server-zeroclaw.sh`
 # runs (osom-server and ZeroClaw), without touching ~/.config/osom or live
-# tailnet data.
+# tailnet data. Pass `--prod` to connect to the normal ~/.config/osom config instead.
 #
 # Usage:
-#   ./scripts/dev-osom                     # open Osom desktop window
+#   ./scripts/dev-osom                     # open Osom desktop window (local dev stack)
+#   ./scripts/dev-osom --prod              # open Osom desktop window against ~/.config/osom
 #   ./scripts/dev-osom --hot [ARGS...]     # open Osom desktop with dx hot-reload & hot-patch
+#   ./scripts/dev-osom --prod --hot        # hot-reload desktop window against ~/.config/osom
 #   ./scripts/dev-osom --open spaces       # open directly on Spaces management
 #   ./scripts/dev-osom space list          # list spaces on the local dev gateway
 #   ./scripts/dev-osom space create crags --title "Crags"
 #   ./scripts/dev-osom --web [--port N]    # osom-web on http://localhost:8080
+#   ./scripts/dev-osom --prod --web        # osom-web on http://localhost:8081 against ~/.config/osom
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ -z "${OSOM_CONFIG:-}" ]]; then
-  for candidate in \
-    "${ZEROCLAW_DEV_DIR:-}/osom/config.json" \
-    "${XDG_STATE_HOME:-$HOME/.local/state}/osom-zeroclaw-dev/osom/config.json"
-  do
-    if [[ -n "$candidate" && -f "$candidate" ]]; then
-      export OSOM_CONFIG="$candidate"
+prod=0
+mode=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --prod)
+      prod=1
+      shift
+      ;;
+    --web|--hot)
+      if [[ -n "$mode" && "$mode" != "$1" ]]; then
+        echo "dev-osom: --web and --hot cannot be combined" >&2
+        exit 1
+      fi
+      mode="$1"
+      shift
+      ;;
+    *)
       break
+      ;;
+  esac
+done
+
+if [[ "$prod" -eq 1 ]]; then
+  prod_config="$HOME/.config/osom/config.json"
+  if [[ "$mode" == "--web" ]]; then
+    if [[ ! -f "$prod_config" ]]; then
+      echo "No prod config found at $prod_config. Set up Osom first with:" >&2
+      echo "  cargo run --locked -p osom -- setup <gateway-url>" >&2
+      exit 1
     fi
-  done
+    export OSOM_CONFIG="$prod_config"
+  else
+    unset OSOM_CONFIG MARGIN_TOPICS_CONFIG
+  fi
+  echo "Using prod config: $prod_config" >&2
+else
+  if [[ -z "${OSOM_CONFIG:-}" ]]; then
+    for candidate in \
+      "${ZEROCLAW_DEV_DIR:-}/osom/config.json" \
+      "${XDG_STATE_HOME:-$HOME/.local/state}/osom-zeroclaw-dev/osom/config.json"
+    do
+      if [[ -n "$candidate" && -f "$candidate" ]]; then
+        export OSOM_CONFIG="$candidate"
+        break
+      fi
+    done
+  fi
+
+  if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
+    echo "No local dev config found. Start the dev stack first with:" >&2
+    echo "  scripts/dev-osom-server-zeroclaw.sh" >&2
+    echo "or pass --prod for ~/.config/osom, or set OSOM_CONFIG=/path/to/osom/config.json" >&2
+    exit 1
+  fi
+
+  echo "Using dev config: $OSOM_CONFIG" >&2
 fi
 
-if [[ -z "${OSOM_CONFIG:-}" || ! -f "$OSOM_CONFIG" ]]; then
-  echo "No local dev config found. Start the dev stack first with:" >&2
-  echo "  scripts/dev-osom-server-zeroclaw.sh" >&2
-  echo "or set OSOM_CONFIG=/path/to/osom/config.json" >&2
-  exit 1
-fi
-
-echo "Using dev config: $OSOM_CONFIG" >&2
-if [[ "${1:-}" == "--web" || "${1:-}" == "--hot" ]]; then
+if [[ "$mode" == "--web" || "$mode" == "--hot" ]]; then
   # shellcheck source=lib/dx.sh
   . scripts/lib/dx.sh
   dx="$(osom_dx "$PWD")"
 fi
-if [[ "${1:-}" == "--web" ]]; then
-  shift
-  OSOM_DX="$dx" exec node scripts/lib/dev-osom-web.mjs "$@"
+if [[ "$mode" == "--web" ]]; then
+  # Use a distinct default port for --prod so browser localStorage stays isolated by origin.
+  default_port=8080
+  if [[ "$prod" -eq 1 ]]; then
+    default_port=8081
+  fi
+  OSOM_DX="$dx" OSOM_WEB_DEFAULT_PORT="$default_port" exec node scripts/lib/dev-osom-web.mjs "$@"
 fi
-if [[ "${1:-}" == "--hot" ]]; then
-  shift
+if [[ "$mode" == "--hot" ]]; then
   dx_args=(serve --desktop --renderer native --package osom --hot-patch --cargo-args=--locked)
   if [[ $# -gt 0 ]]; then
     app_args=""
