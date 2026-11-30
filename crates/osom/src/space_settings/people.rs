@@ -1,8 +1,9 @@
 //! Who can chat with a space's Telegram bot: each person by the name
 //! Telegram gave, with Remove, then Add a person, and Show names for the
 //! numeric IDs Telegram hasn't named yet. Telegram tells a name only to the
-//! bot, so Show names asks for the bot's token; the gateway keeps the names,
-//! not the token.
+//! bot, so the gateway asks with the bot's token from ZeroClaw's config.
+//! When it can't read that token, Show names asks for it to be pasted; the
+//! gateway keeps the names, not the token.
 use super::*;
 use super::telegram::{BotToken, looks_like_bot_token};
 
@@ -17,8 +18,9 @@ pub(super) fn BotPeople(
     onaddperson: EventHandler<()>,
     /// (channel, identity, the name shown)
     onremoveperson: EventHandler<(String, String, String)>,
-    /// (channel, token): ask Telegram what the bot's people are called.
-    onlookup: EventHandler<(String, String)>,
+    /// (channel, the token pasted when the gateway can't read it): ask
+    /// Telegram what the bot's people are called.
+    onlookup: EventHandler<(String, Option<String>)>,
 ) -> Element {
     let mut confirming = use_signal(|| None::<(String, String)>);
     let mut asking = use_signal(|| false);
@@ -33,8 +35,19 @@ pub(super) fn BotPeople(
         }
         token.set(String::new());
         asking.set(false);
-        onlookup.call((lookup_channel.clone(), text));
+        onlookup.call((lookup_channel.clone(), Some(text)));
     });
+    // The gateway reads the bot's token itself: one tap asks.
+    let show_names = {
+        let (channel, readable) = (channel.clone(), bot.token_readable);
+        move |_| {
+            if readable {
+                onlookup.call((channel.clone(), None));
+            } else {
+                asking.set(true);
+            }
+        }
+    };
     // A pasted token is checked straight away, as in the bot setup.
     use_effect(move || {
         let pasted = looks_like_bot_token(&token.read());
@@ -66,13 +79,13 @@ pub(super) fn BotPeople(
                     variant: Variant::Ghost, disabled: busy, onclick: move |_| onaddperson.call(()) }
                 if unnamed && !asking() {
                     Button { id: "telegram-show-names", label: format!("Show the names of {bot_name}'s Telegram IDs"), text: "Show names",
-                        variant: Variant::Ghost, disabled: busy, onclick: move |_| asking.set(true) }
+                        variant: Variant::Ghost, disabled: busy, onclick: show_names }
                 }
             }
             if asking() {
                 div { id: "telegram-names", class: "ml-1 pl-3 border-0 border-l-2 border-solid border-line flex flex-col gap-2",
                     p { class: "m-0 text-small leading-relaxed text-muted",
-                        "Telegram tells a person's name only to a bot they started. Paste {bot_name}'s token to ask it: Osom keeps the names, not the token."
+                        "Telegram tells a person's name only to a bot they started, and Osom can't read {bot_name}'s token in ZeroClaw's config: it is in 1Password, under ZeroClaw's older encryption, or in files Osom can't open. Paste the token to ask: Osom keeps the names, not the token."
                     }
                     BotToken { token, busy, show_existing: true, onverify: look_up, onback: move |_| asking.set(false) }
                     div { class: "flex flex-wrap gap-2",
@@ -115,7 +128,23 @@ mod tests {
             unconfirmed: false,
             people: vec!["4242".into(), "777".into(), "sam_k".into()],
             names: [("4242".to_string(), TelegramName { first: "Zoë".into(), last: "Kim".into(), username: Some("zoe_k".into()) })].into(),
+            token_readable: false,
         }
+    }
+
+    #[test]
+    fn show_names_asks_at_once_when_the_gateway_reads_the_token() {
+        use margin_editor::testing::{has, open, tap};
+        use std::sync::Mutex;
+        static LOOKED_UP: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+        let mut doc = open(VirtualDom::new(|| {
+            let bot = TelegramChannel { token_readable: true, ..bot() };
+            rsx! { BotPeople { bot, busy: false, onaddperson: |_| {}, onremoveperson: |_| {},
+                onlookup: |l| *LOOKED_UP.lock().unwrap() = Some(l) } }
+        }));
+        tap(&mut doc, "telegram-show-names");
+        assert_eq!(LOOKED_UP.lock().unwrap().take(), Some(("telegram.osom_bot_1".into(), None)), "no token to paste");
+        assert!(!has(&doc, "telegram-names"));
     }
 
     #[test]
@@ -123,7 +152,7 @@ mod tests {
         use margin_editor::testing::{commit_text, has, open, tap, text};
         use std::sync::Mutex;
         static REMOVED: Mutex<Option<(String, String, String)>> = Mutex::new(None);
-        static LOOKED_UP: Mutex<Option<(String, String)>> = Mutex::new(None);
+        static LOOKED_UP: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
         let mut doc = open(VirtualDom::new(|| {
             rsx! { BotPeople { bot: bot(), busy: false, onaddperson: |_| {},
                 onremoveperson: |p| *REMOVED.lock().unwrap() = Some(p),
@@ -146,12 +175,14 @@ mod tests {
         assert!(has(&doc, "telegram-show-names"), "an unnamed ID offers Show names");
         tap(&mut doc, "telegram-show-names");
         assert!(!has(&doc, "telegram-show-names"));
-        assert!(text(&doc, "telegram-names").contains("Osom keeps the names, not the token"));
+        let why = text(&doc, "telegram-names");
+        assert!(why.contains("can't read @family_osom_bot's token") && why.contains("Osom keeps the names, not the token"), "{why}");
+        assert!(LOOKED_UP.lock().unwrap().is_none(), "a token the gateway can't read is pasted first");
         tap(&mut doc, "space-bot-token");
         commit_text(&mut doc, "1234567890:Example-Wide_and_Narrow_1234567890123456");
         assert_eq!(
             LOOKED_UP.lock().unwrap().take(),
-            Some(("telegram.osom_bot_1".into(), "1234567890:Example-Wide_and_Narrow_1234567890123456".into())),
+            Some(("telegram.osom_bot_1".into(), Some("1234567890:Example-Wide_and_Narrow_1234567890123456".into()))),
             "a pasted token asks straight away"
         );
         assert!(!has(&doc, "telegram-names"), "the token field closes once asked");

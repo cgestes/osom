@@ -97,20 +97,27 @@ impl ZeroClaw {
             unconfirmed: false,
             names: bot.name.map(|name| [(person.clone(), name)].into()).unwrap_or_default(),
             people: vec![person],
+            token_readable: false,
         })
     }
 
-    /// Ask Telegram, with `channel`'s bot token, what the people who can
-    /// chat with that bot are called. The gateway keeps the names it finds,
-    /// by ID, and not the token.
+    /// Ask Telegram what the people who can chat with `channel`'s bot are
+    /// called, for the numeric IDs it hasn't named yet. The gateway asks with
+    /// the bot's token from ZeroClaw's config, or with `token` when it can't
+    /// read that one (`TelegramChannel::token_readable`). It keeps the names
+    /// it finds, by ID, and never the token.
     pub async fn look_up_telegram_names(
         &self,
         id: &str,
         channel: &str,
-        token: &str,
+        token: Option<&str>,
     ) -> Result<std::collections::BTreeMap<String, TelegramName>> {
         let path = format!("/api/spaces/{}/connections/telegram/people/names", encode(id));
-        self.send_json(Method::POST, &path, &json!({ "channel": channel, "token": token }), "Telegram names", None)
+        let mut body = json!({ "channel": channel });
+        if let Some(token) = token {
+            body["token"] = json!(token);
+        }
+        self.send_json(Method::POST, &path, &body, "Telegram names", None)
             .await
     }
 

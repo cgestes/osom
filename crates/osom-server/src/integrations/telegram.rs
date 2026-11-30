@@ -138,6 +138,7 @@ pub(super) fn inventory(
                 bot_id,
                 enabled,
                 unconfirmed: state.is_none(),
+                token_readable: false,
             }
         })
         .collect()

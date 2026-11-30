@@ -24,7 +24,7 @@ impl Fixture {
 
     /// Write `bot_token` for `alias` into ZeroClaw's `config.toml`, as
     /// ZeroClaw keeps it.
-    fn zeroclaw_token(&self, alias: &str, token: &str) {
+    pub(super) fn zeroclaw_token(&self, alias: &str, token: &str) {
         let path = self.state.config.get().zeroclaw.dir().join("config.toml");
         let mut cfg: Value = std::fs::read_to_string(&path).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or(json!({}));
         cfg["channels"]["telegram"][alias] = json!({"bot_token": token});
@@ -96,4 +96,30 @@ async fn a_bot_whose_token_osom_cannot_read_says_so() {
     let (status, body) = f.request(TEST, "device-a", Some(car)).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({"bot":"telegram.telegram"}), "named by its channel until Osom knows its username");
+}
+
+#[tokio::test]
+async fn a_bot_turned_off_says_so_and_where_to_turn_it_on() {
+    let f = fixture().await;
+    {
+        let mut cfg = f.provider.cfg.lock().unwrap();
+        cfg["agents"]["family"]["channels"] = json!(["telegram.home", "slack.main"]);
+        cfg["channels"]["telegram"]["home"] = json!({"enabled":false,"bot_token":"***MASKED***"});
+    }
+    f.zeroclaw_token("home", TOKEN);
+    let car = json!({"chat_id":"-1009000000001","topic":"Car"});
+    let (status, body) = f.request(TEST, "device-a", Some(car.clone())).await;
+    assert_eq!(status, 409);
+    assert!(body.contains("telegram.home is turned off in ZeroClaw") && body.contains("[channels.telegram.home]"), "{body}");
+    assert!(!body.contains("token"), "its token is readable: {body}");
+    assert!(f.last_sent().is_none());
+
+    {
+        let mut cfg = f.provider.cfg.lock().unwrap();
+        cfg["agents"]["family"]["channels"] = json!(["telegram.home", "telegram.away", "slack.main"]);
+        cfg["channels"]["telegram"]["away"] = json!({"enabled":false});
+    }
+    let (status, body) = f.request(TEST, "device-a", Some(car)).await;
+    assert_eq!(status, 409);
+    assert!(body.contains("bots are all turned off"), "{body}");
 }

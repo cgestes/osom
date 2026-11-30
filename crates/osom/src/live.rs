@@ -512,6 +512,7 @@ fn thread_row(th: &model::Thread, now: i64, turns: Option<&Vec<ChatLine>>) -> Th
             .unwrap_or_default(),
         sort: s.last_activity.clone(),
         messages: s.message_count,
+        channel: s.channel_id.clone(),
         ..Default::default()
     }
 }
@@ -534,6 +535,7 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
                 text: row.snippet,
                 when: row.when,
                 suggestions: Vec::new(),
+                channel: row.channel,
             }
         })
         .collect();

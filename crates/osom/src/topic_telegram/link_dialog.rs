@@ -7,11 +7,22 @@
 //! (`ZeroClaw::telegram_chats`). Until it answers, or when it can't, a group
 //! is named as the channel map names it.
 use super::*;
+use crate::remembered::{Remembered, SpaceKey, space_key};
 use osom_hub::TelegramChat;
 
-/// The groups Telegram named, by chat id, kept for the window so that the
-/// dialog opens with them. Each opening asks again.
-pub(super) static NAMES: GlobalSignal<HashMap<String, TelegramChat>> = Signal::global(HashMap::new);
+/// What Telegram said of each group, by space and chat id, kept for the
+/// window so that the dialog opens with it. An opening asks only about the
+/// groups it lacks, or learnt more than a few minutes ago.
+pub(super) static NAMES: GlobalSignal<Remembered<TelegramChat>> = Signal::global(Remembered::default);
+
+/// Keep what Telegram said of the groups in `found`, asked for `space` at
+/// `now`. An answer that is neither a title nor "left" means Telegram
+/// couldn't say: the group keeps what was known, and is asked about again.
+fn learn(names: &mut Remembered<TelegramChat>, space: &SpaceKey, found: Vec<TelegramChat>, now: u64) {
+    for chat in found.into_iter().filter(|c| c.title.is_some() || c.left) {
+        names.keep(space, chat.chat_id.clone(), chat, now);
+    }
+}
 
 /// A group the dialog lists, as one topic sees it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -147,16 +158,23 @@ pub(super) fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramL
     let mut unnamed = use_signal(|| None::<String>);
     let paired = ui.live().is_some_and(|l| l.paired());
     let dm = ui.telegram_dm();
-    let choices = ui.ws.read().as_ref().map(|ws| group_choices(ws, &id, &links, &NAMES.read())).unwrap_or_default();
+    let space = space_key(ui.live().as_ref());
+    let names = NAMES.read().of(&space);
+    let choices = ui.ws.read().as_ref().map(|ws| group_choices(ws, &id, &links, &names)).unwrap_or_default();
     {
-        // Ask Telegram for the names of the groups listed when it opens.
+        // When it opens, ask Telegram about the groups listed that this
+        // space hasn't heard of lately.
         let chats: Vec<String> = choices.iter().map(|c| c.chat_id.clone()).collect();
         use_hook(move || {
-            let Some(live) = ui.live().filter(|l| l.paired() && !chats.is_empty()) else { return };
+            let Some(live) = ui.live().filter(|l| l.paired()) else { return };
+            let chats = NAMES.peek().stale(&space, chats, dates::now_ms());
+            if chats.is_empty() {
+                return;
+            }
             looking.set(true);
             spawn(async move {
                 match live.zc.telegram_chats(&live.endpoints.space, &chats).await {
-                    Ok(found) => NAMES.write().extend(found.into_iter().map(|c| (c.chat_id.clone(), c))),
+                    Ok(found) => learn(&mut NAMES.write(), &space, found, dates::now_ms()),
                     Err(e) => unnamed.set(Some(e)),
                 }
                 looking.set(false);
@@ -411,10 +429,43 @@ mod tests {
             ui.live.set(None);
             ui.error.set(None);
             ui.ws.set(Some(ws));
-            NAMES.write().extend(names);
+            let space = space_key(None);
+            learn(&mut NAMES.write(), &space, names.into_iter().map(|(_, c)| c).collect(), dates::now_ms());
         });
         render(&mut doc);
         doc
+    }
+
+    #[test]
+    fn what_telegram_said_is_kept_for_its_space_and_an_unsure_answer_changes_nothing() {
+        let (family, work) = (("gw".to_string(), "family".to_string()), ("gw".to_string(), "work".to_string()));
+        let mut names = Remembered::default();
+        let left = TelegramChat { chat_id: "-1004".into(), title: None, left: true };
+        learn(&mut names, &family, vec![named("-1001", "Car family").1, left.clone()], 1_000);
+        assert_eq!(names.get(&family, "-1004"), Some(&left));
+        assert_eq!(names.get(&work, "-1004"), None, "another space's bot may still be in it");
+        let unsure = TelegramChat { chat_id: "-1001".into(), title: None, left: false };
+        let later = 2_000 + crate::remembered::FRESH_MS;
+        learn(&mut names, &family, vec![unsure], later);
+        assert_eq!(names.get(&family, "-1001").and_then(|c| c.title.as_deref()), Some("Car family"), "Telegram couldn't say: the name stays");
+        assert_eq!(names.stale(&family, ["-1001".to_string()], later), ["-1001"], "and is asked about again");
+    }
+
+    #[test]
+    fn link_to_telegram_shows_only_what_its_own_space_learnt() {
+        let mut doc = window(1320, space(), vec![named("-1001", "Car family")]);
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let work = ("https://gw.example".to_string(), "work".to_string());
+            let found = vec![named("-1002", "Work drinks").1, TelegramChat { chat_id: "-1004".into(), title: None, left: true }];
+            learn(&mut NAMES.write(), &work, found, dates::now_ms());
+        });
+        render(&mut doc);
+        tap(&mut doc, "topic-telegram");
+        tap(&mut doc, "topic-telegram-link");
+        let groups = text(&doc, "link-telegram-groups");
+        assert!(groups.contains("Car family") && !groups.contains("Work drinks"), "{groups}");
+        assert!(groups.contains("-1004"), "a group another space's bot left is still listed: {groups}");
+        assert!(!groups.contains("isn't in it any more"), "{groups}");
     }
 
     #[test]

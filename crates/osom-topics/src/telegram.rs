@@ -47,12 +47,14 @@ pub enum TelegramOpen {
     Bot(String),
 }
 
-/// Where Telegram opens the chat of the session `key`. A basic group has
+/// Where Telegram opens the chat of session `s`: read past its channel's
+/// alias when ZeroClaw names it, as `telegram_chat` does. A basic group has
 /// no link, so it has none.
-pub fn telegram_open(key: &str) -> Option<TelegramOpen> {
-    let Origin::Telegram { chat, topic } = crate::chats::origin(key) else { return None };
+pub fn telegram_open(s: &Session) -> Option<TelegramOpen> {
+    let Origin::Telegram { topic, .. } = s.origin() else { return None };
+    let (bot, chat) = telegram_chat(s)?;
     if chat.parse::<i64>().ok()? > 0 {
-        return Some(TelegramOpen::Bot(key_bot(key, &chat)));
+        return Some(TelegramOpen::Bot(bot));
     }
     group_link(&chat, topic.as_deref()).map(TelegramOpen::Group)
 }

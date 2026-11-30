@@ -1,8 +1,14 @@
 //! What the people who can chat with a space's bots are called. ZeroClaw
 //! lists a person by username or numeric user ID, and Telegram tells a
 //! person's name only to a bot they started (`getChat`). So the gateway asks
-//! while it holds a bot's token: on the Start tap, on Connect, and on Show
-//! names. It never keeps the token.
+//! as the bot: on the Start tap and on Connect, with the token just given,
+//! and on Show names, with the bot's token read from ZeroClaw's config
+//! (`bot_api::bot_tokens`). Show names takes a pasted token only for a bot
+//! whose token the gateway can't read there. It never keeps a token.
+//!
+//! Telegram is asked only then, never to list a bot's people: about
+//! `AT_ONCE` people at a time and `MAX_LOOKUPS` in all, and on Show names
+//! only about those it hasn't named yet.
 //!
 //! The names are kept beside the settings, in the owner-only folder git
 //! ignores (`server.toml.connections-private/telegram-names.json`), by space
@@ -10,12 +16,15 @@
 //! counts as empty.
 use super::*;
 use crate::config::ConfigStore;
-use osom_integrations::{TelegramChannel, TelegramName, is_telegram_id, osom_bot_id};
+use futures_util::stream::{self, StreamExt};
+use osom_integrations::{TelegramChannel, TelegramName, VerifiedBot, is_telegram_id, osom_bot_id};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many people one lookup asks Telegram about.
 const MAX_LOOKUPS: usize = 30;
+/// Lookups in flight at once, well under Telegram's limits.
+const AT_ONCE: usize = 8;
 /// How long Telegram has to answer for one person.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Telegram's longest name.
@@ -74,11 +83,11 @@ pub(super) async fn look_up(
             && chat["id"].as_u64() == Some(id);
         Some((id.to_string(), name_of(chat).filter(|_| private)?))
     });
-    futures_util::future::join_all(asks)
-        .await
-        .into_iter()
-        .flatten()
+    stream::iter(asks)
+        .buffer_unordered(AT_ONCE)
+        .filter_map(std::future::ready)
         .collect()
+        .await
 }
 
 fn read_all(store: &ConfigStore) -> BTreeMap<String, Names> {
@@ -177,22 +186,35 @@ pub(super) async fn after_bind(
     Json(done)
 }
 
+/// Mark the `bots` whose token the gateway can read in ZeroClaw's config in
+/// `dir`, so Show names asks for none.
+pub(super) fn mark_readable(dir: &std::path::Path, bots: &mut [TelegramChannel]) {
+    let channels: Vec<&str> = bots.iter().map(|b| b.channel.as_str()).collect();
+    let readable: BTreeSet<String> = bot_api::bot_tokens(dir, &channels).into_iter().map(|(channel, _)| channel).collect();
+    for bot in bots {
+        bot.token_readable = readable.contains(&bot.channel);
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct LookUp {
     channel: String,
-    token: String,
+    /// The bot's token, pasted, for a bot whose token the gateway can't read
+    /// in ZeroClaw's config.
+    #[serde(default)]
+    token: Option<String>,
 }
 
-/// `POST …/telegram/people/names`: with `channel`'s bot token, ask Telegram
-/// what the people who can chat with that bot are called. Answers the names
-/// it found, by ID. The token serves this request only.
+/// `POST …/telegram/people/names`: ask Telegram, as `channel`'s bot, what
+/// the people who can chat with it are called, for the numeric IDs it hasn't
+/// named yet. The token is the one in ZeroClaw's config, else the one pasted,
+/// which serves this request only. Answers the names it found, by ID.
 pub(super) async fn names(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Extension(device): Extension<Token>,
     Json(body): Json<LookUp>,
 ) -> ApiResult<Json<Names>> {
-    let token = body.token.trim();
     let bots = bot_api::space_bots(&state, &id, &device).await?;
     let bot = bots
         .iter()
@@ -203,16 +225,88 @@ pub(super) async fn names(
                 "This bot is not connected to this space.",
             )
         })?;
-    let verified = telegram::verify_token(&state, token).await?;
-    let token_bot = osom_bot_id(&verified.channel);
-    if verified.channel != bot.channel && (bot.bot_id.is_none() || bot.bot_id != token_bot) {
-        return Err(fail(
-            StatusCode::BAD_REQUEST,
-            "This token belongs to another bot. Copy this bot's token from BotFather.",
-        ));
-    }
-    let found = look_up(&state, token, bot.people.clone()).await;
+    let dir = state.config.get().zeroclaw.dir();
+    let token = match body.token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(pasted) => {
+            let verified = telegram::verify_token(&state, pasted).await?;
+            if !is_this_bot(bot, &bots, &verified) {
+                return Err(fail(
+                    StatusCode::BAD_REQUEST,
+                    "This token belongs to another bot. Copy this bot's token from BotFather.",
+                ));
+            }
+            pasted.to_owned()
+        }
+        None => bot_api::bot_tokens(&dir, &[bot.channel.as_str()])
+            .into_iter()
+            .next()
+            .map(|(_, token)| token)
+            .ok_or_else(|| {
+                fail(
+                    StatusCode::CONFLICT,
+                    "Osom couldn't read this bot's token in ZeroClaw's config. Paste it to look up names.",
+                )
+            })?,
+    };
+    let known = read(&state.config, &id);
+    let unnamed = bot
+        .people
+        .iter()
+        .filter(|p| is_telegram_id(p) && !known.contains_key(p.trim()))
+        .cloned();
+    let found = look_up(&state, &token, unnamed).await;
     let listed: BTreeSet<String> = bots.iter().flat_map(|b| b.people.iter().cloned()).collect();
     keep(&state.config, &id, &listed, found.clone());
     Ok(Json(found))
+}
+
+/// Whether `verified`, the bot of a pasted token, is `bot`, one of the
+/// space's `bots`: the same channel, bot ID or username. A bot known by
+/// none of them (an alias ZeroClaw named, its ID and username never seen)
+/// takes any token but another of the space's bots': whichever bot asks,
+/// Telegram names a person alike.
+fn is_this_bot(bot: &TelegramChannel, bots: &[TelegramChannel], verified: &VerifiedBot) -> bool {
+    let id = osom_bot_id(&verified.channel);
+    let same = |b: &TelegramChannel| {
+        b.channel == verified.channel
+            || b.bot_id.is_some_and(|b| Some(b) == id)
+            || b.username.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(&verified.username))
+    };
+    let unknown = bot.bot_id.is_none() && bot.username.is_none();
+    same(bot) || (unknown && !bots.iter().any(|b| b.channel != bot.channel && same(b)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bot(channel: &str, bot_id: Option<u64>, username: Option<&str>) -> TelegramChannel {
+        TelegramChannel {
+            channel: channel.into(),
+            username: username.map(Into::into),
+            bot_id,
+            enabled: true,
+            unconfirmed: false,
+            people: Vec::new(),
+            names: BTreeMap::new(),
+            token_readable: false,
+        }
+    }
+
+    #[test]
+    fn a_pasted_token_is_taken_for_its_own_bot_only() {
+        let pasted = VerifiedBot { channel: "telegram.osom_bot_12345".into(), username: "Family_Bot".into() };
+        let by_username = bot("telegram.telegram", None, Some("family_bot"));
+        let by_id = bot("telegram.home", Some(12345), None);
+        let unknown = bot("telegram.legacy", None, None);
+        let other = bot("telegram.osom_bot_999", Some(999), Some("other_bot"));
+        assert!(is_this_bot(&by_username, &[by_username.clone()], &pasted), "a legacy bot by its username");
+        assert!(is_this_bot(&by_id, &[by_id.clone()], &pasted), "a legacy bot by the ID ZeroClaw reports");
+        assert!(is_this_bot(&unknown, &[unknown.clone(), other.clone()], &pasted), "a bot known by nothing");
+        assert!(!is_this_bot(&other, &[other.clone()], &pasted), "another bot");
+        assert!(
+            !is_this_bot(&unknown, &[unknown.clone(), by_username.clone()], &pasted),
+            "a bot known by nothing doesn't take another of the space's bots"
+        );
+    }
 }

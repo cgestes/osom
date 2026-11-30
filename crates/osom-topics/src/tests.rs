@@ -567,6 +567,8 @@ fn a_bot_osom_added_gives_its_groups_and_dm_their_own_chats() {
 
 #[test]
 fn a_telegram_session_opens_at_its_chat_in_telegram() {
+    // Without the channel, as an older ZeroClaw lists a session.
+    let telegram_open = |key: &str| telegram_open(&Session { session_key: key.into(), ..Default::default() });
     let group = |url: &str| Some(TelegramOpen::Group(url.into()));
     assert_eq!(telegram_open("telegram_home_-1009000000001_14_14_cgestes"), group("https://t.me/c/9000000001/14"), "its forum topic");
     assert_eq!(telegram_open("telegram_home_-1009000000001_cgestes"), group("https://t.me/c/9000000001/1"), "the General topic");
@@ -580,6 +582,25 @@ fn a_telegram_session_opens_at_its_chat_in_telegram() {
     assert_eq!(telegram_open("slack_main_C0CAR000001_1795508185_314769_U0CKVEP9VQW"), None);
     assert_eq!(telegram_open("gw_topic-car"), None);
     assert_eq!(bot_link("@family_osom_bot"), "https://t.me/family_osom_bot");
+}
+
+#[test]
+fn a_telegram_session_opens_past_the_alias_its_channel_names() {
+    let session = |key: &str| Session {
+        session_key: key.into(),
+        channel_id: Some("telegram.team_2".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::telegram_open(&session("telegram_team_2_-1009000000001_14_14_cgestes")),
+        Some(TelegramOpen::Group("https://t.me/c/9000000001/14".into())),
+        "the 2 is the bot's, not the chat"
+    );
+    assert_eq!(
+        crate::telegram_open(&session("telegram_team_2_1000000001_cgestes")),
+        Some(TelegramOpen::Bot("telegram.team_2".into())),
+        "the user's chat with that bot"
+    );
 }
 
 #[test]

@@ -50,6 +50,8 @@ pub struct ThreadRow {
     /// Turns shown inline when the row is expanded; a row without them opens
     /// its transcript instead.
     pub turns: Vec<(String, String)>,
+    /// Its channel (`telegram.home`), when ZeroClaw says.
+    pub channel: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -180,6 +182,8 @@ pub struct InboxItem {
     pub when: String,
     /// (topic id, confidence such as `0.74`); the first is the best guess.
     pub suggestions: Vec<(String, String)>,
+    /// Its channel (`telegram.home`), when ZeroClaw says.
+    pub channel: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -237,5 +241,13 @@ impl Workspace {
     /// Every topic, children after their parent.
     pub fn all(&self) -> impl Iterator<Item = &TopicView> {
         self.topics.iter().flat_map(TopicView::all)
+    }
+
+    /// The channel of the conversation `key` (`telegram.home`), when
+    /// ZeroClaw says: from a topic's discussions or the Inbox.
+    pub fn session_channel(&self, key: &str) -> Option<&str> {
+        let threads = self.all().flat_map(|t| &t.threads).map(|t| (&t.key, &t.channel));
+        let inbox = self.inbox.iter().map(|i| (&i.key, &i.channel));
+        threads.chain(inbox).find(|(k, _)| *k == key).and_then(|(_, channel)| channel.as_deref())
     }
 }

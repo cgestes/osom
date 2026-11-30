@@ -40,6 +40,79 @@ struct Mock {
     next_error: Arc<Mutex<Option<(String, StatusCode)>>>,
     /// What the bot's `getUpdates` returns, from its `offset`.
     updates: Arc<Mutex<Vec<Value>>>,
+    /// The bots Telegram knows, by token: what `getMe` says of each.
+    bots: Arc<Mutex<HashMap<String, Value>>>,
+    /// What `getChat` answers a bot (by token) about a chat (by id): the
+    /// chat, or a refusal. Any other chat is "chat not found".
+    chats: Arc<Mutex<HashMap<(String, i64), Result<Value, StatusCode>>>>,
+}
+
+impl Mock {
+    /// Telegram knows a bot by `token`.
+    fn bot(&self, token: &str, id: u64, username: &str) {
+        let me = json!({"id": id, "is_bot": true, "username": username});
+        self.bots.lock().unwrap().insert(token.into(), me);
+    }
+
+    /// `token`'s bot sees `chat`, as `getChat` gives it: a person who
+    /// started the bot, or a group it is in.
+    fn sees(&self, token: &str, chat: Value) {
+        let id = chat["id"].as_i64().expect("a chat id");
+        self.chats.lock().unwrap().insert((token.into(), id), Ok(chat));
+    }
+
+    /// Telegram answers `getChat` about `chat` to `token`'s bot with
+    /// `status`.
+    fn refuses(&self, token: &str, chat: i64, status: StatusCode) {
+        self.chats.lock().unwrap().insert((token.into(), chat), Err(status));
+    }
+
+    /// The chats `token`'s bot asked `getChat` about, in order.
+    fn asked(&self, token: &str) -> Vec<i64> {
+        let path = format!("/bot{token}/getChat");
+        let calls = self.calls.lock().unwrap();
+        let asked = calls.iter().filter(|(_, p, _)| *p == path);
+        asked.map(|(_, _, body)| serde_json::from_slice::<Value>(body).unwrap()["chat_id"].as_i64().unwrap()).collect()
+    }
+}
+
+/// Telegram's Bot API (`/bot<token>/<method>`) for the bots `m` knows.
+fn telegram(m: &Mock, path: &str, bytes: &[u8]) -> axum::response::Response {
+    let refused = |status: StatusCode| {
+        let description = match status {
+            StatusCode::UNAUTHORIZED => "Unauthorized",
+            StatusCode::FORBIDDEN => "Forbidden: bot was kicked from the supergroup chat",
+            StatusCode::TOO_MANY_REQUESTS => "Too Many Requests: retry after 5",
+            _ => "Bad Request: chat not found",
+        };
+        (status, Json(json!({"ok": false, "error_code": status.as_u16(), "description": description}))).into_response()
+    };
+    let Some((token, method)) = path.strip_prefix("/bot").and_then(|p| p.split_once('/')) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(me) = m.bots.lock().unwrap().get(token).cloned() else {
+        return refused(StatusCode::UNAUTHORIZED);
+    };
+    let body: Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let result = match method {
+        "getMe" => me,
+        "getUpdates" => {
+            let offset = body["offset"].as_i64().unwrap_or(0);
+            let updates = m.updates.lock().unwrap();
+            Value::from_iter(updates.iter().filter(|u| u["update_id"].as_i64().unwrap() >= offset).cloned())
+        }
+        "sendMessage" => return telegram_test::telegram_reply(bytes),
+        "getChat" => {
+            let chat = body["chat_id"].as_i64().expect("the chat id goes as a number");
+            match m.chats.lock().unwrap().get(&(token.to_owned(), chat)).cloned() {
+                Some(Ok(chat)) => chat,
+                Some(Err(status)) => return refused(status),
+                None => return refused(StatusCode::BAD_REQUEST),
+            }
+        }
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    Json(json!({"ok": true, "result": result})).into_response()
 }
 
 async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
@@ -179,18 +252,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             assert_eq!(auth, "Bearer fixture-access");
             json!({"verified_email":true,"email":"family@example.test"})
         }
-        _ if path == format!("/bot{TOKEN}/getMe") => {
-            json!({"ok":true,"result":{"id":12345,"is_bot":true,"username":"fixture_bot"}})
-        }
-        _ if path == format!("/bot{TOKEN}/getUpdates") => {
-            let offset = serde_json::from_slice::<Value>(&bytes).ok().and_then(|b| b["offset"].as_i64()).unwrap_or(0);
-            let unread: Vec<Value> = m.updates.lock().unwrap().iter()
-                .filter(|u| u["update_id"].as_i64().unwrap() >= offset).cloned().collect();
-            json!({"ok":true,"result":unread})
-        }
-        _ if path == format!("/bot{TOKEN}/sendMessage") => return telegram_test::telegram_reply(&bytes),
-        // Nobody here started the bot (`people_names.rs` has people who did).
-        _ if path == format!("/bot{TOKEN}/getChat") => return StatusCode::BAD_REQUEST.into_response(),
+        _ if path.starts_with("/bot") => return telegram(&m, &path, &bytes),
         _ => {
             assert_eq!(auth, "Bearer fixture-access");
             json!({"ok":true})
@@ -211,7 +273,10 @@ async fn fixture() -> Fixture {
         telegram_rows: Default::default(),
         next_error: Default::default(),
         updates: Default::default(),
+        bots: Default::default(),
+        chats: Default::default(),
     };
+    m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let fake = Router::new().fallback(any(mock)).with_state(m.clone());

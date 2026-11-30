@@ -204,26 +204,46 @@ pub(super) fn OverviewPage(path: String) -> Element {
     }
 }
 
+/// The @username of each space's bots, by channel (`None` for a bot the
+/// space's connections don't name), kept for the window so that a private
+/// chat's transcript asks for them only when they are missing or old.
+static BOT_USERNAMES: GlobalSignal<crate::remembered::Remembered<Option<String>>> =
+    Signal::global(Default::default);
+
 /// Where Telegram opens the conversation of session `key`, if it is one of
-/// Telegram's. A group's link is in the key; a private chat's needs its
-/// bot's username, which the space's connections give.
+/// Telegram's, read past the alias of the channel ZeroClaw names. A group's
+/// link is in the key; a private chat's needs its bot's username, which the
+/// space's connections give (`BOT_USERNAMES`).
 fn use_telegram_link(ui: Ui, key: &str) -> Option<String> {
-    let open = model::telegram_open(key);
+    let channel = ui.ws.read().as_ref().and_then(|ws| ws.session_channel(key)).map(str::to_owned);
+    let session = model::Session { session_key: key.into(), channel_id: channel, ..Default::default() };
+    let open = model::telegram_open(&session);
     let bot = match &open {
         Some(model::TelegramOpen::Bot(channel)) => Some(channel.clone()),
         _ => None,
     };
-    let username = use_resource(move || {
+    use_resource(move || {
         let (live, bot) = (ui.live(), bot.clone());
         async move {
             let (live, bot) = (live?, bot?);
+            let space = crate::remembered::space_key(Some(&live));
+            if BOT_USERNAMES.peek().stale(&space, [bot.clone()], dates::now_ms()).is_empty() {
+                return Some(());
+            }
             let connections = live.zc.space_connections(&live.endpoints.space).await.ok()?;
-            connections.telegram.into_iter().find(|t| t.channel == bot)?.username
+            let now = dates::now_ms();
+            let mut usernames = BOT_USERNAMES.write();
+            usernames.keep(&space, bot, None, now);
+            for t in connections.telegram {
+                usernames.keep(&space, t.channel, t.username, now);
+            }
+            Some(())
         }
     });
+    let space = crate::remembered::space_key(ui.live().as_ref());
     match open? {
         model::TelegramOpen::Group(url) => Some(url),
-        model::TelegramOpen::Bot(_) => username.read().clone().flatten().map(|u| model::bot_link(&u)),
+        model::TelegramOpen::Bot(bot) => BOT_USERNAMES.read().get(&space, &bot).cloned().flatten().map(|u| model::bot_link(&u)),
     }
 }
 
