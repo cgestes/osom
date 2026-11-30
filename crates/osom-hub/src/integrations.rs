@@ -98,7 +98,16 @@ impl ZeroClaw {
             names: bot.name.map(|name| [(person.clone(), name)].into()).unwrap_or_default(),
             people: vec![person],
             token_readable: false,
+            reads_groups: verified.reads_groups,
         })
+    }
+
+    /// Turn Telegram's group privacy off for `channel`'s bot, so it sees
+    /// every message in its groups (`TelegramChannel::reads_groups`). The
+    /// gateway changes it with the bot's token from ZeroClaw's config; its
+    /// refusal says how to do it in BotFather instead.
+    pub async fn let_telegram_read_groups(&self, id: &str, channel: &TelegramChannelId) -> Result<()> {
+        self.connection_action(id, "telegram/privacy", json!({ "channel": channel })).await
     }
 
     /// Ask Telegram what the people who can chat with `channel`'s bot are

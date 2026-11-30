@@ -1,3 +1,4 @@
+mod group_privacy;
 mod people_names;
 mod reconnect;
 mod telegram_chats;
@@ -104,6 +105,14 @@ fn telegram(m: &Mock, path: &str, bytes: &[u8]) -> axum::response::Response {
             Value::from_iter(updates.iter().filter(|u| u["update_id"].as_i64().unwrap() >= offset).cloned())
         }
         "sendMessage" => return telegram_test::telegram_reply(bytes),
+        "setMySettings" => {
+            let mut bots = m.bots.lock().unwrap();
+            let me = bots.get_mut(token).unwrap();
+            for (setting, value) in body.as_object().into_iter().flatten() {
+                me[setting] = value.clone();
+            }
+            json!(true)
+        }
         "getChat" => {
             let chat = body["chat_id"].as_i64().expect("the chat id goes as a number");
             match m.chats.lock().unwrap().get(&(token.to_owned(), chat)).cloned() {

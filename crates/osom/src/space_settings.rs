@@ -3,6 +3,7 @@ mod connect;
 mod details;
 mod fields;
 mod google;
+mod group_privacy;
 mod people;
 mod telegram;
 
@@ -12,6 +13,7 @@ use details::SpaceDetails;
 use fields::CopyLine;
 use google::GoogleClientSetup;
 use google::GooglePermissions;
+use group_privacy::GroupPrivacy;
 use hub::{
     Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
     TelegramChannelId,
@@ -191,6 +193,8 @@ enum Action {
 fn BotRow(
     bot: TelegramChannel,
     busy: bool,
+    gateway: Signal<Option<Live>>,
+    space_id: String,
     ontest: EventHandler<TelegramChannel>,
     onremove: EventHandler<TelegramChannelId>,
     onaddperson: EventHandler<()>,
@@ -200,6 +204,8 @@ fn BotRow(
     let test_bot = bot.clone();
     let people = bot.clone();
     let listed = bot.enabled && !bot.unconfirmed;
+    // Group privacy, when the bot sees only mentions in its groups.
+    let privacy = (listed && bot.reads_groups == Some(false)).then(|| (bot.channel.clone(), bot.display_name()));
     rsx! {
         div { class: "flex flex-col gap-1.5",
         div { class: "flex flex-wrap items-center gap-1.5",
@@ -229,6 +235,9 @@ fn BotRow(
                 Button { label: "Disconnect Telegram bot", text: "Disconnect", variant: Variant::Ghost,
                     disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
             }
+        }
+        if let Some((channel, name)) = privacy {
+            GroupPrivacy { gateway, space_id, channel, name }
         }
         if listed {
             BotPeople { bot: people, busy, onaddperson, onremoveperson, onlookup }
@@ -430,7 +439,7 @@ pub(super) fn SpaceSettings(
                             p { class: "m-0 type-ui text-muted", "Chat with this space’s agent in Telegram." }
                         }
                         for bot in data.telegram {
-                            BotRow { key: "{bot.channel}", bot, busy: busy(),
+                            BotRow { key: "{bot.channel}", bot, busy: busy(), gateway: ui.live, space_id: space.id.clone(),
                                 ontest: move |bot| wizard.set(Some(BotEntry::Test(bot))),
                                 onremove: move |channel| action.call(Action::RemoveBot(channel)),
                                 onaddperson: move |_| wizard.set(Some(BotEntry::Person)),

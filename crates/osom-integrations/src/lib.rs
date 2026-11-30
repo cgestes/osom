@@ -581,6 +581,10 @@ impl std::fmt::Display for TelegramChannelId {
 pub struct VerifiedBot {
     pub channel: TelegramChannelId,
     pub username: String,
+    /// Whether the bot sees every message in its groups ([`TelegramChannel::reads_groups`]);
+    /// `None` from a gateway too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads_groups: Option<bool>,
 }
 
 impl VerifiedBot {
@@ -651,6 +655,13 @@ pub struct TelegramChannel {
     /// takes the token pasted; an older gateway never says it can.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token_readable: bool,
+    /// Whether the bot sees every message in its groups: Telegram's group
+    /// privacy is off. With it on, which is how BotFather makes a bot, a
+    /// group's bot sees only the messages that mention it or reply to it
+    /// (unless it is an admin there), so the agent misses most of a topic's
+    /// group. `None` when the gateway couldn't ask Telegram.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads_groups: Option<bool>,
 }
 
 /// A Telegram account as Telegram shows it: the name its owner chose, and
@@ -793,6 +804,7 @@ mod tests {
         let bot: VerifiedBot = serde_json::from_str(r#"{"channel":"telegram.osom_bot_7","username":"b"}"#).unwrap();
         assert_eq!((bot.channel.osom_bot_id(), serde_json::to_value(&bot).unwrap()["channel"].as_str()), (Some(7), Some("telegram.osom_bot_7")));
         assert!(serde_json::from_str::<VerifiedBot>(r#"{"channel":"slack.main","username":"b"}"#).is_err());
+        assert_eq!(bot.reads_groups, None, "an older gateway doesn't say whether the bot reads groups");
     }
 
     #[test]
@@ -965,6 +977,7 @@ mod tests {
             people: vec!["1789202166".into(), "4242".into(), "sam_k".into()],
             names: BTreeMap::new(),
             token_readable: false,
+            reads_groups: None,
         };
         assert!(bot.has_unnamed_ids());
         bot.names.insert("1789202166".into(), name("Zoë", "Kim", Some("zoe_k")));

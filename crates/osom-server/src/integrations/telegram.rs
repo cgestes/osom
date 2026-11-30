@@ -140,6 +140,7 @@ pub(super) fn inventory(
                 enabled,
                 unconfirmed: state.is_none(),
                 token_readable: false,
+                reads_groups: None,
             })
         })
         .collect()
@@ -314,6 +315,7 @@ pub(super) async fn verify_token(state: &AppState, token: &str) -> ApiResult<Ver
     Ok(VerifiedBot {
         channel: TelegramChannelId::osom_bot(bot_id),
         username: username.to_owned(),
+        reads_groups: group_privacy::reads_groups(me),
     })
 }
 

@@ -2,6 +2,7 @@
 mod bot_api;
 mod gateway_gmail;
 mod google;
+mod group_privacy;
 mod private_store;
 mod telegram;
 mod telegram_names;
@@ -109,6 +110,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/test",
             post(telegram_chat::test_chat),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/privacy",
+            post(group_privacy::read_groups),
         )
         .route(
             "/api/spaces/{id}/connections/google/start",
@@ -372,6 +377,7 @@ async fn status(
     );
     telegram_names::attach(&mut telegram, &telegram_names::read(&state.config, &id));
     telegram_names::mark_readable(&config.zeroclaw.dir(), &mut telegram);
+    group_privacy::check(&state, &config.zeroclaw.dir(), &mut telegram).await;
     let saved = google::read_grant(&state.config, &id)?;
     let current_grant = saved.as_ref().filter(|g| g.agent == agent);
     let gateway_client = google::client_config(&state.config).ok();

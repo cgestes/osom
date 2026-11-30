@@ -1,5 +1,6 @@
 //! Telegram setup stays inside the space editor while BotFather opens in Telegram.
 use super::*;
+use super::group_privacy::GroupPrivacy;
 use hub::{TelegramChannel, TelegramClaim, TelegramHealth, VerifiedBot, is_telegram_id};
 
 const BOTFATHER_CREATE: &str = "https://t.me/BotFather?text=%2Fnewbot";
@@ -30,7 +31,7 @@ enum Step {
     /// or when the Start link can't be used.
     Access(VerifiedBot),
     /// The Start tap connected `person`, and the bot greeted them.
-    Connected { username: String, person: String },
+    Connected { username: String, person: String, bot: VerifiedBot },
     Test(TelegramChannel),
 }
 
@@ -304,6 +305,8 @@ fn TestChat(
     let mut checking = use_signal(|| false);
     let mut result = use_signal(|| None::<(String, Tone)>);
     let account = test_account(&bot, &sender);
+    // Group privacy, when the bot sees only mentions in its groups.
+    let privacy = (bot.reads_groups == Some(false)).then(|| (space_id.clone(), bot.channel.clone(), bot.display_name()));
     rsx! {
         if let Some(name) = &bot.username {
             p { class: GUIDE_TEXT, "@{name} is connected. Open its private chat from {account}." }
@@ -341,6 +344,9 @@ fn TestChat(
             Button { label: "I received a reply", text: "I received a reply", icon: Icon::Check, onclick: move |_| onfinish.call(()) }
         }
         if let Some((text, tone)) = result() { Banner { text, tone } }
+        if let Some((space_id, channel, name)) = privacy {
+            GroupPrivacy { gateway, space_id, channel, name }
+        }
     }
 }
 
@@ -485,13 +491,14 @@ pub(crate) fn TelegramOnboarding(
         ),
         Step::Start { bot, link } => {
             let fallback = bot.clone();
+            let verified = bot.clone();
             let space_id = space.id.clone();
             (
                 rsx! { StartTap { key: "{link}", gateway, space_id: space.id.clone(), bot, link,
                     onconnected: move |(username, person): (String, String)| {
                         token.set(String::new());
                         onconnected.call(());
-                        step.set(Step::Connected { username, person });
+                        step.set(Step::Connected { username, person, bot: verified.clone() });
                     },
                     onrenew: move |_| { step.set(Step::Token { existing: false }); advance.call(()); },
                 } },
@@ -507,9 +514,10 @@ pub(crate) fn TelegramOnboarding(
                 }),
             )
         }
-        Step::Connected { username, person } => {
+        Step::Connected { username, person, bot } => {
             let url = model::bot_link(&username);
             let title = space.display_title().to_owned();
+            let name = format!("@{username}");
             (
                 rsx! {
                     p { class: GUIDE_TEXT, "{person} can now chat with {title}’s agent. The bot just said hello in Telegram." }
@@ -518,6 +526,9 @@ pub(crate) fn TelegramOnboarding(
                             onclick: move |_| margin_runtime::open_url(&url) }
                         Button { id: "telegram-done", label: "Done", variant: Variant::Primary,
                             onclick: move |_| onclose.call(Some(format!("@{username} is connected."))) }
+                    }
+                    if bot.reads_groups == Some(false) {
+                        GroupPrivacy { gateway, space_id: space.id.clone(), channel: bot.channel, name }
                     }
                     p { class: "m-0 text-small leading-relaxed text-muted", "To let someone else chat with the bot, choose Add bot again and enter their username." }
                 },
@@ -614,6 +625,7 @@ mod tests {
             people: vec!["4242".into()],
             names: Default::default(),
             token_readable: false,
+            reads_groups: None,
         };
         assert_eq!(test_account(&bot, "4242"), "the account with Telegram ID 4242");
         assert_eq!(test_account(&bot, ""), "the account with Telegram ID 4242", "the bot's only person");
@@ -629,7 +641,7 @@ mod tests {
         use margin_editor::testing::{has, open, text};
         let mut doc = open(VirtualDom::new(|| {
             let gateway = use_signal(|| None::<Live>);
-            let bot = VerifiedBot { channel: hub::TelegramChannelId::osom_bot(1), username: "family_osom_bot".into() };
+            let bot = VerifiedBot { channel: hub::TelegramChannelId::osom_bot(1), username: "family_osom_bot".into(), reads_groups: None };
             rsx! { div { id: "start-step",
                 StartTap { gateway, space_id: "family", bot, link: "https://t.me/family_osom_bot?start=abc", onconnected: |_| {}, onrenew: |_| {} }
             } }

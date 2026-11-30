@@ -290,12 +290,13 @@ mod tests {
             people: Vec::new(),
             names: BTreeMap::new(),
             token_readable: false,
+            reads_groups: None,
         }
     }
 
     #[test]
     fn a_pasted_token_is_taken_for_its_own_bot_only() {
-        let pasted = VerifiedBot { channel: TelegramChannelId::osom_bot(12345), username: "Family_Bot".into() };
+        let pasted = VerifiedBot { channel: TelegramChannelId::osom_bot(12345), username: "Family_Bot".into(), reads_groups: None };
         let by_username = bot("telegram.telegram", None, Some("family_bot"));
         let by_id = bot("telegram.home", Some(12345), None);
         let unknown = bot("telegram.legacy", None, None);

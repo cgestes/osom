@@ -129,6 +129,7 @@ mod tests {
             people: vec!["4242".into(), "777".into(), "sam_k".into()],
             names: [("4242".to_string(), TelegramName { first: "Zoë".into(), last: "Kim".into(), username: Some("zoe_k".into()) })].into(),
             token_readable: false,
+            reads_groups: None,
         }
     }
 
