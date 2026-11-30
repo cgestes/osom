@@ -113,7 +113,7 @@ fn CreateBot(space: SpaceInfo, onnext: EventHandler<bool>) -> Element {
         div { class: "flex flex-wrap items-center gap-2",
             Button { label: "Open BotFather", text: if opened() { "Reopen BotFather" } else { "Open BotFather" }, icon: Icon::Open,
                 variant: if opened() { Variant::Default } else { Variant::Primary },
-                onclick: move |_| { margin_editor::open_url(BOTFATHER_CREATE); opened.set(true); } }
+                onclick: move |_| { margin_runtime::open_url(BOTFATHER_CREATE); opened.set(true); } }
             Button { label: "Use an existing bot", text: "Use an existing bot", variant: Variant::Ghost,
                 onclick: move |_| onnext.call(true) }
         }
@@ -187,7 +187,7 @@ fn BotToken(
                     Rows { CopyLine { label: "Command for BotFather", value: "/mybots" } }
                     div { class: "text-small text-muted", "Send it to BotFather, choose your bot, then open API Token." }
                     div { class: "flex", Button { label: "Open my bots in BotFather", text: "Open BotFather", icon: Icon::Open,
-                        onclick: move |_| margin_editor::open_url(BOTFATHER_EXISTING) } }
+                        onclick: move |_| margin_runtime::open_url(BOTFATHER_EXISTING) } }
                 }
             }
         }
@@ -257,7 +257,7 @@ fn StartTap(
         p { class: GUIDE_TEXT, "Open @{bot.username} in Telegram and tap Start. Osom connects the account that taps it, so there is no username to type." }
         div { class: "flex",
             Button { id: "telegram-open-start", label: format!("Open @{} in Telegram", bot.username), text: "Open the bot and tap Start", icon: Icon::Open,
-                variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&open) }
+                variant: Variant::Primary, onclick: move |_| margin_runtime::open_url(&open) }
         }
         if !cfg!(target_os = "ios") {
             div { class: "flex items-center gap-3",
@@ -301,7 +301,7 @@ fn TestChat(
                 let url = format!("https://t.me/{name}");
                 rsx! { div { class: "flex",
                     Button { label: format!("Open @{name} in Telegram"), text: "Open bot in Telegram", icon: Icon::Open,
-                        variant: Variant::Primary, onclick: move |_| margin_editor::open_url(&url) }
+                        variant: Variant::Primary, onclick: move |_| margin_runtime::open_url(&url) }
                 } }
             }
         } else {
@@ -511,7 +511,7 @@ pub(super) fn TelegramOnboarding(
                     p { class: GUIDE_TEXT, "{person} can now chat with {title}’s agent. The bot just said hello in Telegram." }
                     div { class: "flex flex-wrap gap-2",
                         Button { label: format!("Open @{username} in Telegram"), text: "Open the chat", icon: Icon::Open,
-                            onclick: move |_| margin_editor::open_url(&url) }
+                            onclick: move |_| margin_runtime::open_url(&url) }
                         Button { id: "telegram-done", label: "Done", variant: Variant::Primary,
                             onclick: move |_| onclose.call(Some(format!("@{username} is connected."))) }
                     }

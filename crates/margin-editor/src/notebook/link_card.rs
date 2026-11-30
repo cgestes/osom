@@ -284,7 +284,7 @@ impl Writing {
                 self.open(self.field_at(pos), [pos; 2]);
             }
             OpenTarget::ExternalUrl(url) => {
-                crate::platform::open_url(&url);
+                margin_runtime::open_url(&url);
             }
             OpenTarget::Page(path) => {
                 if let Some(open) = self.open_page {

@@ -28,7 +28,6 @@ web-time = "1"
 dioxus-native.workspace = true
 blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
 parley = { version = "=0.12.0", default-features = false }
-webbrowser = "1.2"
 # `margin_editor::testing` drives a rendered editor from another crate's tests.
 blitz-traits = "=0.3.0-beta.4"
 

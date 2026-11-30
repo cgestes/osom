@@ -114,7 +114,7 @@ fn PendingGoogle(space: String, url: Option<String>, reload: EventHandler<()>) -
                     text: "Continue with Google",
                     icon: Icon::Open,
                     variant: Variant::Primary,
-                    onclick: move |_| margin_editor::open_url(&url),
+                    onclick: move |_| margin_runtime::open_url(&url),
                 }
             }
             Button {
@@ -160,7 +160,7 @@ fn BotRow(
                     let url = format!("https://t.me/{name}");
                     rsx! { Button { label: format!("Open @{name} in Telegram"), text: format!("@{name}"), icon: Icon::Open,
                         class: "max-w-full [&>.tool-caption]:min-w-0 [&>.tool-caption]:truncate",
-                        variant: Variant::Ghost, onclick: move |_| margin_editor::open_url(&url) } }
+                        variant: Variant::Ghost, onclick: move |_| margin_runtime::open_url(&url) } }
                 }
             } else {
                 span { class: "min-w-0 type-ui text-ink break-all", "Gateway channel · {bot.channel}" }

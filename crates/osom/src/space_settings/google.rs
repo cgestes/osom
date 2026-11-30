@@ -19,7 +19,7 @@ fn GuideStep(number: usize, title: String, children: Element) -> Element {
 }
 
 fn open_button(label: &'static str, url: String) -> Element {
-    rsx! { div { Button { label, text: label, icon: Icon::Open, onclick: move |_| margin_editor::open_url(&url) } } }
+    rsx! { div { Button { label, text: label, icon: Icon::Open, onclick: move |_| margin_runtime::open_url(&url) } } }
 }
 
 /// Creating the Google Cloud Web client this space signs in with: the
@@ -46,7 +46,7 @@ fn GoogleCloudGuide(access: GoogleAccess, callback: String) -> Element {
                             {
                                 let url = format!("{CLOUD}/apis/library/{id}");
                                 rsx! { Button { key: "{id}", label: format!("Enable the {name}"), text: name, icon: Icon::Open,
-                                    onclick: move |_| margin_editor::open_url(&url) } }
+                                    onclick: move |_| margin_runtime::open_url(&url) } }
                             }
                         }
                     }
