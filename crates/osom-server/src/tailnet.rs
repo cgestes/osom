@@ -1,6 +1,8 @@
 //! Discovery metadata (`/_osom/discover`) and authenticated Tailscale gateway
 //! discovery (`GET /api/tailnet/gateways`) for browser and mobile clients.
 
+use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -60,28 +62,63 @@ fn host_short_name() -> &'static str {
     })
 }
 
-/// This server's id: random, kept in `<ZeroClaw dir>/osom/server-id` so it
-/// survives restarts, and the same whichever address a client reaches it
-/// at. It says nothing about the server but that two addresses are one.
-/// Git ignores it: a server cloned from a pushed folder needs its own.
-fn server_id(state: &AppState) -> String {
+/// This server's id, the same whichever address a client reaches it at:
+/// it says nothing about the server but that two addresses are one. Read
+/// once (`main` asks before serving) from `<ZeroClaw dir>/osom/server-id`.
+pub fn server_id(state: &AppState) -> String {
     state
         .tailnet
         .id
-        .get_or_init(|| {
-            let path = state.config.get().zeroclaw.dir().join("osom").join("server-id");
-            if let Ok(kept) = std::fs::read_to_string(&path)
-                && !kept.trim().is_empty()
-            {
-                return kept.trim().to_owned();
-            }
-            let id: String = rand::random::<[u8; 12]>().iter().map(|b| format!("{b:02x}")).collect();
-            if let Err(why) = crate::zeroclaw::write_private(&path, &id) {
-                eprintln!("osom-server: could not keep the server id: {why}");
-            }
-            id
-        })
+        .get_or_init(|| kept_id(&state.config.get().zeroclaw.dir().join("osom"), &machine()))
         .clone()
+}
+
+/// The id kept in `dir/server-id`, or a new random one. The file names the
+/// machine it was made on: a copy of the folder on another one (rsync, a
+/// restored backup, a cloned VM) makes its own id there. Git ignores it, so
+/// a server cloned from a pushed folder does too.
+fn kept_id(dir: &Path, machine: &str) -> String {
+    let path = dir.join("server-id");
+    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    if let Some((id, on)) = kept.trim().split_once(' ')
+        && on == machine
+        && !id.is_empty()
+    {
+        // Servers before this one wrote the file without ignoring it.
+        if let Err(why) = crate::zeroclaw::ignore_in_git(dir, "server-id") {
+            eprintln!("osom-server: could not keep the server id out of git: {why}");
+        }
+        return id.to_owned();
+    }
+    let id: String = rand::random::<[u8; 12]>().iter().map(|b| format!("{b:02x}")).collect();
+    if let Err(why) = crate::zeroclaw::write_private(&path, &format!("{id} {machine}\n")) {
+        eprintln!("osom-server: could not keep the server id: {why}");
+    }
+    id
+}
+
+/// A digest of what identifies this machine: its platform UUID on macOS,
+/// its machine id on Linux, else its host name.
+fn machine() -> String {
+    let platform = if cfg!(target_os = "macos") {
+        std::process::Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|out| {
+                let line = out.lines().find(|l| l.contains("\"IOPlatformUUID\""))?;
+                Some(line.rsplit('"').nth(1)?.to_owned())
+            })
+    } else {
+        ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+            .iter()
+            .find_map(|p| std::fs::read_to_string(p).ok())
+            .map(|id| id.trim().to_owned())
+    };
+    let seen = platform.filter(|id| !id.is_empty()).unwrap_or_else(|| host_short_name().to_owned());
+    let digest = Sha256::digest(seen.as_bytes());
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Unauthenticated public discovery endpoint. Reveals no space names, agents,
@@ -113,4 +150,28 @@ pub async fn handle_gateways(
     let result = tailscale::discover_tailnet().await;
     *state.tailnet.inner.lock().await = Some((Instant::now(), result.clone()));
     no_store_json(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_id;
+
+    #[test]
+    fn the_server_id_stays_on_its_machine_and_out_of_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = kept_id(dir.path(), "m1");
+        assert_eq!(first.len(), 24);
+        assert_eq!(kept_id(dir.path(), "m1"), first, "kept across restarts");
+        assert_ne!(kept_id(dir.path(), "m2"), first, "a copy on another machine makes its own");
+
+        // A file from before: an id alone, and no .gitignore beside it.
+        let old = tempfile::tempdir().unwrap();
+        std::fs::write(old.path().join("server-id"), "0123456789abcdef01234567").unwrap();
+        assert_ne!(kept_id(old.path(), "m1"), "0123456789abcdef01234567");
+        let again = kept_id(old.path(), "m1");
+        std::fs::remove_file(old.path().join(".gitignore")).unwrap();
+        assert_eq!(kept_id(old.path(), "m1"), again);
+        let ignored = std::fs::read_to_string(old.path().join(".gitignore")).unwrap();
+        assert!(ignored.lines().any(|l| l == "/server-id"), "an existing id is ignored too");
+    }
 }

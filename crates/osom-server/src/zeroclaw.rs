@@ -373,7 +373,7 @@ pub fn write_private(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// List `name` in `dir/.gitignore`, unless it is there already.
-fn ignore_in_git(dir: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn ignore_in_git(dir: &Path, name: &str) -> Result<(), String> {
     let ignore = dir.join(".gitignore");
     let current = std::fs::read_to_string(&ignore).unwrap_or_default();
     let entry = format!("/{name}");
