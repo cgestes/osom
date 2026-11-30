@@ -137,12 +137,12 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `CheckItem` | Topics procedures, lists, Today's shopping |
 | `CheckOption` | A space's Google access, in the new-space wizard and Space settings |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
-| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, procedures, inbox |
+| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, procedures, inbox; a space's Google permissions, one row per service |
 | `Message` | Topics chat panel, transcripts, comment threads |
 | `MarkdownView` | Topic overview page, Today's key dates; chat replies, transcripts and comment bodies (as a `Message`'s `rich` body) |
 | `Icon` | Everywhere |
 | `Tile`, `DateBox`, `ChannelGlyph` | Topics |
-| `Badge` | Topics (counts, doc kinds, question ids), comments (open count, agent name) |
+| `Badge` | Topics (counts, doc kinds, question ids), comments (open count, agent name), a Google permission's state (Granted, Turned off, Not granted) |
 | `QrCode` | The Telegram bot guide on Mac and web |
 | `Banner` | Topics errors, comment file errors, tool approvals, opening a link in the app, recovering a gateway's earlier data |
 

@@ -1,7 +1,7 @@
 //! The non-secret part of a space's external connections, shared by the apps and gateway.
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
     #[default]
@@ -96,6 +96,40 @@ impl GoogleAccess {
             && rank(self.sheets) <= rank(other.sheets)
     }
 
+    /// The part of this access that the scopes Google `granted` allow, by
+    /// full or short name. Each service keeps the highest level its own
+    /// scopes cover; without Drive, finding documents and spreadsheets also
+    /// needs Drive's file list.
+    pub fn granted<S: AsRef<str>>(self, granted: &[S]) -> Self {
+        let has = |name: &str| granted.iter().any(|g| google_scope_name(g.as_ref()) == name);
+        let level = |want: Access, read: &[&str], write: &[&str]| match want {
+            Access::Write if write.iter().all(|s| has(s)) => Access::Write,
+            Access::Write | Access::Read if read.iter().all(|s| has(s)) => Access::Read,
+            _ => Access::Off,
+        };
+        let mut got = Self {
+            drive: level(self.drive, &["drive.readonly"], &["drive.readonly", "drive.file"]),
+            gmail: self.gmail && has("gmail.readonly"),
+            docs: level(self.docs, &["documents.readonly"], &["documents"]),
+            sheets: level(self.sheets, &["spreadsheets.readonly"], &["spreadsheets"]),
+        };
+        if got.drive == Access::Off && !has("drive.metadata.readonly") {
+            got.docs = Access::Off;
+            got.sheets = Access::Off;
+        }
+        got
+    }
+
+    /// Each service at the higher of its levels in `self` and `other`.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            drive: self.drive.max(other.drive),
+            gmail: self.gmail || other.gmail,
+            docs: self.docs.max(other.docs),
+            sheets: self.sheets.max(other.sheets),
+        }
+    }
+
     /// The services where `granted` falls short of `self`, at the level
     /// `self` asked for: what Google declined.
     pub fn declined(self, granted: Self) -> Self {
@@ -112,7 +146,77 @@ impl GoogleAccess {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GoogleAccount {
     pub email: String,
+    /// What the space's agent may use: at most what Google granted.
     pub access: GoogleAccess,
+    /// The OAuth scopes Google granted, as it spells them, from the sign-in
+    /// or the gateway's last check with Google. Empty when Google ended the
+    /// sign-in; `None` for an account connected before the gateway kept them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
+    /// What the sign-in asked Google for. `None` before the gateway kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested: Option<GoogleAccess>,
+}
+
+impl GoogleAccount {
+    /// The account's permissions, by service. With Google's answer: each
+    /// scope it granted, then each one the sign-in asked for, or the
+    /// space's access needs, that it did not grant. Without it, only the
+    /// scopes the space's access uses: Google granted those, or the access
+    /// could not have been saved.
+    pub fn permissions(&self) -> Vec<(GoogleService, Vec<GooglePermission>)> {
+        let used = self.access.scope_names();
+        let mut list = Vec::<GooglePermission>::new();
+        let mut add = |scope: String, state: ScopeState| {
+            if !list.iter().any(|p| p.name() == google_scope_name(&scope)) {
+                list.push(GooglePermission { scope, state });
+            }
+        };
+        match &self.scopes {
+            None => {
+                for name in &used {
+                    add(format!("{GOOGLE_SCOPES}{name}"), ScopeState::Granted);
+                }
+            }
+            Some(granted) => {
+                for scope in granted {
+                    let name = google_scope_name(scope);
+                    let in_use = used.iter().any(|u| *u == name) || google_scope_service(name) == GoogleService::Account;
+                    add(scope.clone(), if in_use { ScopeState::Granted } else { ScopeState::Unused });
+                }
+                for name in self.requested.unwrap_or_default().scope_names().into_iter().chain(used.iter().copied()) {
+                    add(format!("{GOOGLE_SCOPES}{name}"), ScopeState::Declined);
+                }
+            }
+        }
+        list.sort_by_key(|p| {
+            let rank = SCOPE_ORDER.iter().position(|n| *n == p.name()).unwrap_or(SCOPE_ORDER.len());
+            (p.service(), rank, p.name().to_owned())
+        });
+        let mut groups = Vec::<(GoogleService, Vec<GooglePermission>)>::new();
+        for permission in list {
+            match groups.last_mut() {
+                Some((service, items)) if *service == permission.service() => items.push(permission),
+                _ => groups.push((permission.service(), vec![permission])),
+            }
+        }
+        groups
+    }
+
+    /// The access to sign in with again to get back what Google did not
+    /// grant: what the space uses, plus what the sign-in asked for and
+    /// Google declined. After Google ended the sign-in, what the space uses.
+    /// `None` when nothing is missing, or Google's answer is unknown.
+    pub fn ask_again(&self) -> Option<GoogleAccess> {
+        let scopes = self.scopes.as_ref()?;
+        if scopes.is_empty() {
+            return Some(self.access);
+        }
+        let requested = self.requested.unwrap_or_default();
+        let declined = requested.declined(requested.granted(scopes));
+        let lost = self.access.granted(scopes) != self.access;
+        (declined.any() || lost).then(|| self.access.union(declined))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +244,8 @@ pub enum GoogleSignIn {
 pub fn google_scope_purpose(name: &str) -> &'static str {
     match name {
         "userinfo.email" => "See which Google account is connected",
+        "userinfo.profile" => "See the account's name and picture",
+        "openid" => "Confirm the account at sign-in",
         "drive.readonly" => "Search and read Drive files",
         "drive.metadata.readonly" => "Find Docs and Sheets by name",
         "drive.file" => "Upload files from the space, and change only those",
@@ -149,6 +255,110 @@ pub fn google_scope_purpose(name: &str) -> &'static str {
         "spreadsheets.readonly" => "Read Sheets",
         "spreadsheets" => "Create and edit Sheets",
         _ => "",
+    }
+}
+
+/// The order permissions are listed in within a service: reading before
+/// changing.
+const SCOPE_ORDER: [&str; 11] = [
+    "drive.readonly",
+    "drive.metadata.readonly",
+    "drive.file",
+    "gmail.readonly",
+    "documents.readonly",
+    "documents",
+    "spreadsheets.readonly",
+    "spreadsheets",
+    "userinfo.email",
+    "userinfo.profile",
+    "openid",
+];
+
+/// A scope's short name (`drive.readonly`), from Google's full name or a
+/// short one. `email` and `profile` are Google's shorthands for the
+/// userinfo scopes.
+pub fn google_scope_name(scope: &str) -> &str {
+    match scope.strip_prefix(GOOGLE_SCOPES).unwrap_or(scope) {
+        "email" => "userinfo.email",
+        "profile" => "userinfo.profile",
+        name => name,
+    }
+}
+
+/// The Google service a permission belongs to, in the order a space's
+/// settings list them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GoogleService {
+    Drive,
+    Gmail,
+    Docs,
+    Sheets,
+    /// Which account is connected.
+    Account,
+    Other,
+}
+
+impl GoogleService {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Drive => "Google Drive",
+            Self::Gmail => "Gmail",
+            Self::Docs => "Google Docs",
+            Self::Sheets => "Google Sheets",
+            Self::Account => "Google account",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// The service of a scope, by full or short name.
+pub fn google_scope_service(scope: &str) -> GoogleService {
+    let name = google_scope_name(scope);
+    match name.split('.').next().unwrap_or(name) {
+        "drive" => GoogleService::Drive,
+        "gmail" => GoogleService::Gmail,
+        "documents" => GoogleService::Docs,
+        "spreadsheets" => GoogleService::Sheets,
+        "userinfo" | "openid" => GoogleService::Account,
+        _ => GoogleService::Other,
+    }
+}
+
+/// Where one of a connected account's Google permissions stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeState {
+    /// Google granted it, and the space's access uses it.
+    Granted,
+    /// Google granted it, and the space's access leaves it off.
+    Unused,
+    /// The sign-in asked for it, or the space's access needs it, and Google
+    /// did not grant it.
+    Declined,
+}
+
+/// One Google permission (an OAuth scope) of a connected account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GooglePermission {
+    /// As Google spells it: a full URL, or a bare name such as `openid`.
+    pub scope: String,
+    pub state: ScopeState,
+}
+
+impl GooglePermission {
+    /// The short name, `gmail.readonly`.
+    pub fn name(&self) -> &str {
+        google_scope_name(&self.scope)
+    }
+    pub fn service(&self) -> GoogleService {
+        google_scope_service(&self.scope)
+    }
+    /// What it allows, in plain words, or its name for a scope Osom does
+    /// not ask for.
+    pub fn purpose(&self) -> &str {
+        match google_scope_purpose(self.name()) {
+            "" => self.name(),
+            purpose => purpose,
+        }
     }
 }
 
@@ -299,5 +509,94 @@ mod tests {
         for name in everything.scope_names().into_iter().chain(["drive.metadata.readonly", "documents.readonly", "spreadsheets"]) {
             assert!(!google_scope_purpose(name).is_empty(), "{name} has no purpose");
         }
+    }
+
+    /// Each permission as "Service: name State", in the order shown.
+    fn shown(account: &GoogleAccount) -> Vec<String> {
+        account
+            .permissions()
+            .iter()
+            .flat_map(|(service, items)| items.iter().map(|p| format!("{}: {} {:?}", service.label(), p.name(), p.state)))
+            .collect()
+    }
+
+    #[test]
+    fn each_scope_reads_as_its_service_and_what_it_allows() {
+        use GoogleService::*;
+        for (scope, service, name) in [
+            ("https://www.googleapis.com/auth/gmail.readonly", Gmail, "gmail.readonly"),
+            ("drive.file", Drive, "drive.file"),
+            ("https://www.googleapis.com/auth/drive.metadata.readonly", Drive, "drive.metadata.readonly"),
+            ("https://www.googleapis.com/auth/documents", Docs, "documents"),
+            ("https://www.googleapis.com/auth/spreadsheets.readonly", Sheets, "spreadsheets.readonly"),
+            ("email", Account, "userinfo.email"),
+            ("openid", Account, "openid"),
+            ("https://www.googleapis.com/auth/calendar.readonly", Other, "calendar.readonly"),
+        ] {
+            assert_eq!((google_scope_service(scope), google_scope_name(scope)), (service, name), "{scope}");
+        }
+        let permission = |scope: &str| GooglePermission { scope: scope.into(), state: ScopeState::Granted };
+        assert_eq!(permission("https://www.googleapis.com/auth/gmail.readonly").purpose(), "Search and read Gmail, without sending");
+        assert_eq!(permission("https://www.googleapis.com/auth/calendar.readonly").purpose(), "calendar.readonly", "an unknown scope shows its name");
+        assert!(!permission("openid").purpose().is_empty());
+    }
+
+    #[test]
+    fn a_connected_account_lists_what_google_granted_by_service() {
+        let asked = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Write, ..Default::default() };
+        // Docs unticked on Google's screen, then Drive narrowed to reading in Osom.
+        let granted = GoogleAccess { drive: Access::Write, gmail: true, ..Default::default() };
+        let mut scopes = granted.scopes();
+        scopes.push("openid".into());
+        let account = GoogleAccount {
+            email: "family@example.test".into(),
+            access: GoogleAccess { drive: Access::Read, gmail: true, ..Default::default() },
+            scopes: Some(scopes),
+            requested: Some(asked),
+        };
+        assert_eq!(
+            shown(&account),
+            [
+                "Google Drive: drive.readonly Granted",
+                "Google Drive: drive.file Unused",
+                "Gmail: gmail.readonly Granted",
+                "Google Docs: documents Declined",
+                "Google account: userinfo.email Granted",
+                "Google account: openid Granted",
+            ]
+        );
+        let services = account.permissions().into_iter().map(|(service, _)| service).collect::<Vec<_>>();
+        assert_eq!(services, [GoogleService::Drive, GoogleService::Gmail, GoogleService::Docs, GoogleService::Account], "one group per service");
+        assert_eq!(
+            account.ask_again(),
+            Some(GoogleAccess { docs: Access::Write, ..account.access }),
+            "asking again adds what Google declined, not what was turned off in Osom"
+        );
+        assert_eq!(GoogleAccount { requested: Some(granted), ..account.clone() }.ask_again(), None, "nothing is missing");
+
+        let older = GoogleAccount { scopes: None, requested: None, ..account.clone() };
+        assert_eq!(
+            shown(&older),
+            ["Google Drive: drive.readonly Granted", "Gmail: gmail.readonly Granted", "Google account: userinfo.email Granted"],
+            "without Google's answer, only what the space uses, which Google granted"
+        );
+        assert_eq!(older.ask_again(), None);
+
+        let ended = GoogleAccount { scopes: Some(vec![]), ..account };
+        assert!(shown(&ended).iter().all(|line| line.ends_with("Declined")));
+        assert_eq!(ended.ask_again(), Some(ended.access), "after Google ends a sign-in, sign in again with what the space uses");
+    }
+
+    #[test]
+    fn each_service_keeps_the_level_its_granted_scopes_allow() {
+        let all = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Read, sheets: Access::Write };
+        assert_eq!(all.granted(&all.scopes()), all);
+        let read_only = GoogleAccess { drive: Access::Read, sheets: Access::Read, ..Default::default() };
+        assert_eq!(all.granted(&read_only.scopes()), read_only, "a service granted only its read scope keeps read access");
+        assert_eq!(all.granted(&["drive.readonly", "spreadsheets.readonly"]), read_only, "short names count too");
+        let docs = GoogleAccess { docs: Access::Read, ..Default::default() };
+        assert_eq!(docs.granted(&[format!("{GOOGLE_SCOPES}documents.readonly")]), GoogleAccess::default(), "without Drive, documents are found through Drive's file list");
+        assert_eq!(docs.granted(&docs.scopes()), docs);
+        assert_eq!(docs.union(GoogleAccess { docs: Access::Write, gmail: true, ..Default::default() }), GoogleAccess { docs: Access::Write, gmail: true, ..Default::default() });
     }
 }

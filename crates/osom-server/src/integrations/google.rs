@@ -4,7 +4,7 @@ use crate::config::{ConfigStore, expand_home};
 use axum::extract::Query;
 use axum::response::{Html, IntoResponse, Response};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use osom_integrations::{Access, GoogleAccess, GoogleAccount, GoogleSignIn};
+use osom_integrations::{GoogleAccess, GoogleAccount, GoogleSignIn};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -14,33 +14,6 @@ use std::time::Instant;
 
 const TTL: Duration = Duration::from_secs(600);
 const CALLBACK: &str = "/_osom/google/callback";
-
-/// The part of `wanted` that the scopes Google `granted` allow. Each service
-/// keeps the highest level its own scopes cover; without Drive, finding
-/// documents and spreadsheets also needs Drive's file list.
-pub(super) fn granted_access(wanted: GoogleAccess, granted: &[&str]) -> GoogleAccess {
-    let has = |name: &str| {
-        granted
-            .iter()
-            .any(|g| g.strip_prefix(osom_integrations::GOOGLE_SCOPES) == Some(name))
-    };
-    let level = |want: Access, read: &[&str], write: &[&str]| match want {
-        Access::Write if write.iter().all(|s| has(s)) => Access::Write,
-        Access::Write | Access::Read if read.iter().all(|s| has(s)) => Access::Read,
-        _ => Access::Off,
-    };
-    let mut got = GoogleAccess {
-        drive: level(wanted.drive, &["drive.readonly"], &["drive.readonly", "drive.file"]),
-        gmail: wanted.gmail && has("gmail.readonly"),
-        docs: level(wanted.docs, &["documents.readonly"], &["documents"]),
-        sheets: level(wanted.sheets, &["spreadsheets.readonly"], &["spreadsheets"]),
-    };
-    if got.drive == Access::Off && !has("drive.metadata.readonly") {
-        got.docs = Access::Off;
-        got.sheets = Access::Off;
-    }
-    got
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ClientConfig {
@@ -471,13 +444,10 @@ async fn exchange(
         .json()
         .await
         .map_err(|_| err)?;
-    let granted = oauth["scope"]
-        .as_str()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect::<Vec<_>>();
+    let granted = scopes(&oauth);
     // Google lets people untick permissions on its screen: keep what it granted.
-    let access = granted_access(access, &granted);
+    let requested = access;
+    let access = requested.granted(&granted);
     if !access.any() {
         return Err(
             "Google did not grant any of the selected permissions. Start again and allow at least one.",
@@ -511,11 +481,73 @@ async fn exchange(
         account: GoogleAccount {
             email: email.into(),
             access,
+            scopes: Some(granted),
+            requested: Some(requested),
         },
         refresh_token: refresh.into(),
         client_id: client.client_id.clone(),
         space_client: consent.save_client_in_space.then_some(client),
     })
+}
+
+/// The scopes a Google token response says it grants.
+fn scopes(oauth: &Value) -> Vec<String> {
+    oauth["scope"]
+        .as_str()
+        .unwrap_or("")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `POST …/google/check`: ask Google which scopes the space's account still
+/// grants, by renewing its access, and keep the answer. An account connected
+/// before the gateway kept the scopes gets them this way. When Google ended
+/// the sign-in, it grants none.
+pub(super) async fn check(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(device): Extension<Token>,
+    Json(_): Json<serde_json::Map<String, Value>>,
+) -> ApiResult<Json<GoogleAccount>> {
+    let _guard = state.integrations.changes.lock().await;
+    let (agent, _) = config_for(&state, &id, &device).await?;
+    let mut grant = read_grant(&state.config, &id)?
+        .filter(|grant| grant.agent == agent)
+        .ok_or_else(|| fail(StatusCode::CONFLICT, "Connect a Google account to this space first."))?;
+    let client = grant
+        .client(&state.config)
+        .ok()
+        .filter(|client| client.client_id == grant.client_id)
+        .ok_or_else(|| fail(StatusCode::CONFLICT, "The Google client changed. Reconnect the account."))?;
+    let response = state
+        .integrations
+        .http
+        .post(&state.integrations.google_token)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &grant.refresh_token),
+            ("client_id", &client.client_id),
+            ("client_secret", &client.client_secret),
+        ])
+        .send()
+        .await
+        .map_err(|_| fail(StatusCode::BAD_GATEWAY, "Google is unavailable. Try again."))?;
+    let status = response.status();
+    let oauth: Value = response.json().await.unwrap_or(Value::Null);
+    let granted = if oauth["error"] == "invalid_grant" {
+        Vec::new()
+    } else if status.is_success() && oauth["scope"].is_string() {
+        scopes(&oauth)
+    } else {
+        return Err(fail(
+            StatusCode::BAD_GATEWAY,
+            format!("Google did not say what it grants (HTTP {}). Try again.", status.as_u16()),
+        ));
+    };
+    grant.account.scopes = Some(granted);
+    save_grant(&state.config, &id, &grant)?;
+    Ok(Json(grant.account))
 }
 
 async fn attach(
