@@ -40,8 +40,7 @@ pub(super) fn PhoneShell() -> Element {
     let tab = (ui.tab)();
     let pane = (ui.pane)();
     let mut swipe = use_signal(|| None::<(f64, f64)>);
-    // A conversation and a page being written take the whole screen.
-    let full = matches!(pane, Pane::Chat(_) | Pane::Doc(_) | Pane::NewNote(..));
+    let full = !tabs_shown(&ui);
     let loaded = ui.ws.read().is_some();
     let screen = match (pane, place) {
         // First-time setup draws its own rows; the other states are notes.
@@ -76,7 +75,7 @@ pub(super) fn PhoneShell() -> Element {
     };
     let step = format!("{:?}", ui.route());
     rsx! {
-        div { id: "osom-phone", class: "flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink",
+        div { id: "osom-phone", class: "relative flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink [--screen:var(--rail)]",
             inert: ((ui.spaces_modal)() || (ui.settings_open)() || (sheets.spaces)() || (sheets.note)()).then_some(""),
             div { class: "flex flex-col flex-auto min-h-0",
                 onpointerdown: move |e| {
@@ -94,8 +93,11 @@ pub(super) fn PhoneShell() -> Element {
                 onpointercancel: move |_| swipe.set(None),
                 div { key: "{step}", class: "flex flex-col flex-auto min-h-0 {slide}", {screen} }
             }
+            // The tabs float over the bottom of the screen, the page fading out under them.
             if !full {
-                PhoneTabs {}
+                div { class: "absolute bottom-0 inset-x-0 z-[3] px-5 pt-5 pb-2 edge-fade-bottom pointer-events-none [&>nav]:pointer-events-auto",
+                    PhoneTabs {}
+                }
             }
         }
         if (ui.settings_open)() {
@@ -135,9 +137,14 @@ fn PhoneTabs() -> Element {
 #[derive(Clone, Copy)]
 struct Scrolled(Signal<bool>);
 
+/// Whether the tab bar shows: a conversation and a page being written take
+/// the whole screen.
+fn tabs_shown(ui: &Ui) -> bool {
+    !matches!((ui.pane)(), Pane::Chat(_) | Pane::Doc(_) | Pane::NewNote(..))
+}
+
 /// A screen's bar: `NavBar`, taking the screen's `scroll_title` once its
-/// large title has scrolled under it, with a rule under it while the screen
-/// scrolls.
+/// large title has scrolled under it.
 #[component]
 fn Bar(
     #[props(default)] title: String,
@@ -149,14 +156,15 @@ fn Bar(
     let scrolled = try_use_context::<Scrolled>().is_some_and(|s| (s.0)());
     let title = if scrolled && title.is_empty() { scroll_title } else { title };
     match onback {
-        Some(onback) => rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions, edge: scrolled } },
-        None => rsx! { NavBar { id: "phone-nav", title, actions, edge: scrolled } },
+        Some(onback) => rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions } },
+        None => rsx! { NavBar { id: "phone-nav", title, actions } },
     }
 }
 
-/// A screen: its bar, then what it shows, scrolling under the bar, and an
-/// optional `footer` that stays at the bottom (a composer). With `refresh`,
-/// a pull down from its top reads the space again.
+/// A screen: what it shows, scrolling under its bar, which floats over its
+/// top with the page fading out under it, and an optional `footer` floating
+/// over its bottom, above the tab bar (Ask about …). With `refresh`, a pull
+/// down from its top reads the space again.
 #[component]
 fn Screen(
     bar: Element,
@@ -175,10 +183,16 @@ fn Screen(
     let refreshing = use_signal(|| false);
     let drawn = pull().map_or(0.0, |(_, d)| d);
     let shelf = if refreshing() { 40.0 } else { (drawn * 0.5).min(56.0) };
+    // Room at the bottom for what floats there: the tab bar, the footer, both.
+    let tabs = tabs_shown(&ui);
+    let room = match (tabs, footer.is_some()) {
+        (true, true) => "pb-36",
+        (true, false) | (false, true) => "pb-24",
+        (false, false) => "pb-8",
+    };
     rsx! {
-        div { class: "flex flex-col flex-auto min-h-0",
-            {bar}
-            div { id, class: "flex-auto min-h-0 overflow-y-auto pb-8",
+        div { class: "relative flex-auto min-h-0",
+            div { id, class: "absolute inset-0 overflow-y-auto pt-14 {room}",
                 onscroll: move |e| {
                     let t = e.data().scroll_top();
                     top.set(t);
@@ -215,7 +229,13 @@ fn Screen(
                 }
                 {children}
             }
-            {footer}
+            div { class: "absolute top-0 inset-x-0 z-[2] pb-4 edge-fade-top pointer-events-none [&>*]:pointer-events-auto", {bar} }
+            if let Some(footer) = footer {
+                div { class: "absolute inset-x-0 z-[4] px-4 pointer-events-none [&>*]:pointer-events-auto",
+                    class: if tabs { "bottom-[78px]" } else { "bottom-0 pt-6 pb-3 edge-fade-bottom" },
+                    {footer}
+                }
+            }
         }
     }
 }

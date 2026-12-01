@@ -1,6 +1,7 @@
-//! The notebook on a phone (`Host::phone`): a phone's bar across the top,
-//! with the way back, the title and Save; the tools in a bar at the bottom,
-//! in reach of a thumb and, while the keyboard is up, just above it.
+//! The notebook on a phone (`Host::phone`): a phone's bar floating over the
+//! top, with the way back, the title and Save; the tools in a glass capsule
+//! floating over the bottom, in reach of a thumb and, while the keyboard is
+//! up, just above it. The page scrolls under both.
 use super::{HostBar, Writing};
 use crate::prelude::*;
 use crate::ui;
@@ -35,6 +36,17 @@ pub(super) fn PhoneBar(writing: Writing, bar: Option<HostBar>, menu: Option<Sign
     }
 }
 
-/// The bar of tools at the bottom: the view, a table, undo and redo, the
+/// Where the bar floats: over the page's top, the page fading out under it.
+pub(super) const TOP: &str = "absolute top-0 inset-x-0 z-[6] pb-4 edge-fade-top pointer-events-none [&>*]:pointer-events-auto";
+
+/// The page, scrolling under both bars: its padding is what they cover, so
+/// its first and last lines clear them, and typing keeps the caret between
+/// them (`selection_model::scroll_caret`).
+pub(super) const SCROLL: &str = "absolute inset-0 overflow-y-auto flex flex-col pt-14 pb-24";
+
+/// Where the tools float: over the page's bottom, above the keyboard.
+pub(super) const BOTTOM: &str = "absolute bottom-0 inset-x-0 z-[6] px-3 pt-5 pb-2 edge-fade-bottom pointer-events-none [&>*]:pointer-events-auto";
+
+/// The tools, a glass capsule: the view, a table, undo and redo, the
 /// comments. Its buttons are a finger's size.
-pub(super) const TOOLS: &str = "flex-none flex items-center justify-between gap-1 h-12 px-2 bg-page border-0 border-t border-solid border-line [&_.ui-btn.icon]:w-10 [&_.ui-btn.icon]:h-10 [&_.ui-btn.icon]:rounded-lg [&_.tool-icon]:w-5 [&_.tool-icon]:h-5 [&_.tool-icon_svg]:w-5 [&_.tool-icon_svg]:h-5 [&_.ui-segment]:h-8 [&_.ui-segment]:px-2.5 [&_.ui-segment]:!text-body";
+pub(super) const TOOLS: &str = "glass flex items-center justify-between gap-1 h-[52px] px-1.5 rounded-full [&_.ui-btn.icon]:w-10 [&_.ui-btn.icon]:h-10 [&_.ui-btn.icon]:rounded-full [&_.tool-icon]:w-5 [&_.tool-icon]:h-5 [&_.tool-icon_svg]:w-5 [&_.tool-icon_svg]:h-5 [&_.ui-segment]:h-8 [&_.ui-segment]:px-2.5 [&_.ui-segment]:!text-body [&_.ui-segment]:rounded-full [&_[role=group]]:rounded-full";

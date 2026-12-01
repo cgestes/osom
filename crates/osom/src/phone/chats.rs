@@ -120,9 +120,13 @@ pub(super) fn ChatScreen(session: String) -> Element {
     let agent = ui.agent_name();
     let subtitle = if busy { format!("{} is answering…", if agent.is_empty() { "The agent" } else { &agent }) } else { agent };
     rsx! {
-        div { id: "phone-chat", class: "flex flex-col flex-auto min-h-0 bg-page",
-            NavBar { id: "phone-nav", title, subtitle, back_label: back_label(ui), onback: move |_| ui.back() }
-            div { class: "flex flex-col flex-auto min-h-0 border-0 border-t border-solid border-line [&_.ui-msg]:text-phone", ChatBody { phone: true } }
+        // The bar floats over the conversation, which scrolls under it; the
+        // composer floats over its bottom (`ChatBody`).
+        div { id: "phone-chat", class: "relative flex flex-col flex-auto min-h-0 bg-page [--screen:var(--page)]",
+            div { class: "relative flex flex-col flex-auto min-h-0 [&_.ui-msg]:text-phone", ChatBody { phone: true } }
+            div { class: "absolute top-0 inset-x-0 z-[3] pb-4 edge-fade-top pointer-events-none [&>*]:pointer-events-auto",
+                NavBar { id: "phone-nav", title, subtitle, back_label: back_label(ui), onback: move |_| ui.back() }
+            }
         }
     }
 }

@@ -138,6 +138,11 @@ fn a_phone_shows_one_screen_over_a_tab_bar() {
     assert!(today.contains("Book contrôle technique") && today.contains("Car group"), "{today}");
     assert!(text(&doc, "phone-to-file").contains("File in House"));
     assert!(text(&doc, "phone-tab-topics").contains('1'), "the chat to file counts on Topics");
+    // The screen runs to the bottom; the tabs float over it, clear of its edges.
+    let [_, top, _, height] = margin_editor::testing::bounds(&doc, "phone-today");
+    assert_eq!(top + height, 844.0, "the list scrolls under the tabs");
+    let [left, tab_top, _, tab_height] = margin_editor::testing::bounds(&doc, "phone-tab-today");
+    assert!(left >= 20.0 && tab_top + tab_height <= 836.0, "the tabs float inside the screen: {left}, {}", tab_top + tab_height);
 }
 
 #[test]
@@ -149,14 +154,14 @@ fn a_topic_opens_over_the_list_and_back_returns_to_it() {
     assert!(list.contains("1 sub-topic"), "{list}");
     tap(&mut doc, "phone-topic-car");
     assert!(has(&doc, "phone-topic"));
-    assert!(text(&doc, "phone-nav-back").contains("Topics"));
+    assert_eq!(margin_editor::testing::attribute(&doc, "phone-nav-back", "aria-label").as_deref(), Some("Back to Topics"));
     let page = text(&doc, "phone-topic");
     assert!(page.contains("Next up") && page.contains("Discussions") && page.contains("Call the garage") && page.contains("Keep the car past 2027?"), "{page}");
 
     // See all shows a section of its own, back on the topic.
     tap(&mut doc, "phone-topic-threads-all");
     assert!(has(&doc, "phone-section"));
-    assert!(text(&doc, "phone-nav-back").contains("Mazda"));
+    assert_eq!(margin_editor::testing::attribute(&doc, "phone-nav-back", "aria-label").as_deref(), Some("Back to Mazda"));
     assert!(text(&doc, "phone-section").contains("Insurance options"));
     tap(&mut doc, "phone-nav-back");
     tap(&mut doc, "phone-nav-back");
@@ -523,7 +528,9 @@ fn a_page_on_a_phone_has_a_phones_bar_and_its_tools_at_the_bottom() {
     assert!(!has(&doc, "toggle-debug"), "no developer's display");
     assert!(!text(&doc, "osom-phone").contains("3 words"), "no status bar");
     let [_, top, _, height] = bounds(&doc, "mode-bar");
-    assert_eq!(top + height, 844.0, "the tools sit at the screen's bottom");
+    assert_eq!(top + height, 836.0, "the tools float just above the screen's bottom");
+    let [_, page_top, _, page_height] = bounds(&doc, "note-scroll");
+    assert_eq!((page_top, page_top + page_height), (0.0, 844.0), "the page scrolls under both bars");
     click(&mut doc, "paper");
     commit_text(&mut doc, "x");
     assert!(text(&doc, "doc-bar").contains("Edited"));
@@ -579,6 +586,20 @@ fn leaving_a_new_note_saves_it_and_an_empty_one_leaves_nothing() {
     let written = notes(&doc);
     assert_eq!(written.len(), 1, "{written:?}");
     assert!(saved_page(&doc, &written[0]).unwrap_or_default().contains("Tyre pressure"));
+}
+
+#[test]
+fn a_code_blocks_tools_hang_under_it_on_a_phone_clear_of_its_code() {
+    use margin_editor::testing::{bounds, settle};
+    let md = "# Car\n\nPair it:\n\n```sh\nosom pair 123456 --gateway https://box.tail0b.ts.net:8443\n```\n\nDone.\n";
+    let (mut doc, _space) = phone_page(md, "car/README.md");
+    let start = md.find("```").unwrap();
+    // The block's box is measured once the page is laid out.
+    settle(&mut doc, Duration::from_secs(2), |doc| has(doc, &format!("code-copy-{start}")));
+    doc.inner.borrow_mut().resolve(0.0);
+    let [_, top, _, height] = bounds(&doc, &format!("code-block-{start}"));
+    let [_, copy_top, _, _] = bounds(&doc, &format!("code-copy-{start}"));
+    assert!(copy_top >= top + height, "the copy button is under the block: {copy_top} < {}", top + height);
 }
 
 #[test]

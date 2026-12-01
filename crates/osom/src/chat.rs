@@ -507,6 +507,8 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                 div {
                     id: "osom-chat-scroll",
                     class: "flex flex-col gap-3 flex-auto min-h-0 py-3.5 px-4 overflow-y-auto",
+                    // On a phone the bar and the composer float over its ends.
+                    class: if phone { "!pt-16 !pb-40" },
                     onmounted: move |e| {
                         if let Some(h) = ui::capture_scroll(&e) {
                             ui::scroll_to_bottom(&h);
@@ -606,7 +608,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                     }
                 }
                 if !stick_to_bottom() {
-                    div { class: "absolute bottom-2.5 left-0 right-0 flex justify-center pointer-events-none",
+                    div { class: "absolute bottom-2.5 left-0 right-0 flex justify-center pointer-events-none", class: if phone { "!bottom-36 z-[3]" },
                         button {
                             id: "osom-chat-jump-bottom",
                             class: "pointer-events-auto flex items-center gap-1.5 h-7 m-0 px-3 border border-solid border-line rounded-full bg-surface text-ink type-hint font-medium shadow-pop cursor-pointer hover:border-accent hover:text-accent-deep [&_.i]:w-3.5 [&_.i]:h-3.5",
@@ -623,21 +625,25 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                 }
             }
             if paired {
-                div { class: prompts_cls,
-                    for q in actions.iter().copied() { Chip { label: q, onclick: move |_| send(ui, q.to_string()) } }
-                }
-                div { class: "flex-none mx-3 mb-3",
-                    Composer {
-                        placeholder: format!("Ask about {name}…"),
-                        multiline: true,
-                        touch: phone,
-                        send_id: "osom-chat-send".to_string(),
-                        busy: busy(),
-                        onstop: move |()| stop(ui),
-                        onsend: move |text: String| {
-                            stick_to_bottom.set(true);
-                            send(ui, text);
-                        },
+                // On a phone the quick prompts and the composer float over the
+                // conversation's bottom, the page fading out under them.
+                div { class: if phone { "absolute bottom-0 inset-x-0 z-[2] pt-6 edge-fade-bottom pointer-events-none [&>*]:pointer-events-auto" } else { "contents" },
+                    div { class: prompts_cls,
+                        for q in actions.iter().copied() { Chip { label: q, onclick: move |_| send(ui, q.to_string()) } }
+                    }
+                    div { class: "flex-none mx-3 mb-3",
+                        Composer {
+                            placeholder: format!("Ask about {name}…"),
+                            multiline: true,
+                            touch: phone,
+                            send_id: "osom-chat-send".to_string(),
+                            busy: busy(),
+                            onstop: move |()| stop(ui),
+                            onsend: move |text: String| {
+                                stick_to_bottom.set(true);
+                                send(ui, text);
+                            },
+                        }
                     }
                 }
             } else if ui.live().is_some() {

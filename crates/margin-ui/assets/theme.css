@@ -38,6 +38,11 @@
   --shadow-menu: 0 8px 26px rgba(22, 21, 44, .15);
   --shadow-bar: 0 4px 14px rgba(22, 21, 44, .2);
   --shadow-side: -8px 0 24px rgba(22, 21, 44, .12);
+  /* Glass: a phone's floating bars and buttons, over the page (`glass`). */
+  --glass: rgba(255, 255, 255, .74);
+  --glass-line: rgba(34, 33, 31, .09);
+  --glass-lens: rgba(34, 33, 31, .07);
+  --shadow-glass: 0 6px 24px rgba(22, 21, 44, .12), 0 1px 3px rgba(22, 21, 44, .08);
   --scrim: #0f0e0c6b;
   --alert: #944a34;
   --alert-wash: #f9eee8;
@@ -199,6 +204,10 @@
   --shadow-menu: 0 10px 30px rgba(0, 0, 0, .52);
   --shadow-bar: 0 6px 18px rgba(0, 0, 0, .54);
   --shadow-side: -8px 0 28px rgba(0, 0, 0, .46);
+  --glass: rgba(46, 44, 41, .74);
+  --glass-line: rgba(255, 255, 255, .09);
+  --glass-lens: rgba(255, 255, 255, .09);
+  --shadow-glass: 0 6px 24px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4);
   --scrim: rgba(6, 6, 5, .64);
   --on-accent: #141320;
 

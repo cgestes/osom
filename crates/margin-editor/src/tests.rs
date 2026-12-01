@@ -658,7 +658,7 @@ fn native_markdown_marks_and_tables_keep_their_source_boundaries() {
     click(&mut doc, "live-mode");
     assert_eq!(value(&doc, "cell-0-1-0"), "a|b");
     assert_eq!(value(&doc, "cell-1-1-0"), "D");
-    assert_eq!(value(&doc, "note-body-1"), "\nAfter   .\n");
+    assert_eq!(value(&doc, "note-body-1"), format!("\nAfter {}.\n", margin_projection::projection::CHECKBOX_SLOT_MONO));
     assert!(
         doc.inner
             .borrow()
@@ -1832,7 +1832,7 @@ fn live_mode_displays_bold_edits_striked_and_paints_visible_caret() {
     click_at(&mut doc, "note-body", Some((x + 0.5, y)));
     assert_eq!(
         value(&doc, "note-body"),
-        "Some bold and ~~striked~~ text.\n\n-    Done task."
+        format!("Some bold and ~~striked~~ text.\n\n- {} Done task.", margin_projection::projection::CHECKBOX_SLOT_MONO)
     );
     assert!(
         doc.inner.borrow().get_element_by_id("caret-ink").is_some(),

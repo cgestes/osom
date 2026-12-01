@@ -20,8 +20,11 @@ use margin_core::{
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
-/// 2 ASCII spaces used in monospace prose (~18px slot for a 15×15 square checkbox).
-pub const CHECKBOX_SLOT_MONO: &str = "  ";
+/// What a checkbox shows as under its drawn square: two en spaces, about a
+/// square's width in the monospace prose (two cells, ~18 px for a 15 px
+/// square) and in a proportional font too (two half-ems, where two ASCII
+/// spaces would be half that).
+pub const CHECKBOX_SLOT_MONO: &str = "\u{2002}\u{2002}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditMode {

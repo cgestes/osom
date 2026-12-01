@@ -180,8 +180,11 @@ impl CodeBox {
             lang,
             body_range,
             top,
+            height,
             ..
         } = self;
+        // On a phone they hang under the block, clear of its wrapped code.
+        let top = if writing.phone { top + height + 2.0 } else { top + 5.0 };
         rsx! {
             CodeBlockTools {
                 key: "code-tools-{start}",
@@ -189,7 +192,7 @@ impl CodeBox {
                 start,
                 lang,
                 body_range,
-                top: top + 5.0,
+                top,
             }
         }
     }

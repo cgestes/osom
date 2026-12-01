@@ -1,18 +1,19 @@
-//! A phone's chrome: the bar across the top of a screen with its title and
-//! the way back (`NavBar`), the tabs along the bottom (`TabBar`), and inset
-//! grouped lists (`ListSection`, `ListRow`) on the grouped background
-//! (`--rail`). Sized for a finger: rows at least 44 px tall, text at
+//! A phone's chrome: the bar floating over the top of a screen with its
+//! title and the way back (`NavBar`), the tabs floating over its bottom
+//! (`TabBar`), their controls in glass (`glass`), and inset grouped lists
+//! (`ListSection`, `ListRow`) on the grouped background (`--rail`). Sized for a finger: rows at least 44 px tall, text at
 //! `text-phone` (17 px), and a press shows on the row, not on hover.
 use super::*;
 use crate::prelude::*;
 
-/// The bar across the top of a phone screen. With `back_label`, a chevron
-/// and the screen before's title return to it (`{id}-back`); a sheet puts
-/// its `leading` action there instead (Cancel). The `title` (and a
-/// `subtitle` under it, such as who answers a chat) is centred; leave it
+/// The bar across the top of a phone screen, floating over it: no
+/// background of its own, its controls in glass. With `back_label`, a round
+/// chevron returns to the screen before (`{id}-back`, named "Back to …"); a
+/// sheet puts its `leading` action there instead (Cancel). The `title` (and
+/// a `subtitle` under it, such as who answers a chat) is centred; leave it
 /// empty under a `LargeTitle` until that has scrolled away. `actions` sit
-/// at its end (Done, Create). `edge` rules it off from a page scrolled
-/// under it.
+/// at its end (Done, Create). A screen lays it over its content with a
+/// fade under it (`edge-fade-top`); a sheet puts it on top of its own.
 #[component]
 pub fn NavBar(
     #[props(default)] title: String,
@@ -22,33 +23,30 @@ pub fn NavBar(
     #[props(default)] onback: Option<EventHandler<()>>,
     #[props(default)] leading: Option<Element>,
     #[props(default)] actions: Option<Element>,
-    #[props(default)] edge: bool,
 ) -> Element {
     let back_id = id.as_ref().map(|id| format!("{id}-back"));
     rsx! {
-        header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between h-11 pl-1 pr-2 bg-page border-0 border-b border-solid",
-            class: if edge { "border-line" } else { "border-transparent" },
+        header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between gap-2 h-14 px-3",
             if let Some(leading) = leading {
-                div { class: "relative z-[1] flex items-center", {leading} }
+                div { class: "relative z-[1] flex items-center gap-2", {leading} }
             } else if let (Some(label), Some(onback)) = (back_label.clone(), onback) {
-                button { id: back_id, aria_label: "Back to {label}",
-                    class: "relative z-[1] flex items-center gap-0.5 h-11 min-w-11 max-w-[40%] m-0 p-0 pr-2 border-0 bg-transparent text-accent text-phone cursor-pointer active:opacity-40",
+                button { id: back_id, aria_label: "Back to {label}", title: "{label}",
+                    class: "glass relative z-[1] flex-none flex items-center justify-center w-11 h-11 m-0 p-0 rounded-full text-ink cursor-pointer active:opacity-60 [&>svg]:w-[22px] [&>svg]:h-[22px]",
                     onclick: move |_| onback.call(()),
-                    span { class: "flex-none flex [&>svg]:w-6 [&>svg]:h-6", {Icon::ChevronLeft.svg("")} }
-                    span { class: "truncate", "{label}" }
+                    {Icon::ChevronLeft.svg("")}
                 }
             } else {
                 span {}
             }
             if !title.is_empty() {
-                div { class: "absolute left-24 right-24 top-0 h-11 flex flex-col items-center justify-center pointer-events-none",
+                div { class: "absolute left-24 right-24 top-0 h-14 flex flex-col items-center justify-center pointer-events-none",
                     span { class: "max-w-full truncate text-phone/[1.2] font-semibold text-ink", "{title}" }
                     if !subtitle.is_empty() {
-                        span { class: "max-w-full truncate text-small text-faint", "{subtitle}" }
+                        span { class: "max-w-full truncate text-small text-muted", "{subtitle}" }
                     }
                 }
             }
-            div { class: "relative z-[1] flex items-center text-accent", {actions} }
+            div { class: "relative z-[1] flex items-center gap-2", {actions} }
         }
     }
 }
@@ -85,9 +83,10 @@ pub fn LargeTitle(
     }
 }
 
-/// A 44 px button in a phone bar: an icon (`+`, a pencil), a short mark
-/// such as a space's initial, or a word (`text`: Cancel; Done and Create,
-/// the bar's `primary` action, in bold).
+/// A 44 px glass button in a phone bar: round with an icon (`+`, a pencil)
+/// or a short mark such as a space's initial, or a capsule with a word
+/// (`text`: Cancel). The bar's `primary` action (Done, Create) is filled
+/// with the accent while it can be done.
 #[component]
 pub fn BarButton(
     label: String,
@@ -101,9 +100,10 @@ pub fn BarButton(
 ) -> Element {
     rsx! {
         button { id, disabled, aria_label: "{label}", title: "{label}",
-            class: "flex items-center justify-center min-w-11 h-11 m-0 px-0 border-0 bg-transparent text-accent cursor-pointer active:opacity-40 disabled:text-faint disabled:cursor-default [&>svg]:w-6 [&>svg]:h-6",
-            class: if !text.is_empty() { "px-2 text-phone" },
+            class: "glass flex-none flex items-center justify-center h-11 m-0 p-0 rounded-full text-ink cursor-pointer active:opacity-60 disabled:opacity-45 disabled:cursor-default [&>svg]:w-[22px] [&>svg]:h-[22px]",
+            class: if text.is_empty() { "w-11" } else { "px-4 text-phone" },
             class: if primary { "font-semibold" },
+            class: if primary && !disabled { "!bg-accent !text-on-accent !border-transparent" },
             onclick: move |_| onclick.call(()),
             if !text.is_empty() { "{text}" }
             if let Some(icon) = icon { {icon.svg("")} }
@@ -125,21 +125,23 @@ pub struct TabBarItem {
     pub badge: usize,
 }
 
-/// The tabs along the bottom of a phone screen: an icon over a label, the
-/// selected one in the accent. Like the other bars, it stacks over the page
-/// scrolling under it, so a press on it never reaches a row out of view.
+/// The tabs of a phone, a glass capsule floating over the bottom of the
+/// screen: an icon over a label, the selected one in the accent on a lens.
+/// The shell lays it over the content with a fade under it
+/// (`edge-fade-bottom`); like the other bars it stacks over the page, so a
+/// press on it never reaches a row out of view.
 #[component]
 pub fn TabBar(label: String, items: Vec<TabBarItem>, onselect: EventHandler<usize>) -> Element {
     rsx! {
         nav { aria_label: "{label}", role: "tablist",
-            class: "ui-tabbar relative z-[2] flex-none flex items-stretch h-[50px] px-2 bg-page border-0 border-t border-solid border-line",
+            class: "ui-tabbar glass relative z-[2] flex items-stretch h-[62px] p-1 rounded-full",
             for (i, item) in items.into_iter().enumerate() {
                 button { key: "{item.id}", id: "{item.id}", role: "tab",
                     aria_selected: if item.selected { "true" } else { "false" },
-                    class: "flex-1 flex flex-col items-center justify-center gap-0.5 m-0 p-0 border-0 bg-transparent cursor-pointer text-label font-medium active:opacity-60",
-                    class: if item.selected { "text-accent" } else { "text-faint" },
+                    class: "flex-1 flex flex-col items-center justify-center gap-0.5 m-0 p-0 border-0 rounded-full bg-transparent cursor-pointer text-label font-semibold active:opacity-60",
+                    class: if item.selected { "bg-glass-lens text-accent" } else { "text-ink" },
                     onclick: move |_| onselect.call(i),
-                    span { class: "relative flex [&>svg]:w-[26px] [&>svg]:h-[26px]",
+                    span { class: "relative flex [&>svg]:w-6 [&>svg]:h-6",
                         {item.icon.svg("")}
                         if item.badge > 0 {
                             span { class: "absolute -top-1 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-alert text-on-accent text-small leading-[18px] font-semibold text-center", "{item.badge}" }
@@ -261,20 +263,18 @@ pub fn ActionTile(label: String, icon: Icon, #[props(default)] id: Option<String
     }
 }
 
-/// The bar at the bottom of a phone screen that starts a conversation about
-/// it: a pill that reads like a field ("Ask about Mazda…") and opens the
-/// chat, where the real field is.
+/// What starts a conversation about a phone screen: a glass capsule that
+/// reads like a field ("Ask about Mazda…") and opens the chat, where the real
+/// field is. The screen floats it over its bottom, above the tab bar.
 #[component]
 pub fn AskBar(label: String, #[props(default)] id: Option<String>, onclick: EventHandler<()>) -> Element {
     rsx! {
-        div { class: "relative z-[2] flex-none px-3 py-2 bg-page border-0 border-t border-solid border-line",
-            button { id,
-                class: "flex items-center gap-2.5 w-full h-11 m-0 pl-4 pr-1.5 border border-solid border-line-strong rounded-full bg-surface text-faint text-phone text-left cursor-pointer active:bg-wash",
-                onclick: move |_| onclick.call(()),
-                span { class: "flex-none flex text-accent [&>svg]:w-5 [&>svg]:h-5", {Icon::Spark.svg("")} }
-                span { class: "flex-auto min-w-0 truncate", "{label}" }
-                span { class: "flex-none flex items-center justify-center w-8 h-8 rounded-full bg-rail text-faint [&>svg]:w-4 [&>svg]:h-4", {Icon::Send.svg("")} }
-            }
+        button { id,
+            class: "glass relative z-[2] flex items-center gap-2.5 w-full h-12 m-0 pl-4 pr-1.5 rounded-full text-faint text-phone text-left cursor-pointer active:opacity-80",
+            onclick: move |_| onclick.call(()),
+            span { class: "flex-none flex text-accent [&>svg]:w-5 [&>svg]:h-5", {Icon::Spark.svg("")} }
+            span { class: "flex-auto min-w-0 truncate", "{label}" }
+            span { class: "flex-none flex items-center justify-center w-9 h-9 rounded-full bg-glass-lens text-faint [&>svg]:w-4 [&>svg]:h-4", {Icon::Send.svg("")} }
         }
     }
 }

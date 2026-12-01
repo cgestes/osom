@@ -197,7 +197,8 @@ fn SecretText(
 /// A message box: a field and its send button. Holds its own draft, so
 /// typing re-renders only this. `onsend` receives the text and the field
 /// clears. Without `send_label` the button is an arrow. With `touch` (a
-/// phone), the button stays grey and disabled until there is a draft.
+/// phone), it is a glass capsule, and the button stays grey and disabled
+/// until there is a draft.
 #[component]
 pub fn Composer(
     placeholder: String,
@@ -241,6 +242,8 @@ pub fn Composer(
         }
     };
     let send_cls = if touch { format!("{send_cls} !w-8 !h-8 !rounded-full") } else { send_cls.to_string() };
+    // A phone's composer floats over the conversation, in glass.
+    let frame = if touch { "glass" } else { "border border-solid border-line-strong rounded-lg bg-surface focus-within:border-accent" };
     let layout_cls = if touch {
         "items-end min-h-[42px] py-[4px] pr-[4px] pl-4 !rounded-[21px] !text-phone [&_.ui-field_textarea]:min-h-8 [&_.ui-field_textarea]:py-[5px] [&_.ui-field_input]:h-8 [&_.ui-field_input]:leading-8 [&_.ui-field-ph]:top-[5px] [&_.ui-field-ph]:leading-[1.3]"
     } else if multiline {
@@ -264,7 +267,7 @@ pub fn Composer(
     };
     let btn_text = if stopping { None } else { send_label };
     rsx! {
-        div { class: "flex gap-1.5 border border-solid border-line-strong rounded-lg bg-surface font-sans text-[13px] leading-[1.4] font-normal focus-within:border-accent {layout_cls}",
+        div { class: "flex gap-1.5 font-sans text-[13px] leading-[1.4] font-normal {frame} {layout_cls}",
             TextField { value: draft, placeholder, multiline, id: field_id, onenter: send, onescape }
             Button { id: send_id, label: btn_label, text: btn_text, disabled: inert,
                 icon, variant, class: send_cls, stop: true, onclick: action }

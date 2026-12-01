@@ -280,9 +280,37 @@ textarea.body-editor {
 /* On a phone (`Host::phone`): the page spans the screen with a finger's
    margin and its text is a size up. A touch has no hover to show the
    blocks' drag handles, and the screen has no gutter to hold them. */
-.notebook.phone .paper { max-width: none; margin: 12px 0 0; padding: 0 16px 96px; }
+.notebook.phone .paper { max-width: none; margin: 8px 0 0; padding: 0 20px 24px; }
 .notebook.phone .body-editor, .notebook.phone .prose-block .md-ink { font-size: 16px; line-height: 27px; }
+/* Rich view reads in the interface's sans at 17 px, like the rest of the
+   phone; Live and Source keep the monospace their delimiters line up in.
+   A field draws one font, so its marks follow it as a table cell's do:
+   code in the same face on its tint, bold drawn a touch tighter to keep
+   the regular weight's width. */
+.notebook.phone.rich-mode .body-editor, .notebook.phone.rich-mode .prose-block .md-ink { font-family: var(--body); font-size: 17px; line-height: 26px; }
+.notebook.phone.rich-mode .prose-block .md-ink:is(.code, .code-block) { font-family: inherit; }
+.notebook.phone.rich-mode .prose-block .md-ink.strong { letter-spacing: -0.028em; }
 .notebook.phone :is(.block-handle-anchor, .prose-handles) { display: none; }
+/* Headings a phone's sizes, closer to the text they head. */
+.notebook.phone .note-title, .notebook.phone .title-row .md-ink { min-height: 36px; font-size: 28px; }
+.notebook.phone .note-title.h2, .notebook.phone .title-row .note-title.h2 ~ .md-ink { font-size: 22px; }
+.notebook.phone .note-title.h3, .notebook.phone .title-row .note-title.h3 ~ .md-ink { font-size: 19px; }
+.notebook.phone .note-title.h4, .notebook.phone .title-row .note-title.h4 ~ .md-ink { font-size: 17px; }
+.notebook.phone .section-heading { margin-top: 4px; }
+.notebook.phone .section-heading .note-title.h2 { min-height: 30px; }
+/* Callouts, code and tables share one edge, 9 px out from the text, and a
+   table's cells line their text up with it. */
+.notebook.phone .callout-bg, .notebook.phone .code-bg { left: -9px; right: -9px; }
+.notebook.phone .callout-bar { left: -9px; }
+.notebook.phone .ledger { --ledger-pad: 9px; margin-left: -9px; margin-right: -9px; }
+/* A block of code's tools hang under it, in the blank line that follows:
+   over its first line they would cover the code a phone wraps to the edge. */
+.notebook.phone .code-tools { right: 0; background: transparent; }
+/* A checkbox is a size up, and a finger's tap around it counts: the slot
+   grows by its padding, its background still covering only `[ ]`. */
+.notebook.phone .marker-slot { box-sizing: content-box; padding: 8px; margin: -8px 0 0 -8px; background-clip: content-box; }
+.notebook.phone .marker-face { flex-basis: 18px; width: 18px; height: 18px; }
+.notebook.phone .marker-tick { width: 6px; height: 11px; }
 
 /* Read-only: nothing to drag, insert or reshape. */
 .notebook.read-only .block-handle-anchor,

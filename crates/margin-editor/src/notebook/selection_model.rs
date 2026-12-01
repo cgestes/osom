@@ -141,13 +141,18 @@ pub(super) fn scroll_caret(doc: &mut crate::platform::Document, id: crate::platf
     let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
     let top = origin + caret.y0 / scale;
     let bottom = origin + caret.y1 / scale;
-    // On a phone the page scrolls between the notebook's bars
-    // (`#note-scroll`); elsewhere the window scrolls it.
+    // On a phone the page scrolls under the notebook's floating bars
+    // (`#note-scroll`), whose padding is what they cover; elsewhere the
+    // window scrolls it.
     let window = f64::from(doc.viewport().logical_size().1);
     let scroller = doc.get_element_by_id("note-scroll");
     let (shown_top, shown_bottom) = scroller
-        .and_then(|s| doc.get_client_bounding_rect(s))
-        .map_or((0.0, window), |r| (r.y.max(0.0), (r.y + r.height).min(window)));
+        .and_then(|s| {
+            let r = doc.get_client_bounding_rect(s)?;
+            let pad = doc.get_node(s)?.final_layout().padding;
+            Some(((r.y + f64::from(pad.top)).max(0.0), (r.y + r.height - f64::from(pad.bottom)).min(window)))
+        })
+        .unwrap_or((0.0, window));
     let margin = ((shown_bottom - shown_top) * 0.14).min(52.0);
     let dy = (top - (shown_top + margin)).min(0.0) + (bottom - (shown_bottom - margin)).max(0.0);
     if dy != 0.0

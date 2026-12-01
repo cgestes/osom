@@ -656,8 +656,8 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     let statusbar_pad = if embedded { "px-0" } else { "px-5 max-[650px]:px-3" };
     // On a phone the notebook is the screen: its host's (Osom's page), or the window's.
     let notebook_min_h = match (phone, embedded) {
-        (true, true) => "h-full min-h-0",
-        (true, false) => "h-screen min-h-0",
+        (true, true) => "relative h-full min-h-0 [--screen:var(--page)]",
+        (true, false) => "relative h-screen min-h-0 [--screen:var(--page)]",
         (false, true) => "min-h-0",
         (false, false) => "min-h-screen",
     };
@@ -719,16 +719,18 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     // elsewhere, one bar of tools on top.
     let (top, bottom) = if phone {
         (
-            rsx! { phone::PhoneBar { writing, bar: bar.clone(), menu: host_menu, title: note_title() } },
+            rsx! { div { class: phone::TOP, phone::PhoneBar { writing, bar: bar.clone(), menu: host_menu, title: note_title() } } },
             rsx! {
-                nav { id: "mode-bar", class: phone::TOOLS, aria_label: "Editor tools",
-                    if !read_only {
-                        {mode_switch}
-                        {table_button}
-                        {history}
+                div { class: phone::BOTTOM,
+                    nav { id: "mode-bar", class: phone::TOOLS, aria_label: "Editor tools",
+                        if !read_only {
+                            {mode_switch}
+                            {table_button}
+                            {history}
+                        }
+                        {comments_button}
+                        if !read_only { {restart_button} }
                     }
-                    {comments_button}
-                    if !read_only { {restart_button} }
                 }
             },
         )
@@ -942,7 +944,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                 }
             }
             if phone {
-                div { id: "note-scroll", class: "flex-auto min-h-0 overflow-y-auto flex flex-col", {middle} }
+                div { id: "note-scroll", class: phone::SCROLL, {middle} }
             } else {
                 {middle}
             }
