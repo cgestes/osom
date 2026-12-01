@@ -109,7 +109,7 @@ pub(super) fn NewTopicDialog() -> Element {
     let picker = rsx! {
         Combobox {
             label: "Parent topic",
-            value_label: parent_label,
+            value_label: parent_label.clone(),
             selected: parent.read().clone().unwrap_or_default(),
             items: parent_items,
             open: parent_open(),
@@ -130,6 +130,29 @@ pub(super) fn NewTopicDialog() -> Element {
     };
 
     // On a phone, a sheet: Cancel and Create in its bar, the fields as rows.
+    // Inside pushes the list of topics to pick from, within the sheet.
+    if (ui.phone)() && parent_open() {
+        let here = parent.read().clone().unwrap_or_default();
+        let choices = std::iter::once((String::new(), "Top level".to_string())).chain(folders.iter().cloned());
+        return rsx! {
+            DialogFrame { id: "new-topic-dialog", label: "New topic", onclose: close,
+                margin_ui::NavBar { id: "new-topic-inside", title: "Inside", back_label: "New Topic", onback: move |_| parent_open.set(false) }
+                div { class: "flex-auto min-h-0 overflow-y-auto pb-10 bg-rail",
+                    margin_ui::ListSection { id: "new-topic-parents",
+                        for (value, label) in choices {
+                            margin_ui::ListRow { key: "{value}", id: format!("new-topic-parent-{}", if value.is_empty() { "top" } else { value.as_str() }),
+                                title: label, subtitle: if value.is_empty() { String::new() } else { format!("{value}/") }, chevron: false,
+                                accessory: (value == here).then(|| rsx! { span { class: "flex text-accent [&>svg]:w-5 [&>svg]:h-5", {Icon::Check.svg("")} } }),
+                                onclick: move |_| {
+                                    parent.set((!value.is_empty()).then(|| value.clone()));
+                                    parent_open.set(false);
+                                } }
+                        }
+                    }
+                }
+            }
+        };
+    }
     if (ui.phone)() {
         let saved_as = id.as_ref().map(|id| format!("Saved as {id}/README.md")).unwrap_or_default();
         return rsx! {
@@ -148,7 +171,7 @@ pub(super) fn NewTopicDialog() -> Element {
                         }
                     }
                     margin_ui::ListSection {
-                        margin_ui::ListRow { title: "Inside", chevron: false, accessory: picker }
+                        margin_ui::ListRow { id: "new-topic-parent", title: "Inside", trailing: parent_label, onclick: move |_| parent_open.set(true) }
                     }
                     margin_ui::ListSection { title: "About",
                         div { class: "px-4 py-3 text-phone [&_textarea]:text-phone [&_textarea]:min-h-20 [&_.ui-field-ph]:text-phone",

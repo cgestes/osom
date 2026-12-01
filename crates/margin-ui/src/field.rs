@@ -196,7 +196,8 @@ fn SecretText(
 
 /// A message box: a field and its send button. Holds its own draft, so
 /// typing re-renders only this. `onsend` receives the text and the field
-/// clears. Without `send_label` the button is an arrow.
+/// clears. Without `send_label` the button is an arrow. With `touch` (a
+/// phone), the button stays grey and disabled until there is a draft.
 #[component]
 pub fn Composer(
     placeholder: String,
@@ -220,6 +221,8 @@ pub fn Composer(
         onsend.call(text);
     });
     let stopping = busy && onstop.is_some();
+    let empty = use_memo(move || draft.read().trim().is_empty());
+    let inert = touch && !stopping && empty();
     let (variant, icon, send_cls) = if stopping {
         (
             Variant::Icon,
@@ -229,6 +232,7 @@ pub fn Composer(
     } else {
         match send_label {
             Some(_) => (Variant::Primary, None, "!h-7"),
+            None if inert => (Variant::Icon, Some(Icon::Send), "!w-7 !h-7 !bg-line-strong !text-page !opacity-100"),
             None => (
                 Variant::Icon,
                 Some(Icon::Send),
@@ -262,7 +266,7 @@ pub fn Composer(
     rsx! {
         div { class: "flex gap-1.5 border border-solid border-line-strong rounded-lg bg-surface font-sans text-[13px] leading-[1.4] font-normal focus-within:border-accent {layout_cls}",
             TextField { value: draft, placeholder, multiline, id: field_id, onenter: send, onescape }
-            Button { id: send_id, label: btn_label, text: btn_text,
+            Button { id: send_id, label: btn_label, text: btn_text, disabled: inert,
                 icon, variant, class: send_cls, stop: true, onclick: action }
         }
     }
@@ -342,6 +346,33 @@ mod tests {
     use super::*;
     use blitz_dom::Document;
     use dioxus_native::DioxusDocument;
+
+    #[test]
+    fn a_phones_send_button_waits_for_something_to_send() {
+        use blitz_traits::events::{BlitzImeEvent, UiEvent};
+        fn app() -> Element {
+            rsx! { Composer { placeholder: "Ask", onsend: |_| {}, touch: true, field_id: "ask".to_string(), send_id: "send".to_string() } }
+        }
+        let settle = |doc: &mut DioxusDocument| {
+            for _ in 0..4 {
+                doc.poll(None);
+                doc.inner.borrow_mut().resolve(0.0);
+            }
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), Default::default());
+        doc.initial_build();
+        settle(&mut doc);
+        let disabled = |doc: &DioxusDocument| {
+            let dom = doc.inner.borrow();
+            dom.get_node(dom.get_element_by_id("send").unwrap()).unwrap().attr("disabled".into()).is_some()
+        };
+        assert!(disabled(&doc), "nothing typed, nothing to send");
+        let field = doc.inner.borrow().get_element_by_id("ask").unwrap();
+        doc.inner.borrow_mut().set_focus_to(field);
+        doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit("hi".into())));
+        settle(&mut doc);
+        assert!(!disabled(&doc), "a draft can be sent");
+    }
 
     #[test]
     fn a_secret_field_draws_dots_over_its_text_natively() {

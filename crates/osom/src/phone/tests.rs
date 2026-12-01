@@ -379,6 +379,27 @@ fn a_new_topic_is_a_sheet_with_cancel_and_create_in_its_bar() {
     assert!(!has(&doc, "new-topic-dialog"));
 }
 
+#[test]
+fn a_new_topics_place_is_picked_from_a_list_inside_the_sheet() {
+    use margin_editor::testing::{click, commit_text};
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-new-topic");
+    click(&mut doc, "new-topic-title");
+    commit_text(&mut doc, "Tyres");
+    tap(&mut doc, "new-topic-parent");
+    let list = text(&doc, "new-topic-parents");
+    assert!(list.contains("Top level") && list.contains("Mazda"), "{list}");
+    assert!(!has(&doc, "new-topic-title"), "the list takes the sheet");
+    tap(&mut doc, "new-topic-parent-car");
+    assert!(text(&doc, "new-topic-parent").contains("Mazda"));
+    assert!(text(&doc, "new-topic-dialog").contains("Saved as car/tyres/README.md"));
+    tap(&mut doc, "new-topic-parent");
+    tap(&mut doc, "new-topic-inside-back");
+    assert!(has(&doc, "new-topic-title"), "back keeps the choice");
+    assert!(text(&doc, "new-topic-parent").contains("Mazda"));
+}
+
 /// Paint the phone's setup, Connection and Spaces screens into
 /// `target/phone-shots`. `cargo test -p osom phone_setup_shots -- --ignored`
 #[test]

@@ -11,6 +11,15 @@ fn a_cut_hint_keeps_its_date_and_ends_in_an_ellipsis() {
     assert_eq!(fit("Sebag-Peyrelevade-Kergozou", 10), "Sebag-Pey…");
 }
 
+#[test]
+fn a_gateway_is_named_by_its_machine_and_an_address_stays_whole() {
+    assert_eq!(host("https://box.tail0b.ts.net:8443"), "box :8443");
+    assert_eq!(host("https://box.tail0b.ts.net"), "box");
+    assert_eq!(host("http://127.0.0.1:18845"), "127.0.0.1 :18845");
+    assert_eq!(host("http://[::1]:18845"), "::1 :18845");
+    assert_eq!(host("https://box.tail0b.ts.net:8443/zeroclaw"), "box :8443");
+}
+
 /// Paint the live window for each view into `target/topics-shots`.
 /// `cargo test -p osom topics_shots -- --ignored --nocapture`
 #[test]

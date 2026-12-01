@@ -1071,11 +1071,16 @@ fn Titlebar() -> Element {
     }
 }
 
-/// `https://box.tail0b.ts.net:8443` → `box :8443`.
+/// `https://box.tail0b.ts.net:8443` → `box :8443`. An IP address stays
+/// whole: `http://127.0.0.1:18845` → `127.0.0.1 :18845`.
 fn host(url: &str) -> String {
-    let hostport = url.split("://").nth(1).unwrap_or(url);
-    let (host, port) = hostport.split_once(':').unwrap_or((hostport, ""));
-    let name = host.split('.').next().unwrap_or(host);
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let hostport = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let (host, port) = match hostport.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').map_or((v6, ""), |(h, p)| (h, p.trim_start_matches(':'))),
+        None => hostport.split_once(':').unwrap_or((hostport, "")),
+    };
+    let name = if host.parse::<std::net::IpAddr>().is_ok() { host } else { host.split('.').next().unwrap_or(host) };
     if port.is_empty() { name.into() } else { format!("{name} :{port}") }
 }
 

@@ -520,6 +520,11 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                     }
                     if chat.loading {
                         div { class: "py-6 text-faint", "Loading the conversation…" }
+                    } else if items.is_empty() && !busy() && phone {
+                        div { class: "flex flex-col gap-1 py-12 px-6 text-center",
+                            div { class: "text-phone font-semibold text-ink", "No messages yet" }
+                            div { class: "text-heading/[1.4] text-muted", "Ask {agent_author} below or pick a quick prompt." }
+                        }
                     } else if items.is_empty() && !busy() {
                         div { class: "py-4 text-faint text-small text-center", "No messages yet. Ask {agent_author} below or pick a quick prompt." }
                     }

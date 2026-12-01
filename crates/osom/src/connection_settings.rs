@@ -53,7 +53,8 @@ fn display_gateway_name(active_url: &str, verified: Option<&DiscoveredGateway>) 
         return "Not connected".into();
     }
     let h = gateway_display_host(active_url);
-    h.split('.').next().unwrap_or(&h).to_owned()
+    // The page's own server comes back as the page's whole host: cut it too.
+    if active_url.starts_with('/') { host(&h) } else { h }
 }
 
 /// How the current gateway's line reads: its URL in mono, cut anywhere;
@@ -1373,5 +1374,12 @@ mod tests {
         assert!(!gateway_url_class("").contains("font-mono"), "the hint reads as words");
         assert!(display_gateway_url("").starts_with("Choose a gateway"));
         assert!(gateway_url_class("https://box.tail0.ts.net:8444").contains("font-mono"));
+    }
+
+    #[test]
+    fn an_unverified_gateway_is_named_by_its_machine_or_its_whole_address() {
+        assert_eq!(display_gateway_name("https://box.tail0.ts.net:8444", None), "box :8444");
+        assert_eq!(display_gateway_name("http://127.0.0.1:18845", None), "127.0.0.1 :18845");
+        assert_eq!(display_gateway_name("", None), "Not connected");
     }
 }
