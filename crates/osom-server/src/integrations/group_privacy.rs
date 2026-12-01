@@ -31,12 +31,12 @@ async fn ask(state: &AppState, token: &str) -> Option<bool> {
 }
 
 /// Fill in `reads_groups` for each of the `bots` that is on and whose token
-/// is in ZeroClaw's config in `dir`, asking Telegram for all of them at once.
-pub(super) async fn check(state: &AppState, dir: &std::path::Path, bots: &mut [TelegramChannel]) {
-    let channels: Vec<&str> = bots.iter().filter(|b| b.enabled).map(|b| b.channel.as_str()).collect();
-    let tokens = bot_api::bot_tokens(dir, &channels);
-    let answers = join_all(tokens.iter().map(|(_, token)| ask(state, token))).await;
-    for ((channel, _), answer) in tokens.iter().zip(answers) {
+/// is in `tokens` (`bot_api::bot_tokens`), asking Telegram for all of them
+/// at once.
+pub(super) async fn check(state: &AppState, tokens: &[(String, String)], bots: &mut [TelegramChannel]) {
+    let on: Vec<&(String, String)> = tokens.iter().filter(|(c, _)| bots.iter().any(|b| b.enabled && b.channel.as_str() == c)).collect();
+    let answers = join_all(on.iter().map(|(_, token)| ask(state, token))).await;
+    for ((channel, _), answer) in on.into_iter().zip(answers) {
         if let Some(bot) = bots.iter_mut().find(|b| b.channel.as_str() == channel) {
             bot.reads_groups = answer;
         }

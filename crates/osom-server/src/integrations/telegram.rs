@@ -134,13 +134,10 @@ pub(super) fn inventory(
             Some(TelegramChannel {
                 username: usernames.get(key.as_ref().unwrap_or(&name)).cloned(),
                 people: people(cfg, &channel),
-                names: BTreeMap::new(),
-                channel,
                 bot_id,
                 enabled,
                 unconfirmed: state.is_none(),
-                token_readable: false,
-                reads_groups: None,
+                ..TelegramChannel::new(channel)
             })
         })
         .collect()
@@ -426,7 +423,7 @@ async fn bind_bot(
             "channel_type": "telegram", "alias": channel.alias(), "identity": peer,
             "space_bot": {"agent": agent, "token": token},
         }))).await?;
-        return remember_bot(&state, &id, &agent, channel.as_str(), verified).await;
+        return remember_bot(&state, &id, &agent, channel.as_str(), verified, peer).await;
     }
     let bot_channel = verified.channel.clone();
     let channel = bot_channel.as_str();
@@ -480,18 +477,22 @@ async fn bind_bot(
         field(peer_path, peers),
     ]);
     apply(&state, &device, ops).await?;
-    remember_bot(&state, &id, &agent, channel, verified).await
+    remember_bot(&state, &id, &agent, channel, verified, peer).await
 }
 
+/// Note the bot `verified` on `channel`, and `peer` as who connected it
+/// unless someone did before (Add a person lets in someone else).
 async fn remember_bot(
     state: &AppState,
     id: &str,
     agent: &str,
     channel: &str,
     verified: VerifiedBot,
+    peer: &str,
 ) -> ApiResult<Json<Value>> {
     update_choices(state, id, agent, |s| {
         s.connections.telegram = true;
+        s.telegram_owners.entry(channel.to_owned()).or_insert_with(|| peer.trim().to_owned());
         s.telegram_usernames
             .insert(verified.channel.into(), verified.username.clone());
     })
@@ -543,6 +544,7 @@ pub(super) async fn disconnect(
     telegram_names::forget(&state, &id, &cfg, &agent, body.channel.as_str(), None);
     update_choices(&state, &id, &agent, |s| {
         s.telegram_usernames.remove(body.channel.as_str());
+        s.telegram_owners.remove(body.channel.as_str());
         s.connections.telegram = !s.telegram_usernames.is_empty();
     })
     .await?;
@@ -782,7 +784,7 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
                         person,
                     });
                 }
-                Err(e) => set(ClaimStage::Failed(error_text(e).await)),
+                Err(e) => set(ClaimStage::Failed(error_text(e, "The bot couldn't be connected. Try again.").await)),
             }
             return;
         }
@@ -790,11 +792,12 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
 }
 
 /// The message of an `ApiError`, for a step that finished in the background.
-async fn error_text(e: crate::api::ApiError) -> String {
+/// The message of error `e`, or `fallback` when it has none.
+pub(super) async fn error_text(e: crate::api::ApiError, fallback: &str) -> String {
     use axum::response::IntoResponse;
     let body = axum::body::to_bytes(e.into_response().into_body(), 64 * 1024).await.unwrap_or_default();
     serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|v| v["error"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| "The bot couldn't be connected. Try again.".into())
+        .unwrap_or_else(|| fallback.into())
 }

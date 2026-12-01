@@ -169,7 +169,7 @@ Key dates live in `_planning/README.md`, under `## Key dates ⭐`. Write one lis
 ## Chats and privacy
 
 - **The channel map:** the space README maps each chat to a folder in a table: `| Chat | Channel ID | Folder |`.
-- **Where reminders go:** the space README's `## Reminders → chat` table, `| Folder | Send reminders to | Chat ID |`, sends a folder's reminders to a chat other than its own; its `/` row is the space's default, and a `Chat ID` of `DM` is the DM of the person who connected the bot. The app writes it: change it only when the person asks.
+- **Where reminders go:** the space README's `## Reminders → chat` table, `| Folder | Send reminders to | Chat ID |`, sends a folder's reminders to a chat other than its own; its `/` row is the space's default, and a `Chat ID` of `Telegram DM` is the DM of the person who connected the bot. The app writes it: change it only when the person asks.
 - **Where to write:** a message from a chat edits only the folder its row names, plus `people/`, which any chat may update. If a chat has no row, ask where it belongs, then add the row.
 - **Privacy:** nothing moves between spaces without asking. Nothing leaves a private topic without asking either; its `_agent.md` says when a topic is private.
 

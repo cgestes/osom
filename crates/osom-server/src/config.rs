@@ -207,6 +207,10 @@ pub struct SpaceConfig {
     /// Display names from Telegram getMe, keyed by the actual ZeroClaw channel.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub telegram_usernames: BTreeMap<String, String>,
+    /// Who connected each bot in Osom (a numeric ID or a username), keyed by
+    /// its channel: whose DM the space's reminders go to by default.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub telegram_owners: BTreeMap<String, String>,
     /// Serve this space. `false` archives it; its repository stays.
     pub enabled: bool,
     /// Alias of the agent whose workspace holds the folder.
@@ -226,6 +230,7 @@ impl Default for SpaceConfig {
         Self {
             connections: Default::default(),
             telegram_usernames: Default::default(),
+            telegram_owners: Default::default(),
             enabled: true,
             agent: String::new(),
             review_agent: String::new(),

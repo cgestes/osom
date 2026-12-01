@@ -207,9 +207,8 @@ fn BotRow(
 ) -> Element {
     let test_bot = bot.clone();
     let people = bot.clone();
-    let listed = bot.enabled && !bot.unconfirmed;
-    // Group privacy, when the bot sees only mentions in its groups.
-    let privacy = (listed && bot.reads_groups == Some(false)).then(|| (bot.channel.clone(), bot.display_name()));
+    let listed = bot.runs();
+    let (privacy, name) = (bot.channel.clone(), bot.display_name());
     rsx! {
         div { class: "flex flex-col gap-1.5",
         div { class: "flex flex-wrap items-center gap-1.5",
@@ -240,9 +239,7 @@ fn BotRow(
                     disabled: busy, onclick: move |_| onremove.call(bot.channel.clone()) }
             }
         }
-        if let Some((channel, name)) = privacy {
-            GroupPrivacy { gateway, space_id, channel, name, ondone: onprivacy }
-        }
+        GroupPrivacy { gateway, space_id, channel: privacy, name, reads_groups: bot.reads_groups.filter(|_| listed), ondone: onprivacy }
         if listed {
             BotPeople { bot: people, busy, onaddperson, onremoveperson, onlookup }
         }
@@ -602,5 +599,16 @@ mod tests {
         }));
         render(&mut doc);
         assert!(text(&doc, "pending-google").contains("Check sign-in"));
+    }
+}
+
+/// A bot for the tests: `telegram.osom_bot_<n>`, named `family_osom_bot`,
+/// with `people`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) fn test_bot(n: u64, people: &[&str]) -> TelegramChannel {
+    TelegramChannel {
+        username: Some("family_osom_bot".into()),
+        people: people.iter().map(|p| p.to_string()).collect(),
+        ..TelegramChannel::new(TelegramChannelId::osom_bot(n))
     }
 }

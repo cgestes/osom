@@ -148,14 +148,15 @@ pub struct TopicView {
 
 /// Where a topic's reminders go: Automatic, or the chat its row in the
 /// space README's "Reminders → chat" table names (`osom_topics::Destinations`).
+/// The chats to choose from are the space's: `Workspace::reminder_choices`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReminderChats {
     /// The chat Automatic gives: its linked chat, a parent's, or the
     /// space's default.
     pub automatic: String,
-    /// The chat its own row names (a chat id, or `DM`); `None` for Automatic.
+    /// The chat its own row names (a chat id, or `Telegram DM`); `None` for
+    /// Automatic.
     pub chosen: Option<String>,
-    pub choices: Vec<osom_topics::ChatChoice>,
 }
 
 impl TopicView {
@@ -239,6 +240,8 @@ pub struct Workspace {
     pub telegram: Option<osom_topics::TelegramDm>,
     /// The Telegram groups the agent's bot is in, most recent first.
     pub telegram_groups: Vec<TelegramGroupRow>,
+    /// The chats a topic's reminders can be sent to.
+    pub reminder_choices: Vec<osom_topics::ChatChoice>,
 }
 
 /// A Telegram chat routed to a topic: a row of the channel map.

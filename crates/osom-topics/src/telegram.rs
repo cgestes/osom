@@ -156,6 +156,25 @@ pub fn telegram_dm(sessions: &[Session], agent: &str) -> Option<TelegramDm> {
         .map(|(_, channel, user)| TelegramDm { channel, user })
 }
 
+/// The private chat the bot of `channel` (`telegram.home`) has with
+/// `username`: its id, which is also the person's Telegram id. Telegram
+/// tells no bot the ID behind a username; the bot's DM with them says it.
+pub fn private_chat_with(sessions: &[Session], channel: &str, username: &str) -> Option<String> {
+    let username = username.trim().trim_start_matches('@').to_ascii_lowercase();
+    sessions.iter().find_map(|s| {
+        let (bot, chat) = telegram_chat(s)?;
+        let sender = s.key().to_ascii_lowercase();
+        (bot == channel && !chat.starts_with('-') && sender.ends_with(&format!("_{chat}_{username}"))).then_some(chat)
+    })
+}
+
+/// Whether the bot of `channel` has talked in `chat` (`-100…`, or
+/// `-100…:<topic>` for one of its forum topics).
+pub fn bot_talked_in(sessions: &[Session], channel: &str, chat: &str) -> bool {
+    let chat = chat.split(':').next().unwrap_or(chat);
+    sessions.iter().filter_map(telegram_chat).any(|(bot, c)| bot == channel && c == chat)
+}
+
 /// A Telegram group `agent`'s bot is in, from the sessions there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TelegramGroup {

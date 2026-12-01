@@ -386,9 +386,12 @@ async fn status(
         &space.telegram_usernames,
     );
     telegram_names::attach(&mut telegram, &telegram_names::read(&state.config, &id));
-    telegram_names::mark_readable(&config.zeroclaw.dir(), &mut telegram);
+    bot_api::note_owners(&mut telegram, space);
+    let channels: Vec<&str> = telegram.iter().map(|b| b.channel.as_str()).collect();
+    let tokens = bot_api::bot_tokens(&config.zeroclaw.dir(), &channels);
+    telegram_names::mark_readable(&tokens, &mut telegram);
     if query.telegram_privacy {
-        group_privacy::check(&state, &config.zeroclaw.dir(), &mut telegram).await;
+        group_privacy::check(&state, &tokens, &mut telegram).await;
     }
     let saved = google::read_grant(&state.config, &id)?;
     let current_grant = saved.as_ref().filter(|g| g.agent == agent);

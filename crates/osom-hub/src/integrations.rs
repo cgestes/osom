@@ -98,15 +98,12 @@ impl ZeroClaw {
         let bot = self.save_telegram(id, token, identity).await?;
         let person = identity.trim().trim_start_matches('@').to_owned();
         Ok(TelegramChannel {
-            channel: bot.channel.unwrap_or_else(|| verified.channel.clone()),
             username: Some(bot.username),
-            bot_id: None,
-            enabled: true,
-            unconfirmed: false,
             names: bot.name.map(|name| [(person.clone(), name)].into()).unwrap_or_default(),
-            people: vec![person],
-            token_readable: false,
+            people: vec![person.clone()],
             reads_groups: verified.reads_groups,
+            connected_by: Some(person),
+            ..TelegramChannel::new(bot.channel.unwrap_or_else(|| verified.channel.clone()))
         })
     }
 

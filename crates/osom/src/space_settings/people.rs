@@ -121,15 +121,8 @@ mod tests {
 
     fn bot() -> TelegramChannel {
         TelegramChannel {
-            channel: TelegramChannelId::osom_bot(1),
-            username: Some("family_osom_bot".into()),
-            bot_id: None,
-            enabled: true,
-            unconfirmed: false,
-            people: vec!["4242".into(), "777".into(), "sam_k".into()],
             names: [("4242".to_string(), TelegramName { first: "Zoë".into(), last: "Kim".into(), username: Some("zoe_k".into()) })].into(),
-            token_readable: false,
-            reads_groups: None,
+            ..super::super::test_bot(1, &["4242", "777", "sam_k"])
         }
     }
 

@@ -26,8 +26,18 @@ pub(super) async fn space_bots(state: &AppState, id: &str, device: &Token) -> Ap
         config_for(state, id, device),
         gateway(state, device, Method::GET, "/api/channels", None)
     )?;
-    let usernames = owner(&state.config.get(), id)?.telegram_usernames.clone();
-    Ok(telegram::inventory(&cfg, &agent, &registry, &usernames))
+    let config = state.config.get();
+    let space = owner(&config, id)?;
+    let mut bots = telegram::inventory(&cfg, &agent, &registry, &space.telegram_usernames);
+    note_owners(&mut bots, space);
+    Ok(bots)
+}
+
+/// Who connected each of `bots`, as `space` noted it.
+pub(super) fn note_owners(bots: &mut [TelegramChannel], space: &crate::config::SpaceConfig) {
+    for bot in bots {
+        bot.connected_by = space.telegram_owners.get(bot.channel.as_str()).cloned();
+    }
 }
 
 /// The channels of the `bots` that are on in ZeroClaw; none when there is

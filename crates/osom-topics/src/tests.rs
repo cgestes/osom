@@ -740,3 +740,19 @@ fn a_linked_telegram_group_opens_at_its_general_topic() {
     assert_eq!(group_link("-1000000000000", None), None);
     assert_eq!(group_link("C0CAR000001", None), None);
 }
+
+#[test]
+fn a_bots_private_chat_with_someone_known_by_username() {
+    let session = |key: &str, channel: Option<&str>| Session { session_id: key.into(), channel_id: channel.map(Into::into), ..Default::default() };
+    let sessions = [
+        session("telegram_osom_bot_905_-1005801346517_cgestes", None),
+        session("telegram_telegram_1789202166_cgestes", None),
+        session("telegram_osom_bot_905_1789202166_cgestes", Some("telegram.osom_bot_905")),
+        session("telegram_osom_bot_905_-1005750174301_2_2_cgestes", None),
+    ];
+    assert_eq!(private_chat_with(&sessions, "telegram.osom_bot_905", "@CGestes").as_deref(), Some("1789202166"), "not a group's, nor another bot's");
+    assert_eq!(private_chat_with(&sessions, "telegram.osom_bot_905", "someone"), None);
+    assert!(bot_talked_in(&sessions, "telegram.osom_bot_905", "-1005801346517"));
+    assert!(bot_talked_in(&sessions, "telegram.osom_bot_905", "-1005750174301:2"), "a forum topic's group");
+    assert!(!bot_talked_in(&sessions, "telegram.telegram", "-1005801346517"));
+}

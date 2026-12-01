@@ -186,13 +186,11 @@ pub(super) async fn after_bind(
     Json(done)
 }
 
-/// Mark the `bots` whose token the gateway can read in ZeroClaw's config in
-/// `dir`, so Show names asks for none.
-pub(super) fn mark_readable(dir: &std::path::Path, bots: &mut [TelegramChannel]) {
-    let channels: Vec<&str> = bots.iter().map(|b| b.channel.as_str()).collect();
-    let readable: BTreeSet<String> = bot_api::bot_tokens(dir, &channels).into_iter().map(|(channel, _)| channel).collect();
+/// Mark the `bots` whose token the gateway can read in ZeroClaw's config
+/// (`tokens`, from `bot_api::bot_tokens`), so Show names asks for none.
+pub(super) fn mark_readable(tokens: &[(String, String)], bots: &mut [TelegramChannel]) {
     for bot in bots {
-        bot.token_readable = readable.contains(bot.channel.as_str());
+        bot.token_readable = tokens.iter().any(|(channel, _)| channel == bot.channel.as_str());
     }
 }
 
@@ -281,17 +279,7 @@ mod tests {
     use super::*;
 
     fn bot(channel: &str, bot_id: Option<u64>, username: Option<&str>) -> TelegramChannel {
-        TelegramChannel {
-            channel: TelegramChannelId::parse(channel).expect("telegram.<alias>"),
-            username: username.map(Into::into),
-            bot_id,
-            enabled: true,
-            unconfirmed: false,
-            people: Vec::new(),
-            names: BTreeMap::new(),
-            token_readable: false,
-            reads_groups: None,
-        }
+        TelegramChannel { username: username.map(Into::into), bot_id, ..TelegramChannel::new(TelegramChannelId::parse(channel).expect("telegram.<alias>")) }
     }
 
     #[test]

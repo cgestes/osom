@@ -513,9 +513,9 @@ impl<'a> Cx<'a> {
     /// Where `r`'s pings go, as the Calendar says it.
     fn delivery(&self, r: &Reminder) -> String {
         let d = self.destinations.deliver(model::reminder_folder(&r.source), &r.deliver_to);
-        match d.why {
-            model::Why::Unknown(asked) => format!("{} · “{asked}” is not a known chat", d.label),
-            _ => d.label,
+        match d.unknown {
+            Some(asked) => format!("{} · “{asked}” is not a known chat", d.label),
+            None => d.label,
         }
     }
 }
@@ -620,8 +620,7 @@ fn live_topic(t: &Topic, cx: &Cx) -> TopicView {
         telegram_requested: d.requests.iter().any(|r| r.topic == t.id),
         reminders_to: (t.kind == Kind::Folder).then(|| ReminderChats {
             automatic: cx.destinations.automatic(&t.id).label,
-            chosen: cx.destinations.chosen(&t.id).map(|c| c.chat.clone()),
-            choices: cx.destinations.choices(),
+            chosen: cx.destinations.chosen(&t.id).map(str::to_owned),
         }),
         children: t.children.iter().map(|c| live_topic(c, cx)).collect(),
         ..Default::default()
@@ -723,6 +722,7 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
         general_chat: Vec::new(),
         telegram: model::telegram_dm(&chats.sessions, &live.alias()),
         telegram_groups: telegram_groups(d, chats, &live.alias(), now),
+        reminder_choices: cx.destinations.choices(),
     }
 }
 

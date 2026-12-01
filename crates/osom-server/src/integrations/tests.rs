@@ -273,6 +273,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
         "/api/cron" if method == Method::GET => json!({"jobs": m.cron.lock().unwrap().clone()}),
         "/api/sessions" => json!({"sessions": m.sessions.lock().unwrap().clone()}),
         "/api/cron" => reminder_jobs::added(&m, &bytes),
+        _ if path.starts_with("/api/cron/") && method == Method::PATCH => reminder_jobs::patched(&m, &path["/api/cron/".len()..], &bytes),
         _ if path.starts_with("/api/cron/") && method == Method::DELETE => {
             let id = &path["/api/cron/".len()..];
             m.cron.lock().unwrap().retain(|j| j["id"] != id);

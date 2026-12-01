@@ -8,11 +8,12 @@
 //! row is pinged twice or left out, and none of them names a bot by hand:
 //! a job takes the space's bot as it is when the job is made.
 //!
-//! The jobs are made again after each commit that touches a README or a
-//! `reminders.md`, and every few minutes, so a new bot or a newly linked
-//! chat needs nothing more. A job is replaced by making the new one, then
-//! removing the old: a failure leaves the old one, and the next round
-//! removes any extra copy. A job the user paused stays as it is. Once
+//! A space's jobs are made again after each commit that touches its README
+//! or a `reminders.md` in it, and every space's every few minutes, so a new
+//! bot or a newly linked chat needs nothing more. A job whose rows changed
+//! is changed in place (`PATCH`); one that must post elsewhere is made
+//! again, then the old one removed: a failure leaves the old one, and the
+//! next round removes any extra copy. A job the user paused stays as it is. Once
 //! every open reminder has a job, the hand-written sweeps they replace
 //! (`reminder-sweeper…`) go, and the agent's other jobs that post through a
 //! bot it no longer has post through its bot instead. Jobs written in
@@ -21,15 +22,14 @@
 //!
 //! It runs only with `[reminders] enabled = true` in `server.toml`.
 use super::*;
-use axum::response::IntoResponse;
-use crate::config::{RemindersConfig, ResolvedSpace};
+use crate::config::{RemindersConfig, ResolvedSpace, SpaceConfig};
 use crate::zeroclaw::read_token;
 use osom_integrations::{TelegramChannel, sending_bot};
-use std::collections::BTreeSet;
-use osom_topics::{self as model, Destinations};
-use std::collections::BTreeMap;
+use osom_topics::{self as model, Destinations, Session, bot_talked_in, private_chat_with};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path as FsPath, PathBuf};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 /// What the jobs Osom keeps are called: `osom-reminders <chat id>`.
 const PREFIX: &str = "osom-reminders ";
@@ -39,6 +39,10 @@ const LEGACY: &str = "reminder-sweeper";
 const TOOLS: [&str; 3] = ["file_read", "file_edit", "glob_search"];
 /// How often the jobs are checked when no commit asked.
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// How long a burst of commits is gathered into one round.
+const SETTLE: Duration = Duration::from_secs(2);
+/// What a job id is encoded as in a URL path: all but unreserved characters.
+const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// What a space's jobs need to know of it.
 pub(crate) struct SpaceFacts<'a> {
@@ -49,14 +53,20 @@ pub(crate) struct SpaceFacts<'a> {
     pub root: String,
 }
 
-/// One job to keep: what it is called, when it runs, the chat it posts in
-/// and what the agent is asked.
+/// One job to keep: when it runs, the chat it posts in and what the agent
+/// is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Planned {
-    pub name: String,
     pub schedule: String,
     pub to: String,
     pub prompt: String,
+}
+
+impl Planned {
+    /// What it is called: `osom-reminders <chat id>`.
+    pub fn name(&self) -> String {
+        format!("{PREFIX}{}", self.to)
+    }
 }
 
 /// The minute of the hour a chat's pings go out: the same each day, spread
@@ -96,7 +106,6 @@ pub(crate) fn plan(space: &SpaceFacts, readme: &str, pages: &[(String, String)],
     let jobs = chats
         .into_iter()
         .map(|(chat, (label, rows))| Planned {
-            name: format!("{PREFIX}{chat}"),
             schedule: format!("{} {} * * *", minute(&chat), at.hour.min(23)),
             prompt: prompt(space, &label, model::is_dm(&chat), &rows, &at.timezone),
             to: chat,
@@ -165,48 +174,52 @@ fn read_space(dir: &FsPath) -> std::io::Result<(String, Vec<(String, String)>)> 
     Ok((readme, pages))
 }
 
-/// The keys of ZeroClaw's `sessions` (`GET /api/sessions`).
-fn session_keys(sessions: &Value) -> Vec<&str> {
-    let all = sessions["sessions"].as_array().into_iter().flatten();
-    all.filter_map(|s| s["session_id"].as_str().or_else(|| s["key"].as_str())).collect()
+/// What a round reads of ZeroClaw once, for every space it keeps.
+struct Gateway {
+    cfg: Value,
+    registry: Value,
+    cron: Value,
+    /// Read only when a space needs them: unknown when ZeroClaw can't say.
+    sessions: Vec<Session>,
 }
 
-/// The chat id of the person who connected `bot`: their numeric ID, or for
-/// a `@username`, the private chat the bot has with them, from the keys of
-/// ZeroClaw's sessions (`telegram_<alias>_<chat>_<username>`). Telegram
-/// tells no bot the ID behind a username.
-fn owner_chat(bot: &TelegramChannel, keys: &[&str]) -> Option<String> {
-    let first = bot.owner()?;
-    if model::is_dm(first) {
-        return Some(first.to_owned());
-    }
-    let username = first.trim_start_matches('@');
-    let prefix = format!("telegram_{}_", bot.channel.alias());
-    keys.iter().find_map(|key| {
-        let (chat, user) = key.strip_prefix(&prefix)?.split_once('_')?;
-        (model::is_dm(chat) && user.eq_ignore_ascii_case(username)).then(|| chat.to_owned())
-    })
+/// The space's bots, as Space settings lists them, with who connected each.
+fn space_bots(gw: &Gateway, space: &SpaceConfig) -> Vec<TelegramChannel> {
+    let mut bots = telegram::inventory(&gw.cfg, &space.agent, &gw.registry, &space.telegram_usernames);
+    bot_api::note_owners(&mut bots, space);
+    bots
 }
 
-/// The bot that posts in `chat` (`-100…`, `-100…:2`): of the space's bots
-/// ZeroClaw `runs`, one that has talked there (a session key
-/// `telegram_<alias>_<chat>_…`), else `default`.
-fn bot_for<'a>(chat: &str, runs: &[&'a TelegramChannel], keys: &[&str], default: &'a TelegramChannel) -> &'a TelegramChannel {
-    if runs.len() < 2 {
-        return default;
+/// Whether a space's jobs need ZeroClaw's sessions: it has several bots
+/// (which one is in a chat), or its bot's owner is known by username
+/// (their private chat with it).
+fn asks_sessions(bots: &[TelegramChannel]) -> bool {
+    let owner = sending_bot(bots).and_then(TelegramChannel::owner);
+    bots.iter().filter(|b| b.runs()).count() > 1 || owner.is_some_and(|o| !model::is_dm(o))
+}
+
+/// Read what spaces `ids` need of ZeroClaw, once.
+async fn read_gateway(state: &AppState, token: &Token, ids: &[&str]) -> ApiResult<Gateway> {
+    let (cfg, registry, cron) = tokio::try_join!(
+        gateway(state, token, Method::GET, "/api/config", None),
+        gateway(state, token, Method::GET, "/api/channels", None),
+        gateway(state, token, Method::GET, "/api/cron", None),
+    )?;
+    let mut gw = Gateway { cfg, registry, cron, sessions: Vec::new() };
+    let config = state.config.get();
+    if ids.iter().filter_map(|id| config.spaces.get(*id)).any(|space| asks_sessions(&space_bots(&gw, space))) {
+        let listed = gateway(state, token, Method::GET, "/api/sessions", None).await.unwrap_or_default();
+        gw.sessions = serde_json::from_value(listed["sessions"].clone()).unwrap_or_default();
     }
-    let chat = chat.split(':').next().unwrap_or(chat);
-    let talked = |b: &&TelegramChannel| {
-        let prefix = format!("telegram_{}_{chat}_", b.channel.alias());
-        keys.iter().any(|k| k.starts_with(&prefix))
-    };
-    runs.iter().copied().find(talked).unwrap_or(default)
+    Ok(gw)
 }
 
 /// What changed in ZeroClaw for one space.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Done {
     pub made: Vec<String>,
+    /// Jobs changed in place: their rows, hour or timezone.
+    pub updated: Vec<String>,
     pub removed: Vec<String>,
     /// What Osom leaves to someone: a job it can't remake, or one in
     /// ZeroClaw's `config.toml` to change there.
@@ -217,10 +230,15 @@ fn name(job: &Value) -> &str {
     job["name"].as_str().unwrap_or_default()
 }
 
+/// `/api/cron/<job's id>`.
+fn job_path(job: &Value) -> Option<String> {
+    Some(format!("/api/cron/{}", utf8_percent_encode(job["id"].as_str()?, SEGMENT)))
+}
+
 /// Remove `job` from ZeroClaw.
 async fn remove(state: &AppState, token: &Token, job: &Value, done: &mut Done) -> ApiResult<()> {
-    if let Some(id) = job["id"].as_str() {
-        gateway(state, token, Method::DELETE, &format!("/api/cron/{}", encode(id)), None).await?;
+    if let Some(path) = job_path(job) {
+        gateway(state, token, Method::DELETE, &path, None).await?;
         done.removed.push(name(job).to_owned());
     }
     Ok(())
@@ -248,34 +266,43 @@ fn remade(job: &Value, channel: &str) -> Option<Value> {
     }))
 }
 
-/// Make space `id`'s jobs match what its pages say, as `token`.
-pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> ApiResult<Done> {
+/// Make space `id`'s jobs match what its pages say, as `token`, from what
+/// the round read of ZeroClaw (`gw`).
+async fn keep_space_with(state: &AppState, token: &Token, id: &str, gw: &Gateway) -> ApiResult<Done> {
     let config = state.config.get();
     let at = config.reminders.clone();
     let space = owner(&config, id)?;
     let Some(dir) = ResolvedSpace::resolve(&config, &state.workspaces, id).map(|s| s.dir) else { return Ok(Done::default()) };
-    let bots = bot_api::space_bots(state, id, token).await?;
+    let agent = &gw.cfg["agents"][&space.agent];
+    if !agent.is_object() || agent["enabled"] == false {
+        return Err(fail(StatusCode::CONFLICT, "The space agent is unavailable in ZeroClaw."));
+    }
+    let bots = space_bots(gw, space);
     let Some(bot) = sending_bot(&bots) else { return Ok(Done::default()) };
     let runs: Vec<&TelegramChannel> = bots.iter().filter(|b| b.runs()).collect();
-    // Which bot is in which chat, and the private chat with someone known by
-    // username: asked only when needed, and unknown when ZeroClaw can't say.
-    let asks = runs.len() > 1 || bot.owner().is_some_and(|o| !model::is_dm(o));
-    let sessions = match asks {
-        true => gateway(state, token, Method::GET, "/api/sessions", None).await.unwrap_or_default(),
-        false => Value::Null,
+    // The DM of whoever connected the bot: their ID, or the bot's private chat with them.
+    let person = bot.owner().and_then(|o| match model::is_dm(o) {
+        true => Some(o.to_owned()),
+        false => private_chat_with(&gw.sessions, bot.channel.as_str(), o),
+    });
+    // The bot that posts in a chat: in a space with several, one that has talked there.
+    let bot_for = |chat: &str| {
+        let talked = |b: &&&TelegramChannel| bot_talked_in(&gw.sessions, b.channel.as_str(), chat);
+        runs.iter().find(|b| runs.len() > 1 && talked(b)).copied().unwrap_or(bot)
     };
-    let keys = session_keys(&sessions);
-    let person = owner_chat(bot, &keys);
     let path = space.path.trim_matches('/');
     let facts = SpaceFacts {
         agent: &space.agent,
         title: Some(space.title.trim()).filter(|t| !t.is_empty()).unwrap_or(id),
         root: if path.is_empty() || path == "." { String::new() } else { format!("{path}/") },
     };
-    let (readme, pages) = read_space(&dir).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not read the space ({e}).")))?;
+    let unreadable = |e: String| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not read the space ({e})."));
+    let (readme, pages) = tokio::task::spawn_blocking(move || read_space(&dir))
+        .await
+        .map_err(|e| unreadable(e.to_string()))?
+        .map_err(|e| unreadable(e.to_string()))?;
     let plan = plan(&facts, &readme, &pages, person.as_deref(), &at);
-    let listed = gateway(state, token, Method::GET, "/api/cron", None).await?;
-    let agents: Vec<&Value> = listed["jobs"].as_array().into_iter().flatten().filter(|j| j["agent_alias"] == space.agent.as_str()).collect();
+    let agents: Vec<&Value> = gw.cron["jobs"].as_array().into_iter().flatten().filter(|j| j["agent_alias"] == space.agent.as_str()).collect();
     // A job in ZeroClaw's config.toml comes back on each restart: Osom changes only the others.
     let (jobs, declared): (Vec<&Value>, Vec<&Value>) = agents.into_iter().partition(|j| j["source"] != "declarative");
     let ours = |channel: &str| bots.iter().any(|b| b.channel.as_str() == channel);
@@ -285,37 +312,47 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
     };
     let mut done = Done::default();
     for p in &plan.jobs {
-        let named: Vec<&Value> = jobs.iter().copied().filter(|j| name(j) == p.name).collect();
+        let job_name = p.name();
+        let named: Vec<&Value> = jobs.iter().copied().filter(|j| name(j) == job_name).collect();
         // A job the user paused stays as it is.
         if named.iter().any(|j| j["enabled"] == false) {
             continue;
         }
-        let channel = bot_for(&p.to, &runs, &keys, bot).channel.as_str();
-        let same = |j: &Value| {
+        let channel = bot_for(&p.to).channel.as_str();
+        let posts_there = |j: &Value| j["delivery"]["channel"] == channel && j["delivery"]["to"] == p.to.as_str();
+        let says = |j: &Value| {
             j["schedule"]["expr"] == p.schedule.as_str()
                 && j["schedule"]["tz"] == at.timezone.as_str()
-                // Compared trimmed, so a gateway that trims what it keeps doesn't get a new job each round.
+                // Compared trimmed, so a gateway that trims what it keeps doesn't get a change each round.
                 && j["prompt"].as_str().map(str::trim) == Some(p.prompt.trim())
-                && j["delivery"]["channel"] == channel
-                && j["delivery"]["to"] == p.to.as_str()
         };
-        let kept = named.iter().position(|j| same(j));
-        if kept.is_none() {
-            let body = json!({
-                "agent": space.agent,
-                "name": p.name,
-                "schedule": p.schedule,
-                "tz": at.timezone,
-                "job_type": "agent",
-                "prompt": p.prompt,
-                "delivery": {"mode": "announce", "channel": channel, "to": p.to, "best_effort": true},
-                "allowed_tools": TOOLS,
-                "uses_memory": true,
-            });
-            gateway(state, token, Method::POST, "/api/cron", Some(body)).await?;
-            done.made.push(p.name.clone());
+        let kept = named.iter().position(|j| posts_there(j));
+        match kept.map(|i| named[i]) {
+            Some(job) if !says(job) => {
+                let change = json!({"agent": space.agent, "prompt": p.prompt, "schedule": p.schedule, "tz": at.timezone});
+                if let Some(path) = job_path(job) {
+                    gateway(state, token, Method::PATCH, &path, Some(change)).await?;
+                    done.updated.push(job_name.clone());
+                }
+            }
+            Some(_) => {}
+            None => {
+                let body = json!({
+                    "agent": space.agent,
+                    "name": job_name,
+                    "schedule": p.schedule,
+                    "tz": at.timezone,
+                    "job_type": "agent",
+                    "prompt": p.prompt,
+                    "delivery": {"mode": "announce", "channel": channel, "to": p.to, "best_effort": true},
+                    "allowed_tools": TOOLS,
+                    "uses_memory": true,
+                });
+                gateway(state, token, Method::POST, "/api/cron", Some(body)).await?;
+                done.made.push(job_name.clone());
+            }
         }
-        // Every other copy goes: the one just replaced, or one a failed round left.
+        // Every other copy goes: one that posted elsewhere, or one a failed round left.
         for (i, job) in named.iter().enumerate() {
             if Some(i) != kept {
                 remove(state, token, job, &mut done).await?;
@@ -323,7 +360,7 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
         }
     }
     // Jobs Osom made for chats no reminder goes to any more.
-    for job in jobs.iter().filter(|j| name(j).starts_with(PREFIX) && !plan.jobs.iter().any(|p| p.name == name(j))) {
+    for job in jobs.iter().filter(|j| name(j).starts_with(PREFIX) && !plan.jobs.iter().any(|p| p.name() == name(j))) {
         remove(state, token, job, &mut done).await?;
     }
     // The sweeps they replace, once every open reminder has a job.
@@ -339,7 +376,7 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
         let moved = jobs.iter().any(|j| name(j) == name(job) && ours(j["delivery"]["channel"].as_str().unwrap_or_default()));
         if !moved {
             let to = job["delivery"]["to"].as_str().unwrap_or_default();
-            let Some(body) = remade(job, bot_for(to, &runs, &keys, bot).channel.as_str()) else {
+            let Some(body) = remade(job, bot_for(to).channel.as_str()) else {
                 done.left.push(format!("{} posts through a bot the agent hasn't got; Osom remakes only daily jobs", name(job)));
                 continue;
             };
@@ -358,71 +395,117 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
     Ok(done)
 }
 
-/// Keep every space's jobs, as `token`. What Osom leaves to change in
-/// ZeroClaw's config.toml is said once (`said`).
-async fn keep_all(state: &AppState, token: &Token, said: &mut BTreeSet<String>) {
+/// Make space `id`'s jobs match what its pages say, as `token`.
+#[cfg(test)]
+pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> ApiResult<Done> {
+    let gw = read_gateway(state, token, &[id]).await?;
+    keep_space_with(state, token, id, &gw).await
+}
+
+/// Keep the jobs of the spaces in `only`, or of every space, as `token`,
+/// reading ZeroClaw once. What Osom leaves to change in ZeroClaw's
+/// config.toml is said once (`said`).
+async fn keep_all(state: &AppState, token: &Token, only: Option<&BTreeSet<String>>, said: &mut BTreeSet<String>) {
     let config = state.config.get();
     if !config.reminders.enabled {
         return;
     }
-    let spaces: Vec<String> = config.spaces.iter().filter(|(_, s)| s.enabled).map(|(id, _)| id.clone()).collect();
-    for id in spaces {
-        match keep_space(state, token, &id).await {
+    let ids: Vec<&str> = config
+        .spaces
+        .iter()
+        .filter(|(id, s)| s.enabled && only.is_none_or(|o| o.contains(*id)))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let gw = match read_gateway(state, token, &ids).await {
+        Ok(gw) => gw,
+        Err(e) => return eprintln!("osom-server: reminder jobs not kept: {}", telegram::error_text(e, "ZeroClaw didn't answer").await),
+    };
+    for id in ids {
+        match keep_space_with(state, token, id, &gw).await {
             Ok(done) => {
-                if !done.made.is_empty() || !done.removed.is_empty() {
-                    eprintln!("osom-server: space {id}: reminder jobs made {:?}, removed {:?}", done.made, done.removed);
+                if !done.made.is_empty() || !done.updated.is_empty() || !done.removed.is_empty() {
+                    eprintln!("osom-server: space {id}: reminder jobs made {:?}, updated {:?}, removed {:?}", done.made, done.updated, done.removed);
                 }
                 for note in done.left.into_iter().filter(|n| said.insert(format!("{id}: {n}"))) {
                     eprintln!("osom-server: space {id}: job {note}");
                 }
             }
-            Err(e) => {
-                let response = e.into_response();
-                let status = response.status();
-                let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap_or_default();
-                eprintln!("osom-server: space {id}: reminder jobs not kept ({status}: {})", String::from_utf8_lossy(&body));
-            }
+            Err(e) => eprintln!("osom-server: space {id}: reminder jobs not kept: {}", telegram::error_text(e, "unknown error").await),
         }
     }
 }
 
-/// Whether a commit's `paths` touch what the jobs are made from.
-fn touches(paths: &[String]) -> bool {
-    paths.iter().any(|p| p.ends_with("README.md") || model::is_reminders_page(p))
+/// The spaces a commit touched what their jobs are made from: their root
+/// README, or a reminders page in them. Space paths match in any case.
+pub(crate) fn touched(config: &crate::config::ServerConfig, workspaces: &crate::config::Workspaces, event: &osom_spaces::Event) -> BTreeSet<String> {
+    let real = |p: &FsPath| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let repo = real(&event.repo);
+    config
+        .spaces
+        .keys()
+        .filter_map(|id| {
+            let space = ResolvedSpace::resolve(config, workspaces, id)?;
+            let folder = real(&space.dir).strip_prefix(&repo).ok()?.to_string_lossy().replace('\\', "/");
+            let inside = |p: &str| match folder.as_str() {
+                "" => Some(p.to_owned()),
+                folder => {
+                    let at = format!("{folder}/");
+                    p.get(..at.len()).filter(|head| head.eq_ignore_ascii_case(&at)).map(|_| p[at.len()..].to_owned())
+                }
+            };
+            let feeds = |p: &String| inside(p).is_some_and(|p| p.eq_ignore_ascii_case("README.md") || model::is_reminders_page(&p.to_ascii_lowercase()));
+            event.paths.iter().any(feeds).then(|| id.clone())
+        })
+        .collect()
 }
 
-/// Keep the jobs while the server runs: now, after each commit that
-/// touches a README or a reminders page, and every few minutes. The
-/// server's own ZeroClaw token, in `token_file`, is read each time, so a
-/// later `osom-server pair` is enough.
+/// Keep the jobs while the server runs: every space's now and every few
+/// minutes, and a space's after a commit touches its README or a
+/// reminders page, a burst of commits at once. The server's own ZeroClaw
+/// token, in `token_file`, is read each time, so a later `osom-server
+/// pair` is enough.
 pub async fn run(state: AppState, token_file: PathBuf) {
     let mut commits = state.bus.subscribe();
     let mut tick = tokio::time::interval(EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut said = BTreeSet::new();
     loop {
-        tokio::select! {
-            _ = tick.tick() => {}
+        // `None` keeps every space.
+        let only: Option<BTreeSet<String>> = tokio::select! {
+            _ = tick.tick() => None,
             event = commits.recv() => match event {
-                Ok(e) if touches(&e.paths) => {}
-                Ok(_) => continue,
-                Err(RecvError::Lagged(_)) => {}
+                Ok(first) => {
+                    tokio::time::sleep(SETTLE).await;
+                    let mut events = vec![first];
+                    let mut lagged = false;
+                    loop {
+                        match commits.try_recv() {
+                            Ok(e) => events.push(e),
+                            Err(TryRecvError::Lagged(_)) => lagged = true,
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Closed) => return,
+                        }
+                    }
+                    let config = state.config.get();
+                    let spaces: BTreeSet<String> = events.iter().flat_map(|e| touched(&config, &state.workspaces, e)).collect();
+                    match (lagged, spaces.is_empty()) {
+                        (true, _) => None,
+                        (false, true) => continue,
+                        (false, false) => Some(spaces),
+                    }
+                }
+                Err(RecvError::Lagged(_)) => None,
                 Err(RecvError::Closed) => return,
             },
-        }
+        };
         if let Some(token) = read_token(&token_file) {
-            keep_all(&state, &Token(token), &mut said).await;
+            keep_all(&state, &Token(token), only.as_ref(), &mut said).await;
         }
+        tick.reset();
     }
-}
-
-fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -445,7 +528,7 @@ mod tests {
         let at = RemindersConfig::default();
         let Plan { jobs, waiting } = plan(&facts(), readme, &pages, Some("1789202166"), &at);
         assert_eq!(waiting, 0);
-        let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+        let names: Vec<String> = jobs.iter().map(Planned::name).collect();
         assert_eq!(names, ["osom-reminders -1005750174301:2", "osom-reminders 1789202166"]);
         let trips = &jobs[0];
         assert_eq!(trips.to, "-1005750174301:2", "a forum topic keeps its thread");
@@ -462,45 +545,6 @@ mod tests {
         assert!(!RemindersConfig::default().enabled, "off until a server turns it on");
     }
 
-    fn bot(id: u64, people: &[&str]) -> TelegramChannel {
-        TelegramChannel {
-            channel: osom_integrations::TelegramChannelId::osom_bot(id),
-            username: None,
-            bot_id: None,
-            enabled: true,
-            unconfirmed: false,
-            people: people.iter().map(|p| p.to_string()).collect(),
-            names: Default::default(),
-            token_readable: true,
-            reads_groups: None,
-        }
-    }
-
-    #[test]
-    fn the_owners_dm_is_their_id_or_the_bots_private_chat_with_them() {
-        let sessions = json!({"sessions": [
-            {"session_id": "telegram_osom_bot_905_-1005801346517_cgestes"},
-            {"session_id": "telegram_telegram_1789202166_cgestes"},
-            {"key": "telegram_osom_bot_905_1789202166_cgestes"},
-        ]});
-        let keys = session_keys(&sessions);
-        assert_eq!(owner_chat(&bot(905, &["4242", "cgestes"]), &keys).as_deref(), Some("4242"), "a numeric ID is the chat");
-        assert_eq!(owner_chat(&bot(905, &["@CGestes"]), &keys).as_deref(), Some("1789202166"), "the bot's own private chat, not a group's or another bot's");
-        assert_eq!(owner_chat(&bot(905, &["someone"]), &keys), None, "no chat with them yet");
-        assert_eq!(owner_chat(&bot(905, &[]), &keys), None);
-    }
-
-    #[test]
-    fn a_chat_goes_through_a_bot_that_has_talked_there() {
-        let (first, second) = (bot(1, &[]), bot(2, &[]));
-        let runs = [&first, &second];
-        let keys = ["telegram_osom_bot_2_-1005801346517_cgestes", "telegram_osom_bot_2_-1005750174301_2_2_cgestes"];
-        assert_eq!(bot_for("-1005801346517", &runs, &keys, &first).channel, second.channel);
-        assert_eq!(bot_for("-1005750174301:2", &runs, &keys, &first).channel, second.channel, "a forum topic's group");
-        assert_eq!(bot_for("-1001", &runs, &keys, &first).channel, first.channel, "no bot has talked there: the first");
-        assert_eq!(bot_for("-1005801346517", &[&first], &keys, &first).channel, first.channel, "one bot: no need to ask");
-    }
-
     #[test]
     fn a_space_that_cant_be_read_fails_rather_than_reads_empty() {
         let dir = tempfile::tempdir().unwrap();
@@ -510,17 +554,20 @@ mod tests {
     }
 
     #[test]
-    fn a_chats_minute_stays_the_same_and_inside_the_hour() {
+    fn a_chats_minute_is_inside_the_hour() {
         for chat in ["-1001", "1789202166", "-1005750174301:2"] {
-            assert_eq!(minute(chat), minute(chat));
             assert!(minute(chat) < 60 && minute(chat) % 5 == 0);
         }
     }
 
     #[test]
-    fn commits_to_a_readme_or_reminders_page_ask_for_the_jobs() {
-        assert!(touches(&["space/car/reminders.md".into()]));
-        assert!(touches(&["space/README.md".into()]));
-        assert!(!touches(&["space/car/notes/2026-12-01.md".into()]));
+    fn a_bot_whose_owner_is_known_by_username_or_one_of_several_asks_for_sessions() {
+        let bot = |n: u64, people: &[&str]| TelegramChannel {
+            people: people.iter().map(|p| p.to_string()).collect(),
+            ..TelegramChannel::new(osom_integrations::TelegramChannelId::osom_bot(n))
+        };
+        assert!(!asks_sessions(&[bot(1, &["4242"])]));
+        assert!(asks_sessions(&[bot(1, &["@cgestes"])]), "their private chat says who they are");
+        assert!(asks_sessions(&[bot(1, &["4242"]), bot(2, &[])]), "which bot is in a chat");
     }
 }

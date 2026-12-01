@@ -294,8 +294,8 @@ fn the_calendar_says_which_chat_each_reminder_goes_to() {
     };
     assert_eq!(
         sent_to("car"),
-        ["Telegram · Car", "Telegram DM · Sam", "Telegram DM · Sam · “Moon group” is not a known chat"],
-        "a blank row goes to the topic's chat, `Telegram DM` to the default DM"
+        ["Telegram · Car", "Telegram DM", "Telegram DM · Sam · “Moon group” is not a known chat"],
+        "a blank row goes to the topic's chat, `Telegram DM` to whoever connected the bot, an unknown chat to the default"
     );
     assert_eq!(sent_to("house"), ["Telegram DM · Sam"], "a topic with no chat gets the space's default");
 
@@ -303,7 +303,7 @@ fn the_calendar_says_which_chat_each_reminder_goes_to() {
     let picker = |id: &str| live_topic(data.topics.iter().find(|t| t.id == id).unwrap(), &cx).reminders_to.unwrap();
     let car = picker("car");
     assert_eq!((car.automatic.as_str(), car.chosen), ("Telegram · Car", None));
-    let labels: Vec<String> = car.choices.into_iter().map(|c| c.label).collect();
+    let labels: Vec<String> = cx.destinations.choices().into_iter().map(|c| c.label).collect();
     assert_eq!(labels, ["Telegram DM", "Telegram DM · Sam", "Telegram · Car"]);
     assert_eq!(picker("house").automatic, "Telegram DM · Sam");
 }

@@ -21,7 +21,7 @@ pub(super) struct QueuedAsk {
 
 /// Change the space README and save it on the version read; `edit` returns
 /// `None` when there is nothing to change.
-pub(crate) async fn edit_readme(space: &hub::Space, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
+async fn edit_readme(space: &hub::Space, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
     let page = space.read_optional("README.md").await?;
     let (text, etag) = page.map(|p| (p.text, p.etag)).unwrap_or_default();
     if let Some(changed) = edit(&text) {
@@ -52,7 +52,7 @@ pub(super) fn act(
 
 /// Change the space README as `act` runs a job. The window rereads the
 /// README once it is saved.
-fn change_readme(
+pub(crate) fn change_readme(
     ui: Ui,
     busy: Signal<bool>,
     notice: Signal<Option<String>>,
@@ -118,6 +118,8 @@ pub(super) fn TopicTelegram(
     links: Vec<TelegramLink>,
     requested: bool,
     #[props(default)] reminders: Option<ReminderChats>,
+    /// The space's chats its reminders can go to.
+    #[props(default)] choices: Vec<model::ChatChoice>,
 ) -> Element {
     let ui = use_context::<Ui>();
     let busy = use_signal(|| false);
@@ -237,13 +239,15 @@ pub(super) fn TopicTelegram(
             }
             if let Some(reminders) = reminders {
                 MenuSeparator {}
-                RemindersTo { topic: id.clone(), reminders, busy: busy(),
-                    onchoose: move |(topic, to): (String, Option<model::ChatChoice>)| {
-                        change_readme(ui, busy, notice, move |text| {
-                            let to = to.as_ref().map(|c| (c.label.as_str(), c.chat.as_str()));
-                            let changed = model::set_reminder_chat(text, &topic, to);
-                            (changed != text).then_some(changed)
-                        }, || {});
+                RemindersTo { reminders, choices, busy: busy(),
+                    onchoose: {
+                        let topic = id.clone();
+                        move |to: Option<model::ChatChoice>| {
+                            let topic = topic.clone();
+                            change_readme(ui, busy, notice, move |text| {
+                                model::set_reminder_chat(text, &topic, to.as_ref().map(|c| (c.label.as_str(), c.chat.as_str())))
+                            }, || {});
+                        }
                     },
                 }
             }
@@ -259,11 +263,11 @@ pub(super) fn TopicTelegram(
 /// it can choose. The chosen one has a check.
 #[component]
 fn RemindersTo(
-    topic: String,
     reminders: ReminderChats,
+    choices: Vec<model::ChatChoice>,
     busy: bool,
-    /// The topic, and the chat it chose; `None` for Automatic.
-    onchoose: EventHandler<(String, Option<model::ChatChoice>)>,
+    /// The chat chosen; `None` for Automatic.
+    onchoose: EventHandler<Option<model::ChatChoice>>,
 ) -> Element {
     let automatic = reminders.chosen.is_none();
     let mark = |chosen: bool| chosen.then_some(Icon::Check);
@@ -272,18 +276,16 @@ fn RemindersTo(
         div { id: "topic-reminders-to", role: "listbox", aria_label: "Where this topic's reminders go",
             MenuItem { id: "topic-reminders-automatic", label: format!("Automatic · {}", reminders.automatic),
                 icon: mark(automatic), option: true, selected: automatic, disabled: busy,
-                onclick: {
-                    let topic = topic.clone();
-                    move |_| if !automatic { onchoose.call((topic.clone(), None)) }
-                } }
-            for choice in reminders.choices {
+                onclick: move |_| if !automatic { onchoose.call(None) } }
+            for choice in choices {
                 {
                     let chosen = reminders.chosen.as_deref() == Some(choice.chat.as_str());
-                    let topic = topic.clone();
+                    // An id has no space: the DM's is `dm`.
+                    let id = if choice.chat == model::DM { "dm".to_owned() } else { choice.chat.clone() };
                     rsx! {
-                        MenuItem { key: "{choice.chat}", id: format!("topic-reminders-{}", choice.chat), label: choice.label.clone(),
+                        MenuItem { key: "{choice.chat}", id: format!("topic-reminders-{id}"), label: choice.label.clone(),
                             icon: mark(chosen), option: true, selected: chosen, disabled: busy,
-                            onclick: move |_| if !chosen { onchoose.call((topic.clone(), Some(choice.clone()))) } }
+                            onclick: move |_| if !chosen { onchoose.call(Some(choice.clone())) } }
                     }
                 }
             }

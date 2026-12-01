@@ -31,7 +31,7 @@ enum Step {
     /// or when the Start link can't be used.
     Access(VerifiedBot),
     /// The Start tap connected `person`, and the bot greeted them.
-    Connected { username: String, person: String, bot: VerifiedBot },
+    Connected { person: String, bot: VerifiedBot },
     Test(TelegramChannel),
 }
 
@@ -224,7 +224,8 @@ fn StartTap(
     space_id: String,
     bot: VerifiedBot,
     link: String,
-    onconnected: EventHandler<(String, String)>,
+    /// Who tapped Start, as Telegram names them.
+    onconnected: EventHandler<String>,
     onrenew: EventHandler<()>,
 ) -> Element {
     let mut state = use_signal(|| None::<TelegramClaim>);
@@ -236,8 +237,8 @@ fn StartTap(
                 hub::pause(std::time::Duration::from_secs(2)).await;
                 let Some(live) = gateway() else { continue };
                 match live.zc.telegram_claim(&id).await {
-                    Ok(Some(TelegramClaim::Connected { username, person, .. })) => {
-                        onconnected.call((username, person));
+                    Ok(Some(TelegramClaim::Connected { person, .. })) => {
+                        onconnected.call(person);
                         break;
                     }
                     Ok(Some(other)) => state.set(Some(other)),
@@ -307,8 +308,8 @@ fn TestChat(
     let mut checking = use_signal(|| false);
     let mut result = use_signal(|| None::<(String, Tone)>);
     let account = test_account(&bot, &sender);
-    // Group privacy, when the bot sees only mentions in its groups.
-    let privacy = (bot.reads_groups == Some(false)).then(|| (space_id.clone(), bot.channel.clone(), bot.display_name()));
+    let (privacy, name, reads_groups) = (bot.channel.clone(), bot.display_name(), bot.reads_groups);
+    let privacy_space = space_id.clone();
     rsx! {
         if let Some(name) = &bot.username {
             p { class: GUIDE_TEXT, "@{name} is connected. Open its private chat from {account}." }
@@ -346,9 +347,7 @@ fn TestChat(
             Button { label: "I received a reply", text: "I received a reply", icon: Icon::Check, onclick: move |_| onfinish.call(()) }
         }
         if let Some((text, tone)) = result() { Banner { text, tone } }
-        if let Some((space_id, channel, name)) = privacy {
-            GroupPrivacy { gateway, space_id, channel, name, ondone: move |_| onchanged.call(()) }
-        }
+        GroupPrivacy { gateway, space_id: privacy_space, channel: privacy, name, reads_groups, ondone: move |_| onchanged.call(()) }
     }
 }
 
@@ -497,10 +496,10 @@ pub(crate) fn TelegramOnboarding(
             let space_id = space.id.clone();
             (
                 rsx! { StartTap { key: "{link}", gateway, space_id: space.id.clone(), bot, link,
-                    onconnected: move |(username, person): (String, String)| {
+                    onconnected: move |person: String| {
                         token.set(String::new());
                         onconnected.call(());
-                        step.set(Step::Connected { username, person, bot: verified.clone() });
+                        step.set(Step::Connected { person, bot: verified.clone() });
                     },
                     onrenew: move |_| { step.set(Step::Token { existing: false }); advance.call(()); },
                 } },
@@ -516,7 +515,8 @@ pub(crate) fn TelegramOnboarding(
                 }),
             )
         }
-        Step::Connected { username, person, bot } => {
+        Step::Connected { person, bot } => {
+            let username = bot.username.clone();
             let url = model::bot_link(&username);
             let title = space.display_title().to_owned();
             let name = format!("@{username}");
@@ -529,10 +529,8 @@ pub(crate) fn TelegramOnboarding(
                         Button { id: "telegram-done", label: "Done", variant: Variant::Primary,
                             onclick: move |_| onclose.call(Some(format!("@{username} is connected."))) }
                     }
-                    if bot.reads_groups == Some(false) {
-                        GroupPrivacy { gateway, space_id: space.id.clone(), channel: bot.channel, name,
-                            ondone: move |_| onconnected.call(()) }
-                    }
+                    GroupPrivacy { gateway, space_id: space.id.clone(), channel: bot.channel, name, reads_groups: bot.reads_groups,
+                        ondone: move |_| onconnected.call(()) }
                     p { class: "m-0 text-small leading-relaxed text-muted", "To let someone else chat with the bot, choose Add bot again and enter their username." }
                 },
                 None,
@@ -620,17 +618,7 @@ mod tests {
 
     #[test]
     fn the_chat_test_names_who_writes_first() {
-        let mut bot = TelegramChannel {
-            channel: TelegramChannelId::osom_bot(1),
-            username: Some("family_osom_bot".into()),
-            bot_id: None,
-            enabled: true,
-            unconfirmed: false,
-            people: vec!["4242".into()],
-            names: Default::default(),
-            token_readable: false,
-            reads_groups: None,
-        };
+        let mut bot = super::super::test_bot(1, &["4242"]);
         assert_eq!(test_account(&bot, "4242"), "the account with Telegram ID 4242");
         assert_eq!(test_account(&bot, ""), "the account with Telegram ID 4242", "the bot's only person");
         bot.names.insert("4242".into(), hub::TelegramName { first: "Sam".into(), last: "Kim".into(), username: None });

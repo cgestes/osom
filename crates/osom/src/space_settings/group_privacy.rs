@@ -23,17 +23,22 @@ fn done_text(name: &str) -> String {
 }
 
 /// Shown while `channel`'s bot (`name`, such as `@family_osom_bot`) doesn't
-/// read every message in its groups. `ondone` hears what to tell once it
-/// does, so the place showing it can say so and read its bots again.
+/// read every message in its groups (`reads_groups` is `Some(false)`).
+/// `ondone` hears what to tell once it does, so the place showing it can
+/// say so and read its bots again.
 #[component]
 pub(super) fn GroupPrivacy(
     gateway: Signal<Option<Live>>,
     space_id: String,
     channel: TelegramChannelId,
     name: String,
+    reads_groups: Option<bool>,
     ondone: EventHandler<String>,
 ) -> Element {
     let mut change = use_signal(|| Change::NotAsked);
+    if reads_groups != Some(false) && *change.peek() != Change::Done {
+        return rsx! {};
+    }
     let text = done_text(&name);
     // One per bot: a space can have several bots that see only mentions.
     let id = format!("telegram-group-privacy-{channel}");
@@ -87,17 +92,7 @@ mod tests {
     use margin_editor::testing::{has, open, render, tap, text};
 
     fn bot(reads_groups: Option<bool>) -> TelegramChannel {
-        TelegramChannel {
-            channel: TelegramChannelId::osom_bot(1),
-            username: Some("family_osom_bot".into()),
-            bot_id: None,
-            enabled: true,
-            unconfirmed: false,
-            people: vec!["4242".into()],
-            names: Default::default(),
-            token_readable: true,
-            reads_groups,
-        }
+        TelegramChannel { token_readable: true, reads_groups, ..super::super::test_bot(1, &["4242"]) }
     }
 
     #[test]

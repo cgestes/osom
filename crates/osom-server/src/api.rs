@@ -589,6 +589,7 @@ async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> 
     let space = SpaceConfig {
         connections: body.connections,
         telegram_usernames: Default::default(),
+        telegram_owners: Default::default(),
         enabled: true,
         agent,
         review_agent,

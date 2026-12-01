@@ -165,7 +165,7 @@ pub fn folder_routes(readme: &str) -> Vec<Route> {
 }
 
 /// `md` with `splices` applied; they must not overlap.
-fn spliced(md: &str, mut splices: Vec<Splice>) -> String {
+pub(crate) fn spliced(md: &str, mut splices: Vec<Splice>) -> String {
     splices.sort_by_key(|s| std::cmp::Reverse(s.range.start));
     let mut out = md.to_string();
     for s in splices {
@@ -174,11 +174,43 @@ fn spliced(md: &str, mut splices: Vec<Splice>) -> String {
     out
 }
 
+/// A table row's line: `| a | b |`.
+pub(crate) fn row_line(cells: &[String]) -> String {
+    format!("| {} |", cells.join(" | "))
+}
+
+/// The splice that adds `cells` as a row at the end of `table`.
+pub(crate) fn append_row(md: &str, table: &table::Table, cells: &[String]) -> Splice {
+    Splice::new(table.range.end..table.range.end, format!("{}{}", table::eol(md), row_line(cells)))
+}
+
+/// `md` with a `## heading` section at its end: `intro` when given, then a
+/// table with `header` and one row of `cells`.
+pub(crate) fn append_section(md: &str, heading: &str, intro: Option<&str>, header: &[&str], cells: &[String]) -> String {
+    let eol = table::eol(md);
+    let mut out = md.trim_end().to_string();
+    if !out.is_empty() {
+        out.push_str(eol);
+        out.push_str(eol);
+    }
+    let mut lines = vec![format!("## {heading}"), String::new()];
+    if let Some(intro) = intro {
+        lines.extend([intro.to_owned(), String::new()]);
+    }
+    lines.push(row_line(&header.iter().map(|h| h.to_string()).collect::<Vec<_>>()));
+    lines.push(format!("|{}|", header.iter().map(|h| "-".repeat(h.len() + 2)).collect::<Vec<_>>().join("|")));
+    lines.push(row_line(cells));
+    for line in lines {
+        out.push_str(&line);
+        out.push_str(eol);
+    }
+    out
+}
+
 /// The README with a row routing `channel` to `topic`: at the end of the
 /// first channel map, or in a new `Channel → folder map` section.
 pub fn add_route(readme: &str, label: &str, channel: &str, topic: &str) -> String {
     let folder = format!("`{topic}/`");
-    let eol = table::eol(readme);
     if let Some((table, cols, _)) = maps(readme).into_iter().next() {
         let cells: Vec<String> = (0..table.width())
             .map(|c| match c {
@@ -188,20 +220,10 @@ pub fn add_route(readme: &str, label: &str, channel: &str, topic: &str) -> Strin
                 _ => String::new(),
             })
             .collect();
-        let line = format!("{eol}| {} |", cells.join(" | "));
-        return spliced(readme, vec![Splice::new(table.range.end..table.range.end, line)]);
+        return spliced(readme, vec![append_row(readme, &table, &cells)]);
     }
-    let mut out = readme.trim_end().to_string();
-    if !out.is_empty() {
-        out.push_str(eol);
-        out.push_str(eol);
-    }
-    let row = format!("| {} | {} | {} |", table::cell_value(label), table::cell_value(channel), folder);
-    for line in [&format!("## {CHANNEL_MAP}"), "", "| Chat | Channel ID | Folder |", "|------|------------|--------|", &row] {
-        out.push_str(line);
-        out.push_str(eol);
-    }
-    out
+    let cells = [table::cell_value(label), table::cell_value(channel), folder];
+    append_section(readme, CHANNEL_MAP, None, &["Chat", "Channel ID", "Folder"], &cells)
 }
 
 /// The Chat label Osom writes for a Telegram group it knows no name of.

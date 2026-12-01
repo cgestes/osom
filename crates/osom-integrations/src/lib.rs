@@ -662,6 +662,10 @@ pub struct TelegramChannel {
     /// group. `None` when the gateway couldn't ask Telegram.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads_groups: Option<bool>,
+    /// The person who connected the bot in Osom, as the gateway noted it
+    /// (a numeric ID or a username); `None` for a bot added elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_by: Option<String>,
 }
 
 /// A Telegram account as Telegram shows it: the name its owner chose, and
@@ -721,15 +725,34 @@ pub fn sending_bot(bots: &[TelegramChannel]) -> Option<&TelegramChannel> {
 }
 
 impl TelegramChannel {
+    /// A bot ZeroClaw runs on `channel`, with no one let in yet.
+    pub fn new(channel: TelegramChannelId) -> Self {
+        Self {
+            channel,
+            username: None,
+            bot_id: None,
+            enabled: true,
+            unconfirmed: false,
+            people: Vec::new(),
+            names: BTreeMap::new(),
+            token_readable: false,
+            reads_groups: None,
+            connected_by: None,
+        }
+    }
+
     /// Whether ZeroClaw runs the bot: it is on, and ZeroClaw confirmed it.
     pub fn runs(&self) -> bool {
         self.enabled && !self.unconfirmed
     }
 
-    /// The person who connected the bot: the first of its people, a numeric
-    /// ID or a username.
+    /// The person who connected the bot, as one of its people: who the
+    /// gateway noted (`connected_by`) while they can still chat with it,
+    /// else its first person.
     pub fn owner(&self) -> Option<&str> {
-        self.people.first().map(|p| p.trim()).filter(|p| !p.is_empty())
+        let same = |a: &str, b: &str| a.trim().trim_start_matches('@').eq_ignore_ascii_case(b.trim().trim_start_matches('@'));
+        let noted = self.connected_by.as_deref().and_then(|by| self.people.iter().find(|p| same(p, by)));
+        noted.or(self.people.first()).map(|p| p.trim()).filter(|p| !p.is_empty())
     }
 
     pub fn display_name(&self) -> String {
@@ -987,15 +1010,9 @@ mod tests {
         assert_eq!(name("", "", None).display(), None);
 
         let mut bot = TelegramChannel {
-            channel: TelegramChannelId::osom_bot(1),
             username: Some("family_bot".into()),
-            bot_id: None,
-            enabled: true,
-            unconfirmed: false,
             people: vec!["1789202166".into(), "4242".into(), "sam_k".into()],
-            names: BTreeMap::new(),
-            token_readable: false,
-            reads_groups: None,
+            ..TelegramChannel::new(TelegramChannelId::osom_bot(1))
         };
         assert!(bot.has_unnamed_ids());
         bot.names.insert("1789202166".into(), name("Zoë", "Kim", Some("zoe_k")));
@@ -1005,5 +1022,19 @@ mod tests {
         assert!(bot.has_unnamed_ids());
         bot.names.insert("4242".into(), name("", "", Some("four")));
         assert!(!bot.has_unnamed_ids());
+    }
+
+    #[test]
+    fn a_bots_owner_is_who_connected_it_while_they_can_chat_with_it() {
+        let bot = |people: &[&str], by: Option<&str>| TelegramChannel {
+            people: people.iter().map(|p| p.to_string()).collect(),
+            connected_by: by.map(Into::into),
+            ..TelegramChannel::new(TelegramChannelId::osom_bot(1))
+        };
+        assert_eq!(bot(&["4242", "cgestes"], Some("@CGestes")).owner(), Some("cgestes"), "not whoever sorts first");
+        assert_eq!(bot(&["4242", "cgestes"], Some("gone")).owner(), Some("4242"), "removed since: the first person");
+        assert_eq!(bot(&["4242"], None).owner(), Some("4242"), "a bot added elsewhere");
+        assert_eq!(bot(&[], Some("cgestes")).owner(), None);
+        assert_eq!(sending_bot(&[TelegramChannel { unconfirmed: true, ..bot(&["1"], None) }]), None);
     }
 }

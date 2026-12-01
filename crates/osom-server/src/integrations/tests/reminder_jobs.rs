@@ -21,6 +21,18 @@ pub(super) fn added(m: &Mock, body: &[u8]) -> Value {
     job
 }
 
+/// The mock's answer to `PATCH /api/cron/{id}`: the job, with its prompt,
+/// schedule and timezone changed as asked.
+pub(super) fn patched(m: &Mock, id: &str, body: &[u8]) -> Value {
+    let body: Value = serde_json::from_slice(body).unwrap();
+    let mut cron = m.cron.lock().unwrap();
+    let job = cron.iter_mut().find(|j| j["id"] == id).expect("a job to change");
+    assert_eq!(body["agent"], job["agent_alias"]);
+    job["prompt"] = body["prompt"].clone();
+    job["schedule"] = json!({"kind": "cron", "expr": body["schedule"], "tz": body["tz"]});
+    json!({"status": "ok", "job": job})
+}
+
 /// A job as ZeroClaw lists it, posting to `to` through `channel`.
 fn job(id: &str, agent: &str, name: &str, schedule: Value, channel: &str, to: &str) -> Value {
     json!({
@@ -67,6 +79,11 @@ impl Fixture {
         (done.made, done.removed)
     }
 
+    /// The names of the jobs, sorted by agent then name.
+    fn names(&self) -> Vec<String> {
+        self.jobs().into_iter().map(|j| j.1).collect()
+    }
+
     /// Connect the fixture bot, allowing `identity`.
     async fn connect(&self, identity: &str) {
         let connect = json!({"token": TOKEN, "identity": identity});
@@ -81,8 +98,7 @@ const OWNER: &str = "1789202166";
 #[tokio::test]
 async fn a_spaces_reminders_get_one_job_per_chat_through_its_bot() {
     let f = fixture().await;
-    let connect = json!({"token": TOKEN, "identity": OWNER});
-    assert_eq!(f.request("/api/spaces/family/connections/telegram", "device-a", Some(connect)).await.0, 200);
+    f.connect(OWNER).await;
     f.space_file("README.md", "# Family\n\n| Chat | Channel ID | Folder |\n|---|---|---|\n| Telegram · Car | -1001 | `car/` |\n");
     f.space_file("car/mazda-3/reminders.md", &format!("{ROWS}| car-ct | Book the CT | 2027-06-25 | pending | 2027-03-25 | |\n| car-old | Old one | 2025-01-01 | done | — | |\n"));
     f.space_file("people/reminders.md", &format!("{ROWS}| nikki-gift | Gift | 2026-12-20 | pending | 2026-12-01 | |\n"));
@@ -129,11 +145,14 @@ async fn a_spaces_reminders_get_one_job_per_chat_through_its_bot() {
     assert_eq!(posts(), before);
     assert_eq!(f.keep().await.left, ["pregnancy-1dec posts through a bot the agent hasn't got; Osom remakes only daily jobs"]);
 
-    // The tui row goes to the DM now; the people row is done: the DM job is remade with the new row.
+    // The tui row goes to the DM now; the people row is done: both jobs change in place, keeping their runs.
+    let ids = (f.job("osom-reminders -1001")["id"].clone(), f.job(&format!("osom-reminders {OWNER}"))["id"].clone());
     f.space_file("tui/reminders.md", &format!("{ROWS}| tui-vax | Vaccines | 2026-12-05 | pending | 2026-12-02 | Telegram DM |\n"));
     f.space_file("people/reminders.md", &format!("{ROWS}| nikki-gift | Gift | 2026-12-20 | done | — | |\n"));
     let done = f.keep().await;
-    assert_eq!(done.made, [format!("osom-reminders -1001"), format!("osom-reminders {OWNER}")], "{done:?}");
+    assert_eq!((done.made, done.removed), (vec![], vec![]));
+    assert_eq!(done.updated, [format!("osom-reminders -1001"), format!("osom-reminders {OWNER}")]);
+    assert_eq!((f.job("osom-reminders -1001")["id"].clone(), f.job(&format!("osom-reminders {OWNER}"))["id"].clone()), ids);
     let dm = f.job(&format!("osom-reminders {OWNER}"));
     assert!(dm["prompt"].as_str().unwrap().contains("`tui/reminders.md`: `tui-vax`") && !dm["prompt"].as_str().unwrap().contains("nikki-gift"));
     assert_eq!(f.jobs().iter().filter(|j| j.1.starts_with("osom-reminders")).count(), 2, "the old copies are gone");
@@ -147,8 +166,7 @@ async fn a_spaces_reminders_get_one_job_per_chat_through_its_bot() {
 #[tokio::test]
 async fn a_bot_allowed_by_username_sends_to_its_private_chat_with_them() {
     let f = fixture().await;
-    let connect = json!({"token": TOKEN, "identity": "@test_person"});
-    assert_eq!(f.request("/api/spaces/family/connections/telegram", "device-a", Some(connect)).await.0, 200);
+    f.connect("@test_person").await;
     f.space_file("people/reminders.md", &format!("{ROWS}| mel-gift | Gift | 2026-12-20 | pending | 2026-12-01 | |\n"));
     assert_eq!(f.changes().await, (vec![], vec![]), "no private chat with them yet: the DM's rows wait");
 
@@ -186,8 +204,7 @@ async fn a_failed_rounds_extra_copies_go_in_the_next() {
     let (made, removed) = f.changes().await;
     assert!(made.is_empty(), "nothing is made again: {made:?}");
     assert_eq!(removed, ["osom-reminders -1001", "tobuy"], "the left-over copies go");
-    let names: Vec<String> = f.jobs().into_iter().map(|j| j.1).collect();
-    assert_eq!(names, ["osom-reminders -1001", "tobuy"]);
+    assert_eq!(f.names(), ["osom-reminders -1001", "tobuy"]);
     assert_eq!(f.job("osom-reminders -1001")["id"], good["id"], "the right copy stays");
 }
 
@@ -200,18 +217,16 @@ async fn the_old_sweeps_stay_while_a_reminder_waits_for_its_chat() {
     f.space_file("people/reminders.md", &format!("{ROWS}| mel-gift | Gift | 2026-12-20 | pending | 2026-12-01 | |\n"));
     *f.provider.cron.lock().unwrap() = vec![job("dm", "family", "reminder-sweeper-dm", daily("20 10 * * *"), BOT, OWNER)];
     f.keep().await;
-    let names: Vec<String> = f.jobs().into_iter().map(|j| j.1).collect();
-    assert_eq!(names, ["osom-reminders -1001", "reminder-sweeper-dm"], "the gift has no chat yet: the old DM sweep still pings it");
+    assert_eq!(f.names(), ["osom-reminders -1001", "reminder-sweeper-dm"], "the gift has no chat yet: the old DM sweep still pings it");
 
     // ZeroClaw can't list its sessions: the DM stays unknown, the group's job is still kept.
     *f.provider.next_error.lock().unwrap() = Some(("/api/sessions".into(), StatusCode::INTERNAL_SERVER_ERROR));
     f.space_file("tui/reminders.md", &format!("{ROWS}| tui-vax | Vaccines | 2026-12-05 | pending | 2026-12-02 | Telegram · Car |\n"));
-    assert_eq!(f.changes().await.0, ["osom-reminders -1001"]);
+    assert_eq!(f.keep().await.updated, ["osom-reminders -1001"], "the group's job takes the new row");
 
     *f.provider.sessions.lock().unwrap() = vec![json!({"session_id": "telegram_osom_bot_12345_4242_test_person"})];
     f.keep().await;
-    let names: Vec<String> = f.jobs().into_iter().map(|j| j.1).collect();
-    assert_eq!(names, ["osom-reminders -1001", "osom-reminders 4242"], "every reminder has a job now: the sweep goes");
+    assert_eq!(f.names(), ["osom-reminders -1001", "osom-reminders 4242"], "every reminder has a job now: the sweep goes");
 }
 
 #[tokio::test]
@@ -241,4 +256,35 @@ async fn config_jobs_and_paused_jobs_are_left_as_they_are() {
         ],
         "what to change in config.toml is said, not done"
     );
+}
+
+#[tokio::test]
+async fn the_dm_is_who_connected_the_bot_not_who_sorts_first() {
+    let f = fixture().await;
+    f.connect("@zz_cedric").await;
+    f.connect("4242").await;
+    *f.provider.sessions.lock().unwrap() = vec![json!({"session_id": "telegram_osom_bot_12345_777_zz_cedric"})];
+    f.space_file("people/reminders.md", &format!("{ROWS}| mel-gift | Gift | 2026-12-20 | pending | 2026-12-01 | |\n"));
+    f.keep().await;
+    assert_eq!(f.names(), ["osom-reminders 777"], "the person let in second sorts first, and isn't the owner");
+    let owners = f.state.config.get().spaces["family"].telegram_owners.clone();
+    assert_eq!(owners.get(BOT).map(String::as_str), Some("zz_cedric"));
+}
+
+#[tokio::test]
+async fn a_commit_asks_only_for_the_spaces_it_touches() {
+    let f = fixture().await;
+    let config = f.state.config.get();
+    let repo = config.zeroclaw.dir().join("agents/family/workspace");
+    let event = |paths: &[&str]| osom_spaces::Event {
+        repo: repo.clone(),
+        head: "c1".into(),
+        paths: paths.iter().map(|p| p.to_string()).collect(),
+        author: "tka".into(),
+    };
+    let spaces = |paths: &[&str]| crate::integrations::reminder_jobs::touched(&config, &f.state.workspaces, &event(paths));
+    assert_eq!(spaces(&["car/reminders.md"]), ["family".to_string()].into());
+    assert_eq!(spaces(&["Readme.MD"]), ["family".to_string()].into(), "the space's own README, in any case");
+    assert!(spaces(&["car/README.md"]).is_empty(), "a topic's page holds no channel map");
+    assert!(spaces(&["car/notes/2026-12-01.md"]).is_empty());
 }
