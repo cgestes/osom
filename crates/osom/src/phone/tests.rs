@@ -476,3 +476,25 @@ fn a_page_on_a_phone_has_no_developers_display_toggle() {
     assert_eq!(width, 0.0, "hidden on a phone");
     assert!(has(&doc, "save-page"), "Save stays");
 }
+
+#[test]
+fn a_new_note_from_today_asks_its_topic_in_a_sheet() {
+    use margin_editor::testing::attribute;
+    let mut doc = phone((390, 844), 1.0);
+    assert!(attribute(&doc, "phone-new-note", "disabled").is_some(), "no space to write in offline");
+    let tmp = tempfile::tempdir().unwrap();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        let space = hub::Space::with(osom_hub::spaces::Replica::open(tmp.path(), "Osom (test)").unwrap(), osom_hub::SpaceApi::new("http://127.0.0.1:1", "home", None));
+        ui.live.set(Some(Live { endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"), space: Some(space), zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.ws.set(Some(sample()));
+    });
+    render(&mut doc);
+    tap(&mut doc, "phone-new-note");
+    assert!(text(&doc, "phone-note-sheet").contains("Mazda"));
+    tap(&mut doc, "phone-note-in-car");
+    assert!(!has(&doc, "phone-note-sheet"));
+    assert!(matches!(route(&doc).pane, Pane::NewNote(ref topic, _) if topic == "car"));
+    tap(&mut doc, "phone-nav-back");
+    assert_eq!(route(&doc), Route::of(Place::Today), "back on Today, the note no step");
+}

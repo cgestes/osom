@@ -8,6 +8,7 @@ use super::*;
 use margin_ui::{BarButton, LargeTitle, ListRow, ListSection, NavBar, TabBar, TabBarItem};
 
 mod chats;
+mod note;
 mod settings;
 mod spaces;
 mod today;
@@ -27,12 +28,14 @@ const PULL: f64 = 70.0;
 struct Sheets {
     /// The choice of space (`spaces::SpacesSheet`).
     spaces: Signal<bool>,
+    /// The topic a new note goes in (`note::NoteSheet`).
+    note: Signal<bool>,
 }
 
 #[component]
 pub(super) fn PhoneShell() -> Element {
     let ui = use_context::<Ui>();
-    let sheets = use_context_provider(|| Sheets { spaces: Signal::new(false) });
+    let sheets = use_context_provider(|| Sheets { spaces: Signal::new(false), note: Signal::new(false) });
     let place = (ui.place)();
     let tab = (ui.tab)();
     let pane = (ui.pane)();
@@ -72,7 +75,7 @@ pub(super) fn PhoneShell() -> Element {
     let step = format!("{:?}", ui.route());
     rsx! {
         div { id: "osom-phone", class: "flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink",
-            inert: ((ui.spaces_modal)() || (ui.settings_open)() || (sheets.spaces)()).then_some(""),
+            inert: ((ui.spaces_modal)() || (ui.settings_open)() || (sheets.spaces)() || (sheets.note)()).then_some(""),
             div { class: "flex flex-col flex-auto min-h-0",
                 onpointerdown: move |e| {
                     let p = e.client_coordinates();
@@ -98,6 +101,9 @@ pub(super) fn PhoneShell() -> Element {
         }
         if (sheets.spaces)() {
             spaces::SpacesSheet {}
+        }
+        if (sheets.note)() {
+            note::NoteSheet {}
         }
     }
 }

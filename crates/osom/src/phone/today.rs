@@ -6,6 +6,7 @@ use super::*;
 pub(super) fn TodayScreen() -> Element {
     let ui = use_context::<Ui>();
     let data = use_memo(move || ui.ws.read().as_ref().map(today_data));
+    let mut note = use_context::<Sheets>().note;
     let Some(d) = data() else { return rsx! {} };
     let to_file = unfiled(&ui);
     let summary = [
@@ -18,7 +19,12 @@ pub(super) fn TodayScreen() -> Element {
     .collect::<Vec<_>>()
     .join(" · ");
     rsx! {
-        Screen { id: "phone-today", refresh: true, bar: rsx! { Bar { scroll_title: "Today", actions: settings_button(ui) } },
+        Screen { id: "phone-today", refresh: true,
+            bar: rsx! { Bar { scroll_title: "Today",
+                actions: rsx! {
+                    BarButton { id: "phone-new-note", label: "New note", icon: Icon::Pencil, disabled: !ui.can_write(), onclick: move |_| note.set(true) }
+                    {settings_button(ui)}
+                } } },
             LargeTitle { eyebrow: d.label.clone(), title: "Today" }
             p { class: "m-0 px-5 text-heading text-muted", "{summary}" }
             if !d.key_dates.is_empty() {
