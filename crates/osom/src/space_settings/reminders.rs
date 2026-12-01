@@ -25,11 +25,14 @@ fn choices(at: &Destinations, bots: &[TelegramChannel]) -> Vec<ComboboxItem> {
         hint: hint.map(Into::into),
         keywords: Vec::new(),
     };
-    let mut out = vec![match bot.and_then(|b| Some(b.person(b.owner()?).0)) {
-        Some(owner) => item(model::DM, format!("{} · {owner}", model::DM), Some("connected the bot")),
+    let owner = bot.and_then(TelegramChannel::owner);
+    let mut out = vec![match bot.zip(owner) {
+        Some((bot, owner)) => item(model::DM, format!("{} · {}", model::DM, bot.person(owner).0), Some("connected the bot")),
         None => item(model::DM, model::DM.into(), Some("whoever connects the bot")),
     }];
-    let people = bot.into_iter().flat_map(|b| b.people.iter().skip(1).filter(|p| is_telegram_id(p)).map(move |p| (p.trim().to_owned(), format!("{} · {}", model::DM, b.person(p).0))));
+    // Everyone else the bot can DM: known by a numeric ID, and not the owner, who is the first choice.
+    let others = bot.into_iter().flat_map(|b| b.people.iter().map(move |p| (b, p.trim()))).filter(|(_, p)| is_telegram_id(p) && Some(*p) != owner);
+    let people = others.map(|(b, p)| (p.to_owned(), format!("{} · {}", model::DM, b.person(p).0)));
     let chats = at.choices().into_iter().map(|c| (c.chat, c.label));
     for (value, label) in people.chain(chats) {
         if !out.iter().any(|i| i.value == value) {
@@ -120,7 +123,14 @@ mod tests {
         let noted = TelegramChannel { connected_by: Some("cgestes".into()), ..bot(1, &["4242", "cgestes"]) };
         let got = labels(&[off, noted, bot(2, &["777"])]);
         assert_eq!(got[0], ("Telegram DM".to_string(), "Telegram DM · @cgestes".to_string()), "not whoever sorts first");
+        assert_eq!(got[1], ("4242".to_string(), "Telegram DM · Telegram ID 4242".to_string()), "the one who sorts first is offered too");
         assert!(got.iter().all(|(v, _)| v != "777" && v != "555"), "{got:?}");
+
+        // The owner, known by ID but not first, is offered once.
+        let second = TelegramChannel { connected_by: Some("4242".into()), ..bot(1, &["1789", "4242"]) };
+        let values: Vec<String> = labels(&[second]).into_iter().map(|(v, _)| v).collect();
+        assert_eq!(values[..2], ["Telegram DM".to_string(), "1789".into()]);
+        assert_eq!(values.iter().filter(|v| *v == "4242").count(), 0, "already the first choice");
         assert_eq!(choices(&Destinations::new(readme, None), &[]).first().and_then(|i| i.id.clone()).as_deref(), Some("space-reminders-dm"));
     }
 }

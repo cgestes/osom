@@ -718,8 +718,8 @@ pub fn telegram_person(identity: &str) -> String {
 }
 
 /// The bot a space's reminders go out through, unless a chat has a bot of
-/// its own: the first of its bots ZeroClaw runs. Its first person is the
-/// one who connected it ([`TelegramChannel::owner`]).
+/// its own: the first of its bots ZeroClaw runs. Whose DM the space's
+/// reminders go to is its [`TelegramChannel::owner`].
 pub fn sending_bot(bots: &[TelegramChannel]) -> Option<&TelegramChannel> {
     bots.iter().find(|b| b.runs())
 }
@@ -747,12 +747,16 @@ impl TelegramChannel {
     }
 
     /// The person who connected the bot, as one of its people: who the
-    /// gateway noted (`connected_by`) while they can still chat with it,
-    /// else its first person.
+    /// gateway noted (`connected_by`); for a bot added elsewhere, its first
+    /// person. `None` once the person noted can't chat with it any more:
+    /// their reminders may be private, so no one else gets them.
     pub fn owner(&self) -> Option<&str> {
         let same = |a: &str, b: &str| a.trim().trim_start_matches('@').eq_ignore_ascii_case(b.trim().trim_start_matches('@'));
-        let noted = self.connected_by.as_deref().and_then(|by| self.people.iter().find(|p| same(p, by)));
-        noted.or(self.people.first()).map(|p| p.trim()).filter(|p| !p.is_empty())
+        let person = match self.connected_by.as_deref() {
+            Some(by) => self.people.iter().find(|p| same(p, by)),
+            None => self.people.first(),
+        };
+        person.map(|p| p.trim()).filter(|p| !p.is_empty())
     }
 
     pub fn display_name(&self) -> String {
@@ -1032,7 +1036,7 @@ mod tests {
             ..TelegramChannel::new(TelegramChannelId::osom_bot(1))
         };
         assert_eq!(bot(&["4242", "cgestes"], Some("@CGestes")).owner(), Some("cgestes"), "not whoever sorts first");
-        assert_eq!(bot(&["4242", "cgestes"], Some("gone")).owner(), Some("4242"), "removed since: the first person");
+        assert_eq!(bot(&["4242", "cgestes"], Some("gone")).owner(), None, "removed since: no one else gets their DM");
         assert_eq!(bot(&["4242"], None).owner(), Some("4242"), "a bot added elsewhere");
         assert_eq!(bot(&[], Some("cgestes")).owner(), None);
         assert_eq!(sending_bot(&[TelegramChannel { unconfirmed: true, ..bot(&["1"], None) }]), None);

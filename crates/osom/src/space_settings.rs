@@ -202,8 +202,8 @@ fn BotRow(
     onaddperson: EventHandler<()>,
     onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     onlookup: EventHandler<(TelegramChannelId, Option<String>)>,
-    /// The bot reads every message in its groups now: what to tell.
-    onprivacy: EventHandler<String>,
+    /// The bot reads every message in its groups now.
+    onprivacy: EventHandler<()>,
 ) -> Element {
     let test_bot = bot.clone();
     let people = bot.clone();
@@ -446,10 +446,8 @@ pub(super) fn SpaceSettings(
                                 onaddperson: move |_| wizard.set(Some(BotEntry::Person)),
                                 onremoveperson: move |(channel, person, name)| action.call(Action::RemovePerson(channel, person, name)),
                                 onlookup: move |(channel, token)| action.call(Action::LookUpNames(channel, token)),
-                                onprivacy: move |text| {
-                                    notice.set(Some((text, Tone::Ok)));
-                                    status.restart();
-                                },
+                                // The bot's own banner says so: only its bots are read again.
+                                onprivacy: move |_| status.restart(),
                             }
                         }
                     }

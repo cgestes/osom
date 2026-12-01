@@ -419,11 +419,13 @@ async fn bind_bot(
                 "This bot already has a channel in ZeroClaw. Enable it and assign it to this space’s agent to use it here.",
             ));
         }
+        // Who could chat with it before: the first of them connected it.
+        let before = strings(&cfg["peer_groups"][channel.peer_group()]["external_peers"]).into_iter().find(|p| p.trim() != "*");
         gateway(&state, &device, Method::POST, "/api/channels/bind", Some(json!({
             "channel_type": "telegram", "alias": channel.alias(), "identity": peer,
             "space_bot": {"agent": agent, "token": token},
         }))).await?;
-        return remember_bot(&state, &id, &agent, channel.as_str(), verified, peer).await;
+        return remember_bot(&state, &id, &agent, channel.as_str(), verified, before.as_deref().unwrap_or(peer)).await;
     }
     let bot_channel = verified.channel.clone();
     let channel = bot_channel.as_str();
@@ -467,6 +469,8 @@ async fn bind_bot(
     if !channels.iter().any(|c| c == channel) {
         peers.clear();
     }
+    // Who could chat with it before: the first of them connected it.
+    let connected_by = peers.first().cloned().unwrap_or_else(|| peer.to_owned());
     if !peers.iter().any(|p| p.eq_ignore_ascii_case(peer)) {
         peers.push(peer.to_owned());
     }
@@ -477,22 +481,24 @@ async fn bind_bot(
         field(peer_path, peers),
     ]);
     apply(&state, &device, ops).await?;
-    remember_bot(&state, &id, &agent, channel, verified, peer).await
+    remember_bot(&state, &id, &agent, channel, verified, &connected_by).await
 }
 
-/// Note the bot `verified` on `channel`, and `peer` as who connected it
-/// unless someone did before (Add a person lets in someone else).
+/// Note the bot `verified` on `channel`, and `connected_by` as who connected
+/// it, unless the gateway noted someone before. `connected_by` is the bot's
+/// first person: the one let in now only when there was no one before, so
+/// Add a person never makes someone else the owner.
 async fn remember_bot(
     state: &AppState,
     id: &str,
     agent: &str,
     channel: &str,
     verified: VerifiedBot,
-    peer: &str,
+    connected_by: &str,
 ) -> ApiResult<Json<Value>> {
     update_choices(state, id, agent, |s| {
         s.connections.telegram = true;
-        s.telegram_owners.entry(channel.to_owned()).or_insert_with(|| peer.trim().to_owned());
+        s.telegram_owners.entry(channel.to_owned()).or_insert_with(|| connected_by.trim().to_owned());
         s.telegram_usernames
             .insert(verified.channel.into(), verified.username.clone());
     })
@@ -791,8 +797,8 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
     }
 }
 
-/// The message of an `ApiError`, for a step that finished in the background.
-/// The message of error `e`, or `fallback` when it has none.
+/// The message of error `e`, for a step that finished in the background, or
+/// `fallback` when it has none.
 pub(super) async fn error_text(e: crate::api::ApiError, fallback: &str) -> String {
     use axum::response::IntoResponse;
     let body = axum::body::to_bytes(e.into_response().into_body(), 64 * 1024).await.unwrap_or_default();

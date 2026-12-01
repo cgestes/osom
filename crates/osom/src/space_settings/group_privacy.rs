@@ -24,8 +24,8 @@ fn done_text(name: &str) -> String {
 
 /// Shown while `channel`'s bot (`name`, such as `@family_osom_bot`) doesn't
 /// read every message in its groups (`reads_groups` is `Some(false)`).
-/// `ondone` hears what to tell once it does, so the place showing it can
-/// say so and read its bots again.
+/// It says so once it does, and `ondone` hears it, so the place showing it
+/// can read its bots again.
 #[component]
 pub(super) fn GroupPrivacy(
     gateway: Signal<Option<Live>>,
@@ -33,7 +33,7 @@ pub(super) fn GroupPrivacy(
     channel: TelegramChannelId,
     name: String,
     reads_groups: Option<bool>,
-    ondone: EventHandler<String>,
+    ondone: EventHandler<()>,
 ) -> Element {
     let mut change = use_signal(|| Change::NotAsked);
     if reads_groups != Some(false) && *change.peek() != Change::Done {
@@ -43,7 +43,6 @@ pub(super) fn GroupPrivacy(
     // One per bot: a space can have several bots that see only mentions.
     let id = format!("telegram-group-privacy-{channel}");
     let button = format!("telegram-read-groups-{channel}");
-    let told = text.clone();
     let let_read = move |_| {
         if *change.peek() == Change::Asking {
             return;
@@ -52,13 +51,13 @@ pub(super) fn GroupPrivacy(
             change.set(Change::Failed("Connect to the gateway, then try again.".into()));
             return;
         };
-        let (id, channel, text) = (space_id.clone(), channel.clone(), told.clone());
+        let (id, channel) = (space_id.clone(), channel.clone());
         change.set(Change::Asking);
         spawn(async move {
             match live.zc.let_telegram_read_groups(&id, &channel).await {
                 Ok(()) => {
                     change.set(Change::Done);
-                    ondone.call(text);
+                    ondone.call(());
                 }
                 Err(why) => change.set(Change::Failed(why)),
             }

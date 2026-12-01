@@ -76,7 +76,7 @@ async fn look_up(state: &AppState, tokens: &[String], chat: String) -> TelegramC
 
 /// The group's title, `None` when Telegram says this bot can't see it, and
 /// an error when Telegram didn't answer.
-async fn get_chat(state: &AppState, token: &str, chat: &str) -> Result<Option<String>, ()> {
+pub(super) async fn get_chat(state: &AppState, token: &str, chat: &str) -> Result<Option<String>, ()> {
     let id: i64 = chat.parse().map_err(|_| ())?;
     let reply = bot_api::call(state, token, "getChat", &json!({ "chat_id": id }), None).await?;
     match reply.status {

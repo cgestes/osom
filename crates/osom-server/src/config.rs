@@ -7,7 +7,7 @@
 //! Workspaces come from ZeroClaw's own `config.toml`, read-only
 //! ([`Workspaces`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::SystemTime;
@@ -63,18 +63,24 @@ impl Default for ServerConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct RemindersConfig {
-    /// Keep the jobs. Off by default: turning it on replaces the agents'
-    /// `reminder-sweeper…` jobs.
+    /// Keep the jobs. Off by default: turning it on pauses the agents'
+    /// `reminder-sweeper…` jobs; turning it off removes Osom's jobs and
+    /// resumes them.
     pub enabled: bool,
     /// The IANA timezone of `hour`.
     pub timezone: String,
-    /// The hour (0–23) the pings go out; each chat gets its own minute in it.
+    /// The hour (0–23) the pings go out, each chat at a minute of its own
+    /// spread over it.
     pub hour: u8,
+    /// The `reminder-sweeper…` jobs Osom paused, by agent: it resumes them
+    /// when it stops keeping that agent's jobs.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub paused: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Default for RemindersConfig {
     fn default() -> Self {
-        Self { enabled: false, timezone: "Europe/Paris".into(), hour: 10 }
+        Self { enabled: false, timezone: "Europe/Paris".into(), hour: 10, paused: BTreeMap::new() }
     }
 }
 
