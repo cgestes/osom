@@ -1031,6 +1031,34 @@ pub(crate) fn find_inline_layout_embedded_boxes(
     }
 }
 
+/// OSOM PATCH (`text-overflow: ellipsis`): lay out `text` alone in the style of the inline
+/// context's root `root_id`, for a root whose children are all text: its text cut to its box
+/// with an ellipsis, or the ellipsis alone to measure it.
+pub(crate) fn build_plain_text_into(
+    nodes: &crate::NodeTree,
+    layout_ctx: &mut LayoutContext<TextBrush>,
+    font_ctx: &mut FontContext,
+    layout: &mut parley::Layout<TextBrush>,
+    scale: f32,
+    root_id: NodeId,
+    text: &str,
+) {
+    let root_style = nodes[root_id].primary_styles();
+    let parley_style = root_style
+        .as_ref()
+        .map(|s| stylo_to_parley::style(root_id, s))
+        .unwrap_or_default();
+    let mut builder = layout_ctx.tree_builder(font_ctx, scale, true, &parley_style);
+    if let Some(style) = root_style.as_deref() {
+        builder.set_base_direction(stylo_to_parley::base_direction(
+            style.clone_direction(),
+            style.clone_unicode_bidi(),
+        ));
+    }
+    builder.push_text(text);
+    builder.build_into(layout);
+}
+
 pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
     layout_ctx: &mut LayoutContext<TextBrush>,

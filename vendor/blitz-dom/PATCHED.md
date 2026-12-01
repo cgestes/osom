@@ -6,7 +6,7 @@ MIT OR Apache-2.0, used through `[patch.crates-io]` in the workspace's
 `Cargo.toml`. Dioxus pins this exact version, so the fix can't come from a
 newer release.
 
-Two changes, each marked `OSOM PATCH`.
+Three changes, each marked `OSOM PATCH`.
 
 **Removed nodes** (`src/mutator.rs`, `DocumentMutator::flush`): the title,
 `<style>` and form-control nodes recorded during a batch of changes are
@@ -25,6 +25,20 @@ measured as a pan and the tap's click was dropped. On an iPhone, no item of
 a menu could be tapped. The test is `margin-ui`'s
 `a_menu_closes_on_escape_a_press_outside_and_its_trigger`.
 
+**Ellipsis** (`src/layout/inline.rs`, `ellipsize`; `build_plain_text_into`
+in `src/layout/construct.rs`; `TextLayout::ellipsis` in `src/node/text.rs`):
+Blitz parses `text-overflow` but does not draw it, so Tailwind's `truncate`
+cut a label mid-letter. On the final layout of an inline context that asks
+for an ellipsis at its end (`text-overflow: ellipsis` with `overflow` other
+than visible) and whose one left-to-right line is wider than its box, the
+text is laid out again cut to the whole clusters that fit beside "…", in the
+root's own style. Only a root whose children are all text (no pseudo-element,
+list marker or inline box) is cut; a mixed one still clips. The next layout
+of the node builds its text whole first, so it measures whole and grows back
+in a wider box. The test is `margin-ui`'s
+`a_truncated_line_ends_in_an_ellipsis_and_grows_back`.
+
 **Drop this copy** once Dioxus moves to a blitz-dom whose `flush` checks
-`get_node` before using these nodes, and that records a press when its
-default action is cancelled (0.3.0-beta.6 does neither).
+`get_node` before using these nodes, that records a press when its default
+action is cancelled, and that draws `text-overflow: ellipsis` (0.3.0-beta.6
+does none of them).

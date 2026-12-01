@@ -250,6 +250,22 @@ impl LayoutPassState<'_> {
             .take_inline_layout()
             .unwrap();
 
+        // OSOM PATCH (`text-overflow: ellipsis`): a text cut to its box last time is measured
+        // and laid out whole again.
+        if inline_layout.ellipsis {
+            inline_layout.ellipsis = false;
+            inline_layout.content_widths = None;
+            let doc = &mut *self.doc;
+            crate::layout::construct::build_inline_layout_into(
+                &doc.nodes,
+                &mut doc.layout_ctx,
+                &mut doc.font_ctx.lock().unwrap(),
+                &mut inline_layout,
+                scale,
+                node_id,
+            );
+        }
+
         let style = self.nodes[node_id].layout_style();
 
         // Note: both horizontal and vertical percentage padding/borders are resolved against the container's inline size (i.e. width).
@@ -814,6 +830,13 @@ impl LayoutPassState<'_> {
             container_pb.top + float_height_contribution,
         );
 
+        // OSOM PATCH (`text-overflow: ellipsis`): a line wider than its box ends in "…".
+        if inputs.run_mode == RunMode::PerformLayout
+            && let AvailableSpace::Definite(limit) = available_space.width
+        {
+            self.ellipsize(node_id, &mut inline_layout, limit * scale, width);
+        }
+
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
             .map(|s| {
@@ -1163,6 +1186,75 @@ impl LayoutPassState<'_> {
                 },
             }),
         }
+    }
+}
+
+impl crate::BaseDocument {
+    /// OSOM PATCH (`text-overflow: ellipsis`, which Blitz 0.3.0-beta.4 parses but does not draw):
+    /// when the inline context `node_id` asks for an ellipsis at its end and its line overflows
+    /// `limit` (in scaled pixels), lay out the start of its text that fits with "…" after it.
+    /// Only for one left-to-right line in one style: a root whose children are all text, with no
+    /// pseudo-element or list marker. The next layout of the node builds its text whole again.
+    fn ellipsize(&mut self, node_id: NodeId, inline_layout: &mut crate::node::TextLayout, limit: f32, width: f32) {
+        use style::values::computed::Overflow as StyloOverflow;
+        use style::values::specified::text::TextOverflowSide;
+        let node = &self.nodes[node_id];
+        let Some(style) = node.primary_styles() else {
+            return;
+        };
+        let wanted = matches!(style.clone_text_overflow().second, TextOverflowSide::Ellipsis)
+            && !matches!(style.clone_overflow_x(), StyloOverflow::Visible);
+        drop(style);
+        let plain = node.before().is_none()
+            && node.after().is_none()
+            && node.element_data().is_some_and(|e| e.list_item_data.is_none())
+            && !node.children.is_empty()
+            && node.children.iter().all(|c| matches!(self.nodes[*c].data, crate::NodeData::Text(_)));
+        let layout = &inline_layout.layout;
+        if !wanted || !plain || layout.is_rtl() || layout.len() != 1 || layout.width() <= limit + 0.5 {
+            return;
+        }
+        let scale = self.viewport.scale();
+        let mut font_ctx = self.font_ctx.lock().unwrap();
+        let mut ellipsis = parley::Layout::new();
+        crate::layout::construct::build_plain_text_into(
+            &self.nodes,
+            &mut self.layout_ctx,
+            &mut font_ctx,
+            &mut ellipsis,
+            scale,
+            node_id,
+            "…",
+        );
+        ellipsis.break_all_lines(None);
+        let room = limit - ellipsis.width();
+        // The longest start of the text, whole clusters, that leaves room for the ellipsis.
+        let (mut x, mut cut) = (0.0, 0);
+        if let Some(line) = layout.lines().next() {
+            'runs: for run in line.runs() {
+                for cluster in run.clusters() {
+                    x += cluster.advance();
+                    if x > room {
+                        break 'runs;
+                    }
+                    cut = cluster.text_range().end;
+                }
+            }
+        }
+        let text = format!("{}…", inline_layout.text[..cut].trim_end());
+        crate::layout::construct::build_plain_text_into(
+            &self.nodes,
+            &mut self.layout_ctx,
+            &mut font_ctx,
+            &mut inline_layout.layout,
+            scale,
+            node_id,
+            &text,
+        );
+        inline_layout.layout.break_all_lines(Some(width));
+        inline_layout.text = text;
+        inline_layout.content_widths = None;
+        inline_layout.ellipsis = true;
     }
 }
 

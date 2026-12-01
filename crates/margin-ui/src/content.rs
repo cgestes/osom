@@ -113,10 +113,10 @@ pub fn Row(
 /// under it, then a count or an unread dot. `selected` marks where you are;
 /// `indent` (or `depth`) nests it under the entry above. When `expanded` is
 /// `Some`, a trailing disclosure button toggles its folded state without
-/// activating the entry itself. The hint keeps to one line and is cut at the
-/// entry's edge (the renderer draws no ellipsis, so callers shorten it), and
-/// an entry never shrinks below its text: a long list scrolls rather than
-/// stacking entries on top of each other.
+/// activating the entry itself. The hint keeps to one line and ends in "…"
+/// where the entry's edge cuts it (callers that keep its end, a date, shorten
+/// it first), and an entry never shrinks below its text: a long list scrolls
+/// rather than stacking entries on top of each other.
 #[component]
 pub fn NavItem(
     label: String,
@@ -156,7 +156,7 @@ pub fn NavItem(
         span { class: "flex flex-col flex-auto min-w-0",
             "{label}"
             if !hint.is_empty() {
-                small { class: "overflow-hidden text-faint font-mono text-[10.5px] leading-[1.3] font-normal whitespace-nowrap", "{hint}" }
+                small { class: "overflow-hidden text-ellipsis text-faint font-mono text-[10.5px] leading-[1.3] font-normal whitespace-nowrap", "{hint}" }
             }
         }
         if let Some((n, tone)) = count { if n > 0 { Badge { text: n.to_string(), tone } } }

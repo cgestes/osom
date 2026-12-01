@@ -48,7 +48,7 @@ strip = true
 inherits = "release"
 strip = false
 
-# blitz-dom 0.3.0-beta.4 with a fix Dioxus's pinned release lacks:
+# blitz-dom 0.3.0-beta.4 with the fixes Dioxus's pinned release lacks:
 # vendor/blitz-dom/PATCHED.md.
 [patch.crates-io]
 blitz-dom = { path = "vendor/blitz-dom" }

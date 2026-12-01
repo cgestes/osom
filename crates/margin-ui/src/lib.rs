@@ -149,4 +149,44 @@ mod blitz_patch_tests {
         drop(batch);
         assert!(doc.get_node(input).is_none());
     }
+
+    /// `text-overflow: ellipsis` (Tailwind's `truncate`): Blitz parsed it and
+    /// cut the text without a sign. Fixed in `vendor/blitz-dom`: the line ends
+    /// in "…" inside its box, and grows back whole when the box does.
+    #[test]
+    fn a_truncated_line_ends_in_an_ellipsis_and_grows_back() {
+        use blitz_dom::Document as _;
+        use dioxus_native::prelude::*;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        fn app() -> Element {
+            let width = use_signal(|| 120);
+            use_context_provider(|| width);
+            rsx! {
+                div { id: "box", style: "width: {width}px",
+                    span { id: "cut", style: "display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap",
+                        "Ask the agent about anything in the space"
+                    }
+                    span { id: "clip", style: "display: block; overflow: hidden; white-space: nowrap", "Ask the agent about anything in the space" }
+                }
+            }
+        }
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig { font_ctx: Some(crate::typefaces::fonts()), ..Default::default() });
+        doc.initial_build();
+        doc.inner.borrow_mut().resolve(0.0);
+        let shown = |doc: &DioxusDocument, id: &str| {
+            let dom = doc.inner.borrow();
+            let node = dom.get_node(dom.get_element_by_id(id).unwrap()).unwrap();
+            let text = node.element_data().unwrap().inline_layout_data.as_ref().unwrap();
+            (text.text.clone(), text.layout.width())
+        };
+        let (text, width) = shown(&doc, "cut");
+        assert!(text.ends_with('…') && text.starts_with("Ask the"), "{text}");
+        assert!(width <= 120.0, "{width}");
+        assert!(!text.contains(" …"), "no space before the ellipsis: {text}");
+        assert_eq!(shown(&doc, "clip").0, "Ask the agent about anything in the space", "only with text-overflow: ellipsis");
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<i32>>().set(400));
+        doc.poll(None);
+        doc.inner.borrow_mut().resolve(0.0);
+        assert_eq!(shown(&doc, "cut").0, "Ask the agent about anything in the space", "whole again in a wider box");
+    }
 }

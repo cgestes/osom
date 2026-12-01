@@ -33,6 +33,9 @@ pub struct TextLayout {
     /// containing block (as `SPAN_*_CB` flags). The inline root claims those boxes in its place.
     /// Set by each `RunMode::PerformLayout` run of inline layout.
     pub span_cb_flags: stylo_taffy::StyleFlags,
+    /// OSOM PATCH (`text-overflow: ellipsis`): `layout` holds the text cut to its box with an
+    /// ellipsis, not the whole text. The next layout of the node builds it whole first.
+    pub ellipsis: bool,
 }
 
 impl TextLayout {
