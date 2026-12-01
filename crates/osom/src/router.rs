@@ -415,6 +415,18 @@ pub(crate) fn use_phone_tabs(mut ui: Ui) {
     });
 }
 
+/// In a browser, its own back (its button, ⌘[, a phone's swipe from the
+/// edge) goes back a step in the window while there is one.
+pub(crate) fn use_browser_back(ui: Ui) {
+    margin_runtime::back::use_browser_back(use_callback(move |()| {
+        let can = ui.router.history.peek().can_go_back();
+        if can {
+            ui.back();
+        }
+        can
+    }));
+}
+
 /// ⌘[ and ⌘] (Ctrl elsewhere): the bracket as typed, with whatever Shift or
 /// Option the layout needs for it (⌥⇧5 on a French Mac), or the key where a
 /// US layout has it.

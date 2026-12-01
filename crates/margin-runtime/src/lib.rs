@@ -3,7 +3,8 @@
 //! into a newer build (`restart`), where a native text field draws its
 //! text (`field`), the links the system opens the app with (`opened`),
 //! whether the window is a phone's (`form`), what a phone's hand feels
-//! (`haptic`), and the links the app opens in a browser (`open_url`).
+//! (`haptic`), the browser's own back (`back`), and the links the app
+//! opens in a browser (`open_url`).
 //! Nothing here knows the notebook.
 use margin_ui::prelude::*;
 
@@ -20,6 +21,7 @@ pub mod field;
 mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
+pub mod back;
 pub mod form;
 pub mod haptic;
 pub mod opened;

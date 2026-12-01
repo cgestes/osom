@@ -412,3 +412,23 @@ fn phone_setup_shots() {
     render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("14-spaces-light.png"));
 }
+
+#[test]
+fn the_topics_title_chooses_the_space_in_a_sheet() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![
+            hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
+            hub::SpaceInfo { id: "old".into(), title: "Old".into(), enabled: false, ..Default::default() },
+            hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
+        ]);
+    });
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-space");
+    let sheet = text(&doc, "phone-spaces-sheet");
+    assert!(sheet.contains("Personal") && sheet.contains("@family") && !sheet.contains("Old"), "{sheet}");
+    tap(&mut doc, "phone-spaces-manage");
+    assert!(!has(&doc, "phone-spaces-sheet"));
+    assert!(doc.vdom.in_scope(ScopeId::APP, || *consume_context::<Ui>().spaces_modal.peek()), "Manage spaces… opens Spaces");
+}

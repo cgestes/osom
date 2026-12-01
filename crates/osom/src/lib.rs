@@ -125,6 +125,15 @@ impl Start {
         Self::build(args.open.as_deref(), args.tab.unwrap_or(Tab::Overview), args.doc.as_deref())
     }
 
+    /// An iPhone's start, for development: `OSOM_OPEN`, `OSOM_TAB` and
+    /// `OSOM_DOC` stand for `--open`, `--tab` and `--doc` (UIKit has launch
+    /// arguments of its own). `xcrun simctl launch` passes them as
+    /// `SIMCTL_CHILD_OSOM_OPEN`….
+    pub fn from_env() -> Self {
+        let var = |name: &str| std::env::var(name).ok();
+        Self::for_web(var("OSOM_OPEN").as_deref(), var("OSOM_TAB").as_deref(), var("OSOM_DOC").as_deref())
+    }
+
     /// The browser app's start, from URL query parameters (`?open=…&tab=…&doc=…`).
     pub fn for_web(open: Option<&str>, tab: Option<&str>, doc: Option<&str>) -> Self {
         let tab = tab.and_then(Tab::parse).unwrap_or(Tab::Overview);
@@ -135,6 +144,8 @@ impl Start {
         let (place, spaces_open) = match open.filter(|s| !s.is_empty()) {
             Some("today") => (Place::Today, false),
             Some("inbox") => (Place::Inbox, false),
+            Some("topics") => (Place::Topics, false),
+            Some("chats") => (Place::Chats, false),
             Some("spaces") => (Place::Today, true),
             Some(id) => (Place::Topic(id.into()), false),
             None => (Place::Today, false),
@@ -740,6 +751,7 @@ pub fn Shell(start: Start) -> Element {
     use_context_provider(|| ui);
     router::use_forget_gone_topics(ui);
     router::use_phone_tabs(ui);
+    router::use_browser_back(ui);
     use_hook(move || {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = initial {

@@ -9,6 +9,7 @@ use margin_ui::{BarButton, LargeTitle, ListRow, ListSection, NavBar, TabBar, Tab
 
 mod chats;
 mod settings;
+mod spaces;
 mod today;
 mod topic;
 mod topics;
@@ -21,9 +22,17 @@ const SWIPE: f64 = 70.0;
 const TITLE_GONE: f64 = 44.0;
 const PULL: f64 = 70.0;
 
+/// The phone's own sheets, over the screen.
+#[derive(Clone, Copy)]
+struct Sheets {
+    /// The choice of space (`spaces::SpacesSheet`).
+    spaces: Signal<bool>,
+}
+
 #[component]
 pub(super) fn PhoneShell() -> Element {
     let ui = use_context::<Ui>();
+    let sheets = use_context_provider(|| Sheets { spaces: Signal::new(false) });
     let place = (ui.place)();
     let tab = (ui.tab)();
     let pane = (ui.pane)();
@@ -63,7 +72,7 @@ pub(super) fn PhoneShell() -> Element {
     let step = format!("{:?}", ui.route());
     rsx! {
         div { id: "osom-phone", class: "flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink",
-            inert: ((ui.spaces_modal)() || (ui.settings_open)()).then_some(""),
+            inert: ((ui.spaces_modal)() || (ui.settings_open)() || (sheets.spaces)()).then_some(""),
             div { class: "flex flex-col flex-auto min-h-0",
                 onpointerdown: move |e| {
                     let p = e.client_coordinates();
@@ -86,6 +95,9 @@ pub(super) fn PhoneShell() -> Element {
         }
         if (ui.settings_open)() {
             settings::SettingsSheet {}
+        }
+        if (sheets.spaces)() {
+            spaces::SpacesSheet {}
         }
     }
 }

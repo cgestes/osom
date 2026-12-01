@@ -115,7 +115,7 @@ crates/osom/                       → Main `osom` desktop app crate:
 | `⌘O` | Open Quick Switcher (switch space, jump to any topic or doc in active space) | Does not collide with editor |
 | `⌘⇧F` | Open full-text search across active space's Markdown files + cached transcripts | Does not collide with editor |
 | `⌘L` | Focus or toggle right-hand Chat pane | Does not collide with editor |
-| `⌘[` / `⌘]` | Back / Forward through the window's steps: places, topic tabs and open pages (the title bar's ‹ ›). By the bracket typed, whatever ⌥ or ⇧ the layout needs, or by the key where a US layout has it. Native only: in a browser they are the browser's own | Standard macOS navigation; a page being edited and a dialog keep them |
+| `⌘[` / `⌘]` | Back / Forward through the window's steps: places, topic tabs and open pages (the title bar's ‹ ›). By the bracket typed, whatever ⌥ or ⇧ the layout needs, or by the key where a US layout has it. Native only: in a browser they are the browser's own, and its back goes back a step in the window while there is one | Standard macOS navigation; a page being edited and a dialog keep them |
 | `Escape` | Close active overlay (`⌘O`, `⌘⇧F`, popover) or return focus to editor | Consistent with `crates/margin-editor/SPEC.md` |
 
 ### 4. Onboarding & Connection States

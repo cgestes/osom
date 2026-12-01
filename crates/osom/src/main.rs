@@ -15,7 +15,11 @@ fn main() {
         }
     }
     fn app() -> Element {
-        rsx! { Shell { start: Start::from_cli(osom::cli::current().topics_args()) } }
+        #[cfg(not(target_os = "ios"))]
+        let start = Start::from_cli(osom::cli::current().topics_args());
+        #[cfg(target_os = "ios")]
+        let start = Start::from_env();
+        rsx! { Shell { start } }
     }
     margin_runtime::launch_integrated("Osom", (1320.0, 860.0), app);
 }
