@@ -766,7 +766,8 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                         }
                     }
                     if !read_only {
-                        ui::Button { id: "toggle-debug", variant: ui::Variant::Icon, label: "Debug display", tip: "Toggle debug display (F8)", icon: Icon::Bug, selected: inspecting() && !source(), onclick: move |_| toggle_debug() }
+                        // A phone has no F8, and no room for a developer's display.
+                        ui::Button { id: "toggle-debug", variant: ui::Variant::Icon, class: "max-sm:hidden", label: "Debug display", tip: "Toggle debug display (F8)", icon: Icon::Bug, selected: inspecting() && !source(), onclick: move |_| toggle_debug() }
                         page::PageBar { writing }
                     }
                     if let Some(h) = bar.as_ref() {

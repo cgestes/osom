@@ -452,3 +452,27 @@ fn on_a_phone_manage_spaces_lists_them_as_rows() {
     tap(&mut doc, "space-new");
     assert!(has(&doc, "new-space-wizard"), "New space… starts the wizard");
 }
+
+#[test]
+fn a_page_on_a_phone_has_no_developers_display_toggle() {
+    use margin_editor::testing::{bounds, settle};
+    use osom_hub::{SpaceApi, spaces::Replica};
+    let tmp = tempfile::tempdir().unwrap();
+    let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+    hub::block_on(space.write("car/README.md", "# Car\n\nOur CX-5.\n", None)).unwrap();
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(Some(Live {
+            endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
+            space: Some(space.clone()),
+            zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
+        }));
+        ui.go(Place::Topic("car".into()));
+        ui.open(Pane::Doc("car/README.md".into()));
+    });
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "toggle-debug"));
+    let [_, _, width, _] = bounds(&doc, "toggle-debug");
+    assert_eq!(width, 0.0, "hidden on a phone");
+    assert!(has(&doc, "save-page"), "Save stays");
+}
