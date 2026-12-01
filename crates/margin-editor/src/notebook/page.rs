@@ -8,6 +8,11 @@ use super::Writing;
 use crate::ui::{Button, Variant};
 use crate::prelude::*;
 use margin_core::files::FileFuture;
+// A task of the app's, not the notebook's: it outlives the notebook.
+#[cfg(target_arch = "wasm32")]
+use dioxus::dioxus_vdom::spawn_forever;
+#[cfg(not(target_arch = "wasm32"))]
+use dioxus_native::prelude::dioxus_vdom::spawn_forever;
 pub use margin_core::files::{PageFiles, WriteError};
 use std::sync::Arc;
 
@@ -128,6 +133,38 @@ impl Writing {
             // changed while the save was on its way.
             if saved && *self.doc_rev.peek() == rev {
                 self.commit_comments();
+            }
+        });
+    }
+
+    /// Save the page's edits as the notebook closes, the app having gone
+    /// elsewhere (back, another tab, another page): what to write is read
+    /// now, and the writes run on after the notebook is gone. A new page is
+    /// named first, and an empty one writes nothing. The outcome is shown
+    /// nowhere: a save the server refuses leaves its page as it was. A save
+    /// already under way is left to finish.
+    pub(crate) fn save_on_leave(self) {
+        let Some(page) = self.page.peek().clone() else {
+            return;
+        };
+        let state = self.page_state.peek().clone();
+        if state.saving || *self.doc_rev.peek() == state.saved_rev {
+            return;
+        }
+        let text = self.contents.peek().clone();
+        let comments = self.comment_file_at_leave();
+        spawn_forever(async move {
+            let PageSource { files, path, naming, .. } = page;
+            let path = match &naming {
+                Some(name) => name(text.clone()).await,
+                None => Ok(path),
+            };
+            let Ok(path) = path else { return };
+            if files.write(path.clone(), text, state.etag).await.is_err() {
+                return;
+            }
+            if let Some((sidecar, etag)) = comments {
+                let _ = crate::comments::write_comment_file(&files, &path, &sidecar, etag).await;
             }
         });
     }

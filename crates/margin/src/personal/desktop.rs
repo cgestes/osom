@@ -3,6 +3,7 @@
 use margin_editor::notebook_view;
 use anyhow::{Result, ensure};
 use margin_ui::prelude::*;
+use margin_ui::{Icon, Tone};
 use futures_util::StreamExt;
 use loro::LoroDoc;
 use margin_note::note::Note;
@@ -141,6 +142,7 @@ fn Home() -> Element {
     let (v, initial) = DEVICE.get().expect("vault was initialized");
     let mut room = use_signal(|| initial.clone());
     let mut menu = use_signal(|| false);
+    let phone = margin_runtime::form::use_phone();
     let mut error = use_signal(String::new);
     let mut revision = use_signal(|| 0u64);
     use_context_provider(|| Menu(menu));
@@ -212,8 +214,40 @@ fn Home() -> Element {
     } else {
         Ok(Vec::new())
     };
+    // On a phone, the notes are a sheet over the note: a row for each, then
+    // what can be done, and Done.
+    let phone_menu = (menu() && phone()).then(|| {
+        rsx! {
+            div { class: "fixed inset-0 z-[16] flex flex-col bg-rail", role: "dialog", aria_label: "Personal notes",
+                margin_ui::NavBar { id: "vault-notes", title: "Notes",
+                    actions: rsx! { margin_ui::BarButton { id: "vault-notes-done", label: "Done", text: "Done", primary: true, onclick: move |_| menu.set(false) } } }
+                div { class: "flex-auto min-h-0 overflow-y-auto pb-10",
+                    match notes {
+                        Ok(ref rows) => rsx! {
+                            margin_ui::ListSection {
+                                for (id, title, shared) in rows {
+                                    margin_ui::ListRow { key: "{id}", id: "vault-room-{id}", title: title.clone(),
+                                        subtitle: if *shared { "Paired devices" } else { "Device only" }, chevron: false,
+                                        accessory: (*id == selected).then(|| rsx! { span { class: "flex text-accent [&>svg]:w-5 [&>svg]:h-5", {Icon::Check.svg("")} } }),
+                                        onclick: { let id = id.clone(); move |_| pick(Ok(id.clone())) } }
+                                }
+                            }
+                        },
+                        Err(ref error) => rsx! { p { class: "mx-5 text-alert", role: "alert", "{error}" } }
+                    }
+                    margin_ui::ListSection {
+                        margin_ui::ListRow { id: "vault-new", title: "New private note", tone: Tone::Accent, chevron: false, onclick: move |_| pick(v.new_note("", false)) }
+                        margin_ui::ListRow { id: "vault-publish", title: "Sync a copy of current text", tone: Tone::Accent, chevron: false, onclick: move |_| pick(v.publish(&room.peek())) }
+                    }
+                    if !error.read().is_empty() { p { class: "mx-5 text-alert", role: "alert", "{error}" } }
+                }
+            }
+        }
+    });
     rsx! {
-        if menu() {
+        if let Some(sheet) = phone_menu {
+            {sheet}
+        } else if menu() {
             div { class: "fixed top-12 left-3 z-[16] flex flex-col gap-1 w-[235px] max-h-[70vh] overflow-auto p-2 bg-page border border-solid border-line rounded-[8px]", role: "dialog", aria_label: "Personal notes",
                 match notes {
                     Ok(ref rows) => rsx! {
@@ -315,6 +349,7 @@ fn PrivateEditor(room: String) -> Element {
         && session.threads.iter().any(|thread| !thread.file.resolved);
     // The notes menu's open state, when the desktop shows one.
     let menu = try_consume_context::<Menu>().map(|Menu(open)| open);
+    let phone = margin_runtime::form::use_phone();
     let store = use_hook(|| margin_editor::Store::new(VaultStore { session }));
     // The vault's own threads come from the store; `Sample` only opens the
     // discussion pane on them.
@@ -322,7 +357,7 @@ fn PrivateEditor(room: String) -> Element {
         "",
         margin_editor::NotebookOptions {
             comments: if show_discussion { margin_editor::Comments::Sample } else { margin_editor::Comments::Empty },
-            host: margin_editor::Host { title: Some("Margin · Personal vault".to_owned()), menu, ..Default::default() },
+            host: margin_editor::Host { title: Some("Margin · Personal vault".to_owned()), menu, phone: phone(), ..Default::default() },
             store: Some(store),
             ..Default::default()
         },

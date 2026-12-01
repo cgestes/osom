@@ -452,6 +452,9 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
             writing.open(writing.field_at(pos), [pos; 2]);
         }
     });
+    // Leaving a page keeps its edits. Placed after the notebook's state, so
+    // that state is still there as the hooks are dropped, last first.
+    use_drop(move || writing.save_on_leave());
     #[cfg(test)]
     use_context_provider(|| writing);
     crate::comments::use_comment_file(writing);
@@ -460,14 +463,12 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
         use_signal(|| inspector::Trace::new(if inspect_at_start { initial } else { "" }));
     let window = crate::platform::use_window();
     let names_place = host_title.is_some();
-    let window_title = use_memo(move || {
-        if let Some(title) = host_title.clone() {
-            return title;
-        }
+    let note_title = use_memo(move || {
         let md = contents.read();
         let title = Sections::read(&md).title(&md).trim();
-        margin_runtime::window_title(if title.is_empty() { "Untitled" } else { title })
+        if title.is_empty() { "Untitled".to_owned() } else { title.to_owned() }
     });
+    let window_title = use_memo(move || host_title.clone().unwrap_or_else(|| margin_runtime::window_title(&note_title.read())));
     let desktop = window.is_some();
     use_effect(move || {
         let title = window_title.read();
@@ -652,7 +653,13 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     // In an app's pane, a narrow window wraps the bar: Back and Save stay in reach.
     let pill_bar_extra = if embedded { "flex-auto flex-wrap min-w-0" } else { "" };
     let statusbar_pad = if embedded { "px-0" } else { "px-5 max-[650px]:px-3" };
-    let notebook_min_h = if phone { "h-full min-h-0" } else if embedded { "min-h-0" } else { "min-h-screen" };
+    // On a phone the notebook is the screen: its host's (Osom's page), or the window's.
+    let notebook_min_h = match (phone, embedded) {
+        (true, true) => "h-full min-h-0",
+        (true, false) => "h-screen min-h-0",
+        (false, true) => "min-h-0",
+        (false, false) => "min-h-screen",
+    };
     // The tools, which the desktop's bar and a phone's bottom bar each place.
     let mode_switch = rsx! {
         ui::Segmented { label: "Markdown view",
@@ -711,7 +718,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     // elsewhere, one bar of tools on top.
     let (top, bottom) = if phone {
         (
-            rsx! { phone::PhoneBar { writing, bar: bar.clone(), menu: host_menu, title: window_title() } },
+            rsx! { phone::PhoneBar { writing, bar: bar.clone(), menu: host_menu, title: note_title() } },
             rsx! {
                 nav { id: "mode-bar", class: phone::TOOLS, aria_label: "Editor tools",
                     if !read_only {

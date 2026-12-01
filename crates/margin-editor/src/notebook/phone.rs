@@ -6,8 +6,8 @@ use crate::prelude::*;
 use crate::ui;
 
 /// The bar across the top: the app's way back (or its Notes menu), the
-/// title with where the page stands under it ("Edited", "Saved"), the app's
-/// actions and Save.
+/// title (the app's crumb, else the note's `title`) with where the page
+/// stands under it ("Edited", "Saved"), the app's actions and Save.
 #[component]
 pub(super) fn PhoneBar(writing: Writing, bar: Option<HostBar>, menu: Option<Signal<bool>>, title: String) -> Element {
     let status = writing.page_status();

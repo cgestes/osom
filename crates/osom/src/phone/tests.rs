@@ -536,6 +536,51 @@ fn a_page_on_a_phone_has_a_phones_bar_and_its_tools_at_the_bottom() {
     assert!(!has(&doc, "comments-pane"));
 }
 
+/// The page's text in the space the phone writes to.
+fn saved_page(doc: &DioxusDocument, path: &str) -> Option<String> {
+    let space = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().live().and_then(|l| l.space))?;
+    hub::block_on(space.read_optional(path)).ok().flatten().map(|p| p.text)
+}
+
+#[test]
+fn leaving_a_page_saves_its_edits() {
+    use margin_editor::testing::{click, commit_text, settle};
+    let (mut doc, _space) = phone_page("# Car\n\nOur CX-5.\n", "car/README.md");
+    click(&mut doc, "paper");
+    commit_text(&mut doc, "Blue. ");
+    tap(&mut doc, "doc-bar-back");
+    assert!(has(&doc, "phone-topic"), "back on the topic at once");
+    settle(&mut doc, Duration::from_secs(5), |doc| saved_page(doc, "car/README.md").is_some_and(|t| t.contains("Blue.")));
+    let saved = saved_page(&doc, "car/README.md").unwrap_or_default();
+    assert_eq!(saved, "# Car\n\nOur CX-5.\nBlue. ");
+}
+
+#[test]
+fn leaving_a_new_note_saves_it_and_an_empty_one_leaves_nothing() {
+    use margin_editor::testing::{commit_text, settle};
+    let notes = |doc: &DioxusDocument| -> Vec<String> {
+        let space = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().live().and_then(|l| l.space)).unwrap();
+        hub::block_on(space.list()).unwrap().into_iter().map(|f| f.name).filter(|n| n.starts_with("car/notes/")).collect()
+    };
+    let (mut doc, _space) = phone_page("# Car\n", "car/README.md");
+    let new_note = |doc: &mut DioxusDocument| {
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().new_note("car"));
+        render(doc);
+        settle_slide(doc);
+    };
+    new_note(&mut doc);
+    tap(&mut doc, "doc-bar-back");
+    settle(&mut doc, Duration::from_millis(500), |_| false);
+    assert!(notes(&doc).is_empty(), "an empty note writes nothing");
+    new_note(&mut doc);
+    commit_text(&mut doc, "Tyre pressure");
+    tap(&mut doc, "doc-bar-back");
+    settle(&mut doc, Duration::from_secs(5), |doc| !notes(doc).is_empty());
+    let written = notes(&doc);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(saved_page(&doc, &written[0]).unwrap_or_default().contains("Tyre pressure"));
+}
+
 #[test]
 fn typing_at_the_end_of_a_long_page_on_a_phone_keeps_the_caret_in_view() {
     use margin_editor::testing::{commit_text, id};

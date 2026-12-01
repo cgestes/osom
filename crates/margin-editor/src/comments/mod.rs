@@ -638,6 +638,34 @@ impl Writing {
         out
     }
 
+    /// The comment file as the page is saved on leaving it
+    /// (`save_on_leave`): each thread anchored in the text being saved, its
+    /// proposals as they stand; and the version of the file it replaces.
+    /// `None` when there is nothing to write: the file was not read yet, a
+    /// save of it is under way, or there are no threads and no file.
+    pub(crate) fn comment_file_at_leave(&self) -> Option<(file::Sidecar, Option<String>)> {
+        let f = self.discussion.file.peek();
+        if !f.loaded || f.saving {
+            return None;
+        }
+        let page = self.page.peek().clone().filter(PageSource::named)?;
+        let md = self.contents.peek();
+        let note = self.note.peek();
+        let mut out = file::Sidecar::new(&page.path);
+        for t in self.discussion.threads.peek().iter() {
+            let mut thread = t.file.clone();
+            if let Some(r) = thread_range(&note, &md, t) {
+                thread.anchor = file::Anchor::capture(&md, r);
+            }
+            thread
+                .messages
+                .retain(|m| t.pending.as_ref() != Some(&m.id) && !t.failed.contains(&m.id));
+            out.threads.push(thread);
+        }
+        out.threads.extend(f.tombstones.iter().cloned());
+        (!out.threads.is_empty() || f.etag.is_some()).then(|| (out, f.etag.clone()))
+    }
+
     /// The page was saved: anchors and proposal states now describe it.
     pub(super) fn commit_comments(self) {
         let mut comments = self.discussion.threads;
@@ -681,21 +709,7 @@ impl Writing {
         let ours = self.comment_file_now(&page.path);
         let etag = state.peek().etag.clone();
         spawn(async move {
-            let (files, path) = (page.files.clone(), file::sidecar_path(&page.path));
-            let result = match files.write(path.clone(), ours.to_json(), etag).await {
-                Err(WriteError::Conflict) => match files.read(path.clone()).await {
-                    Ok(Some(theirs)) => match file::Sidecar::parse(&theirs.text) {
-                        Ok(parsed) => {
-                            let merged = file::merge(&ours, &parsed);
-                            files.write(path, merged.to_json(), theirs.etag).await.map_err(|e| e.to_string())
-                        }
-                        Err(e) => Err(e),
-                    },
-                    Ok(None) => Err("the comment file was deleted while saving".into()),
-                    Err(e) => Err(e),
-                },
-                other => other.map_err(|e| e.to_string()),
-            };
+            let result = write_comment_file(&page.files, &page.path, &ours, etag).await;
             let again = {
                 let mut f = state.write();
                 f.saving = false;
@@ -857,6 +871,27 @@ pub fn CommentInk(writing: Writing, field: Field) -> Element {
                 }
             }
         }
+    }
+}
+
+/// Write `ours` as the comment file of `page`, over the version `etag`. A
+/// concurrent change (by the agent, another device) is merged and written
+/// again. Returns the file's new version.
+pub(crate) async fn write_comment_file(files: &std::sync::Arc<dyn crate::PageFiles>, page: &str, ours: &file::Sidecar, etag: Option<String>) -> Result<Option<String>, String> {
+    let path = file::sidecar_path(page);
+    match files.write(path.clone(), ours.to_json(), etag).await {
+        Err(WriteError::Conflict) => match files.read(path.clone()).await {
+            Ok(Some(theirs)) => match file::Sidecar::parse(&theirs.text) {
+                Ok(parsed) => {
+                    let merged = file::merge(ours, &parsed);
+                    files.write(path, merged.to_json(), theirs.etag).await.map_err(|e| e.to_string())
+                }
+                Err(e) => Err(e),
+            },
+            Ok(None) => Err("the comment file was deleted while saving".into()),
+            Err(e) => Err(e),
+        },
+        other => other.map_err(|e| e.to_string()),
     }
 }
 
