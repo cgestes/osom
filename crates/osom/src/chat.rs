@@ -553,15 +553,19 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                                         at: clock_of(&local_at),
                                         style: if phone { MessageStyle::Phone } else { MessageStyle::Bubble },
                                         rich: rsx! { MarkdownView { text: l.text.clone(), compact: !phone } },
-                                        actions: (!phone).then(|| rsx! {
+                                        // On a phone, the agent's answers, beside their time.
+                                        actions: (!phone || !l.from_user).then(|| rsx! {
                                             Button {
                                                 id: format!("osom-chat-copy-{i}"),
                                                 label: if is_copied { "Copied" } else { "Copy message" },
                                                 icon: if is_copied { Icon::Check } else { Icon::Copy },
                                                 variant: Variant::Icon,
-                                                class: "!w-6 !h-6",
+                                                class: if phone { "!w-8 !h-8 -my-2 [&_.tool-icon]:w-4 [&_.tool-icon]:h-4 [&_.tool-icon_svg]:w-4 [&_.tool-icon_svg]:h-4" } else { "!w-6 !h-6" },
                                                 onclick: move |_| {
                                                     if copy_text(scroll.peek().as_ref(), copy_body.clone()) {
+                                                        if phone {
+                                                            margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Tap);
+                                                        }
                                                         copied_idx.set(Some(i));
                                                     }
                                                 },

@@ -93,7 +93,12 @@ pub fn Message(
         return rsx! {
             div { class: "{wrap}",
                 div { class: "{bubble}", {text} }
-                if !line.is_empty() { span { class: "px-1 text-small text-faint", "{line}" } }
+                if !line.is_empty() || actions.is_some() {
+                    div { class: "flex items-center gap-1 px-1 text-small text-faint",
+                        if !line.is_empty() { span { "{line}" } }
+                        {actions}
+                    }
+                }
                 {children}
             }
         };

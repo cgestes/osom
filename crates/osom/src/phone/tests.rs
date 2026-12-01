@@ -184,6 +184,7 @@ fn the_chat_tab_opens_on_the_general_conversation_with_every_chat_behind_it() {
     assert!(!has(&doc, "phone-tab-chat"), "a conversation takes the whole screen");
     assert!(text(&doc, "phone-nav").contains("General"));
     assert!(text(&doc, "phone-chat").contains("Three things"));
+    assert!(has(&doc, "osom-chat-copy-1") && !has(&doc, "osom-chat-copy-0"), "the agent's answer can be copied");
     tap(&mut doc, "phone-nav-back");
     let chats = text(&doc, "phone-chat-list");
     let (topic, thread) = (chats.find("Mazda").unwrap(), chats.find("Car group").unwrap());
