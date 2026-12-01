@@ -361,7 +361,7 @@ fn file(ui: Ui, key: &str, to: &str) {
 }
 
 /// A chat waiting to be filed: what was said, where, and the answers: the
-/// best guesses, then Other topic… (the Inbox).
+/// best guesses, Not a topic when there is a guess, and Read.
 #[component]
 fn ToFileRow(item: InboxItem, #[props(default)] guesses: usize) -> Element {
     let ui = use_context::<Ui>();
@@ -378,9 +378,13 @@ fn ToFileRow(item: InboxItem, #[props(default)] guesses: usize) -> Element {
             leading: rsx! { ChannelGlyph { channel: channel(item.source) } },
             subtitle: format!("{} · {} · {}", item.source.name(), item.place, item.when),
             div { class: "flex flex-wrap gap-2 mt-2.5",
-                for (id, title) in suggested {
+                for (id, title) in suggested.iter().cloned() {
                     Button { key: "{id}", label: format!("File in {title}"), variant: Variant::Touch,
                         onclick: { let (key, id) = (key.clone(), id.clone()); move |_| file(ui, &key, &id) } }
+                }
+                if !suggested.is_empty() {
+                    Button { id: format!("phone-not-topic-{key}"), label: "Not a topic", variant: Variant::Touch,
+                        onclick: { let key = key.clone(); move |_| file(ui, &key, "none") } }
                 }
                 Button { label: "Read", variant: Variant::Touch,
                     onclick: { let (key, place) = (item.key.clone(), item.place.clone()); move |_| ui.open(Pane::Thread(key.clone(), place.clone())) } }

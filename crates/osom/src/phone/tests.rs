@@ -477,6 +477,16 @@ fn on_a_phone_manage_spaces_lists_them_as_rows() {
     assert!(has(&doc, "new-space-wizard"), "New space… starts the wizard");
 }
 
+#[test]
+fn a_chat_in_the_inbox_can_be_set_aside_as_not_a_topic() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-inbox");
+    tap(&mut doc, "phone-not-topic-tg-1");
+    let inbox = text(&doc, "phone-inbox-screen");
+    assert!(inbox.contains("Every chat is filed under a topic.") && inbox.contains("Not a topic"), "{inbox}");
+}
+
 /// A phone at `car/README.md` holding `text`, opened at `path` (the page,
 /// or one of its headings: `car/README.md#end`), once the page is read;
 /// and the space's folder, kept while the phone reads it.
