@@ -498,3 +498,14 @@ fn a_new_note_from_today_asks_its_topic_in_a_sheet() {
     tap(&mut doc, "phone-nav-back");
     assert_eq!(route(&doc), Route::of(Place::Today), "back on Today, the note no step");
 }
+
+#[test]
+fn on_a_phone_connection_lists_its_gateway_and_tailnet_as_rows() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().open_connection());
+    render(&mut doc);
+    assert!(has(&doc, "osom-gateway-row"), "the gateway is a row");
+    assert!(has(&doc, "osom-find-gateways"), "Rescan sits in the section's header");
+    let sheet = text(&doc, "osom-connection-dialog");
+    assert!(sheet.contains("Available on Tailscale") && sheet.contains("Enter a gateway URL manually"), "{sheet}");
+}

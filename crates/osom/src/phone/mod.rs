@@ -44,6 +44,8 @@ pub(super) fn PhoneShell() -> Element {
     let full = matches!(pane, Pane::Chat(_) | Pane::Doc(_) | Pane::NewNote(..));
     let loaded = ui.ws.read().is_some();
     let screen = match (pane, place) {
+        // First-time setup draws its own rows; the other states are notes.
+        _ if !loaded && ui.live().is_none() && !cfg!(target_arch = "wasm32") => rsx! { Screen { bar: rsx! { Bar { scroll_title: "Connect" } }, Center {} } },
         _ if !loaded => rsx! { Screen { bar: rsx! { Bar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-2", Center {} } } },
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
         (Pane::Doc(path), _) => rsx! { PageScreen { title: route_title(&ui, &ui.route()), DocPane { key: "{path}", path } } },

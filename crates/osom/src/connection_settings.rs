@@ -184,6 +184,24 @@ pub(super) fn ConnectionDialog() -> Element {
         "ZeroClaw gateway & device pairing"
     };
     let onclose = use_callback(move |()| ui.close_connection());
+    let close = rsx! {
+        Button {
+            id: "osom-connection-close".to_string(),
+            label: "Close connection settings",
+            icon: Icon::Close,
+            variant: Variant::Icon,
+            onclick: move |_| ui.close_connection(),
+        }
+    };
+    // On a phone, a sheet whose rows run on the grouped background.
+    if (ui.phone)() {
+        return rsx! {
+            DialogFrame { id: "osom-connection-dialog", label: "Connection settings", onclose,
+                margin_ui::DialogHeader { title: "Connection", meta: subtitle, action: close }
+                div { class: "flex-auto min-h-0 overflow-y-auto bg-rail", ConnectionBody { onclose } }
+            }
+        };
+    }
     rsx! {
         Dialog {
             id: "osom-connection-dialog",
@@ -192,15 +210,7 @@ pub(super) fn ConnectionDialog() -> Element {
             meta: subtitle,
             width: "max-w-[480px]",
             onclose,
-            action: rsx! {
-                Button {
-                    id: "osom-connection-close".to_string(),
-                    label: "Close connection settings",
-                    icon: Icon::Close,
-                    variant: Variant::Icon,
-                    onclick: move |_| ui.close_connection(),
-                }
-            },
+            action: close,
             ConnectionBody { onclose }
         }
     }
@@ -211,7 +221,20 @@ pub(super) fn ConnectionDialog() -> Element {
 #[cfg(not(target_arch = "wasm32"))]
 #[component]
 pub(super) fn ConnectionOnboarding() -> Element {
+    let ui = use_context::<Ui>();
     let onclose = use_callback(move |()| {});
+    // On a phone, the screen itself: its title, what to do, then the rows.
+    if (ui.phone)() {
+        return rsx! {
+            div { id: "osom-connection-onboarding", class: "flex flex-col",
+                margin_ui::LargeTitle { eyebrow: "First-time setup", title: "Connect" }
+                p { class: "m-0 px-5 text-heading text-muted",
+                    "Pick an Osom gateway on your tailnet or enter its URL, then pair this device. Spaces and agents load from the server."
+                }
+                ConnectionBody { onclose }
+            }
+        };
+    }
     rsx! {
         div {
             id: "osom-connection-onboarding",
@@ -420,10 +443,13 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
         .cloned()
         .collect();
     let scanned = matches!(scan_state, ScanState::Done(_));
+    // On a phone, the lists are inset groups and the rest sits inset beside them.
+    let phone = (ui.phone)();
+    let inset = if phone { "mx-4 mt-4" } else { "" };
 
     rsx! {
         div {
-            class: "flex flex-col gap-3.5",
+            class: if phone { "flex flex-col pb-6" } else { "flex flex-col gap-3.5" },
             onmounted: move |e| {
                 if let Some(h) = ui::capture_scroll(&e) {
                     clipboard_handle.set(Some(h));
@@ -431,7 +457,7 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
             },
 
             if let Some((msg, tone)) = notice.read().clone() {
-                Banner { text: msg, tone }
+                div { class: inset, Banner { text: msg, tone } }
             }
 
             CurrentGatewayCard {
@@ -446,24 +472,28 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
             }
 
             if let Some(target) = pending.read().clone() {
-                InlinePairingCard {
-                    key: "{target.zeroclaw}",
-                    clipboard_handle,
-                    target,
-                    onpaired: move |()| {
-                        pending.set(None);
-                        notice.set(None);
-                        onclose.call(());
-                    },
-                    oncancel: move |()| pending.set(None),
+                div { class: inset,
+                    InlinePairingCard {
+                        key: "{target.zeroclaw}",
+                        clipboard_handle,
+                        target,
+                        onpaired: move |()| {
+                            pending.set(None);
+                            notice.set(None);
+                            onclose.call(());
+                        },
+                        oncancel: move |()| pending.set(None),
+                    }
                 }
             } else if live.is_some() && !paired {
-                InlinePairingCard {
-                    clipboard_handle,
-                    onpaired: move |()| {
-                        notice.set(None);
-                        onclose.call(());
-                    },
+                div { class: inset,
+                    InlinePairingCard {
+                        clipboard_handle,
+                        onpaired: move |()| {
+                            notice.set(None);
+                            onclose.call(());
+                        },
+                    }
                 }
             }
 
@@ -480,21 +510,23 @@ fn ConnectionBody(onclose: EventHandler<()>) -> Element {
                 UsedBefore { gateways: used_before, scanned, onselect: apply_gateway, onforget: forget }
             }
 
-            ManualGatewaySection {
-                initial,
-                gateway,
-                error,
-                open: handles.custom_open,
-                checking: *verify.read() == VerifyState::Checking,
-                onsave: move |()| {
-                    let draft = gateway.peek().clone();
-                    apply_gateway.call(draft);
-                },
-                ontest: move |()| {
-                    let draft = gateway.peek().clone();
-                    test_url.call(draft);
-                },
-                onclose,
+            div { class: inset,
+                ManualGatewaySection {
+                    initial,
+                    gateway,
+                    error,
+                    open: handles.custom_open,
+                    checking: *verify.read() == VerifyState::Checking,
+                    onsave: move |()| {
+                        let draft = gateway.peek().clone();
+                        apply_gateway.call(draft);
+                    },
+                    ontest: move |()| {
+                        let draft = gateway.peek().clone();
+                        test_url.call(draft);
+                    },
+                    onclose,
+                }
             }
         }
     }
@@ -525,6 +557,52 @@ fn CurrentGatewayCard(
     let device = device_noun();
     let address = active_url.clone();
     let unpair_label = format!("Unpair {device}");
+
+    // On a phone: the gateway as a row, then a row for each thing to do.
+    if (use_context::<Ui>().phone)() {
+        let status = if !configured { "Not set" } else if paired { "Paired" } else { "Not paired" };
+        let detail = if paired && spaces > 0 { format!("{url_text} · {spaces} space{}", if spaces == 1 { "" } else { "s" }) } else { url_text };
+        let footer = match &verify {
+            VerifyState::Ok(info) => info.latency_ms.map_or_else(|| format!("Reachable · {}", info.name), |ms| format!("Reachable · {} ({ms} ms)", info.name)),
+            _ => String::new(),
+        };
+        return rsx! {
+            margin_ui::ListSection { title: "Gateway", footer,
+                margin_ui::ListRow { id: "osom-gateway-row", title: name.clone(), subtitle: detail, trailing: status, wrap: !configured }
+                if configured {
+                    margin_ui::ListRow { id: "osom-connection-test", title: if checking { "Checking…" } else { "Test connection" }, tone: Tone::Accent, chevron: false,
+                        onclick: move |_| if !checking { ontest.call(active_url.clone()) } }
+                    if !address.starts_with('/') {
+                        margin_ui::ListRow { id: "osom-connection-copy", title: if copied() { "Copied" } else { "Copy address" }, tone: Tone::Accent, chevron: false,
+                            onclick: move |_| {
+                                if copy_command(clipboard_handle.peek().as_ref(), address.clone()) {
+                                    copied.set(true);
+                                }
+                            } }
+                    }
+                    if paired && !confirming() {
+                        margin_ui::ListRow { id: "osom-connection-signout", title: unpair_label.clone(), tone: Tone::Alert, chevron: false, onclick: move |_| confirming.set(true) }
+                    }
+                }
+            }
+            if paired && confirming() {
+                div { class: "mx-4 mt-2",
+                    Banner {
+                        text: format!("Unpair {device} from {name}? Connecting again takes a new pairing code. Offline copies stay on {device}."),
+                        tone: Tone::Warn,
+                        actions: rsx! {
+                            Button { id: "osom-connection-signout-confirm".to_string(), label: unpair_label.clone(), text: "Unpair", danger: true,
+                                onclick: move |_| { confirming.set(false); onsignout.call(()); } }
+                            Button { label: "Keep pairing", variant: Variant::Ghost, onclick: move |_| confirming.set(false) }
+                        },
+                    }
+                }
+            }
+            if let VerifyState::Err(why) = verify {
+                div { role: "alert", class: "mx-8 mt-1.5 text-body text-alert", "{why}" }
+            }
+        };
+    }
 
     rsx! {
         div { class: "flex flex-col gap-1.5",
@@ -769,6 +847,36 @@ fn TailscaleSection(
     let title = if cfg!(target_arch = "wasm32") { "Other gateways on your tailnet" } else { "Available on Tailscale" };
     let rescan_label = if cfg!(target_arch = "wasm32") { "Check tailnet" } else { "Find on Tailscale" };
 
+    // On a phone: the gateways as rows, Rescan in the section's header.
+    if (use_context::<Ui>().phone)() {
+        let empty = match &scan_state {
+            _ if !searches_tailnet => Some("Pair this browser above to discover other Osom gateways on your tailnet.".to_string()),
+            ScanState::Done(d) if tailnet_empty && listed.is_empty() => Some(d.message.clone().unwrap_or_else(|| "No Osom gateway answered on this tailnet.".into())),
+            _ if tailnet_searching && listed.is_empty() => Some("Scanning Tailscale peers and services…".into()),
+            ScanState::Idle if listed.is_empty() => Some("Rescan to look for Osom gateways on your tailnet.".into()),
+            _ => None,
+        };
+        let checked = match &scan_state {
+            ScanState::Done(d) if searches_tailnet && !d.checked.is_empty() => d.checked.clone(),
+            _ => Vec::new(),
+        };
+        return rsx! {
+            margin_ui::ListSection { title, action_label: if searching { "Scanning…" } else { "Rescan" }, action_id: "osom-find-gateways",
+                onaction: move |_| if !searching { onrescan.call(()) },
+                if let Some(text) = empty { margin_ui::ListRow { title: text, wrap: true } }
+                for gw in listed {
+                    PhoneGatewayRow { key: "{gw.url}", is_active: gw.in_use, gw, onselect }
+                }
+                if tailnet_searching && !tailnet_empty {
+                    margin_ui::ListRow { title: "Checking the other online peers…" }
+                }
+            }
+            if !checked.is_empty() {
+                div { class: "mx-4 mt-2", CheckedList { checked } }
+            }
+        };
+    }
+
     rsx! {
         div { class: "flex flex-col gap-1.5",
             div { class: "flex items-center justify-between gap-2",
@@ -852,6 +960,39 @@ fn TailscaleSection(
 #[component]
 fn UsedBefore(gateways: Vec<String>, scanned: bool, onselect: EventHandler<String>, onforget: EventHandler<String>) -> Element {
     let mut confirming = use_signal(|| None::<String>);
+    // On a phone: a row each, with Switch and Forget… under it.
+    if (use_context::<Ui>().phone)() {
+        return rsx! {
+            margin_ui::ListSection { id: "osom-used-before", title: "Used before",
+                for url in gateways {
+                    {
+                        let host = gateway_display_host(&url);
+                        let name = host.split('.').next().unwrap_or(&host).to_owned();
+                        let paired = Endpoints::has_token_for(&url);
+                        let asking = confirming.read().as_deref() == Some(url.as_str());
+                        let (switch_url, forget_url, ask_url) = (url.clone(), url.clone(), url.clone());
+                        let state = [paired.then_some("Paired"), scanned.then_some("not answering")].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                        rsx! {
+                            margin_ui::ListRow { key: "{url}", title: name.clone(), subtitle: url.clone(), trailing: state, chevron: false,
+                                div { class: "flex flex-wrap gap-2 mt-2.5",
+                                    if asking {
+                                        Button { label: format!("Forget {name}"), text: "Forget", variant: Variant::Touch, danger: true,
+                                            onclick: move |_| { confirming.set(None); onforget.call(forget_url.clone()); } }
+                                        Button { label: "Keep", variant: Variant::Touch, onclick: move |_| confirming.set(None) }
+                                    } else {
+                                        Button { label: format!("Use {url}"), text: if paired { "Switch" } else { "Connect" }, variant: Variant::Touch,
+                                            onclick: move |_| onselect.call(switch_url.clone()) }
+                                        Button { label: format!("Forget {name}"), text: "Forget…", variant: Variant::Touch,
+                                            onclick: move |_| confirming.set(Some(ask_url.clone())) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
     rsx! {
         div { id: "osom-used-before", class: "flex flex-col gap-1.5",
             span { class: "text-faint type-label uppercase", "Used before" }
@@ -947,6 +1088,32 @@ fn CheckedList(checked: Vec<hub::discovery::Checked>) -> Element {
 fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// A gateway as a phone's row: its name, its address, whether it is the one
+/// in use or paired; a tap uses it (in a browser, another one opens in its
+/// own site).
+#[component]
+fn PhoneGatewayRow(gw: DiscoveredGateway, is_active: bool, onselect: EventHandler<String>) -> Element {
+    let url = gw.url.clone();
+    let address = if gw.kind == GatewayKind::Site { gateway_display_host(&gw.url) } else { gw.url.clone() };
+    let detail = [Some(address), gw.os.clone(), gw.latency_ms.map(|ms| format!("{ms} ms"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let state = if is_active { "In use" } else if gw.paired { "Paired" } else if cfg!(target_arch = "wasm32") { "" } else { "Needs pairing" };
+    let dot = rsx! { span { class: "inline-block w-2 h-2 rounded-full", class: if gw.paired { "bg-ok" } else { "bg-line-strong" } } };
+    if is_active {
+        return rsx! { margin_ui::ListRow { title: gw.name.clone(), subtitle: detail, trailing: state, leading: dot } };
+    }
+    rsx! {
+        margin_ui::ListRow { title: gw.name.clone(), subtitle: detail, trailing: state, leading: dot,
+            onclick: move |_| {
+                #[cfg(target_arch = "wasm32")]
+                if gw.kind != GatewayKind::Site {
+                    let _ = hub::navigate_to_url(&url);
+                    return;
+                }
+                onselect.call(url.clone())
+            } }
+    }
 }
 
 #[component]

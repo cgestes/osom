@@ -161,7 +161,7 @@ A phone shows one screen at a time: a bar across its top, the screen scrolling u
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
 | `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action`; the chats in a topic's Telegram menu |
 | `Message` | Topics chat panel, transcripts, comment threads, the phone's chat (`Phone`) |
-| `NavBar`, `LargeTitle`, `BarButton`, `TabBar`, `ListSection`, `ListRow`, `ActionTile`, `AskBar` | Osom on a phone (`crates/osom/src/phone/`): Today, Topics, a topic and its sections, the Inbox, Chats, a chat, Settings |
+| `NavBar`, `LargeTitle`, `BarButton`, `TabBar`, `ListSection`, `ListRow`, `ActionTile`, `AskBar` | Osom on a phone (`crates/osom/src/phone/`): Today, Topics, a topic and its sections, the Inbox, Chats, a chat, Settings, the space and new-note sheets; on a phone also Manage spaces, Connection and first-time setup |
 | `MarkdownView` | Topic overview page, Today's key dates; chat replies, transcripts and comment bodies (as a `Message`'s `rich` body) |
 | `Icon` | Everywhere |
 | `Tile`, `DateBox`, `ChannelGlyph` | Topics |
