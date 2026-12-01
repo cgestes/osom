@@ -10,7 +10,7 @@ fn now_local_stamp() -> (String, i64) {
 }
 
 /// Today's local ISO date (`YYYY-MM-DD`).
-fn local_today() -> String {
+pub(super) fn local_today() -> String {
     let now = dates::now();
     dates::local_datetime(now, hub::local_tz_offset_secs(now))[..10].to_string()
 }
@@ -25,14 +25,14 @@ pub(super) fn display_at(turn: &ChatLine) -> String {
 }
 
 /// Extract the `YYYY-MM-DD` day prefix from a `YYYY-MM-DD HH:MM` timestamp.
-fn day_of(at: &str) -> Option<&str> {
+pub(super) fn day_of(at: &str) -> Option<&str> {
     let day = at.get(..10)?;
     dates::parse_date(day)?;
     Some(day)
 }
 
 /// Extract `HH:MM` from `YYYY-MM-DD HH:MM` (or keep a non-empty short timestamp).
-fn clock_of(at: &str) -> Option<String> {
+pub(super) fn clock_of(at: &str) -> Option<String> {
     let trimmed = at.trim();
     if trimmed.is_empty() {
         return None;
@@ -45,7 +45,7 @@ fn clock_of(at: &str) -> Option<String> {
 }
 
 /// Label for a day divider in the chat stream: `Today`, `Yesterday`, or `24 Nov`.
-fn day_divider_label(day: &str, today: &str) -> String {
+pub(super) fn day_divider_label(day: &str, today: &str) -> String {
     if day == today {
         return "Today".into();
     }
@@ -243,13 +243,14 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
 
 /// The reply while it streams in: plain text until it is done.
 #[component]
-pub(super) fn PendingReply(author: String) -> Element {
+pub(super) fn PendingReply(author: String, #[props(default)] phone: bool) -> Element {
     let ui = use_context::<Ui>();
     let pending = ui.pending.read();
     let Some(p) = pending.as_ref() else {
         return rsx! {};
     };
-    rsx! { Message { author, body: p.text.clone(), ai: true, pending: true, tools: p.tools.clone() } }
+    let style = if phone { MessageStyle::Phone } else { MessageStyle::Bubble };
+    rsx! { Message { author, body: p.text.clone(), ai: true, pending: true, tools: p.tools.clone(), style } }
 }
 
 /// Interactive tool-call strip under an agent reply: clickable doc links and
@@ -390,8 +391,34 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
     }
 }
 
+/// The window's chat panel, beside the page: its header, then the
+/// conversation (`ChatBody`).
 #[component]
 pub(super) fn ChatPanel() -> Element {
+    let ui = use_context::<Ui>();
+    let brief = use_memo(move || ui.topic_brief());
+    let session = use_memo(move || ui.session());
+    let has_topic = use_memo(move || ui.current_topic_title().is_some());
+    let busy = use_memo(move || ui.pending.read().is_some());
+    let name = brief().map_or_else(|| "General".to_string(), |(name, _)| name);
+    let width_px = (ui.chat_width)().round() as i32;
+    rsx! {
+        section {
+            id: "osom-chat",
+            class: "relative flex flex-col h-full min-w-0 bg-surface border-0 border-l border-solid border-line",
+            style: "flex: 0 0 {width_px}px; width: {width_px}px;",
+            ResizeHandle { side: ResizeSide::Chat }
+            ChatHeader { name, agent: ui.agent_name(), session: session(), busy: busy(), has_topic: has_topic() }
+            ChatBody {}
+        }
+    }
+}
+
+/// The conversation of `ui.session()`: its turns, the agent's reply as it
+/// streams, tool approvals, quick prompts and the composer (or pairing). On
+/// a `phone` the context reads as a line and the prompts scroll sideways.
+#[component]
+pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     let ui = use_context::<Ui>();
     let mut scroll = use_signal(|| None::<ui::ScrollHandle>);
     let mut stick_to_bottom = use_signal(|| true);
@@ -401,19 +428,11 @@ pub(super) fn ChatPanel() -> Element {
 
     let brief = use_memo(move || ui.topic_brief());
     let session = use_memo(move || ui.session());
-    let has_topic = use_memo(move || ui.current_topic_title().is_some());
     // Memoized so streaming chunks only re-render `PendingReply` and the scroll effect.
     let busy = use_memo(move || ui.pending.read().is_some());
 
     let (name, context) = brief().unwrap_or_else(|| ("General".into(), "General · all topics".into()));
-    let agent = ui
-        .ws
-        .read()
-        .as_ref()
-        .map(|w| w.agent.clone())
-        .filter(|a| !a.is_empty())
-        .or_else(|| ui.live().map(|l| l.endpoints.agent))
-        .unwrap_or_default();
+    let agent = ui.agent_name();
     let agent_author = if agent.is_empty() { "agent".to_string() } else { agent.clone() };
     let today = local_today();
     let paired = ui.live.read().as_ref().is_some_and(Live::paired);
@@ -453,7 +472,6 @@ pub(super) fn ChatPanel() -> Element {
         }
     };
     let chat = ui.chat.read();
-    let width_px = (ui.chat_width)().round() as i32;
     let mut last_day: Option<String> = None;
     let mut items: Vec<(Option<String>, String, usize, &ChatLine)> = Vec::with_capacity(chat.lines.len());
     for (i, line) in chat.lines.iter().enumerate() {
@@ -477,13 +495,13 @@ pub(super) fn ChatPanel() -> Element {
             });
         }
     };
+    let context_cls = if phone {
+        "self-center flex items-center gap-1.5 py-1 px-3 rounded-full bg-rail text-muted text-small [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent"
+    } else {
+        "flex items-center gap-[7px] py-[7px] px-2.5 border border-dashed border-line-strong rounded-md text-muted text-small [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent"
+    };
+    let prompts_cls = if phone { "flex flex-nowrap flex-none gap-2 px-4 pb-2.5 overflow-x-auto" } else { "flex flex-wrap flex-none gap-1.5 px-4 pb-2.5" };
     rsx! {
-        section {
-            id: "osom-chat",
-            class: "relative flex flex-col h-full min-w-0 bg-surface border-0 border-l border-solid border-line",
-            style: "flex: 0 0 {width_px}px; width: {width_px}px;",
-            ResizeHandle { side: ResizeSide::Chat }
-            ChatHeader { name: name.clone(), agent, session: session(), busy: busy(), has_topic: has_topic() }
             div { class: "relative flex flex-col flex-auto min-h-0",
                 div {
                     id: "osom-chat-scroll",
@@ -496,8 +514,8 @@ pub(super) fn ChatPanel() -> Element {
                     },
                     onscroll: move |_| update_stick(),
                     onwheel: move |_| update_stick(),
-                    div { class: "flex items-center gap-[7px] py-[7px] px-2.5 border border-dashed border-line-strong rounded-md text-muted text-small [&_.i]:w-[13px] [&_.i]:h-[13px] [&_.i]:text-accent",
-                        {ui::icon(Icon::Spark)} "Context — {context}"
+                    div { class: context_cls,
+                        {ui::icon(Icon::Spark)} if phone { "{context}" } else { "Context — {context}" }
                     }
                     if chat.loading {
                         div { class: "py-6 text-faint", "Loading the conversation…" }
@@ -512,10 +530,14 @@ pub(super) fn ChatPanel() -> Element {
                             rsx! {
                                 Fragment { key: "{i}",
                                     if let Some(day_label) = divider {
-                                        div { class: "flex items-center gap-2 my-0.5 text-faint font-mono text-label uppercase tracking-[0.06em]",
-                                            span { class: "flex-1 h-[1px] bg-line" }
-                                            span { "{day_label}" }
-                                            span { class: "flex-1 h-[1px] bg-line" }
+                                        if phone {
+                                            div { class: "self-center mt-1 text-small font-semibold text-faint", "{day_label}" }
+                                        } else {
+                                            div { class: "flex items-center gap-2 my-0.5 text-faint font-mono text-label uppercase tracking-[0.06em]",
+                                                span { class: "flex-1 h-[1px] bg-line" }
+                                                span { "{day_label}" }
+                                                span { class: "flex-1 h-[1px] bg-line" }
+                                            }
                                         }
                                     }
                                     Message {
@@ -523,8 +545,9 @@ pub(super) fn ChatPanel() -> Element {
                                         body: l.text.clone(),
                                         ai: !l.from_user,
                                         at: clock_of(&local_at),
-                                        rich: rsx! { MarkdownView { text: l.text.clone(), compact: true } },
-                                        actions: rsx! {
+                                        style: if phone { MessageStyle::Phone } else { MessageStyle::Bubble },
+                                        rich: rsx! { MarkdownView { text: l.text.clone(), compact: !phone } },
+                                        actions: (!phone).then(|| rsx! {
                                             Button {
                                                 id: format!("osom-chat-copy-{i}"),
                                                 label: if is_copied { "Copied" } else { "Copy message" },
@@ -537,14 +560,14 @@ pub(super) fn ChatPanel() -> Element {
                                                     }
                                                 },
                                             }
-                                        },
+                                        }),
                                         ToolStrip { index: i, tools, expanded: expanded_tools }
                                     }
                                 }
                             }
                         }
                     }
-                    PendingReply { author: agent_author }
+                    PendingReply { author: agent_author, phone }
                     if let Some((tool, summary)) = chat.approval.as_ref() {
                         div { class: "flex flex-col gap-2",
                             Banner { text: if summary.is_empty() { format!("The agent wants to run {tool}.") } else { format!("The agent wants to run {tool}: {summary}") }, tone: Tone::Warn }
@@ -590,13 +613,14 @@ pub(super) fn ChatPanel() -> Element {
                 }
             }
             if paired {
-                div { class: "flex flex-wrap flex-none gap-1.5 px-4 pb-2.5",
+                div { class: prompts_cls,
                     for q in actions.iter().copied() { Chip { label: q, onclick: move |_| send(ui, q.to_string()) } }
                 }
                 div { class: "flex-none mx-3 mb-3",
                     Composer {
                         placeholder: format!("Ask about {name}…"),
                         multiline: true,
+                        touch: phone,
                         send_id: "osom-chat-send".to_string(),
                         busy: busy(),
                         onstop: move |()| stop(ui),
@@ -609,7 +633,6 @@ pub(super) fn ChatPanel() -> Element {
             } else if ui.live().is_some() {
                 Pairing {}
             }
-        }
     }
 }
 

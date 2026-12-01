@@ -30,6 +30,7 @@ mod icon;
 mod menu;
 mod message;
 mod scroll;
+mod touch;
 // In every desktop build, not only tests': behind a feature, test builds would
 // compile each crate above this one a second time.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
@@ -46,6 +47,7 @@ pub use field::{CheckItem, CheckOption, Checkbox, Composer, Field, TextField};
 pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle};
+pub use touch::{ActionTile, AskBar, BarButton, LargeTitle, ListRow, ListSection, NavBar, TabBar, TabBarItem};
 pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, read_native_clipboard, scroll_to_bottom};
 pub use wizard::{Choice, StepItem, StepState, Steps, Wizard};
 

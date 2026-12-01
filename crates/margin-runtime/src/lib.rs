@@ -2,7 +2,8 @@
 //! blocking work and agent turns off the UI thread (`worker`), the restart
 //! into a newer build (`restart`), where a native text field draws its
 //! text (`field`), the links the system opens the app with (`opened`),
-//! and the links the app opens in a browser (`open_url`).
+//! whether the window is a phone's (`form`), and the links the app opens
+//! in a browser (`open_url`).
 //! Nothing here knows the notebook.
 use margin_ui::prelude::*;
 
@@ -19,6 +20,7 @@ pub mod field;
 mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
+pub mod form;
 pub mod opened;
 pub mod theme;
 pub mod worker;

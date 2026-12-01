@@ -1,0 +1,279 @@
+//! The phone's window, rendered headless at an iPhone's size.
+use super::*;
+use dioxus_native::DioxusDocument;
+use margin_editor::testing::{has, render, tap, text};
+
+/// A space with a little of everything.
+fn sample() -> Workspace {
+    let turn = |from_user: bool, text: &str, at: &str| ChatLine { from_user, text: text.into(), at: at.into(), ..Default::default() };
+    let thread = |key: &str, source: Source, title: &str, snippet: &str, when: &str, sort: &str, unread: bool| ThreadRow {
+        key: key.into(),
+        source,
+        title: title.into(),
+        snippet: snippet.into(),
+        place: "Home › Car".into(),
+        when: when.into(),
+        sort: sort.into(),
+        messages: 4,
+        unread,
+        ..Default::default()
+    };
+    let reminder = |title: &str, sort: &str| Agenda { title: title.into(), sort: sort.into(), primary: true, deliver_to: "Telegram car group".into(), ..Default::default() };
+    Workspace {
+        today: "2026-11-30".into(),
+        agent: "personal".into(),
+        inbox_title: "Inbox".into(),
+        inbox_note: "Chats no route files".into(),
+        inbox: vec![InboxItem {
+            key: "tg-1".into(),
+            source: Source::Telegram,
+            place: "Home".into(),
+            text: "Can you check when the plumber said he'd come back?".into(),
+            when: "2 h ago".into(),
+            suggestions: vec![("house".into(), "0.81".into())],
+            channel: None,
+        }],
+        general_chat: vec![turn(true, "what's coming up this week?", "2026-11-30 08:02"), turn(false, "Three things: **Wed 3 Dec**, book the contrôle technique…", "2026-11-30 08:02")],
+        topics: vec![
+            TopicView {
+                id: "car".into(),
+                title: "Mazda".into(),
+                subtitle: "CX-5 · 2019".into(),
+                icon: Icon::Car,
+                hue: Hue::Slate,
+                next: "WOF · 14 Dec".into(),
+                unread: true,
+                vault_path: "car/".into(),
+                overview_path: Some("car/README.md".into()),
+                agenda: vec![reminder("Book contrôle technique", "2026-12-03"), reminder("WOF due", "2026-12-14")],
+                threads: vec![
+                    thread("t1", Source::Telegram, "Car group", "Garage says Thursday works for the service", "2 h", "2026-11-30T07:40:00", true),
+                    thread("t2", Source::Chat, "Insurance options", "AA is the cheapest of three quotes", "Yesterday", "2026-11-29T18:00:00", false),
+                ],
+                notes: vec![NoteRow { path: "car/notes/2026-11-30-1432-call-the-garage.md".into(), title: "Call the garage".into(), snippet: "Ask about the front-left tyre".into(), when: "30 Nov · 14:32".into(), ..Default::default() }],
+                questions: vec![QuestionRow { id: "Q1".into(), question: "Keep the car past 2027?".into(), why: "Decides whether to do the timing belt".into(), ask_when: "January".into(), ask_by: "personal".into(), answer: String::new(), open: true }],
+                docs: vec![DocRow { kind: "PDF".into(), name: "Service quote.pdf".into(), meta: "12 Nov · 84 KB".into(), path: None }],
+                lists: vec![Checklist { title: "Before the WOF".into(), meta: "car/wof.md".into(), items: vec![("Check the tyres".into(), true), ("Wash the car".into(), false)], ..Default::default() }],
+                chat: vec![turn(true, "what did the garage quote?", "2026-11-30 08:10"), turn(false, "**$420** for the 60,000 km service:\n\n- oil and filters\n- brake fluid\n- spark plugs\n\nYou said to wait until January.", "2026-11-30 08:10")],
+                ..Default::default()
+            },
+            TopicView {
+                id: "house".into(),
+                title: "House".into(),
+                icon: Icon::Home,
+                hue: Hue::Clay,
+                next: "Plumber · Thu".into(),
+                agenda: vec![Agenda { title: "Hot water cylinder check".into(), sort: "2026-12-04".into(), primary: true, ..Default::default() }],
+                children: vec![TopicView { id: "house/garden".into(), title: "Garden".into(), icon: Icon::Home, hue: Hue::Pine, next: "Prune the roses".into(), ..Default::default() }],
+                ..Default::default()
+            },
+            TopicView { id: "wedding".into(), title: "Wedding".into(), icon: Icon::Users, hue: Hue::Rose, next: "Venue deposit · 9 Dec".into(), unread: true, ..Default::default() },
+            TopicView {
+                id: "people".into(),
+                title: "People".into(),
+                icon: Icon::Users,
+                hue: Hue::Pine,
+                children: vec![TopicView { id: "people/alex".into(), title: "Alex".into(), icon: Icon::Users, hue: Hue::Plum, next: "Birthday · 22 Dec".into(), ..Default::default() }],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+/// The window as an iPhone shows it, on the sample space.
+fn phone(size: (u32, u32), scale: f32) -> DioxusDocument {
+    use blitz_traits::shell::Viewport;
+    use dioxus_native::DocumentConfig;
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
+    let mut doc = DioxusDocument::new(dom, DocumentConfig {
+        font_ctx: Some(margin_ui::typefaces::fonts()),
+        viewport: Some(Viewport { window_size: size, hidpi_scale: scale, ..Default::default() }),
+        ..Default::default()
+    });
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(None);
+        ui.error.set(None);
+        let ws = sample();
+        let car = ws.find("car").map(|t| t.chat.clone()).unwrap_or_default();
+        ui.turns.set(HashMap::from([
+            (model::session_key(model::GENERAL_CHAT), ws.general_chat.clone()),
+            (model::session_key(&model::chat_session("car")), car),
+        ]));
+        ui.ws.set(Some(ws));
+        ui.phone.set(true);
+    });
+    render(&mut doc);
+    render(&mut doc);
+    doc
+}
+
+fn route(doc: &DioxusDocument) -> Route {
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().route())
+}
+
+#[test]
+fn a_phone_shows_one_screen_over_a_tab_bar() {
+    let doc = phone((390, 844), 1.0);
+    assert!(has(&doc, "osom-phone") && has(&doc, "phone-today"));
+    assert!(!has(&doc, "osom-titlebar") && !has(&doc, "osom-sidebar"), "no panes on a phone");
+    assert!(has(&doc, "phone-tab-today") && has(&doc, "phone-tab-topics") && has(&doc, "phone-tab-chat"));
+    let today = text(&doc, "phone-today");
+    assert!(today.contains("Book contrôle technique") && today.contains("Car group"), "{today}");
+    assert!(text(&doc, "phone-to-file").contains("File in House"));
+    assert!(text(&doc, "phone-tab-topics").contains('1'), "the chat to file counts on Topics");
+}
+
+#[test]
+fn a_topic_opens_over_the_list_and_back_returns_to_it() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    let list = text(&doc, "phone-topics");
+    assert!(list.contains("Mazda") && list.contains("Inbox") && list.contains("Alex"), "{list}");
+    assert!(list.contains("1 sub-topic"), "{list}");
+    tap(&mut doc, "phone-topic-car");
+    assert!(has(&doc, "phone-topic"));
+    assert!(text(&doc, "phone-nav-back").contains("Topics"));
+    let page = text(&doc, "phone-topic");
+    assert!(page.contains("Next up") && page.contains("Discussions") && page.contains("Call the garage") && page.contains("Keep the car past 2027?"), "{page}");
+
+    // See all shows a section of its own, back on the topic.
+    tap(&mut doc, "phone-topic-threads-all");
+    assert!(has(&doc, "phone-section"));
+    assert!(text(&doc, "phone-nav-back").contains("Mazda"));
+    assert!(text(&doc, "phone-section").contains("Insurance options"));
+    tap(&mut doc, "phone-nav-back");
+    tap(&mut doc, "phone-nav-back");
+    assert_eq!(route(&doc), Route::of(Place::Topics));
+}
+
+#[test]
+fn each_tab_keeps_its_steps_and_its_own_tap_returns_to_the_first() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    tap(&mut doc, "phone-tab-today");
+    assert_eq!(route(&doc), Route::of(Place::Today));
+    tap(&mut doc, "phone-tab-topics");
+    assert_eq!(route(&doc).place, Place::Topic("car".into()), "Topics is where it was left");
+    tap(&mut doc, "phone-tab-topics");
+    assert_eq!(route(&doc), Route::of(Place::Topics), "its tab again: the list");
+}
+
+#[test]
+fn the_chat_tab_opens_on_the_general_conversation_with_every_chat_behind_it() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-chat");
+    assert!(has(&doc, "phone-chat"));
+    assert!(!has(&doc, "phone-tab-chat"), "a conversation takes the whole screen");
+    assert!(text(&doc, "phone-nav").contains("General"));
+    assert!(text(&doc, "phone-chat").contains("Three things"));
+    tap(&mut doc, "phone-nav-back");
+    let chats = text(&doc, "phone-chat-list");
+    let (topic, thread) = (chats.find("Mazda").unwrap(), chats.find("Car group").unwrap());
+    assert!(topic < thread, "newest first: {chats}");
+    assert!(chats.contains("Insurance options"));
+}
+
+#[test]
+fn ask_opens_the_topics_chat_and_back_returns_to_the_topic() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().go(Place::Topic("car".into())));
+    render(&mut doc);
+    tap(&mut doc, "phone-ask");
+    assert_eq!(route(&doc).pane, Pane::Chat(model::chat_session("car")));
+    assert!(text(&doc, "phone-nav").contains("Mazda"));
+    assert!(text(&doc, "phone-chat").contains("$420"));
+    tap(&mut doc, "phone-nav-back");
+    assert!(has(&doc, "phone-topic"));
+}
+
+#[test]
+fn settings_open_as_a_sheet_and_done_closes_it() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-settings");
+    assert!(has(&doc, "phone-settings-sheet"));
+    let sheet = text(&doc, "phone-settings-sheet");
+    assert!(sheet.contains("Space") && sheet.contains("Gateway") && sheet.contains("Appearance"), "{sheet}");
+    tap(&mut doc, "phone-settings-done");
+    assert!(!has(&doc, "phone-settings-sheet"));
+}
+
+#[test]
+fn a_swipe_from_the_left_edge_goes_back() {
+    use blitz_dom::Document;
+    use blitz_traits::events::{BlitzPointerId, MouseEventButtons, UiEvent};
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    let base = {
+        let dom = doc.inner.borrow();
+        let id = dom.get_element_by_id("osom-phone").unwrap();
+        dom.get_node(id).unwrap().synthetic_click_event_data(Modifiers::empty())
+    };
+    let at = |x: f32, buttons: MouseEventButtons| {
+        let mut p = base.clone();
+        p.id = BlitzPointerId::Finger(1);
+        p.buttons = buttons;
+        (p.coords.page_x, p.coords.client_x, p.coords.screen_x) = (x, x, x);
+        (p.coords.page_y, p.coords.client_y, p.coords.screen_y) = (400.0, 400.0, 400.0);
+        p
+    };
+    doc.handle_ui_event(UiEvent::PointerMove(at(6.0, MouseEventButtons::None)));
+    doc.handle_ui_event(UiEvent::PointerDown(at(6.0, MouseEventButtons::Primary)));
+    doc.handle_ui_event(UiEvent::PointerMove(at(120.0, MouseEventButtons::Primary)));
+    doc.handle_ui_event(UiEvent::PointerUp(at(200.0, MouseEventButtons::None)));
+    render(&mut doc);
+    assert_eq!(route(&doc), Route::of(Place::Topics));
+}
+
+#[test]
+fn the_window_leaves_the_phone_layout_for_the_panes() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-chat");
+    tap(&mut doc, "phone-nav-back");
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone.set(false));
+    render(&mut doc);
+    assert!(has(&doc, "osom-titlebar") && !has(&doc, "osom-phone"));
+    assert_eq!(route(&doc), Route::of(Place::Today), "the Mac has no list of chats in the middle");
+}
+
+/// Paint the phone's screens into `target/phone-shots`, light and dark.
+/// `cargo test -p osom phone_shots -- --ignored --nocapture`
+#[test]
+#[ignore = "writes screenshots"]
+fn phone_shots() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").join("target/phone-shots");
+    for dark in [false, true] {
+        let mut doc = phone((780, 1688), 2.0);
+        if dark {
+            doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().set_theme(hub::ThemePreference::Dark));
+            render(&mut doc);
+        }
+        let mode = if dark { "dark" } else { "light" };
+        let snap = |doc: &mut DioxusDocument, name: &str| {
+            render(doc);
+            margin_ui::testing::write_png(doc, dir.join(format!("{name}-{mode}.png")));
+        };
+        snap(&mut doc, "01-today");
+        tap(&mut doc, "phone-tab-topics");
+        snap(&mut doc, "02-topics");
+        tap(&mut doc, "phone-topic-car");
+        snap(&mut doc, "03-topic");
+        tap(&mut doc, "phone-topic-threads-all");
+        snap(&mut doc, "04-section");
+        tap(&mut doc, "phone-tab-chat");
+        snap(&mut doc, "05-chat");
+        tap(&mut doc, "phone-nav-back");
+        snap(&mut doc, "06-chats");
+        tap(&mut doc, "phone-settings");
+        snap(&mut doc, "07-settings");
+        tap(&mut doc, "phone-settings-done");
+        tap(&mut doc, "phone-tab-topics");
+        tap(&mut doc, "phone-tab-topics");
+        tap(&mut doc, "phone-inbox");
+        snap(&mut doc, "08-inbox");
+    }
+}

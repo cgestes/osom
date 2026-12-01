@@ -7,6 +7,8 @@ pub(super) fn back_label(ui: &Ui) -> &'static str {
     match ((ui.place)(), (ui.tab)()) {
         (Place::Today, _) => "Today",
         (Place::Inbox, _) => "Inbox",
+        (Place::Topics, _) => "Topics",
+        (Place::Chats, _) => "Chats",
         (Place::Topic(_), Tab::Overview) => "Overview",
         (Place::Topic(_), Tab::Discussions) => "Discussions",
         (Place::Topic(_), Tab::Lists) => "Lists",
@@ -106,17 +108,17 @@ pub(super) fn DocPane(path: String) -> Element {
     let opened = use_page(path.clone());
     let open_page = use_open_page(ui);
     let back_to = back_label(&ui);
-    let onback = use_callback(move |_| ui.open(Pane::Tab));
+    let onback = use_callback(move |_| ui.close_pane());
     let host = HostBar {
         back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
         crumb: model::basename(&path).into(),
         actions: Vec::new(),
     };
     match opened() {
-        None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.open(Pane::Tab) } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
+        None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.close_pane() } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
-            div { class: DOC_PANE,
+            div { class: DOC_PANE, onkeydown: router::keep_history_keys,
                 {page_editor(&ui, page, None, host, open_page, NotebookOptions { anchor: anchor.clone(), ..Default::default() })}
             }
         },
@@ -219,7 +221,7 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
     };
     rsx! {
         div { class: PANEBAR,
-            Button { label: back_label(&ui), icon: Icon::Back, text: back_label(&ui), variant: Variant::Ghost, onclick: move |_| ui.open(Pane::Tab) }
+            Button { label: back_label(&ui), icon: Icon::Back, text: back_label(&ui), variant: Variant::Ghost, onclick: move |_| ui.close_pane() }
             span { class: PANEBAR_CRUMB, "{title}" }
             span { class: "flex-auto" }
             span { class: "min-w-0 overflow-hidden text-faint type-mono-ui whitespace-nowrap text-ellipsis", "{session_key}" }

@@ -628,6 +628,7 @@ fn a_space_switched_to_behind_the_spaces_dialog_opens_at_its_today() {
         let ui = consume_context::<Ui>();
         assert_eq!(ui.live().map(|l| l.endpoints.space).as_deref(), Some("family"));
         assert_eq!(*ui.place.peek(), Place::Today, "`car` is a topic of the space before");
+        assert!(!ui.can_go_back(), "the steps of the space before lead nowhere");
         assert!(*ui.spaces_modal.peek(), "the wizard stays open on its next step");
     });
 }
@@ -1098,7 +1099,7 @@ fn ux_rework_preview_shots() {
                 created_at: Some("2026-11-29T02:11:22+00:00".into()),
             },
         ]);
-        ui.place.set(Place::Topic("car".into()));
+        ui.go(Place::Topic("car".into()));
         ui.chat.set(ChatState {
             session: model::chat_session("car"),
             lines: transcript,
@@ -1425,4 +1426,230 @@ fn dark_mode_shot() {
     tap(&mut doc, "osom-theme-dark");
     render(&mut doc);
     write_png(&mut doc, "osom-settings-dark.png");
+}
+
+fn two_topics() -> Workspace {
+    let topic = |id: &str| TopicView { id: id.into(), title: id.into(), vault_path: format!("{id}/"), ..Default::default() };
+    Workspace { topics: vec![topic("car"), topic("house")], ..Default::default() }
+}
+
+#[test]
+fn back_and_forward_retrace_the_window_steps() {
+    use margin_editor::testing::{attribute, render, tap};
+    use test_support::command;
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    let route = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().route());
+    let act = |doc: &mut dioxus_native::DioxusDocument, f: &dyn Fn(Ui)| {
+        doc.vdom.in_scope(ScopeId::APP, || f(consume_context::<Ui>()));
+        render(doc);
+    };
+    let disabled = |doc: &dioxus_native::DioxusDocument, id: &str| attribute(doc, id, "disabled").is_some();
+    assert!(disabled(&doc, "osom-back") && disabled(&doc, "osom-forward"), "nowhere to go at launch");
+
+    tap(&mut doc, "osom-topic-car");
+    act(&mut doc, &|ui| ui.set_tab(Tab::Discussions));
+    act(&mut doc, &|ui| ui.open(Pane::Doc("car/log.md".into())));
+    let log = Route { tab: Tab::Discussions, pane: Pane::Doc("car/log.md".into()), ..Route::of(Place::Topic("car".into())) };
+    assert_eq!(route(&doc), log);
+
+    // The page's own Back returns to the tab it opened over, a step back.
+    act(&mut doc, &|ui| ui.close_pane());
+    assert_eq!(route(&doc), Route { tab: Tab::Discussions, ..Route::of(Place::Topic("car".into())) });
+    assert!(!disabled(&doc, "osom-forward"), "the page is ahead again");
+
+    tap(&mut doc, "osom-back");
+    assert_eq!(route(&doc), Route::of(Place::Topic("car".into())));
+    test_support::focus_window(&mut doc);
+    command(&mut doc, "[");
+    assert_eq!(route(&doc), Route::of(Place::Today));
+    assert!(disabled(&doc, "osom-back"));
+
+    tap(&mut doc, "osom-forward");
+    test_support::focus_window(&mut doc);
+    command(&mut doc, "]");
+    command(&mut doc, "]");
+    assert_eq!(route(&doc), log);
+    assert!(disabled(&doc, "osom-forward"));
+
+    // A new step forgets the steps ahead.
+    tap(&mut doc, "osom-back");
+    tap(&mut doc, "osom-topic-house");
+    assert!(disabled(&doc, "osom-forward"));
+    tap(&mut doc, "osom-back");
+    assert_eq!(route(&doc).place, Place::Topic("car".into()));
+}
+
+#[test]
+fn back_passes_over_a_topic_gone_from_the_space() {
+    use margin_editor::testing::{render, tap};
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    tap(&mut doc, "osom-topic-car");
+    tap(&mut doc, "osom-topic-house");
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.ws.write().as_mut().unwrap().topics.retain(|t| t.id != "car");
+    });
+    render(&mut doc);
+    tap(&mut doc, "osom-back");
+    doc.vdom.in_scope(ScopeId::APP, || assert_eq!(consume_context::<Ui>().route(), Route::of(Place::Today)));
+}
+
+#[test]
+fn a_new_note_is_one_step_and_not_one_to_return_to() {
+    use margin_editor::testing::render;
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.new_note("car");
+        assert!(matches!(ui.route().pane, Pane::NewNote(ref topic, _) if topic == "car"));
+        // Its Back shows the topic; back again is Today, not the note.
+        ui.close_pane();
+        assert_eq!(ui.route(), Route::of(Place::Topic("car".into())));
+        ui.back();
+        assert_eq!(ui.route(), Route::of(Place::Today));
+        ui.forward();
+        assert_eq!(ui.route(), Route::of(Place::Topic("car".into())));
+        assert!(!ui.can_go_forward());
+    });
+    render(&mut doc);
+}
+
+#[test]
+fn a_page_a_link_opens_is_one_step_and_closes_to_its_topic() {
+    use margin_editor::testing::render;
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        // What `follow_link` shows for `osom://go/<space>/car/log.md`.
+        let link = Link::parse("osom://go/home/car/log.md").unwrap();
+        let page = { let (place, tab, pane) = link.destination(ui.ws.peek().as_ref().unwrap()); Route { place, tab, pane } };
+        assert_eq!(page, Route { pane: Pane::Doc("car/log.md".into()), ..Route::of(Place::Topic("car".into())) });
+        ui.go_to(page.clone());
+        ui.close_pane();
+        assert_eq!(ui.route(), Route::of(Place::Topic("car".into())));
+        ui.back();
+        assert_eq!(ui.route(), page, "back returns to the page");
+        ui.back();
+        assert_eq!(ui.route(), Route::of(Place::Today), "the page and its topic were one step");
+    });
+    render(&mut doc);
+}
+
+#[test]
+fn history_keys_follow_the_layout_and_stay_behind_a_dialog() {
+    use margin_editor::testing::{has, render, tap};
+    use test_support::{focus_window, key_down};
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    let place = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().route().place);
+    tap(&mut doc, "osom-topic-car");
+
+    // ⌥⇧5 types [ on a French Mac.
+    focus_window(&mut doc);
+    key_down(&mut doc, "[", Code::Digit5, Modifiers::META | Modifiers::ALT | Modifiers::SHIFT);
+    assert_eq!(place(&doc), Place::Today);
+    // Where a US layout has ], whatever this layout types there.
+    key_down(&mut doc, "+", Code::BracketRight, Modifiers::META);
+    assert_eq!(place(&doc), Place::Topic("car".into()));
+    // ⌘⇧[ is another shortcut.
+    key_down(&mut doc, "{", Code::BracketLeft, Modifiers::META | Modifiers::SHIFT);
+    assert_eq!(place(&doc), Place::Topic("car".into()));
+
+    // A dialog keeps the window's shortcuts: they would act behind it.
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().open_new_topic());
+    render(&mut doc);
+    assert!(has(&doc, "new-topic-dialog"));
+    test_support::command(&mut doc, "[");
+    assert_eq!(place(&doc), Place::Topic("car".into()));
+}
+
+#[test]
+fn a_step_within_a_topic_leaves_the_sidebar_as_folded() {
+    use margin_editor::testing::render;
+
+    let garden = TopicView { id: "house/garden".into(), title: "Garden".into(), ..Default::default() };
+    let ws = Workspace { topics: vec![TopicView { id: "house".into(), title: "House".into(), children: vec![garden], ..Default::default() }], ..Default::default() };
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), ws);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.go(Place::Topic("house/garden".into()));
+        ui.toggle_topic_folded("house");
+        ui.set_tab(Tab::Notes);
+        ui.open(Pane::Doc("house/garden/plan.md".into()));
+        assert!(ui.is_topic_folded("house"), "folded by hand, it stays folded");
+    });
+    render(&mut doc);
+}
+
+#[test]
+fn back_to_a_topic_makes_the_chat_follow_it() {
+    use margin_editor::testing::render;
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.go(Place::Topic("car".into()));
+        ui.chat_scope.set(ChatScope::General);
+        ui.go(Place::Today);
+        ui.back();
+        assert_eq!(*ui.chat_scope.peek(), ChatScope::Context);
+    });
+    render(&mut doc);
+}
+
+#[test]
+fn back_is_off_when_every_step_behind_is_a_topic_gone() {
+    use margin_editor::testing::{attribute, render, tap};
+
+    let mut doc = test_support::window_showing(Start::new(Some("car"), None, None), (1320, 860), two_topics());
+    tap(&mut doc, "osom-topic-house");
+    assert!(attribute(&doc, "osom-back", "disabled").is_none());
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.ws.write().as_mut().unwrap().topics.retain(|t| t.id != "car");
+    });
+    render(&mut doc);
+    assert!(attribute(&doc, "osom-back", "disabled").is_some());
+}
+
+#[test]
+fn today_opened_on_a_tab_is_the_today_the_sidebar_opens() {
+    let start = Start::new(Some("today"), Some("notes"), None);
+    let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
+    let mut doc = dioxus_native::DioxusDocument::new(dom, Default::default());
+    doc.initial_build();
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        let mut requests = Signal::new(0);
+        ui.refresh = Callback::new(move |()| *requests.write() += 1);
+        ui.go(Place::Today);
+        assert!(!ui.can_go_back(), "no step");
+        assert_eq!(*requests.peek(), 0, "no reload");
+    });
+}
+
+#[test]
+fn a_space_named_in_another_case_keeps_the_steps() {
+    use margin_editor::testing::render;
+
+    let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
+    let live = |space: &str| Live {
+        endpoints: Endpoints::new(space, "http://127.0.0.1:1", "test"),
+        space: None,
+        zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
+    };
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(Some(live("family")));
+        ui.go(Place::Inbox);
+        ui.apply_live(live("Family"), false);
+        assert!(ui.can_go_back(), "the same space");
+        ui.apply_live(live("work"), false);
+        assert!(!ui.can_go_back(), "another space");
+    });
+    render(&mut doc);
 }

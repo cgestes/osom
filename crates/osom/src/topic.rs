@@ -74,6 +74,10 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
         Pane::Doc(path) => rsx! { DocPane { key: "{path}", path } },
         Pane::Thread(key, title) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
         Pane::NewNote(topic, n) => rsx! { NewNotePane { key: "{n}", topic } },
+        Pane::Chat(session) => {
+            let key = model::session_key(&session);
+            rsx! { TranscriptPane { key: "{key}", session_key: key, title: "Chat" } }
+        }
         Pane::Tab => match tab {
             Tab::Overview => rsx! { Overview { topic: t.clone() } },
             Tab::Discussions => rsx! { Discussions { topic: t.clone() } },

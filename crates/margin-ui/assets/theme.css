@@ -107,7 +107,9 @@
 
   /* Type scale */
   --text-display: 34px;
+  --text-phone-title: 28px;
   --text-title: 20px;
+  --text-phone: 17px;
   --text-heading: 15px;
   --text-control: 12.5px;
   --text-body: 13px;

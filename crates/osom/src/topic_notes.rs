@@ -17,15 +17,17 @@ const SEARCH_FROM: usize = 5;
 
 impl Ui {
     /// Write a new note of topic `id`, in the editor below its header.
-    fn new_note(self, id: &str) {
-        if *self.place.peek() != Place::Topic(id.into()) {
-            self.go(Place::Topic(id.into()));
+    pub(super) fn new_note(self, id: &str) {
+        let pane = Pane::NewNote(id.into(), dates::now_ms());
+        if *self.place.peek() == Place::Topic(id.into()) {
+            self.open(pane);
+        } else {
+            self.go_to(Route { pane, ..Route::of(Place::Topic(id.into())) });
         }
-        self.open(Pane::NewNote(id.into(), dates::now_ms()));
     }
 
     /// Whether there is a space to write in.
-    fn can_write(&self) -> bool {
+    pub(super) fn can_write(&self) -> bool {
         self.live().is_some_and(|l| l.space.is_some())
     }
 }
@@ -144,7 +146,7 @@ pub(super) fn NewNotePane(topic: String) -> Element {
         Some(PageSource::new_page(Arc::new(space) as Arc<dyn PageFiles>, Arc::new(move |text: String| draft.name(text))))
     });
     let back_to = back_label(&ui);
-    let onback = use_callback(move |_| ui.open(Pane::Tab));
+    let onback = use_callback(move |_| ui.close_pane());
     let Some(source) = source else {
         return rsx! { Banner { text: "There is no space to write the note in.", tone: Tone::Alert } };
     };
@@ -155,7 +157,7 @@ pub(super) fn NewNotePane(topic: String) -> Element {
     };
     let options = NotebookOptions { caret: Some(NEW_NOTE_CARET), ..Default::default() };
     rsx! {
-        div { id: "new-note", class: DOC_PANE,
+        div { id: "new-note", class: DOC_PANE, onkeydown: router::keep_history_keys,
             {source_editor(&ui, "new-note", NEW_NOTE.into(), Some(source), bar, open_page, options)}
         }
     }
@@ -332,6 +334,21 @@ mod tests {
         tap(&mut doc, "today-note-in-car");
         assert!(has(&doc, "new-note"));
         doc.vdom.in_scope(ScopeId::APP, || assert_eq!(*consume_context::<Ui>().place.peek(), Place::Topic("car".into())));
+    }
+
+    #[test]
+    fn history_keys_typed_in_a_new_note_stay_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let space = hub::Space::with(Replica::open(dir.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+        hub::block_on(space.write("car/README.md", "# Car\n", None)).unwrap();
+        let mut doc = window_on(&space, Start::new(Some("today"), None, None), (1320, 860));
+        settle(&mut doc, Duration::from_secs(10), |doc| notes_of(doc, "car") == Some(0));
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().new_note("car"));
+        render(&mut doc);
+        commit_text(&mut doc, "Call the garage");
+        crate::test_support::command(&mut doc, "[");
+        assert!(has(&doc, "new-note"), "⌘[ in the text keeps the note open");
+        assert!(text(&doc, "new-note").contains("Call the garage"));
     }
 
     /// Paint the notes views of a sample space into `target/topics-shots`.

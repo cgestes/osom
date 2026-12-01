@@ -68,6 +68,7 @@ impl Ui {
     /// Reset all space-scoped state and bind the window to `next_live`.
     pub(crate) fn apply_live(mut self, next_live: Live, go_today: bool) {
         let changed_gateway = self.live.peek().as_ref().is_none_or(|old| old.endpoints.zeroclaw != next_live.endpoints.zeroclaw);
+        let changed_space = changed_gateway || self.live.peek().as_ref().is_some_and(|old| !old.endpoints.space.eq_ignore_ascii_case(&next_live.endpoints.space));
         let needs_pairing = changed_gateway && !next_live.paired();
         if changed_gateway {
             self.spaces.set(Vec::new());
@@ -81,11 +82,17 @@ impl Ui {
         self.error.set(None);
         self.link_error.set(None);
         self.bind_live(next_live);
-        if go_today && *self.place.peek() != Place::Today {
-            self.go(Place::Today);
+        // Another space's steps lead nowhere.
+        if go_today {
+            // Arriving at Today from another page reads the space.
+            let arrives = self.route() != Route::of(Place::Today);
+            self.start_over(Place::Today);
+            if !arrives {
+                self.refresh.call(());
+            }
         } else {
-            if go_today {
-                self.pane.set(Pane::Tab);
+            if changed_space {
+                self.forget_steps();
             }
             self.refresh.call(());
         }

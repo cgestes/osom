@@ -5,7 +5,8 @@ use crate::prelude::*;
 /// A dialog over the window: a backdrop, and a panel that takes the focus
 /// when it opens, so Escape reaches it wherever the focus was. Escape and a
 /// click outside the panel call `onclose` (`onescape`, when given, takes
-/// Escape), which decides whether the dialog may close. `sizing` bounds the
+/// Escape), which decides whether the dialog may close. The window's ⌘ and
+/// Ctrl shortcuts don't reach past it: they would act behind it. `sizing` bounds the
 /// panel; `inset` is the room left around it. On a phone-width window the
 /// panel fills the screen as a sheet and its buttons grow to 44 px touch
 /// targets. The panel lays out its own children: `Dialog` gives it a header,
@@ -31,6 +32,8 @@ pub fn DialogFrame(
                 if e.key() == Key::Named(NamedKey::Escape) {
                     e.stop_propagation();
                     escape.call(());
+                } else if e.modifiers().intersects(Modifiers::META | Modifiers::CONTROL) {
+                    e.stop_propagation();
                 }
             },
             div {

@@ -38,7 +38,7 @@ parley = { version = "=0.12.0", default-features = false }
 dioxus-asset-resolver = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["native"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIPasteboard"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIPasteboard", "UIDevice"] }
 
 [build-dependencies]
 cc = "1"

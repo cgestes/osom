@@ -3,7 +3,8 @@
 //!
 //! `osom` reads the space and the agent's conversations (ZeroClaw) into a
 //! `view::Workspace`, and the views render it from `ui` components. The window,
-//! its state and the sidebar are here; `today` has Today and the Inbox, `topic`
+//! its state and the sidebar are here; `router` has where the window is and
+//! its back and forward, `today` has Today and the Inbox, `topic`
 //! a topic's page, `topic_notes` its notes, `pages` a document or transcript
 //! in its own pane, and `chat` the agent's chat and pairing.
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,10 +20,12 @@ mod connection;
 mod connection_settings;
 mod new_space;
 mod new_topic;
+mod phone;
 mod topic_telegram;
 mod topic_notes;
 mod pages;
 mod remembered;
+mod router;
 mod spaces_ui;
 mod space_settings;
 mod status_menu;
@@ -43,6 +46,7 @@ use new_topic::*;
 use topic_telegram::*;
 use topic_notes::*;
 use pages::*;
+use router::{HistoryButtons, PhoneTab, Route, Router};
 use spaces_ui::*;
 use status_menu::*;
 use today::*;
@@ -163,6 +167,10 @@ enum Place {
     Today,
     Inbox,
     Topic(String),
+    /// The phone's list of topics (on the Mac, the sidebar).
+    Topics,
+    /// The phone's list of conversations.
+    Chats,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +226,9 @@ enum Pane {
     Thread(String, String),
     /// A new note of a topic, not saved yet; the number tells one from the next.
     NewNote(String, u64),
+    /// A conversation with the agent, by its session (`model::chat_session`,
+    /// `model::GENERAL_CHAT`): the phone's chat screen.
+    Chat(String),
 }
 
 /// The pane a phone shows; a wider window shows all three.
@@ -294,9 +305,12 @@ struct Ui {
     live: Signal<Option<Live>>,
     start_sync: Callback<Option<hub::Space>>,
     ws: Signal<Option<Workspace>>,
-    place: Signal<Place>,
-    tab: Signal<Tab>,
-    pane: Signal<Pane>,
+    /// Where the window is and has been; `place`, `tab` and `pane` read its
+    /// current step (`router`).
+    router: Router,
+    place: ReadSignal<Place>,
+    tab: ReadSignal<Tab>,
+    pane: ReadSignal<Pane>,
     column: Signal<Column>,
     filter: Signal<Option<Source>>,
     filed: Signal<HashMap<String, String>>,
@@ -337,6 +351,10 @@ struct Ui {
     spaces_modal: Signal<bool>,
     /// Whether the Connection settings & pairing dialog is open on top of the window.
     connection_modal: Signal<bool>,
+    /// Whether the window is a phone's (`phone::PhoneShell`).
+    phone: Signal<bool>,
+    /// Whether the phone's Settings sheet is open.
+    settings_open: Signal<bool>,
     /// The model the window's agent answers with, as `(alias, model)`.
     agent_model: Signal<Option<(String, String)>>,
     /// Whether the New topic dialog is open on top of the window.
@@ -454,6 +472,17 @@ impl Ui {
         Some((t.title.clone(), t.chat_context.clone()))
     }
 
+    /// The agent the window chats with: the space's, else the gateway's.
+    fn agent_name(&self) -> String {
+        self.ws
+            .read()
+            .as_ref()
+            .map(|w| w.agent.clone())
+            .filter(|a| !a.is_empty())
+            .or_else(|| self.live().map(|l| l.endpoints.agent))
+            .unwrap_or_default()
+    }
+
     /// Title of the currently open topic (ignoring `chat_scope`), for the scope switcher.
     fn current_topic_title(&self) -> Option<String> {
         let Place::Topic(id) = (self.place)() else {
@@ -464,43 +493,35 @@ impl Ui {
         Some(title)
     }
 
-    fn go(mut self, place: Place) {
-        if *self.column.peek() != Column::Workspace {
-            self.column.set(Column::Workspace);
-        }
-        if let Place::Topic(ref id) = place {
-            self.chat_scope.set(ChatScope::Context);
-            self.unfold_ancestors(id);
-        }
-        if place == Place::Today
-            && *self.place.peek() == Place::Today
-            && *self.pane.peek() == Pane::Tab
-        {
-            return;
-        }
-        self.place.set(place);
-        self.tab.set(Tab::Overview);
-        self.open(Pane::Tab);
-        self.filter.set(None);
+    /// Show `place` as it opens (`Route::of`).
+    fn go(self, place: Place) {
+        self.go_to(Route::of(place));
     }
 
-    fn open(mut self, pane: Pane) {
-        if *self.column.peek() != Column::Workspace {
-            self.column.set(Column::Workspace);
+    /// Show `route`: a topic's chat follows it, and the Discussions filter
+    /// starts again.
+    fn go_to(mut self, route: Route) {
+        if let Place::Topic(_) = route.place {
+            self.chat_scope.set(ChatScope::Context);
         }
-        if pane == Pane::Tab && *self.place.peek() == Place::Today {
-            self.refresh.call(());
-        }
-        self.pane.set(pane);
+        self.filter.set(None);
+        self.navigate(route);
+    }
+
+    /// Open `pane` over the current place and tab.
+    fn open(self, pane: Pane) {
+        self.navigate(Route { pane, ..self.route() });
     }
 
     /// Show a tab of the topic page; any open doc or conversation closes.
-    fn set_tab(mut self, tab: Tab) {
-        self.tab.set(tab);
-        self.pane.set(Pane::Tab);
+    fn set_tab(self, tab: Tab) {
+        self.navigate(Route { tab, pane: Pane::Tab, ..self.route() });
     }
 
     fn session(&self) -> String {
+        if let Pane::Chat(session) = (self.pane)() {
+            return session;
+        }
         match ((self.place)(), (self.chat_scope)()) {
             (Place::Topic(id), ChatScope::Context) => model::chat_session(&id),
             _ => model::GENERAL_CHAT.into(),
@@ -673,15 +694,21 @@ pub fn Shell(start: Start) -> Element {
             }));
         }
     });
+    let (router, place, tab, pane) = Router::use_new(Route {
+        place: start.place.clone(),
+        tab: start.tab,
+        pane: start.doc.clone().map_or(Pane::Tab, Pane::Doc),
+    });
     let mut ui = Ui {
         ws: use_signal(|| None),
         error: use_signal(|| boot_error),
         link_error: use_signal(|| None),
         live: use_signal(|| None),
         start_sync,
-        place: use_signal(|| start.place.clone()),
-        tab: use_signal(|| start.tab),
-        pane: use_signal(|| start.doc.clone().map_or(Pane::Tab, Pane::Doc)),
+        router,
+        place,
+        tab,
+        pane,
         column: use_signal(|| Column::Workspace),
         filter: use_signal(|| None),
         filed: use_signal(HashMap::new),
@@ -704,11 +731,15 @@ pub fn Shell(start: Start) -> Element {
         connection_modal: use_signal(|| false),
         agent_model: use_signal(|| None),
         new_topic_modal: use_signal(|| false),
+        phone: margin_runtime::form::use_phone(),
+        settings_open: use_signal(|| false),
         queued_ask: use_signal(|| None),
         link: use_signal(|| start.link.clone()),
         app_link: use_signal(|| start.link.as_ref().filter(|_| cfg!(target_arch = "wasm32")).map(Link::app_url)),
     };
     use_context_provider(|| ui);
+    router::use_forget_gone_topics(ui);
+    router::use_phone_tabs(ui);
     use_hook(move || {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = initial {
@@ -839,6 +870,14 @@ pub fn Shell(start: Start) -> Element {
                 if e.is_composing() {
                     return;
                 }
+                // In a browser, ⌘[ and ⌘] are the browser's own.
+                if !cfg!(target_arch = "wasm32")
+                    && let Some(way) = router::history_key(&e)
+                {
+                    e.prevent_default();
+                    ui.step(way);
+                    return;
+                }
                 let mods = e.modifiers();
                 if matches!(e.key(), Key::Named(NamedKey::Escape)) && *ui.connection_modal.peek() {
                     e.prevent_default();
@@ -860,24 +899,19 @@ pub fn Shell(start: Start) -> Element {
                     }
                 }
             },
-            Titlebar {}
-            div { id: "osom-panes", class: "flex flex-row flex-auto min-h-0 overflow-hidden",
-                inert: (ui.spaces_modal)().then_some(""),
-                Sidebar {}
-                main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
-                    if let Some(e) = ui.error.read().clone()
-                        && (ui.live().is_some() || ui.ws.read().is_some())
-                    {
-                        Banner { text: e, tone: Tone::Alert }
+            if (ui.phone)() {
+                phone::PhoneShell {}
+            } else {
+                Titlebar {}
+                div { id: "osom-panes", class: "flex flex-row flex-auto min-h-0 overflow-hidden",
+                    inert: (ui.spaces_modal)().then_some(""),
+                    Sidebar {}
+                    main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
+                        WindowBanners {}
+                        Center {}
                     }
-                    if let Some(e) = ui.link_error.read().clone() {
-                        Banner { id: "osom-link-error", text: e, tone: Tone::Alert }
-                    }
-                    if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
-                    OpenInApp {}
-                    Center {}
+                    ChatPanel {}
                 }
-                ChatPanel {}
             }
             if (ui.spaces_modal)() {
                 SpacesDialog {}
@@ -889,6 +923,25 @@ pub fn Shell(start: Start) -> Element {
                 ConnectionDialog {}
             }
         }
+    }
+}
+
+/// What the window says across its page: an error, a link it could not
+/// open, a sync that needs attention, an offer to open the app.
+#[component]
+fn WindowBanners() -> Element {
+    let ui = use_context::<Ui>();
+    rsx! {
+        if let Some(e) = ui.error.read().clone()
+            && (ui.live().is_some() || ui.ws.read().is_some())
+        {
+            Banner { text: e, tone: Tone::Alert }
+        }
+        if let Some(e) = ui.link_error.read().clone() {
+            Banner { id: "osom-link-error", text: e, tone: Tone::Alert }
+        }
+        if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
+        OpenInApp {}
     }
 }
 
@@ -918,11 +971,14 @@ fn Titlebar() -> Element {
             .and_then(|w| w.find(&id))
             .map(|t| t.title.clone())
             .unwrap_or(id),
+        Place::Topics => "Topics".into(),
+        Place::Chats => "Chats".into(),
     };
     let doc_crumb = match (ui.pane)() {
         Pane::Doc(path) => Some(model::basename(path.split('#').next().unwrap_or_default()).to_string()),
         Pane::Thread(_, title) => Some(title),
         Pane::NewNote(..) => Some("New note".into()),
+        Pane::Chat(_) => Some("Chat".into()),
         Pane::Tab => None,
     };
     let bar_pad = if integrated { "h-[34px] pb-[1px] pl-[82px] pr-2.5" } else { "h-10 px-2.5" };
@@ -966,6 +1022,7 @@ fn Titlebar() -> Element {
                         tip: Some(if left_open { "Hide sidebar (⌘\\)".into() } else { "Show sidebar (⌘\\)".into() }),
                         onclick: move |_| ui.toggle_left(),
                     }
+                    HistoryButtons {}
                 }
                 div { class: "flex items-center gap-1.5 min-w-0 text-control truncate",
                     if !space_title.is_empty() {
@@ -1237,9 +1294,14 @@ fn Center() -> Element {
     }
     match ((ui.pane)(), (ui.place)()) {
         // Under a topic, they open below its header (see `TopicPage`).
-        (Pane::Doc(path), Place::Today | Place::Inbox) => rsx! { DocPane { key: "{path}", path } },
-        (Pane::Thread(key, title), Place::Today | Place::Inbox) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
-        (_, Place::Today) => rsx! { Today {} },
+        (Pane::Doc(path), Place::Today | Place::Inbox | Place::Topics | Place::Chats) => rsx! { DocPane { key: "{path}", path } },
+        (Pane::Thread(key, title), Place::Today | Place::Inbox | Place::Topics | Place::Chats) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
+        (Pane::Chat(session), Place::Today | Place::Inbox | Place::Topics | Place::Chats) => {
+            let key = model::session_key(&session);
+            rsx! { TranscriptPane { key: "{key}", session_key: key, title: "Chat" } }
+        }
+        // The phone's lists: the sidebar shows them on a Mac.
+        (_, Place::Today | Place::Topics | Place::Chats) => rsx! { Today {} },
         (_, Place::Inbox) => rsx! { Inbox {} },
         (_, Place::Topic(id)) => match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
             Some(t) => rsx! { TopicPage { topic: t } },

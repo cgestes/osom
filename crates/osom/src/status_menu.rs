@@ -7,16 +7,16 @@ use margin_ui::{Align, MenuButton, MenuItem, MenuSeparator};
 
 /// Derived health dots and labels for the trigger pill and status menu rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ConnectionView {
-    trigger_dot: &'static str,
-    summary: String,
-    space_dot: &'static str,
-    space_state: String,
-    zc_dot: &'static str,
+pub(super) struct ConnectionView {
+    pub(super) trigger_dot: &'static str,
+    pub(super) summary: String,
+    pub(super) space_dot: &'static str,
+    pub(super) space_state: String,
+    pub(super) zc_dot: &'static str,
 }
 
 impl ConnectionView {
-    fn build(configured: bool, has_space: bool, paired: bool, sync: &hub::Status) -> Self {
+    pub(super) fn build(configured: bool, has_space: bool, paired: bool, sync: &hub::Status) -> Self {
         if !configured {
             return Self {
                 trigger_dot: "bg-alert",

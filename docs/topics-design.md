@@ -268,13 +268,15 @@ single hue, used only on its icon tile.
   forum topic.
 - **Inbox.** Unfiled turns, each with up to three suggested topics as one-click buttons, plus
   *Not a topic*.
-- **Keys.** `⌘O` switches topic, `⌘⇧F` searches everything, `⌘L` focuses the topic chat.
+- **Keys.** `⌘O` switches topic, `⌘⇧F` searches everything, `⌘L` focuses the topic chat, `⌘[` / `⌘]`
+  go back and forward (not while typing in a page, nor behind a dialog).
   `⌘K`, `⌘J` and `⌘1–⌘6` are already editor shortcuts (link, ask inline, heading level), so they
   aren't reused.
 - **Search.** Three sources merged: vault full-text, timeline full-text (SQLite FTS5), and
   `GET /api/memory?query=`.
-- **Phone (later).** Same model. The topic list is the home screen, facets become a segmented
-  control, and chat is a bottom sheet. The hub serves the Margin web build on `:8443` and proxies
+- **Phone.** Same model, one screen at a time over a tab bar (Today · Topics · Chat), each tab
+  with its own back stack (`crates/osom/src/phone/`). A topic's facets are sections with See all,
+  and its chat opens full screen from "Ask about …" at the bottom. The hub serves the Margin web build on `:8443` and proxies
   ZeroClaw calls, so the web client stays same-origin.
 
 ## 9. Implementation in Margin

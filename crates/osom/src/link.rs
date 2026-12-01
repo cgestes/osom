@@ -225,11 +225,7 @@ impl Ui {
         self.close_connection();
         self.status_menu_open.set(false);
         self.new_topic_modal.set(false);
-        self.go(place);
-        self.tab.set(tab);
-        if pane != Pane::Tab {
-            self.open(pane);
-        }
+        self.go_to(Route { place, tab, pane });
     }
 }
 

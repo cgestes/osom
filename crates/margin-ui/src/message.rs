@@ -12,6 +12,9 @@ pub enum MessageStyle {
     Card,
     /// A comment thread: an avatar and the author above the text.
     Thread,
+    /// A phone's chat: your words in a bubble, the agent's as text, both at
+    /// the phone's size, with no author line; the time under them.
+    Phone,
 }
 
 /// A message: who wrote it, its body, and how far along it is. `body` is
@@ -49,11 +52,12 @@ pub fn Message(
     } else {
         "text-ink"
     };
-    let text_size = if style == MessageStyle::Thread {
-        "text-[12px]"
-    } else {
-        "text-[13px]"
+    let text_size = match style {
+        MessageStyle::Thread => "text-[12px]",
+        MessageStyle::Phone => "text-phone",
+        _ => "text-[13px]",
     };
+    let phone = style == MessageStyle::Phone;
     let text = match rich {
         Some(rich) if !pending && !failed => rich,
         _ => {
@@ -71,6 +75,7 @@ pub fn Message(
         (MessageStyle::Card, false) => "ml-12 py-2.5 px-[14px] border border-solid border-line rounded-lg bg-pale",
         (MessageStyle::Card, true) => "py-2.5 px-[14px] border border-solid border-line rounded-lg bg-surface",
         (MessageStyle::Thread, _) => "[&_.ui-md]:text-[12px]",
+        (MessageStyle::Phone, _) => "max-w-full",
     };
     let author_cls = match (style, ai) {
         (MessageStyle::Thread, _) => "text-ink font-sans text-[11px] leading-none font-semibold tracking-normal normal-case",
@@ -78,6 +83,21 @@ pub fn Message(
         _ => "text-accent font-sans text-[10.5px] font-semibold tracking-[0.06em] uppercase",
     };
     let initial = author.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    if phone {
+        let line = [at, tools].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let (wrap, bubble) = if ai {
+            ("flex flex-col gap-1 min-w-0", "")
+        } else {
+            ("self-end flex flex-col items-end gap-1 max-w-[80%] min-w-0", "max-w-full py-2 px-3.5 rounded-[18px_18px_6px_18px] bg-pale")
+        };
+        return rsx! {
+            div { class: "{wrap}",
+                div { class: "{bubble}", {text} }
+                if !line.is_empty() { span { class: "px-1 text-small text-faint", "{line}" } }
+                {children}
+            }
+        };
+    }
     if style == MessageStyle::Bubble && !ai {
         return rsx! {
             div { class: "group self-end flex flex-col items-end gap-1 max-w-[88%] min-w-0 text-[13px]",

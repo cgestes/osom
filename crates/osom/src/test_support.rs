@@ -35,6 +35,38 @@ pub(crate) fn window_showing(start: Start, size: (u32, u32), ws: Workspace) -> D
     doc
 }
 
+/// A key pressed with `modifiers`, `code` being where it is on the keyboard,
+/// sent to what has the focus.
+pub(crate) fn key_down(doc: &mut DioxusDocument, key: &str, code: Code, modifiers: Modifiers) {
+    use blitz_dom::Document;
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+    doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        key: Key::Character(key.into()),
+        modifiers,
+        code,
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: None,
+    }));
+    render(doc);
+}
+
+/// ⌘ and `key`, as the Mac's keyboard sends them, to what has the focus.
+pub(crate) fn command(doc: &mut DioxusDocument, key: &str) {
+    key_down(doc, key, Code::Unidentified, Modifiers::META);
+}
+
+/// The focus on the window itself. A press in Blitz focuses only form
+/// controls and a text field keeps its keys, so a test of the window's
+/// shortcuts puts the focus there.
+pub(crate) fn focus_window(doc: &mut DioxusDocument) {
+    let mut dom = doc.inner.borrow_mut();
+    let shell = dom.get_element_by_id("osom-shell").unwrap();
+    dom.set_focus_to(shell);
+}
+
 /// An HTTP server on a free local port, answering each request with
 /// `answer(method, target, body)`: a status such as `"200 OK"` and a body.
 /// It stops when dropped.

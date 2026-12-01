@@ -247,6 +247,53 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                     }
                 }
             })}
+            {section("Phone", rsx! {
+                div { class: "flex flex-wrap items-start gap-4",
+                    div { class: "flex flex-col w-[390px] max-w-full overflow-hidden border border-solid border-line rounded-[24px] bg-rail",
+                        NavBar { back_label: "Topics".to_string(), onback: move |_| {},
+                            actions: rsx! {
+                                BarButton { label: "New topic", icon: Icon::Plus, onclick: move |_| {} }
+                                BarButton { label: "Settings", mark: "P", onclick: move |_| {} }
+                            } }
+                        LargeTitle { eyebrow: "Monday 30 November", title: "Today" }
+                        div { class: "flex gap-2 mx-4 mt-2",
+                            ActionTile { label: "Note", icon: Icon::Pencil, onclick: move |_| {} }
+                            ActionTile { label: "Page", icon: Icon::File, onclick: move |_| {} }
+                            ActionTile { label: "Chat", icon: Icon::Chat, onclick: move |_| {} }
+                            ActionTile { label: "Telegram", icon: Icon::Telegram, disabled: true, onclick: move |_| {} }
+                        }
+                        ListSection { title: "Coming up", action_label: "See all", onaction: move |_| {},
+                            ListRow { title: "Book contrôle technique", subtitle: "Mazda · Telegram car group", leading: rsx! { DateBox { top: "WED", day: "3" } }, onclick: move |_| {} }
+                            ListRow { title: "Car group", subtitle: "Garage says Thursday works", trailing: "2 h", dot: true, leading: rsx! { ChannelGlyph { channel: Channel::Telegram } }, onclick: move |_| {} }
+                            ListRow { title: "Wash the car", chevron: false, leading: rsx! { Checkbox { checked: true } }, onclick: move |_| {} }
+                        }
+                        ListSection { footer: "The answer under a row is a Touch button.",
+                            ListRow { title: "Can you check when the plumber said he’d come back?", wrap: true, subtitle: "Telegram · Home · 2 h ago",
+                                leading: rsx! { ChannelGlyph { channel: Channel::Telegram } },
+                                div { class: "flex gap-2 mt-2.5",
+                                    Button { label: "File in House", variant: Variant::Touch, onclick: noop }
+                                    Button { label: "Read", variant: Variant::Touch, onclick: noop }
+                                }
+                            }
+                            ListRow { title: "Refresh now", tone: Tone::Accent, chevron: false, onclick: move |_| {} }
+                        }
+                        div { class: "h-4" }
+                        AskBar { label: "Ask about Mazda…", onclick: move |_| {} }
+                        TabBar { label: "Sample tabs", onselect: move |_| {},
+                            items: vec![
+                                TabBarItem { id: "g-tab-today".into(), label: "Today", icon: Icon::Calendar, selected: true, badge: 0 },
+                                TabBarItem { id: "g-tab-topics".into(), label: "Topics", icon: Icon::Folder, selected: false, badge: 1 },
+                                TabBarItem { id: "g-tab-chat".into(), label: "Chat", icon: Icon::Chat, selected: false, badge: 0 },
+                            ] }
+                    }
+                    div { class: "flex flex-col gap-3 w-[390px] max-w-full p-4 border border-solid border-line rounded-[24px] bg-page",
+                        NavBar { title: "Mazda", subtitle: "personal", back_label: "Chats".to_string(), onback: move |_| {} }
+                        Message { author: "you", body: "What did the garage quote?", at: "08:10".to_string(), style: MessageStyle::Phone }
+                        Message { author: "luc", ai: true, body: "$420 for the 60,000 km service. You said to wait until January.", at: "08:10".to_string(), style: MessageStyle::Phone }
+                        Composer { placeholder: "Ask about Mazda…", multiline: true, touch: true, onsend: move |_| {} }
+                    }
+                }
+            })}
             {section("Dialogs", rsx! {
                 div { class: ROW,
                     Button { label: "Open a dialog", onclick: move |_| dialog_open.set(true) }

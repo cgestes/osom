@@ -20,6 +20,8 @@ pub enum Variant {
     Chip,
     /// One option of a `Segmented` switch.
     Segment,
+    /// A finger-sized pill on a phone: an answer under a row (File in House).
+    Touch,
     /// No look of its own; the caller's class styles it (editor internals).
     Bare,
 }
@@ -36,6 +38,7 @@ impl Variant {
             Self::Link => (BTN_BASE, "link h-auto p-0 border-0 bg-transparent text-accent font-sans text-[11.5px] font-semibold tracking-normal normal-case hover:bg-transparent hover:text-accent-deep"),
             Self::Chip => ("ui-chip flex items-center justify-center gap-[5px] flex-none h-[26px] m-0 px-2.5 border border-solid border-line rounded-full bg-surface text-muted type-ui whitespace-nowrap cursor-pointer hover:border-line-strong hover:bg-surface hover:text-ink [&.selected]:border-ink [&.selected]:bg-ink [&.selected]:text-page [&.selected:hover]:border-ink [&.selected:hover]:bg-ink [&.selected:hover]:text-page focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 [&_.tool-icon]:w-[13px] [&_.tool-icon]:h-[13px] [&_.tool-icon_svg]:w-[13px] [&_.tool-icon_svg]:h-[13px]", ""),
             Self::Segment => ("ui-segment flex items-center justify-center h-[22px] min-w-10 m-0 px-[7px] border border-solid border-transparent rounded-[5px] bg-transparent text-muted type-hint cursor-pointer select-none hover:bg-pale hover:text-accent-deep [&.selected]:border-line [&.selected]:bg-surface [&.selected]:text-accent-deep [&.selected]:font-semibold [&.selected:hover]:border-line [&.selected:hover]:bg-surface [&.selected:hover]:text-accent-deep focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1", ""),
+            Self::Touch => ("ui-touch flex items-center justify-center gap-1.5 flex-none h-9 m-0 px-4 border-0 rounded-full bg-pale text-accent-deep text-heading font-semibold whitespace-nowrap cursor-pointer select-none active:bg-accent-soft disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1", ""),
             Self::Bare => ("", ""),
         }
     }

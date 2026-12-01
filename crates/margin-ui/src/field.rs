@@ -208,6 +208,7 @@ pub fn Composer(
     #[props(default)] busy: bool,
     #[props(default)] onstop: Option<EventHandler<()>>,
     #[props(default)] onescape: Option<EventHandler<()>>,
+    #[props(default)] touch: bool,
 ) -> Element {
     let mut draft = use_signal(String::new);
     let send = use_callback(move |()| {
@@ -235,7 +236,10 @@ pub fn Composer(
             ),
         }
     };
-    let layout_cls = if multiline {
+    let send_cls = if touch { format!("{send_cls} !w-8 !h-8 !rounded-full") } else { send_cls.to_string() };
+    let layout_cls = if touch {
+        "items-end min-h-[42px] py-[4px] pr-[4px] pl-4 !rounded-[21px] !text-phone [&_.ui-field_textarea]:min-h-8 [&_.ui-field_textarea]:py-[5px] [&_.ui-field_input]:h-8 [&_.ui-field_input]:leading-8 [&_.ui-field-ph]:top-[5px] [&_.ui-field-ph]:leading-[1.3]"
+    } else if multiline {
         "items-end py-1.5 pr-1.5 pl-[11px] [&_.ui-field_textarea]:h-11 [&_.ui-field_textarea]:py-[3px] [&_.ui-field-ph]:top-[3px] [&_.ui-field-ph]:leading-[1.4]"
     } else {
         "items-center py-1 pr-1 pl-2.5 [&_.ui-field_input]:h-[26px] [&_.ui-field_input]:leading-[26px] [&_.ui-field-ph]:leading-[26px]"

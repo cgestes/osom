@@ -1,0 +1,256 @@
+//! Osom on a phone: one screen at a time, under a bar with the way back,
+//! over a tab bar (Today · Topics · Chat). Each tab keeps its own steps
+//! (`router::PhoneTab`), and a screen is the window's route drawn for a
+//! finger: inset grouped lists, iOS type sizes, a conversation or a page
+//! full screen. Swiping from the screen's left edge goes back. The Mac's
+//! panes are `lib.rs`'s; both draw the same `Workspace`.
+use super::*;
+use margin_ui::{BarButton, LargeTitle, ListRow, ListSection, NavBar, TabBar, TabBarItem};
+
+mod chats;
+mod settings;
+mod today;
+mod topic;
+mod topics;
+
+/// How far from the left edge a swipe back starts, and how far it goes.
+const EDGE: f64 = 24.0;
+const SWIPE: f64 = 70.0;
+
+#[component]
+pub(super) fn PhoneShell() -> Element {
+    let ui = use_context::<Ui>();
+    let place = (ui.place)();
+    let tab = (ui.tab)();
+    let pane = (ui.pane)();
+    let mut swipe = use_signal(|| None::<(f64, f64)>);
+    // A conversation and a page being written take the whole screen.
+    let full = matches!(pane, Pane::Chat(_) | Pane::Doc(_) | Pane::NewNote(..));
+    let loaded = ui.ws.read().is_some();
+    let screen = match (pane, place) {
+        _ if !loaded => rsx! { Screen { bar: rsx! { NavBar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-4", Center {} } } },
+        (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
+        (Pane::Doc(path), _) => rsx! { PageScreen { DocPane { key: "{path}", path } } },
+        (Pane::NewNote(topic, n), _) => rsx! { PageScreen { NewNotePane { key: "{n}", topic } } },
+        (Pane::Thread(key, title), _) => rsx! { PageScreen { TranscriptPane { key: "{key}", session_key: key, title } } },
+        (Pane::Tab, Place::Today) => rsx! { today::TodayScreen {} },
+        (Pane::Tab, Place::Topics) => rsx! { topics::TopicsScreen {} },
+        (Pane::Tab, Place::Inbox) => rsx! { topics::InboxScreen {} },
+        (Pane::Tab, Place::Chats) => rsx! { chats::ChatsScreen {} },
+        (Pane::Tab, Place::Topic(id)) => match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
+            Some(t) if tab == Tab::Overview => rsx! { topic::TopicScreen { key: "{t.id}", topic: t } },
+            Some(t) => rsx! { topic::SectionScreen { key: "{t.id}-{tab:?}", topic: t, tab } },
+            None => rsx! {
+                Screen { bar: rsx! { NavBar { id: "phone-nav", back_label: back_label(ui), onback: move |_| ui.back() } },
+                    div { class: "px-4 pt-4", div { class: EMPTY, "This topic is no longer in the space." } }
+                }
+            },
+        },
+    };
+    rsx! {
+        div { id: "osom-phone", class: "flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink",
+            inert: ((ui.spaces_modal)() || (ui.settings_open)()).then_some(""),
+            div { class: "flex flex-col flex-auto min-h-0",
+                onpointerdown: move |e| {
+                    let p = e.client_coordinates();
+                    swipe.set((p.x <= EDGE && ui.can_go_back()).then_some((p.x, p.y)));
+                },
+                onpointerup: move |e| {
+                    if let Some((x, y)) = swipe.take() {
+                        let p = e.client_coordinates();
+                        if p.x - x >= SWIPE && (p.y - y).abs() < SWIPE {
+                            ui.back();
+                        }
+                    }
+                },
+                onpointercancel: move |_| swipe.set(None),
+                {screen}
+            }
+            if !full {
+                PhoneTabs {}
+            }
+        }
+        if (ui.settings_open)() {
+            settings::SettingsSheet {}
+        }
+    }
+}
+
+/// The tab bar. The Topics tab counts the chats waiting to be filed.
+#[component]
+fn PhoneTabs() -> Element {
+    let ui = use_context::<Ui>();
+    let shown = ui.phone_tab();
+    let to_file = unfiled(&ui).len();
+    let items = PhoneTab::ALL
+        .into_iter()
+        .map(|t| {
+            let (id, label, icon) = match t {
+                PhoneTab::Today => ("phone-tab-today", "Today", Icon::Calendar),
+                PhoneTab::Topics => ("phone-tab-topics", "Topics", Icon::Folder),
+                PhoneTab::Chat => ("phone-tab-chat", "Chat", Icon::Chat),
+            };
+            let badge = if t == PhoneTab::Topics { to_file } else { 0 };
+            TabBarItem { id: id.into(), label, icon, selected: t == shown, badge }
+        })
+        .collect();
+    rsx! { TabBar { label: "Osom", items, onselect: move |i: usize| ui.select_tab(PhoneTab::ALL[i]) } }
+}
+
+/// A screen: its bar, then what it shows, scrolling under the bar, and an
+/// optional `footer` that stays at the bottom (a composer).
+#[component]
+fn Screen(bar: Element, #[props(default)] id: Option<String>, #[props(default)] footer: Option<Element>, children: Element) -> Element {
+    rsx! {
+        div { class: "flex flex-col flex-auto min-h-0",
+            {bar}
+            div { id, class: "flex-auto min-h-0 overflow-y-auto pb-8",
+                div { class: "flex flex-col [&>.ui-banner]:mx-4 [&>.ui-banner]:mt-2",
+                    WindowBanners {}
+                }
+                {children}
+            }
+            {footer}
+        }
+    }
+}
+
+/// A page, a new note or a transcript, full screen with its own bar (Back,
+/// its name, Save).
+#[component]
+fn PageScreen(children: Element) -> Element {
+    rsx! {
+        div { class: "flex-auto min-h-0 overflow-y-auto px-3 pt-1 pb-6 bg-page [&_.notebook]:min-h-0", {children} }
+    }
+}
+
+/// The round button that opens Settings, marked with the space's initial.
+fn settings_button(mut ui: Ui) -> Element {
+    let title = ui.active_space_title();
+    let mark = title.chars().next().map_or_else(|| "O".to_string(), |c| c.to_uppercase().to_string());
+    rsx! { BarButton { id: "phone-settings", label: "Settings", mark, onclick: move |_| ui.settings_open.set(true) } }
+}
+
+/// What the back button names: the step it returns to.
+fn back_label(ui: Ui) -> Option<String> {
+    ui.previous_route().map(|r| route_title(&ui, &r))
+}
+
+/// A step's title, as a back button or a bar names it.
+fn route_title(ui: &Ui, route: &Route) -> String {
+    let ws = ui.ws.read();
+    match (&route.pane, &route.place) {
+        (Pane::Doc(path), _) => model::basename(path.split('#').next().unwrap_or_default()).to_string(),
+        (Pane::Thread(_, title), _) => title.clone(),
+        (Pane::NewNote(..), _) => "New note".into(),
+        (Pane::Chat(session), _) => chat_title(ui, session),
+        (Pane::Tab, Place::Today) => "Today".into(),
+        (Pane::Tab, Place::Topics) => "Topics".into(),
+        (Pane::Tab, Place::Chats) => "Chats".into(),
+        (Pane::Tab, Place::Inbox) => ws.as_ref().map(|w| w.inbox_title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Inbox".into()),
+        (Pane::Tab, Place::Topic(id)) => match route.tab {
+            Tab::Overview => ws.as_ref().and_then(|w| w.find(id)).map_or_else(|| id.clone(), |t| t.title.clone()),
+            tab => tab_label(tab).into(),
+        },
+    }
+}
+
+/// A conversation's title: General, or the topic it is about.
+fn chat_title(ui: &Ui, session: &str) -> String {
+    if session == model::GENERAL_CHAT {
+        return "General".into();
+    }
+    ui.ws
+        .read()
+        .as_ref()
+        .and_then(|w| w.all().find(|t| model::chat_session(&t.id) == session).map(|t| t.title.clone()))
+        .unwrap_or_else(|| "Chat".into())
+}
+
+fn tab_label(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Overview => "Overview",
+        Tab::Discussions => "Discussions",
+        Tab::Calendar => "Calendar",
+        Tab::Questions => "Questions",
+        Tab::Docs => "Docs",
+        Tab::Procedures => "Procedures",
+        Tab::Lists => "Lists",
+        Tab::Code => "Code",
+        Tab::Notes => "Notes",
+    }
+}
+
+/// The Inbox's chats not filed yet.
+fn unfiled(ui: &Ui) -> Vec<InboxItem> {
+    let filed = ui.filed.read();
+    ui.ws.read().as_ref().map_or_else(Vec::new, |w| w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).cloned().collect())
+}
+
+/// File the Inbox's chat `key` under topic `to` (`none`: not a topic).
+fn file(ui: Ui, key: &str, to: &str) {
+    let mut filed = ui.filed;
+    filed.write().insert(key.to_string(), to.to_string());
+}
+
+/// A chat waiting to be filed: what was said, where, and the answers: the
+/// best guesses, then Other topic… (the Inbox).
+#[component]
+fn ToFileRow(item: InboxItem, #[props(default)] guesses: usize) -> Element {
+    let ui = use_context::<Ui>();
+    let ws = ui.ws.read();
+    let suggested: Vec<(String, String)> = item
+        .suggestions
+        .iter()
+        .filter_map(|(id, _)| ws.as_ref()?.find(id).map(|t| (id.clone(), t.title.clone())))
+        .take(guesses.max(1))
+        .collect();
+    let key = item.key.clone();
+    rsx! {
+        ListRow { title: item.text.clone(), wrap: true, chevron: false,
+            leading: rsx! { ChannelGlyph { channel: channel(item.source) } },
+            subtitle: format!("{} · {} · {}", item.source.name(), item.place, item.when),
+            div { class: "flex flex-wrap gap-2 mt-2.5",
+                for (id, title) in suggested {
+                    Button { key: "{id}", label: format!("File in {title}"), variant: Variant::Touch,
+                        onclick: { let (key, id) = (key.clone(), id.clone()); move |_| file(ui, &key, &id) } }
+                }
+                Button { label: "Read", variant: Variant::Touch,
+                    onclick: { let (key, place) = (item.key.clone(), item.place.clone()); move |_| ui.open(Pane::Thread(key.clone(), place.clone())) } }
+            }
+        }
+    }
+}
+
+/// A conversation as a row: where it comes from, what was last said, when.
+#[component]
+fn ThreadRowItem(thread: ThreadRow, #[props(default)] topic: String) -> Element {
+    let ui = use_context::<Ui>();
+    let th = thread;
+    let (key, title) = (th.key.clone(), th.title.clone());
+    let subtitle = if topic.is_empty() { th.snippet.clone() } else { format!("{topic} · {}", th.snippet) };
+    rsx! {
+        ListRow { title: th.title.clone(), dot: th.unread, trailing: th.when.clone(), subtitle,
+            leading: rsx! { ChannelGlyph { channel: channel(th.source) } },
+            onclick: move |_| ui.open(Pane::Thread(key.clone(), title.clone())) }
+    }
+}
+
+/// A row for each reminder: its date, what it is, and where it pings.
+#[component]
+fn AgendaItem(agenda: Agenda, today: String, #[props(default)] topic: Option<TopicTag>) -> Element {
+    let ui = use_context::<Ui>();
+    let a = agenda;
+    let subtitle = [topic.as_ref().map(|t| t.title.clone()), a.repeats.then(|| "repeats".to_string()), (!a.deliver_to.is_empty()).then(|| a.deliver_to.clone())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    match topic {
+        Some(t) => rsx! { ListRow { title: a.title.clone(), leading: date_box(&a.sort, &today), subtitle, onclick: move |_| ui.go(Place::Topic(t.id.clone())) } },
+        None => rsx! { ListRow { title: a.title.clone(), leading: date_box(&a.sort, &today), subtitle } },
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

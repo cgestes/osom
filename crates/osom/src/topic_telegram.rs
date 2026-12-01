@@ -120,6 +120,8 @@ pub(super) fn TopicTelegram(
     #[props(default)] reminders: Option<ReminderChats>,
     /// The space's chats its reminders can go to.
     #[props(default)] choices: Vec<model::ChatChoice>,
+    /// On a phone, one of the topic's action tiles.
+    #[props(default)] tile: bool,
 ) -> Element {
     let ui = use_context::<Ui>();
     let busy = use_signal(|| false);
@@ -150,6 +152,32 @@ pub(super) fn TopicTelegram(
         }
     });
     let count = (!links.is_empty()).then(|| links.len().to_string()).or_else(|| requested.then(|| "waiting".to_string()));
+    // On a phone, one of the topic's action tiles.
+    let trigger = if tile {
+        rsx! {
+            margin_ui::ActionTile { id: "topic-telegram", icon: Icon::Telegram,
+                label: count.as_ref().map_or_else(|| "Telegram".to_string(), |n| format!("Telegram · {n}")),
+                onclick: move |_| open.toggle() }
+        }
+    } else {
+        rsx! {
+            Button {
+                id: "topic-telegram",
+                label: "Telegram chats",
+                text: "Telegram",
+                icon: Icon::Telegram,
+                hint: count,
+                tip: telegram_tip(links.len(), requested),
+                variant: Variant::Ghost,
+                // A phone-width window shows the glyph and the count.
+                class: "max-sm:[&_.tool-caption]:hidden max-sm:[&_.ui-btn-hint]:pl-0",
+                selected: Some(open()),
+                expanded: Some(open()),
+                controls: "topic-telegram-menu",
+                onclick: move |_| open.toggle(),
+            }
+        }
+    };
     rsx! {
         MenuButton {
             open,
@@ -159,23 +187,7 @@ pub(super) fn TopicTelegram(
             class: "p-1.5",
             role: "dialog",
             label: "Telegram chats",
-            trigger: rsx! {
-                Button {
-                    id: "topic-telegram",
-                    label: "Telegram chats",
-                    text: "Telegram",
-                    icon: Icon::Telegram,
-                    hint: count,
-                    tip: telegram_tip(links.len(), requested),
-                    variant: Variant::Ghost,
-                    // A phone shows the glyph and the count.
-                    class: "max-sm:[&_.tool-caption]:hidden max-sm:[&_.ui-btn-hint]:pl-0",
-                    selected: Some(open()),
-                    expanded: Some(open()),
-                    controls: "topic-telegram-menu",
-                    onclick: move |_| open.toggle(),
-                }
-            },
+            trigger,
             MenuSection { label: "Telegram chats" }
             div { class: "flex flex-col px-2 pb-1",
                 Rows {

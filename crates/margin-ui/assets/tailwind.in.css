@@ -118,7 +118,9 @@
      that combine with any weight, family or line height. The `type-*` roles
      below set the whole font instead. */
   --text-display: 34px;
+  --text-phone-title: 28px;
   --text-title: 20px;
+  --text-phone: 17px;
   --text-heading: 15px;
   --text-body: 13px;
   --text-control: 12.5px;

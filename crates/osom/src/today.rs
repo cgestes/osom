@@ -32,12 +32,12 @@ pub(super) fn upcoming(w: &Workspace, days: i64) -> Vec<(Agenda, TopicTag)> {
 /// An item of Today's shopping list.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ShoppingItem {
-    text: String,
-    done: bool,
-    topic: TopicTag,
-    list: usize,
-    item: usize,
-    path: Option<String>,
+    pub(super) text: String,
+    pub(super) done: bool,
+    pub(super) topic: TopicTag,
+    pub(super) list: usize,
+    pub(super) item: usize,
+    pub(super) path: Option<String>,
 }
 
 /// What Today shows, derived from the workspace.
@@ -45,14 +45,14 @@ pub(super) struct ShoppingItem {
 pub(super) struct TodayData {
     pub(super) key_dates: Vec<KeyDate>,
     pub(super) agenda: Vec<(Agenda, TopicTag)>,
-    reminders_unavailable: bool,
+    pub(super) reminders_unavailable: bool,
     /// Unread threads when there are some, else the most recent ones.
-    threads: Vec<(ThreadRow, String)>,
-    unread: bool,
-    shopping: Vec<ShoppingItem>,
-    label: String,
-    today: String,
-    topics: usize,
+    pub(super) threads: Vec<(ThreadRow, String)>,
+    pub(super) unread: bool,
+    pub(super) shopping: Vec<ShoppingItem>,
+    pub(super) label: String,
+    pub(super) today: String,
+    pub(super) topics: usize,
 }
 
 pub(super) fn today_data(w: &Workspace) -> TodayData {

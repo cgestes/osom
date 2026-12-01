@@ -18,7 +18,7 @@ The Cargo workspace already cleanly separates `crates/osom`, `crates/osom-hub`, 
 4. **Topic workspace & embedded editor:** Clicking any topic or sub-topic opens its living facets (**Overview** with read-only comments, **Discussions**, **Calendar**, **Questions**, **Docs**, **Procedures**, **Lists**, hidden when empty) plus **+ New Topic / Doc** creation. Clicking any doc, procedure, list, or wiki link opens it inside `margin-editor` with a **Back** navigation stack, space-wide backlinks, and anchored `scribe-<space>` comments.
 5. **Discussion-driven Inbox:** Clicking **Inbox** lists unrouted Telegram/Slack sessions for the active space so I can discuss them with the agent to file into existing topics, create new topics, or mark handled.
 6. **Collapsible Chat pane (`⌘L`):** The right pane hosts the persistent in-app chat for the active space (`osom-space-<space>`) or active topic (`osom-topic-<space>-<topic>`), with streaming chunks, tool badges, inline Approve/Deny, Stop, and offline queued messages.
-7. **Keyboard navigation (`⌘O`, `⌘⇧F`, `⌘L`):** `⌘O` opens a fast quick switcher for spaces, topics, and docs; `⌘⇧F` searches full-text across the active space's local replica and cached transcripts; `⌘L` focuses or toggles the Chat pane (never colliding with editor shortcuts `⌘B`, `⌘I`, `⌘K`, `⌘1–6`, `⌘⇧M`).
+7. **Keyboard navigation (`⌘O`, `⌘⇧F`, `⌘L`, `⌘[`, `⌘]`):** `⌘O` opens a fast quick switcher for spaces, topics, and docs; `⌘⇧F` searches full-text across the active space's local replica and cached transcripts; `⌘L` focuses or toggles the Chat pane; `⌘[` / `⌘]` go back and forward through the window's steps, native only, and not from a page being edited or behind a dialog (never colliding with editor shortcuts `⌘B`, `⌘I`, `⌘K`, `⌘1–6`, `⌘⇧M`).
 8. **Clear sync status & inline Connect/Pair onboarding:** The sidebar footer shows live space sync state (`Synced`, `Syncing…`, `Offline · N pending`, plus pending offline chat messages), gateway pairing status, and a manual Refresh/Sync button. When `~/.config/osom/` is not yet configured or paired, `osom` opens an inline **Connect & Pair** screen (gateway URL + one-time paircode).
 
 ## Tech Stack
@@ -65,7 +65,8 @@ crates/osom/                       → Main `osom` desktop app crate:
   src/main.rs                      → Binary entry point (CLI + desktop launch)
   src/cli.rs                       → `osom` CLI (`setup`, `pair`, `status`, `--open`, `--tab`, `--doc`; no `--demo`)
   src/commands.rs                  → Headless CLI command handlers
-  src/lib.rs                       → Shell root, window state (`Ui`), keyboard shortcuts (⌘O, ⌘⇧F, ⌘L), title bar, sidebar & sync footer
+  src/lib.rs                       → Shell root, window state (`Ui`), keyboard shortcuts (⌘O, ⌘⇧F, ⌘L, ⌘[, ⌘]), title bar, sidebar & sync footer
+  src/router.rs                    → Where the window is (`Route`: place, tab, open page) and its Back/Forward history
   src/connection.rs                → The gateway and space the window is bound to: switching them, and following the server's list of spaces
   src/link.rs                      → Links to a place in a space (`/go/…`, `osom://go/…`): parsing, following one, offering the app
   src/tests.rs                     → The window rendered headless: what each part shows and does
@@ -73,7 +74,8 @@ crates/osom/                       → Main `osom` desktop app crate:
   src/new_space.rs                 → New-space wizard (steps, validation, creation, connections, summary)
   src/today.rs                     → Active-space Today view (reminders, cached calendar events, recent discussions, shopping rollup)
   src/topic.rs                     → Topic header, facet tabs, Inbox triage, conflict-merge banner
-  src/pages.rs                     → Embedded `margin-editor` host + Back/Forward navigation stack + space-scoped `scribe` comments
+  src/pages.rs                     → Embedded `margin-editor` host + space-scoped `scribe` comments
+  src/phone/                       → The phone's window: tab bar, a back stack per tab, Today, Topics, a topic and its sections, Chats, a chat, Settings
   src/chat.rs                      → Right-hand space/topic Chat pane (streaming, approvals, Stop, offline outbox queue)
   src/search.rs                    → ⌘O quick switcher & ⌘⇧F active-space full-text search overlay
   src/view.rs                      → Shared Workspace / TopicView model
@@ -113,7 +115,7 @@ crates/osom/                       → Main `osom` desktop app crate:
 | `⌘O` | Open Quick Switcher (switch space, jump to any topic or doc in active space) | Does not collide with editor |
 | `⌘⇧F` | Open full-text search across active space's Markdown files + cached transcripts | Does not collide with editor |
 | `⌘L` | Focus or toggle right-hand Chat pane | Does not collide with editor |
-| `⌘[` / `⌘]` | Navigate Back / Forward in doc navigation stack | Standard macOS navigation |
+| `⌘[` / `⌘]` | Back / Forward through the window's steps: places, topic tabs and open pages (the title bar's ‹ ›). By the bracket typed, whatever ⌥ or ⇧ the layout needs, or by the key where a US layout has it. Native only: in a browser they are the browser's own | Standard macOS navigation; a page being edited and a dialog keep them |
 | `Escape` | Close active overlay (`⌘O`, `⌘⇧F`, popover) or return focus to editor | Consistent with `crates/margin-editor/SPEC.md` |
 
 ### 4. Onboarding & Connection States
@@ -164,7 +166,7 @@ pub fn filter_quick_open<'a>(ws: &'a Workspace, query: &str) -> Vec<QuickItem<'a
 1. **Clean binary separation:** `crates/osom` launches the multi-space app directly (`demo.rs` and `--demo` deleted); `crates/margin` builds and passes all editor and `margin ui` tests independently with zero dependency on `osom*` crates; `SPEC.md` lives at `crates/margin-editor/SPEC.md`.
 2. **Multi-space switching & instant offline boot:** Launching `osom` offline immediately renders the last active space from `~/.config/osom/spaces/`, lets the user switch between cached spaces, edit docs, mark reminders Done/Booked/Snooze, and queue chat messages — showing accurate `Offline · N pending` sync status.
 3. **Today, Inbox, Topic & Editor flow:** Active-space Today displays overdue/upcoming reminders, cached Calendar events, recent discussions, and shopping lists; Inbox supports conversational triage; clicking any doc or wiki link opens `margin-editor` with working Back navigation and `scribe-<space>` comments.
-4. **Keyboard navigation:** `⌘O` switches spaces/topics/docs, `⌘⇧F` searches active-space Markdown & cached transcripts, and `⌘L` toggles/focuses Chat without conflicting with any editor shortcut.
+4. **Keyboard navigation:** `⌘O` switches spaces/topics/docs, `⌘⇧F` searches active-space Markdown & cached transcripts, `⌘L` toggles/focuses Chat, and `⌘[` / `⌘]` go back and forward, without conflicting with any editor shortcut.
 5. **Onboarding works without CLI:** Starting `osom` with an empty `~/.config/osom/` presents the inline Connect & Pair flow, pairs via `POST /pair`, discovers spaces via `GET /api/spaces`, and enters Today seamlessly.
 
 ## Out of Scope (Deferred to V2)
