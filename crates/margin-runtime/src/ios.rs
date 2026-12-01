@@ -292,6 +292,7 @@ impl ApplicationHandler for App {
             .get()
             .is_some_and(|shell| shell.keyboard.lock().unwrap().observe(&event, scale));
         let redraw = matches!(event, WindowEvent::RedrawRequested);
+        let resized = matches!(event, WindowEvent::SurfaceResized(_));
         if matches!(
             event,
             WindowEvent::SurfaceResized(_)
@@ -301,6 +302,10 @@ impl ApplicationHandler for App {
             self.last_caret = None;
         }
         self.native.window_event(e, id, event);
+        if resized {
+            // An iPad's window is a phone's while it is narrow (`form`).
+            crate::form::notify_width(self.input.doc.borrow().viewport().logical_size().0.round() as u32);
+        }
         if (redraw || touch_ended)
             && let Some(shell) = self.input.shell.get()
         {
