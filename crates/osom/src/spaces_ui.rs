@@ -195,7 +195,9 @@ pub(super) fn SpacesDialog() -> Element {
                         }
                     },
                 }
-                div { class: SPACE_DIALOG_BODY,
+                // On a phone, the rows' grouped background, edge to edge.
+                div { class: "{SPACE_DIALOG_BODY}",
+                    class: if (ui.phone)() { "!px-0 !gap-0 bg-rail [&>.ui-banner]:mx-4" },
 
             if let Some((text, tone)) = notice.read().clone() {
                 Banner { text, tone }
@@ -212,6 +214,45 @@ pub(super) fn SpacesDialog() -> Element {
                 }
             }
 
+            // On a phone, rows: a tap edits a space (or, unpaired, opens it).
+            if (ui.phone)() {
+                margin_ui::ListSection { title: format!("Active ({active_count})"),
+                    if active_spaces.is_empty() { margin_ui::ListRow { title: "No active spaces found." } }
+                    for s in active_spaces.clone() {
+                        {
+                            let is_current = s.id == active_id;
+                            let subtitle = format!("@{} · reviews by @{}{}", s.agent, s.review_agent_or("scribe"), if is_current { " · current" } else { "" });
+                            let leading = rsx! { Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } } };
+                            let target = s.clone();
+                            rsx! {
+                                margin_ui::ListRow { key: "{s.id}", id: format!("space-row-{}", s.id), title: s.display_title().to_string(), subtitle, leading,
+                                    onclick: move |_| {
+                                        if paired {
+                                            edit.call(target.clone());
+                                        } else if !is_current {
+                                            ui.switch_space(target.clone());
+                                        }
+                                    } }
+                            }
+                        }
+                    }
+                    margin_ui::ListRow { id: "space-new", title: "New space…", tone: Tone::Accent, chevron: false,
+                        onclick: move |_| { notice.set(None); creating.set(true); } }
+                }
+                if !archived_spaces.is_empty() {
+                    margin_ui::ListSection { title: "Archived",
+                        for s in archived_spaces.clone() {
+                            {
+                                let target = s.clone();
+                                rsx! {
+                                    margin_ui::ListRow { key: "{s.id}", title: s.display_title().to_string(), subtitle: s.id.clone(),
+                                        onclick: move |_| if paired { edit.call(target.clone()) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             Card {
                 div { class: "flex flex-wrap items-center justify-between gap-2 mb-2.5 [&>h3]:mb-0",
                     CardTitle { text: format!("Active spaces ({active_count})") }
@@ -285,6 +326,7 @@ pub(super) fn SpacesDialog() -> Element {
                         }
                     }
                 }
+            }
             }
                 }
                 }

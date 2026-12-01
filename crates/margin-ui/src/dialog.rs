@@ -74,12 +74,12 @@ pub fn DialogHeader(
     rsx! {
         header { class: "flex-none flex flex-col gap-3 px-4 sm:px-5 py-4 max-sm:gap-2 max-sm:px-2 max-sm:pt-1 max-sm:pb-2.5 border-0 border-b border-solid border-line bg-surface max-sm:bg-page",
             div { class: "relative flex items-start justify-between gap-3 max-sm:items-center max-sm:justify-center max-sm:min-h-11",
-                div { class: "min-w-0 max-sm:px-12 max-sm:text-center",
+                div { class: "min-w-0 max-sm:w-full max-sm:text-center",
                     if !crumb.is_empty() {
                         div { class: "mb-1 text-faint type-hint truncate max-sm:hidden", title: "{crumb}", "{crumb}" }
                     }
                     h1 { id: title_id, tabindex: focus.then_some("-1"),
-                        class: "m-0 text-ink type-title break-words focus:outline-none max-sm:text-phone max-sm:font-semibold",
+                        class: "m-0 text-ink type-title break-words focus:outline-none max-sm:min-h-11 max-sm:flex max-sm:items-center max-sm:justify-center max-sm:px-20 max-sm:text-phone max-sm:font-semibold",
                         onmounted: move |e| {
                             if focus {
                                 spawn(async move {
@@ -90,7 +90,7 @@ pub fn DialogHeader(
                         "{title}"
                     }
                     if !meta.is_empty() {
-                        p { class: "m-0 mt-1 text-muted type-ui max-sm:mt-0.5 max-sm:text-small", "{meta}" }
+                        p { class: "m-0 mt-1 text-muted type-ui max-sm:mt-0 max-sm:px-3 max-sm:text-small", "{meta}" }
                     }
                 }
                 if let Some(action) = action {

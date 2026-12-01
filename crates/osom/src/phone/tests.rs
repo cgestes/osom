@@ -411,6 +411,8 @@ fn phone_setup_shots() {
     });
     render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("14-spaces-light.png"));
+    tap(&mut doc, "space-new");
+    margin_ui::testing::write_png(&doc, dir.join("15-new-space-light.png"));
 }
 
 #[test]
@@ -431,4 +433,22 @@ fn the_topics_title_chooses_the_space_in_a_sheet() {
     tap(&mut doc, "phone-spaces-manage");
     assert!(!has(&doc, "phone-spaces-sheet"));
     assert!(doc.vdom.in_scope(ScopeId::APP, || *consume_context::<Ui>().spaces_modal.peek()), "Manage spaces… opens Spaces");
+}
+
+#[test]
+fn on_a_phone_manage_spaces_lists_them_as_rows() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![
+            hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
+            hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
+        ]);
+        ui.open_spaces();
+    });
+    render(&mut doc);
+    assert!(has(&doc, "space-row-personal") && has(&doc, "space-row-family"));
+    assert!(text(&doc, "space-row-family").contains("@family"));
+    tap(&mut doc, "space-new");
+    assert!(has(&doc, "new-space-wizard"), "New space… starts the wizard");
 }

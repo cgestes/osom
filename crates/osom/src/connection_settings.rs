@@ -56,6 +56,12 @@ fn display_gateway_name(active_url: &str, verified: Option<&DiscoveredGateway>) 
     h.split('.').next().unwrap_or(&h).to_owned()
 }
 
+/// How the current gateway's line reads: its URL in mono, cut anywhere;
+/// with none, a sentence saying what to do.
+fn gateway_url_class(active_url: &str) -> &'static str {
+    if active_url.is_empty() { "mt-0.5 text-small text-faint" } else { "mt-0.5 font-mono text-mono text-faint break-all" }
+}
+
 fn display_gateway_url(active_url: &str) -> String {
     if active_url.is_empty() {
         return "Choose a gateway on Tailscale or enter a URL below.".into();
@@ -512,6 +518,7 @@ fn CurrentGatewayCard(
     };
     let name = display_gateway_name(&active_url, verified_info);
     let url_text = display_gateway_url(&active_url);
+    let url_class = gateway_url_class(&active_url);
     let checking = verify == VerifyState::Checking;
     let mut confirming = use_signal(|| false);
     let mut copied = use_signal(|| false);
@@ -542,7 +549,7 @@ fn CurrentGatewayCard(
                                 Badge { text: kind_label(GatewayKind::Site).unwrap_or_default().to_string(), tone: Tone::Neutral }
                             }
                         }
-                        div { class: "mt-0.5 font-mono text-mono text-faint break-all", "{url_text}" }
+                        div { id: "osom-gateway-url-line", class: url_class, "{url_text}" }
                         if paired && spaces > 0 {
                             div { id: "osom-connection-spaces", class: "mt-0.5 text-small text-muted",
                                 if spaces == 1 { "1 space" } else { "{spaces} spaces" }
@@ -1188,4 +1195,16 @@ fn use_site_gateway(ui: Ui, onclose: EventHandler<()>, mut error: Signal<Option<
             Err(why) => error.set(Some(why)),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_no_gateway_the_line_is_a_sentence_and_a_url_is_mono() {
+        assert!(!gateway_url_class("").contains("font-mono"), "the hint reads as words");
+        assert!(display_gateway_url("").starts_with("Choose a gateway"));
+        assert!(gateway_url_class("https://box.tail0.ts.net:8444").contains("font-mono"));
+    }
 }
