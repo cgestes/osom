@@ -1,7 +1,21 @@
 //! The phone's window, rendered headless at an iPhone's size.
 use super::*;
 use dioxus_native::DioxusDocument;
-use margin_editor::testing::{has, render, tap, text};
+use margin_editor::testing::{has, render, text};
+
+/// A finger's tap on `name` once the screen has slid in, as on a phone,
+/// where a screen pushed a moment before has stopped moving. The tests
+/// render at time 0, where a pushed screen would stay mid-slide.
+fn tap(doc: &mut DioxusDocument, name: &str) {
+    settle_slide(doc);
+    margin_editor::testing::tap(doc, name);
+    settle_slide(doc);
+}
+
+/// Let a screen's slide (0.24 s) finish.
+fn settle_slide(doc: &mut DioxusDocument) {
+    doc.inner.borrow_mut().resolve(10.0);
+}
 
 /// A space with a little of everything.
 fn sample() -> Workspace {
@@ -276,4 +290,63 @@ fn phone_shots() {
         tap(&mut doc, "phone-inbox");
         snap(&mut doc, "08-inbox");
     }
+}
+
+/// Paint a page, a new note and a transcript on a phone into
+/// `target/phone-shots`, on a copy of a space kept on this Mac.
+/// `cargo test -p osom phone_page_shots -- --ignored --nocapture`
+#[test]
+#[ignore = "writes screenshots"]
+fn phone_page_shots() {
+    use margin_editor::testing::settle;
+    use osom_hub::{SpaceApi, spaces::Replica};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").join("target/phone-shots");
+    let tmp = tempfile::tempdir().unwrap();
+    let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+    hub::block_on(async {
+        space.write("car/README.md", "# Car\n\nOur 2019 CX-5. Serviced at Ponsonby Motors.\n\n## Service\n\n- WOF due **14 Dec**\n- 60,000 km service quoted at $420\n", None).await.unwrap();
+        space.write("car/notes/2026-11-30-1432-call-the-garage.md", "# Call the garage\n\nAsk about the front-left tyre and the WOF slot on Tuesday.\n", None).await.unwrap();
+    });
+    let mut doc = phone((780, 1688), 2.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(Some(Live {
+            endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
+            space: Some(space.clone()),
+            zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
+        }));
+        ui.go(Place::Topic("car".into()));
+        ui.open(Pane::Doc("car/README.md".into()));
+    });
+    settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-phone").contains("Ponsonby"));
+    margin_ui::testing::write_png(&doc, dir.join("09-page-light.png"));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.back();
+        ui.new_note("car");
+    });
+    render(&mut doc);
+    margin_ui::testing::write_png(&doc, dir.join("10-new-note-light.png"));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.close_pane();
+        ui.open(Pane::Thread("t1".into(), "Car group".into()));
+    });
+    render(&mut doc);
+    margin_ui::testing::write_png(&doc, dir.join("11-transcript-light.png"));
+}
+
+#[test]
+fn a_new_topic_is_a_sheet_with_cancel_and_create_in_its_bar() {
+    use margin_editor::testing::{attribute, click, commit_text};
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-new-topic");
+    assert!(has(&doc, "new-topic-dialog") && has(&doc, "new-topic-cancel"));
+    assert!(attribute(&doc, "new-topic-create", "disabled").is_some(), "nothing to create yet");
+    click(&mut doc, "new-topic-title");
+    commit_text(&mut doc, "Garden shed");
+    assert!(text(&doc, "new-topic-dialog").contains("Saved as garden-shed/README.md"));
+    tap(&mut doc, "new-topic-cancel");
+    assert!(!has(&doc, "new-topic-dialog"));
 }

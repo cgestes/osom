@@ -7,9 +7,10 @@ use super::*;
 use crate::prelude::*;
 
 /// The bar across the top of a phone screen. With `back_label`, a chevron
-/// and the screen before's title return to it (`{id}-back`). The `title`
-/// (and a `subtitle` under it, such as who answers a chat) is centred;
-/// leave it empty under a `LargeTitle`. `actions` sit at its end.
+/// and the screen before's title return to it (`{id}-back`); a sheet puts
+/// its `leading` action there instead (Cancel). The `title` (and a
+/// `subtitle` under it, such as who answers a chat) is centred; leave it
+/// empty under a `LargeTitle`. `actions` sit at its end (Done, Create).
 #[component]
 pub fn NavBar(
     #[props(default)] title: String,
@@ -17,12 +18,15 @@ pub fn NavBar(
     #[props(default)] id: Option<String>,
     #[props(default)] back_label: Option<String>,
     #[props(default)] onback: Option<EventHandler<()>>,
+    #[props(default)] leading: Option<Element>,
     #[props(default)] actions: Option<Element>,
 ) -> Element {
     let back_id = id.as_ref().map(|id| format!("{id}-back"));
     rsx! {
         header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between h-11 pl-1 pr-2 bg-page",
-            if let (Some(label), Some(onback)) = (back_label.clone(), onback) {
+            if let Some(leading) = leading {
+                div { class: "relative z-[1] flex items-center", {leading} }
+            } else if let (Some(label), Some(onback)) = (back_label.clone(), onback) {
                 button { id: back_id, aria_label: "Back to {label}",
                     class: "relative z-[1] flex items-center gap-0.5 h-11 min-w-11 max-w-[40%] m-0 p-0 pr-2 border-0 bg-transparent text-accent text-phone cursor-pointer active:opacity-40",
                     onclick: move |_| onback.call(()),
@@ -78,7 +82,8 @@ pub fn LargeTitle(
 }
 
 /// A 44 px button in a phone bar: an icon (`+`, a pencil), a short mark
-/// such as a space's initial, or a word (`text`: Done, in bold).
+/// such as a space's initial, or a word (`text`: Cancel; Done and Create,
+/// the bar's `primary` action, in bold).
 #[component]
 pub fn BarButton(
     label: String,
@@ -86,12 +91,15 @@ pub fn BarButton(
     #[props(default)] icon: Option<Icon>,
     #[props(default)] mark: String,
     #[props(default)] text: String,
+    #[props(default)] primary: bool,
+    #[props(default)] disabled: bool,
     onclick: EventHandler<()>,
 ) -> Element {
     rsx! {
-        button { id, aria_label: "{label}", title: "{label}",
-            class: "flex items-center justify-center min-w-11 h-11 m-0 px-0 border-0 bg-transparent text-accent cursor-pointer active:opacity-40 [&>svg]:w-6 [&>svg]:h-6",
-            class: if !text.is_empty() { "px-2 text-phone font-semibold" },
+        button { id, disabled, aria_label: "{label}", title: "{label}",
+            class: "flex items-center justify-center min-w-11 h-11 m-0 px-0 border-0 bg-transparent text-accent cursor-pointer active:opacity-40 disabled:text-faint disabled:cursor-default [&>svg]:w-6 [&>svg]:h-6",
+            class: if !text.is_empty() { "px-2 text-phone" },
+            class: if primary { "font-semibold" },
             onclick: move |_| onclick.call(()),
             if !text.is_empty() { "{text}" }
             if let Some(icon) = icon { {icon.svg("")} }

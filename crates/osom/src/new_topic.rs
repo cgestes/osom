@@ -106,6 +106,63 @@ pub(super) fn NewTopicDialog() -> Element {
         .as_deref()
         .and_then(|p| folders.iter().find(|(id, _)| id == p).map(|(_, t)| t.clone()))
         .unwrap_or_else(|| "Top level".into());
+    let picker = rsx! {
+        Combobox {
+            label: "Parent topic",
+            value_label: parent_label,
+            selected: parent.read().clone().unwrap_or_default(),
+            items: parent_items,
+            open: parent_open(),
+            ontoggle: move |open| parent_open.set(open),
+            onselect: move |value: String| {
+                parent.set((!value.is_empty()).then_some(value));
+                parent_open.set(false);
+            },
+            placeholder: "Search topics…",
+            trigger_id: "new-topic-parent",
+        }
+    };
+    let hint = group_hint(paired, ui.telegram_dm().as_ref());
+    let mut toggle_telegram = move || {
+        if dm.is_some() {
+            telegram.set(!telegram());
+        }
+    };
+
+    // On a phone, a sheet: Cancel and Create in its bar, the fields as rows.
+    if (ui.phone)() {
+        let saved_as = id.as_ref().map(|id| format!("Saved as {id}/README.md")).unwrap_or_default();
+        return rsx! {
+            DialogFrame { id: "new-topic-dialog", label: "New topic", onclose: close,
+                margin_ui::NavBar { title: "New Topic",
+                    leading: rsx! { margin_ui::BarButton { id: "new-topic-cancel", label: "Cancel", text: "Cancel", disabled: busy(), onclick: move |_| close(()) } },
+                    actions: rsx! { margin_ui::BarButton { id: "new-topic-create", label: "Create topic", text: if busy() { "Creating…" } else { "Create" },
+                        primary: true, disabled: !can_create, onclick: move |_| on_create.call(()) } } }
+                div { class: "flex-auto min-h-0 overflow-y-auto pb-10 bg-rail",
+                    if let Some(text) = notice.read().clone() {
+                        div { class: "mx-4 mt-3", Banner { text, tone: Tone::Alert } }
+                    }
+                    margin_ui::ListSection { footer: saved_as,
+                        div { class: "flex items-center min-h-11 px-4 text-phone [&_input]:text-phone [&_.ui-field-ph]:text-phone",
+                            TextField { id: "new-topic-title", value: title, placeholder: "Name", onenter: on_create, onescape: close }
+                        }
+                    }
+                    margin_ui::ListSection {
+                        margin_ui::ListRow { title: "Inside", chevron: false, accessory: picker }
+                    }
+                    margin_ui::ListSection { title: "About",
+                        div { class: "px-4 py-3 text-phone [&_textarea]:text-phone [&_textarea]:min-h-20 [&_.ui-field-ph]:text-phone",
+                            TextField { value: about, multiline: true, placeholder: "The first lines of its README (optional)", onescape: close }
+                        }
+                    }
+                    margin_ui::ListSection { footer: hint,
+                        margin_ui::ListRow { id: "new-topic-telegram", title: "Telegram group", chevron: false,
+                            leading: rsx! { margin_ui::Checkbox { checked: with_telegram } }, onclick: move |_| toggle_telegram() }
+                    }
+                }
+            }
+        };
+    }
 
     rsx! {
         Dialog {
@@ -143,20 +200,7 @@ pub(super) fn NewTopicDialog() -> Element {
             }
             div { class: "flex items-center gap-2",
                 span { class: "text-faint", "Inside" }
-                Combobox {
-                    label: "Parent topic",
-                    value_label: parent_label,
-                    selected: parent.read().clone().unwrap_or_default(),
-                    items: parent_items,
-                    open: parent_open(),
-                    ontoggle: move |open| parent_open.set(open),
-                    onselect: move |value: String| {
-                        parent.set((!value.is_empty()).then_some(value));
-                        parent_open.set(false);
-                    },
-                    placeholder: "Search topics…",
-                    trigger_id: "new-topic-parent",
-                }
+                {picker}
             }
             Field {
                 value: about,
@@ -168,13 +212,9 @@ pub(super) fn NewTopicDialog() -> Element {
                 CheckItem {
                     text: "Create a Telegram group for it".to_string(),
                     checked: with_telegram,
-                    onclick: move |()| {
-                        if dm.is_some() {
-                            telegram.set(!telegram());
-                        }
-                    },
+                    onclick: move |()| toggle_telegram(),
                 }
-                div { class: "pl-[25px] text-faint text-small/[1.45]", "{group_hint(paired, ui.telegram_dm().as_ref())}" }
+                div { class: "pl-[25px] text-faint text-small/[1.45]", "{hint}" }
             }
         }
     }

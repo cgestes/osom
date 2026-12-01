@@ -30,9 +30,11 @@ pub(super) fn PhoneShell() -> Element {
     let screen = match (pane, place) {
         _ if !loaded => rsx! { Screen { bar: rsx! { NavBar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-4", Center {} } } },
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
-        (Pane::Doc(path), _) => rsx! { PageScreen { DocPane { key: "{path}", path } } },
-        (Pane::NewNote(topic, n), _) => rsx! { PageScreen { NewNotePane { key: "{n}", topic } } },
-        (Pane::Thread(key, title), _) => rsx! { PageScreen { TranscriptPane { key: "{key}", session_key: key, title } } },
+        (Pane::Doc(path), _) => rsx! { PageScreen { title: route_title(&ui, &ui.route()), DocPane { key: "{path}", path } } },
+        (Pane::NewNote(topic, n), _) => rsx! { PageScreen { title: "New note", NewNotePane { key: "{n}", topic } } },
+        (Pane::Thread(key, title), _) => rsx! {
+            div { class: "flex flex-col flex-auto min-h-0 bg-page", TranscriptPane { key: "{key}", session_key: key, title } }
+        },
         (Pane::Tab, Place::Today) => rsx! { today::TodayScreen {} },
         (Pane::Tab, Place::Topics) => rsx! { topics::TopicsScreen {} },
         (Pane::Tab, Place::Inbox) => rsx! { topics::InboxScreen {} },
@@ -47,6 +49,14 @@ pub(super) fn PhoneShell() -> Element {
             },
         },
     };
+    // The screen comes in from the side the move went; a tab switched does
+    // not slide. Keyed by the step, so each step's screen slides in once.
+    let slide = match ui.motion() {
+        Some(Way::Forward) => "animate-push",
+        Some(Way::Back) => "animate-pop",
+        None => "",
+    };
+    let step = format!("{:?}", ui.route());
     rsx! {
         div { id: "osom-phone", class: "flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink",
             inert: ((ui.spaces_modal)() || (ui.settings_open)()).then_some(""),
@@ -64,7 +74,7 @@ pub(super) fn PhoneShell() -> Element {
                     }
                 },
                 onpointercancel: move |_| swipe.set(None),
-                {screen}
+                div { key: "{step}", class: "flex flex-col flex-auto min-h-0 {slide}", {screen} }
             }
             if !full {
                 PhoneTabs {}
@@ -115,12 +125,28 @@ fn Screen(bar: Element, #[props(default)] id: Option<String>, #[props(default)] 
     }
 }
 
-/// A page, a new note or a transcript, full screen with its own bar (Back,
-/// its name, Save).
+/// A page or a new note, full screen: the phone's bar, then the editor
+/// with its own tools (its mode, Save).
 #[component]
-fn PageScreen(children: Element) -> Element {
+fn PageScreen(title: String, children: Element) -> Element {
     rsx! {
-        div { class: "flex-auto min-h-0 overflow-y-auto px-3 pt-1 pb-6 bg-page [&_.notebook]:min-h-0", {children} }
+        div { class: "flex flex-col flex-auto min-h-0 bg-page",
+            PaneBar { title }
+            div { class: "flex-auto min-h-0 overflow-y-auto px-3 pt-1 pb-6 [&_.notebook]:min-h-0", {children} }
+        }
+    }
+}
+
+/// The bar of a page, a new note or a transcript on a phone: back to the
+/// step before (or, when it opened first, to the place it is over), its
+/// title, and its `actions`.
+#[component]
+pub(super) fn PaneBar(title: String, #[props(default)] subtitle: String, #[props(default)] actions: Option<Element>) -> Element {
+    let ui = use_context::<Ui>();
+    let label = back_label(ui).unwrap_or_else(|| route_title(&ui, &Route { pane: Pane::Tab, ..ui.route() }));
+    rsx! {
+        NavBar { id: "phone-nav", title, subtitle, actions, back_label: label,
+            onback: move |_| if ui.can_go_back() { ui.back() } else { ui.close_pane() } }
     }
 }
 
@@ -189,6 +215,7 @@ fn unfiled(ui: &Ui) -> Vec<InboxItem> {
 
 /// File the Inbox's chat `key` under topic `to` (`none`: not a topic).
 fn file(ui: Ui, key: &str, to: &str) {
+    margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Tap);
     let mut filed = ui.filed;
     filed.write().insert(key.to_string(), to.to_string());
 }

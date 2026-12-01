@@ -112,6 +112,7 @@ fn push_reply(mut chat: Signal<ChatState>, session: &str, text: String, tools: V
 /// Send a message in the current place's chat; the reply streams into
 /// `Ui::pending` and joins the lines when it is done.
 pub(super) fn send(ui: Ui, text: String) {
+    margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Tap);
     send_inner(ui, text, true);
 }
 

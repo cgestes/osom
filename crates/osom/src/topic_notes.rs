@@ -150,10 +150,11 @@ pub(super) fn NewNotePane(topic: String) -> Element {
     let Some(source) = source else {
         return rsx! { Banner { text: "There is no space to write the note in.", tone: Tone::Alert } };
     };
-    let bar = HostBar {
-        back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
-        crumb: "New note".into(),
-        actions: Vec::new(),
+    // On a phone, the screen's bar has the way back and says New note.
+    let bar = if (ui.phone)() {
+        HostBar { back: None, crumb: String::new(), actions: Vec::new() }
+    } else {
+        HostBar { back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }), crumb: "New note".into(), actions: Vec::new() }
     };
     let options = NotebookOptions { caret: Some(NEW_NOTE_CARET), ..Default::default() };
     rsx! {

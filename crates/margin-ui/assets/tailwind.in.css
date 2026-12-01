@@ -133,6 +133,21 @@
   --radius-md: 7px;
   --radius-lg: 10px;
   --radius-full: 999px;
+
+  /* Motion: a phone's screen coming in (`animate-push`, from the right, a
+     step forward) or coming back (`animate-pop`, from the left). */
+  --animate-push: push 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-pop: pop 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes push {
+    from { transform: translateX(24%); opacity: 0.5; }
+    to { transform: none; opacity: 1; }
+  }
+
+  @keyframes pop {
+    from { transform: translateX(-16%); opacity: 0.5; }
+    to { transform: none; opacity: 1; }
+  }
 }
 
 /* Margin's semantic typography roles (matching theme.css tokens). */

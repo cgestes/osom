@@ -109,10 +109,15 @@ pub(super) fn DocPane(path: String) -> Element {
     let open_page = use_open_page(ui);
     let back_to = back_label(&ui);
     let onback = use_callback(move |_| ui.close_pane());
-    let host = HostBar {
-        back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
-        crumb: model::basename(&path).into(),
-        actions: Vec::new(),
+    // On a phone, the screen's bar has the way back and the page's name.
+    let host = if (ui.phone)() {
+        HostBar { back: None, crumb: String::new(), actions: Vec::new() }
+    } else {
+        HostBar {
+            back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
+            crumb: model::basename(&path).into(),
+            actions: Vec::new(),
+        }
     };
     match opened() {
         None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.close_pane() } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
@@ -219,6 +224,30 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
         None if ui.live().is_none() => Some(Ok(Vec::new())),
         None => fetched(),
     };
+    if (ui.phone)() {
+        let open = telegram.map(|url| rsx! {
+            margin_ui::BarButton { id: "transcript-open-telegram", label: "Open in Telegram", icon: Icon::Open, onclick: move |_| margin_runtime::open_url(&url) }
+        });
+        return rsx! {
+            crate::phone::PaneBar { title, actions: open }
+            div { class: "flex-auto min-h-0 overflow-y-auto px-4 pt-3 pb-8 border-0 border-t border-solid border-line",
+                match turns {
+                    None => rsx! { div { class: "py-6 text-heading text-faint", "Loading the conversation…" } },
+                    Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
+                    Some(Ok(turns)) => rsx! {
+                        div { class: "flex flex-col gap-4",
+                            if turns.is_empty() { div { class: "py-6 text-heading text-faint", "No messages." } }
+                            for (i, t) in turns.into_iter().enumerate() {
+                                Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
+                                    tools: t.tools.clone(), at: clock_of(&display_at(&t)), style: MessageStyle::Phone,
+                                    rich: rsx! { MarkdownView { text: t.text } } }
+                            }
+                        }
+                    },
+                }
+            }
+        };
+    }
     rsx! {
         div { class: PANEBAR,
             Button { label: back_label(&ui), icon: Icon::Back, text: back_label(&ui), variant: Variant::Ghost, onclick: move |_| ui.close_pane() }

@@ -46,7 +46,7 @@ use new_topic::*;
 use topic_telegram::*;
 use topic_notes::*;
 use pages::*;
-use router::{HistoryButtons, PhoneTab, Route, Router};
+use router::{HistoryButtons, PhoneTab, Route, Router, Way};
 use spaces_ui::*;
 use status_menu::*;
 use today::*;

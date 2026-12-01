@@ -330,6 +330,7 @@ pub(super) fn ChecklistCard(list: Checklist, topic: String, index: usize, proced
 /// Toggle a checklist item. A list kept in a page is edited there; one
 /// without a page changes in memory.
 pub(super) fn toggle(ui: Ui, topic: &str, procedure: bool, index: usize, item: usize, path: Option<String>) {
+    margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Selection);
     if let Some(p) = path {
         return ui.open(Pane::Doc(p));
     }

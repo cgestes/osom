@@ -202,6 +202,9 @@ pub(crate) struct Tabs {
 pub(crate) struct Router {
     history: Signal<History>,
     tabs: Signal<Tabs>,
+    /// Which way the last move went: a phone slides the screen in from that
+    /// side. A tab switched or a fresh start has none.
+    motion: Signal<Option<Way>>,
     place: Signal<Place>,
     tab: Signal<Tab>,
     pane: Signal<Pane>,
@@ -217,6 +220,7 @@ impl Router {
             pane: use_signal(|| start.pane.clone()),
             history: use_signal(|| History::new(start)),
             tabs: use_signal(Tabs::default),
+            motion: use_signal(|| None),
         };
         let readers = use_hook(|| (ReadSignal::new(router.place), ReadSignal::new(router.tab), ReadSignal::new(router.pane)));
         (router, readers.0, readers.1, readers.2)
@@ -256,6 +260,11 @@ impl Ui {
         self.router.history.read().previous().cloned()
     }
 
+    /// Which way the last move went (`Router::motion`).
+    pub(crate) fn motion(&self) -> Option<Way> {
+        *self.router.motion.read()
+    }
+
     /// The phone's tab shown.
     pub(crate) fn phone_tab(&self) -> PhoneTab {
         self.router.tabs.read().shown
@@ -264,6 +273,7 @@ impl Ui {
     /// Show a tab of the phone's tab bar at the step it was left on. The tab
     /// already shown goes back to its first screen.
     pub(crate) fn select_tab(mut self, tab: PhoneTab) {
+        margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Selection);
         let from = self.route();
         let shown = self.router.tabs.peek().shown;
         let steps = if tab == shown {
@@ -275,6 +285,7 @@ impl Ui {
             tabs.parked[tab.index()].take().unwrap_or_else(|| tab.start())
         };
         self.router.history.set(steps);
+        self.router.motion.set(None);
         self.arrive(&from);
     }
 
@@ -283,6 +294,7 @@ impl Ui {
         self.show_workspace();
         let from = self.route();
         if self.router.history.write().push(route) {
+            self.router.motion.set(Some(Way::Forward));
             self.arrive(&from);
         }
     }
@@ -291,6 +303,7 @@ impl Ui {
     pub(crate) fn step(mut self, way: Way) {
         let from = self.route();
         if self.router.history.write().step(way) {
+            self.router.motion.set(Some(way));
             self.show_workspace();
             self.arrive(&from);
         }
@@ -323,6 +336,7 @@ impl Ui {
     pub(crate) fn start_over(mut self, place: Place) {
         let from = self.route();
         self.router.history.set(History::new(Route::of(place)));
+        self.router.motion.set(None);
         self.show_workspace();
         self.arrive(&from);
     }

@@ -23,7 +23,7 @@ pub(super) fn SettingsSheet() -> Element {
     rsx! {
         DialogFrame { id: "phone-settings-sheet", label: "Settings", onclose: move |_| ui.settings_open.set(false),
             NavBar { title: "Settings",
-                actions: rsx! { BarButton { id: "phone-settings-done", label: "Done", text: "Done", onclick: move |_| ui.settings_open.set(false) } } }
+                actions: rsx! { BarButton { id: "phone-settings-done", label: "Done", text: "Done", primary: true, onclick: move |_| ui.settings_open.set(false) } } }
             div { class: "flex-auto min-h-0 overflow-y-auto pb-10 bg-rail",
                 ListSection { title: "Space",
                     ListRow { id: "phone-settings-space", title: space, subtitle: agent.map_or_else(|| view.space_state.clone(), |a| format!("{} · @{a}", view.space_state)),
