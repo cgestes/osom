@@ -144,27 +144,42 @@ impl Writing {
     }
 }
 
+/// Where a page stands, as its bar says it: "Edited", "Saving…", "Saved"
+/// or why the last save failed; and whether Save can run.
+pub(crate) struct PageStatus {
+    pub note: String,
+    pub can_save: bool,
+}
+
+impl Writing {
+    /// The page's status, or `None` for a note that is not a page.
+    pub(crate) fn page_status(&self) -> Option<PageStatus> {
+        self.page.read().as_ref()?;
+        let dirty = self.page_dirty();
+        let state = self.page_state.read();
+        let note = if state.saving {
+            "Saving…".to_string()
+        } else if dirty && !state.failed {
+            "Edited".to_string()
+        } else {
+            state.note.clone()
+        };
+        Some(PageStatus { note, can_save: dirty && !state.saving })
+    }
+}
+
 /// The page's name, state and Save button, in the editor's bar.
 #[component]
 pub(crate) fn PageBar(writing: Writing) -> Element {
-    let page = writing.page.read();
-    let Some(src) = page.as_ref() else {
+    let Some(PageStatus { note, can_save }) = writing.page_status() else {
         return rsx! {};
     };
-    let dirty = writing.page_dirty();
-    let state = writing.page_state.read();
-    let note = if state.saving {
-        "Saving…".to_string()
-    } else if dirty && !state.failed {
-        "Edited".to_string()
-    } else {
-        state.note.clone()
-    };
+    let path = writing.page.read().as_ref().filter(|p| p.named()).map(|p| p.path.clone());
     rsx! {
         div { class: "flex items-center gap-2 ml-2 pl-2 border-0 border-l border-solid border-line [&_.ui-btn]:h-6",
-            if src.named() { span { class: "text-muted type-mono-ui [.notebook.embedded_&]:hidden", "{src.path}" } }
+            if let Some(path) = path { span { class: "text-muted type-mono-ui [.notebook.embedded_&]:hidden", "{path}" } }
             if !note.is_empty() { span { class: "text-faint type-hint", "{note}" } }
-            Button { id: "save-page", label: "Save", variant: Variant::Primary, disabled: !dirty || state.saving,
+            Button { id: "save-page", label: "Save", variant: Variant::Primary, disabled: !can_save,
                 onclick: move |_| writing.save_page() }
         }
     }

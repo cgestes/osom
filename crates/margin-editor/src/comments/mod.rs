@@ -5,7 +5,7 @@
 //! On a page, threads save to `_margin/comments/<page>.json` (see `page`).
 use crate::notebook::page::{PageSource, WriteError};
 use crate::platform::{text, text_inset};
-use crate::ui::{Badge, Banner, Button, Card, Chip, Composer, Icon, Message, MessageStyle, Segment, Segmented, Tone, Variant};
+use crate::ui::{Badge, Banner, BarButton, Button, Card, Chip, Composer, Icon, Message, MessageStyle, NavBar, Segment, Segmented, Tone, Variant};
 use margin_runtime::worker::{batch, turn};
 use crate::{Field, MarkdownView, Writing, report};
 use crate::prelude::*;
@@ -896,23 +896,41 @@ pub fn CommentsPane(writing: Writing) -> Element {
         })
         .collect();
     let empty = visible.is_empty() && draft.is_none();
+    // On a phone the comments cover the screen, as a sheet with Done.
+    let pane = if writing.phone {
+        "fixed inset-0 z-[20] flex flex-col bg-rail select-none"
+    } else {
+        "sticky top-9 self-start flex-[0_0_304px] w-[304px] max-h-[calc(100vh-68px)] min-h-0 flex flex-col bg-rail border-0 border-l border-solid border-line select-none max-[720px]:fixed max-[720px]:top-9 max-[720px]:right-0 max-[720px]:bottom-8 max-[720px]:z-[16] max-[720px]:max-h-none max-[720px]:shadow-side"
+    };
+    let how = if writing.phone {
+        "Select text in the note and tap Comment to ask the agent for scoped edits.".to_string()
+    } else {
+        format!("Select text in the note and click Comment (or {}) to ask the agent for scoped edits.", crate::platform::shortcut("Shift+M"))
+    };
     rsx! {
         aside {
             id: "comments-pane",
-            class: "sticky top-9 self-start flex-[0_0_304px] w-[304px] max-h-[calc(100vh-68px)] min-h-0 flex flex-col bg-rail border-0 border-l border-solid border-line select-none max-[720px]:fixed max-[720px]:top-9 max-[720px]:right-0 max-[720px]:bottom-8 max-[720px]:z-[16] max-[720px]:max-h-none max-[720px]:shadow-side",
+            class: pane,
             aria_label: "Document comments",
+            if writing.phone {
+                NavBar { id: "comments-bar", title: "Comments", subtitle: if open_count > 0 { format!("{open_count} open") } else { String::new() },
+                    actions: rsx! { BarButton { id: "close-comments", label: "Close comments", text: "Done", primary: true, onclick: move |_| writing.discussion.open.set(false) } } }
+            }
             div { class: "flex flex-col gap-2 pt-2.5 px-3 pb-2 border-0 border-b border-solid border-line bg-page [&_.ui-segment]:flex-1",
-                div { class: "flex items-center gap-1.5",
-                    span { class: "text-ink type-control", "Comments" }
-                    if open_count > 0 { Badge { text: open_count.to_string(), tone: Tone::Warn } }
-                    span { class: "flex-auto" }
-                    Button { id: "close-comments", label: "Close comments", text: "×", variant: Variant::Ghost,
-                        onclick: move |_| writing.discussion.open.set(false) }
+                class: if writing.phone { "px-4 [&_.ui-segment]:h-8 [&_.ui-segment]:!text-body" },
+                if !writing.phone {
+                    div { class: "flex items-center gap-1.5",
+                        span { class: "text-ink type-control", "Comments" }
+                        if open_count > 0 { Badge { text: open_count.to_string(), tone: Tone::Warn } }
+                        span { class: "flex-auto" }
+                        Button { id: "close-comments", label: "Close comments", text: "×", variant: Variant::Ghost,
+                            onclick: move |_| writing.discussion.open.set(false) }
+                    }
                 }
                 Segmented { label: "Which threads", items: segments, onselect: move |i: usize| {
                     filter.set([CommentFilter::Open, CommentFilter::Resolved, CommentFilter::All][i]);
                 } }
-                span { class: "text-faint type-mono-ui", "{open_count} open · {resolved_count} resolved" }
+                if !writing.phone { span { class: "text-faint type-mono-ui", "{open_count} open · {resolved_count} resolved" } }
             }
             div { class: "flex-auto flex flex-col gap-2.5 p-2.5 overflow-y-auto",
                 if let Some(e) = error { Banner { text: e, tone: Tone::Alert } }
@@ -939,10 +957,10 @@ pub fn CommentsPane(writing: Writing) -> Element {
                 }
                 if empty {
                     div { class: "py-[18px] px-2.5 text-muted text-center",
-                        p { class: "mt-0 mx-0 mb-1.5 text-ink type-control",
+                        p { class: "mt-0 mx-0 mb-1.5 text-ink type-control", class: if writing.phone { "!text-phone font-semibold" },
                             if cur_filter == CommentFilter::Resolved { "No resolved comments yet." } else { "No open comments." }
                         }
-                        p { class: "m-0 text-muted type-hint leading-[1.5]", "Select text in the note and click Comment (or " {crate::platform::shortcut("Shift+M")} ") to ask the agent for scoped edits." }
+                        p { class: "m-0 text-muted type-hint leading-[1.5]", class: if writing.phone { "!text-heading" }, "{how}" }
                     }
                 }
                 for thread in visible {

@@ -8,6 +8,7 @@ pub(crate) mod markdown;
 pub(crate) mod marker_view;
 pub(crate) mod navigation;
 pub(crate) mod page;
+mod phone;
 pub(crate) mod pointer;
 pub(crate) mod selection_model;
 pub(crate) mod slash;
@@ -233,6 +234,11 @@ pub struct Host {
     /// Opens a page of the note's store (a link's target, `car/log.md`) in
     /// the app. Without it, a link's card can't open pages.
     pub open_page: Option<Callback<String>>,
+    /// The app is laid out for a phone: the notebook draws a phone's bar
+    /// (the way back, the title, Save), keeps its tools in a bar at the
+    /// bottom, in reach of a thumb and above the keyboard, scrolls the page
+    /// between the two, and leaves out the status bar.
+    pub phone: bool,
 }
 
 /// The app's part of the bar of a notebook it shows as a pane.
@@ -256,7 +262,7 @@ pub struct HostAction {
 pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only, anchor, caret } =
         options;
-    let Host { title: host_title, menu: host_menu, bar, open_page } = host;
+    let Host { title: host_title, menu: host_menu, bar, open_page, phone } = host;
     let (initial_pane, initial_mode) = match initial_view {
         View::Rich => (Pane::Fields, projection::EditMode::Rich),
         View::Live => (Pane::Fields, projection::EditMode::Markdown),
@@ -355,6 +361,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     });
     let writing = Writing {
         read_only,
+        phone,
         open_page,
         store,
         note,
@@ -645,12 +652,215 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     // In an app's pane, a narrow window wraps the bar: Back and Save stay in reach.
     let pill_bar_extra = if embedded { "flex-auto flex-wrap min-w-0" } else { "" };
     let statusbar_pad = if embedded { "px-0" } else { "px-5 max-[650px]:px-3" };
-    let notebook_min_h = if embedded { "min-h-0" } else { "min-h-screen" };
+    let notebook_min_h = if phone { "h-full min-h-0" } else if embedded { "min-h-0" } else { "min-h-screen" };
+    // The tools, which the desktop's bar and a phone's bottom bar each place.
+    let mode_switch = rsx! {
+        ui::Segmented { label: "Markdown view",
+            items: vec![
+                ui::Segment { id: "rich-mode".into(), label: "Rich", tip: Some("Rich editing (delimiters stay hidden)"), selected: is_rich },
+                ui::Segment { id: "live-mode".into(), label: "Live", tip: Some("Keyboard-first Markdown live editing"), selected: is_md_live },
+                ui::Segment { id: "source-mode".into(), label: "Source", tip: None, selected: view() == Pane::Source },
+            ],
+            onselect: move |i: usize| match i {
+                0 => set_edit_mode(projection::EditMode::Rich),
+                1 => set_edit_mode(projection::EditMode::Markdown),
+                _ => change_view(Pane::Source),
+            },
+        }
+    };
+    let table_button = rsx! {
+        ui::Button { id: "insert-table", variant: ui::Variant::Icon, label: "Insert table", tip: "Insert Markdown table", icon: Icon::Table, onclick: move |_| writing.insert_table(source()) }
+    };
+    let restart_button = rsx! {
+        if newer_build() {
+            ui::Button { id: "restart-app", label: "Restart", tip: "A newer build is ready. Restart Margin to run it",
+                class: "!text-accent-deep !border-accent-deep", onclick: move |_| restart::restart_app() }
+        }
+    };
+    let history = rsx! {
+        div { class: "flex items-center gap-px", class: if !phone { "pl-[5px] border-0 border-l border-solid border-line" }, role: "group", aria_label: "History",
+            ui::Button { id: "undo", variant: ui::Variant::Icon, label: "Undo", tip: undo_tip, icon: Icon::Undo, disabled: !note.read().can_undo(), onclick: move |_| writing.history(source(), false) }
+            ui::Button { id: "redo", variant: ui::Variant::Icon, label: "Redo", tip: redo_tip, icon: Icon::Redo, disabled: !note.read().can_redo(), onclick: move |_| writing.history(source(), true) }
+        }
+    };
+    let comments_button = {
+        let open_comments = writing.discussion.threads.read().iter().filter(|t| !t.file.resolved).count();
+        let panel_open = (writing.discussion.open)() && !source();
+        let tip = format!("Toggle comments ({} to comment on selection)", shortcut("Shift+M"));
+        rsx! {
+            span { class: "relative flex",
+                ui::Button { id: "toggle-comments", variant: ui::Variant::Icon, label: "Comments", tip, icon: Icon::Comment,
+                    selected: panel_open,
+                    onclick: move |_| {
+                        if source() {
+                            change_view(Pane::Fields);
+                            comments_open.set(true);
+                        } else {
+                            let next = !*comments_open.peek();
+                            comments_open.set(next);
+                        }
+                    },
+                }
+                if open_comments > 0 {
+                    span { class: "absolute top-[3px] right-[3px] w-1.5 h-1.5 rounded-full bg-warn pointer-events-none", aria_hidden: "true" }
+                }
+            }
+        }
+    };
+    // The bars: on a phone, its bar on top and the tools at the bottom;
+    // elsewhere, one bar of tools on top.
+    let (top, bottom) = if phone {
+        (
+            rsx! { phone::PhoneBar { writing, bar: bar.clone(), menu: host_menu, title: window_title() } },
+            rsx! {
+                nav { id: "mode-bar", class: phone::TOOLS, aria_label: "Editor tools",
+                    if !read_only {
+                        {mode_switch}
+                        {table_button}
+                        {history}
+                    }
+                    {comments_button}
+                    if !read_only { {restart_button} }
+                }
+            },
+        )
+    } else {
+        (
+            rsx! {
+                div { id: "mode-bar", class: "{DOCK_TOOLS} {dock_layout}",
+                    nav { class: "flex items-center gap-[5px] max-[485px]:gap-[3px] {pill_bar_extra}", aria_label: "Editor tools",
+                        if let Some(mut open) = host_menu {
+                            ui::Button { id: "notes-menu", label: "Notes", text: "Notes", expanded: open(), onclick: move |_| { let visible = open(); open.set(!visible); } }
+                        }
+                        if let Some(h) = bar.as_ref() {
+                            div { class: "flex items-center gap-2 min-w-0",
+                                if let Some(back) = h.back.as_ref() {
+                                    ui::Button { id: "doc-back", label: back.label.clone(), text: back.label.clone(), icon: back.icon, variant: ui::Variant::Ghost, onclick: { let go = back.onclick; move |_| go.call(()) } }
+                                }
+                                span { class: "min-w-0 overflow-hidden text-muted type-mono-ui whitespace-nowrap", "{h.crumb}" }
+                            }
+                            span { class: "flex-auto" }
+                        }
+                        if !read_only {
+                            {mode_switch}
+                            {table_button}
+                            {restart_button}
+                            {history}
+                        }
+                        {comments_button}
+                        if !read_only {
+                            // A phone has no F8, and no room for a developer's display.
+                            ui::Button { id: "toggle-debug", variant: ui::Variant::Icon, class: "max-sm:hidden", label: "Debug display", tip: "Toggle debug display (F8)", icon: Icon::Bug, selected: inspecting() && !source(), onclick: move |_| toggle_debug() }
+                            page::PageBar { writing }
+                        }
+                        if let Some(h) = bar.as_ref() {
+                            for action in h.actions.iter() {
+                                ui::Button { label: action.label.clone(), text: action.label.clone(), icon: action.icon, onclick: { let go = action.onclick; move |_| go.call(()) } }
+                            }
+                        }
+                    }
+                }
+            },
+            rsx! {},
+        )
+    };
+    // The page and what floats over it. On a phone it scrolls between the
+    // bars; elsewhere the window scrolls it.
+    let middle = rsx! {
+        if source() {
+            source::SourceEditor { writing }
+        } else {
+            div { class: "flex-auto flex items-stretch min-h-0 w-full",
+                div { class: "flex-auto min-w-0 flex flex-col",
+                    div { class: "paper", id: "paper",
+                "data-edit-selection": edit_selection(),
+                class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
+                onpointerdown: move |e| writing.pointer_down(e),
+                if let Some(y) = writing.handles.drag.read().filter(|d| d.dragging).and_then(|d| d.indicator_y) {
+                    div { id: "block-drop-line", class: "block-drop-line", aria_hidden: "true", style: "top:{y:.1}px;",
+                        span { class: "block-drop-dot" }
+                    }
+                }
+                grid::Heading { writing, field: Field::Title }
+            if title_gap {
+                div { class: "title-row",
+                input { id: "title-gap", readonly: read_only, class: "blank-editor", aria_label: "Blank line after title", value: "",
+                    onmounted: move |e| mounted_field(e, Field::TitleGap, focus),
+                    onfocus: move |_| writing.track_field(Field::TitleGap),
+                    onclick: move |_| writing.pointer(Field::TitleGap),
+                    onkeydown: move |e| writing.key(Field::TitleGap, e),
+                    oninput: move |e| writing.input(Field::TitleGap, &e.value()),
+                }
+                selection_model::SelectionInk { writing, field: Field::TitleGap }
+                grid::EmptyLineBar { writing, field: Field::TitleGap }
+                }
+            }
+            section {
+                id: "body-surface", class: "sheet-body", tabindex: "-1", aria_label: "Note body",
+                onkeydown: move |e| {
+                    if writing.active.peek().is_some() || e.is_composing() {
+                        return;
+                    }
+                    let range = writing.parked_selection.peek().unwrap_or([body_start; 2]);
+                    let field = writing.field_at(range[1]);
+                    match e.key() {
+                        Key::Named(NamedKey::Enter) => {
+                            e.prevent_default();
+                            writing.open(field, range);
+                        }
+                        Key::Named(
+                            NamedKey::ArrowLeft
+                            | NamedKey::ArrowRight
+                            | NamedKey::ArrowUp
+                            | NamedKey::ArrowDown,
+                        ) => {
+                            e.prevent_default();
+                            writing.open(field, [range[1]; 2]);
+                        }
+                        Key::Character(s)
+                            if !e
+                                .modifiers()
+                                .intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT) =>
+                        {
+                            e.prevent_default();
+                            let lo = range[0].min(range[1]);
+                            let hi = range[0].max(range[1]);
+                            let pos = lo + s.len();
+                            let mut w = writing;
+                            report(w.note.write().replace(lo..hi, &s), w.message);
+                            w.open(w.field_at(pos), [pos; 2]);
+                        }
+                        _ => {}
+                    }
+                },
+                for i in 0..=landmarks.len() {
+                    if document::gap(&markdown, body_start, &landmarks, i).is_some() {
+                        grid::Prose { key: "prose-{i}", writing, index: i, segmented: !landmarks.is_empty() }
+                    }
+                    if let Some(landmark) = landmarks.get(i) {
+                        match landmark.kind {
+                            LandmarkKind::Heading { .. } => rsx! { grid::Heading { key: "heading-{i}", writing, field: Field::Heading(i) } },
+                            LandmarkKind::Table(t) => rsx! { grid::Grid { key: "table-{t}", writing, index: t } },
+                        }
+                    }
+                }
+            }
+            link_card::LinkCard { writing }
+            }
+                }
+                // On a phone the comments cover the screen, drawn over the bars.
+                if !phone { crate::comments::CommentsPane { writing } }
+            }
+            formatting::FormatBar { writing }
+            slash::SlashMenu { writing }
+            if desktop { marker_view::WindowLayout { writing } }
+        }
+    };
     rsx! {
         style { "{ui::CSS}" }
         style { "{CSS}" }
         crate::platform::Head {}
-        main { class: "notebook flex flex-col {notebook_min_h}", class: if embedded { "embedded" }, class: if is_rich { "rich-mode" }, class: if read_only { "read-only" }, class: if inspecting() && !source() { "inspecting" }, class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
+        main { class: "notebook flex flex-col {notebook_min_h}", class: if embedded { "embedded" }, class: if phone { "phone" }, class: if is_rich { "rich-mode" }, class: if read_only { "read-only" }, class: if inspecting() && !source() { "inspecting" }, class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
             onpointerdown: move |event| { writing.clear_goal(); writing.dismiss_menu_at(event.client_coordinates().x,event.client_coordinates().y); },
             onpointermove: move |e| writing.pointer_move(e),
             onpointerup: move |_| writing.end_drag(),
@@ -704,172 +914,20 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                     }
                 }
             },
-            div { id: "mode-bar", class: "{DOCK_TOOLS} {dock_layout}",
-                nav { class: "flex items-center gap-[5px] max-[485px]:gap-[3px] {pill_bar_extra}", aria_label: "Editor tools",
-                    if let Some(mut open) = host_menu {
-                        ui::Button { id: "notes-menu", label: "Notes", text: "Notes", expanded: open(), onclick: move |_| { let visible = open(); open.set(!visible); } }
-                    }
-                    if let Some(h) = bar.as_ref() {
-                        div { class: "flex items-center gap-2 min-w-0",
-                            if let Some(back) = h.back.as_ref() {
-                                ui::Button { id: "doc-back", label: back.label.clone(), text: back.label.clone(), icon: back.icon, variant: ui::Variant::Ghost, onclick: { let go = back.onclick; move |_| go.call(()) } }
-                            }
-                            span { class: "min-w-0 overflow-hidden text-muted type-mono-ui whitespace-nowrap", "{h.crumb}" }
-                        }
-                        span { class: "flex-auto" }
-                    }
-                    if !read_only {
-                        ui::Segmented { label: "Markdown view",
-                            items: vec![
-                                ui::Segment { id: "rich-mode".into(), label: "Rich", tip: Some("Rich editing (delimiters stay hidden)"), selected: is_rich },
-                                ui::Segment { id: "live-mode".into(), label: "Live", tip: Some("Keyboard-first Markdown live editing"), selected: is_md_live },
-                                ui::Segment { id: "source-mode".into(), label: "Source", tip: None, selected: view() == Pane::Source },
-                            ],
-                            onselect: move |i: usize| match i {
-                                0 => set_edit_mode(projection::EditMode::Rich),
-                                1 => set_edit_mode(projection::EditMode::Markdown),
-                                _ => change_view(Pane::Source),
-                            },
-                        }
-                        ui::Button { id: "insert-table", variant: ui::Variant::Icon, label: "Insert table", tip: "Insert Markdown table", icon: Icon::Table, onclick: move |_| writing.insert_table(source()) }
-                        if newer_build() {
-                            ui::Button { id: "restart-app", label: "Restart", tip: "A newer build is ready. Restart Margin to run it",
-                                class: "!text-accent-deep !border-accent-deep", onclick: move |_| restart::restart_app() }
-                        }
-                        div { class: "flex items-center pl-[5px] border-0 border-l border-solid border-line gap-px", role: "group", aria_label: "History",
-                            ui::Button { id: "undo", variant: ui::Variant::Icon, label: "Undo", tip: undo_tip, icon: Icon::Undo, disabled: !note.read().can_undo(), onclick: move |_| writing.history(source(), false) }
-                            ui::Button { id: "redo", variant: ui::Variant::Icon, label: "Redo", tip: redo_tip, icon: Icon::Redo, disabled: !note.read().can_redo(), onclick: move |_| writing.history(source(), true) }
-                        }
-                    }
-                    {
-                        let open_comments = writing.discussion.threads.read().iter().filter(|t| !t.file.resolved).count();
-                        let panel_open = (writing.discussion.open)() && !source();
-                        let tip = format!("Toggle comments ({} to comment on selection)", shortcut("Shift+M"));
-                        rsx! {
-                            span { class: "relative flex",
-                                ui::Button { id: "toggle-comments", variant: ui::Variant::Icon, label: "Comments", tip, icon: Icon::Comment,
-                                    selected: panel_open,
-                                    onclick: move |_| {
-                                        if source() {
-                                            change_view(Pane::Fields);
-                                            comments_open.set(true);
-                                        } else {
-                                            let next = !*comments_open.peek();
-                                            comments_open.set(next);
-                                        }
-                                    },
-                                }
-                                if open_comments > 0 {
-                                    span { class: "absolute top-[3px] right-[3px] w-1.5 h-1.5 rounded-full bg-warn pointer-events-none", aria_hidden: "true" }
-                                }
-                            }
-                        }
-                    }
-                    if !read_only {
-                        // A phone has no F8, and no room for a developer's display.
-                        ui::Button { id: "toggle-debug", variant: ui::Variant::Icon, class: "max-sm:hidden", label: "Debug display", tip: "Toggle debug display (F8)", icon: Icon::Bug, selected: inspecting() && !source(), onclick: move |_| toggle_debug() }
-                        page::PageBar { writing }
-                    }
-                    if let Some(h) = bar.as_ref() {
-                        for action in h.actions.iter() {
-                            ui::Button { label: action.label.clone(), text: action.label.clone(), icon: action.icon, onclick: { let go = action.onclick; move |_| go.call(()) } }
-                        }
-                    }
-                }
-            }
+            {top}
             if inspecting() && !source() {
                 div { class: "fixed top-9 left-0 right-0 h-0 z-10",
                     inspector::Inspector { writing, trace, desktop }
                 }
             }
-            if source() {
-                source::SourceEditor { writing }
+            if phone {
+                div { id: "note-scroll", class: "flex-auto min-h-0 overflow-y-auto flex flex-col", {middle} }
             } else {
-                div { class: "flex-auto flex items-stretch min-h-0 w-full",
-                    div { class: "flex-auto min-w-0 flex flex-col",
-                        div { class: "paper", id: "paper",
-                    "data-edit-selection": edit_selection(),
-                    class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
-                    onpointerdown: move |e| writing.pointer_down(e),
-                    if let Some(y) = writing.handles.drag.read().filter(|d| d.dragging).and_then(|d| d.indicator_y) {
-                        div { id: "block-drop-line", class: "block-drop-line", aria_hidden: "true", style: "top:{y:.1}px;",
-                            span { class: "block-drop-dot" }
-                        }
-                    }
-                    grid::Heading { writing, field: Field::Title }
-                if title_gap {
-                    div { class: "title-row",
-                    input { id: "title-gap", readonly: read_only, class: "blank-editor", aria_label: "Blank line after title", value: "",
-                        onmounted: move |e| mounted_field(e, Field::TitleGap, focus),
-                        onfocus: move |_| writing.track_field(Field::TitleGap),
-                        onclick: move |_| writing.pointer(Field::TitleGap),
-                        onkeydown: move |e| writing.key(Field::TitleGap, e),
-                        oninput: move |e| writing.input(Field::TitleGap, &e.value()),
-                    }
-                    selection_model::SelectionInk { writing, field: Field::TitleGap }
-                    grid::EmptyLineBar { writing, field: Field::TitleGap }
-                    }
-                }
-                section {
-                    id: "body-surface", class: "sheet-body", tabindex: "-1", aria_label: "Note body",
-                    onkeydown: move |e| {
-                        if writing.active.peek().is_some() || e.is_composing() {
-                            return;
-                        }
-                        let range = writing.parked_selection.peek().unwrap_or([body_start; 2]);
-                        let field = writing.field_at(range[1]);
-                        match e.key() {
-                            Key::Named(NamedKey::Enter) => {
-                                e.prevent_default();
-                                writing.open(field, range);
-                            }
-                            Key::Named(
-                                NamedKey::ArrowLeft
-                                | NamedKey::ArrowRight
-                                | NamedKey::ArrowUp
-                                | NamedKey::ArrowDown,
-                            ) => {
-                                e.prevent_default();
-                                writing.open(field, [range[1]; 2]);
-                            }
-                            Key::Character(s)
-                                if !e
-                                    .modifiers()
-                                    .intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT) =>
-                            {
-                                e.prevent_default();
-                                let lo = range[0].min(range[1]);
-                                let hi = range[0].max(range[1]);
-                                let pos = lo + s.len();
-                                let mut w = writing;
-                                report(w.note.write().replace(lo..hi, &s), w.message);
-                                w.open(w.field_at(pos), [pos; 2]);
-                            }
-                            _ => {}
-                        }
-                    },
-                    for i in 0..=landmarks.len() {
-                        if document::gap(&markdown, body_start, &landmarks, i).is_some() {
-                            grid::Prose { key: "prose-{i}", writing, index: i, segmented: !landmarks.is_empty() }
-                        }
-                        if let Some(landmark) = landmarks.get(i) {
-                            match landmark.kind {
-                                LandmarkKind::Heading { .. } => rsx! { grid::Heading { key: "heading-{i}", writing, field: Field::Heading(i) } },
-                                LandmarkKind::Table(t) => rsx! { grid::Grid { key: "table-{t}", writing, index: t } },
-                            }
-                        }
-                    }
-                }
-                link_card::LinkCard { writing }
-                }
-                    }
-                    crate::comments::CommentsPane { writing }
-                }
-                formatting::FormatBar { writing }
-                slash::SlashMenu { writing }
-                if desktop { marker_view::WindowLayout { writing } }
+                {middle}
             }
-            footer { class: "flex items-center gap-2 min-h-8 mt-auto py-[3px] border-0 border-t border-solid border-line text-muted type-hint max-[650px]:gap-[5px] {statusbar_pad}",
+            {bottom}
+            if phone { crate::comments::CommentsPane { writing } }
+            if !phone { footer { class: "flex items-center gap-2 min-h-8 mt-auto py-[3px] border-0 border-t border-solid border-line text-muted type-hint max-[650px]:gap-[5px] {statusbar_pad}",
                 if !store_status.read().is_empty() { span { id: "save-status", class: "text-muted font-sans text-[11px] leading-[normal]", "{store_status}" } }
                 span { class: "text-muted", {
                     let words = markdown.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
@@ -893,7 +951,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                         format!("{count} {}", if count == 1 { "line" } else { "lines" })
                     } }
                 }
-            }
+            } }
             if !message.read().is_empty() { p { class: "my-2 mx-7 text-alert type-ui", "{message}" } }
         }
     }

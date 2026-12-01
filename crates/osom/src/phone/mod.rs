@@ -48,8 +48,8 @@ pub(super) fn PhoneShell() -> Element {
         _ if !loaded && ui.live().is_none() && !cfg!(target_arch = "wasm32") => rsx! { Screen { bar: rsx! { Bar { scroll_title: "Connect" } }, Center {} } },
         _ if !loaded => rsx! { Screen { bar: rsx! { Bar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-2", Center {} } } },
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
-        (Pane::Doc(path), _) => rsx! { PageScreen { title: route_title(&ui, &ui.route()), DocPane { key: "{path}", path } } },
-        (Pane::NewNote(topic, n), _) => rsx! { PageScreen { title: "New note", NewNotePane { key: "{n}", topic } } },
+        (Pane::Doc(path), _) => rsx! { PageScreen { DocPane { key: "{path}", path } } },
+        (Pane::NewNote(topic, n), _) => rsx! { PageScreen { NewNotePane { key: "{n}", topic } } },
         (Pane::Thread(key, title), _) => rsx! {
             div { class: "flex flex-col flex-auto min-h-0 bg-page", TranscriptPane { key: "{key}", session_key: key, title } }
         },
@@ -232,16 +232,46 @@ fn refresh_now(ui: Ui, mut refreshing: Signal<bool>) {
     });
 }
 
-/// A page or a new note, full screen: the phone's bar, then the editor
-/// with its own tools (its mode, Save).
+/// A page or a new note, full screen. The editor draws a phone's bar
+/// (`page_bar`) and its tools at the bottom, and scrolls the page between.
 #[component]
-fn PageScreen(title: String, children: Element) -> Element {
+fn PageScreen(children: Element) -> Element {
     rsx! {
-        div { class: "flex flex-col flex-auto min-h-0 bg-page",
-            PaneBar { title }
-            div { class: "flex-auto min-h-0 overflow-y-auto px-3 pt-1 pb-6 [&_.notebook]:min-h-0", {children} }
-        }
+        div { class: "flex flex-col flex-auto min-h-0 bg-page", {children} }
     }
+}
+
+/// The bar the editor draws over a page on a phone: the way back, named
+/// after the step before (or the place the page is over, when it opened
+/// first), and the page's title.
+pub(super) fn page_bar(ui: Ui, title: String, onback: EventHandler<()>) -> HostBar {
+    let label = back_label(ui).unwrap_or_else(|| route_title(&ui, &Route { pane: Pane::Tab, ..ui.route() }));
+    HostBar { back: Some(HostAction { label, icon: Icon::Back, onclick: onback }), crumb: title, actions: Vec::new() }
+}
+
+/// Back from a page: to the step before, or to the place it is over when
+/// it opened first.
+pub(super) fn leave_page(ui: Ui) {
+    if ui.can_go_back() { ui.back() } else { ui.close_pane() }
+}
+
+/// A page's title: the topic's name on its own page, a note's, a list's or
+/// a document's title, or else the file's name without `.md`.
+pub(super) fn page_title(ui: &Ui, path: &str) -> String {
+    let path = path.split('#').next().unwrap_or_default();
+    let ws = ui.ws.read();
+    let named = ws.as_ref().and_then(|w| {
+        w.all().find_map(|t| {
+            if t.overview_path.as_deref() == Some(path) {
+                return Some(t.title.clone());
+            }
+            let note = t.notes.iter().find(|n| n.path == path).map(|n| n.title.clone());
+            let list = t.lists.iter().chain(t.procedures.iter()).find(|l| l.path.as_deref() == Some(path)).map(|l| l.title.clone());
+            let doc = t.docs.iter().find(|d| d.path.as_deref() == Some(path)).map(|d| d.name.clone());
+            note.or(list).or(doc)
+        })
+    });
+    named.filter(|t| !t.is_empty()).unwrap_or_else(|| model::basename(path).trim_end_matches(".md").to_string())
 }
 
 /// The bar of a page, a new note or a transcript on a phone: back to the
@@ -273,7 +303,10 @@ fn back_label(ui: Ui) -> Option<String> {
 fn route_title(ui: &Ui, route: &Route) -> String {
     let ws = ui.ws.read();
     match (&route.pane, &route.place) {
-        (Pane::Doc(path), _) => model::basename(path.split('#').next().unwrap_or_default()).to_string(),
+        (Pane::Doc(path), _) => {
+            drop(ws);
+            page_title(ui, path)
+        }
         (Pane::Thread(_, title), _) => title.clone(),
         (Pane::NewNote(..), _) => "New note".into(),
         (Pane::Chat(session), _) => chat_title(ui, session),

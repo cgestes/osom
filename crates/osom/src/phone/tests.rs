@@ -347,6 +347,7 @@ fn phone_page_shots() {
         ui.open(Pane::Doc("car/README.md".into()));
     });
     settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-phone").contains("Ponsonby"));
+    settle_slide(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("09-page-light.png"));
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
@@ -354,6 +355,7 @@ fn phone_page_shots() {
         ui.new_note("car");
     });
     render(&mut doc);
+    settle_slide(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("10-new-note-light.png"));
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
@@ -361,6 +363,7 @@ fn phone_page_shots() {
         ui.open(Pane::Thread("t1".into(), "Car group".into()));
     });
     render(&mut doc);
+    settle_slide(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("11-transcript-light.png"));
 }
 
@@ -474,13 +477,15 @@ fn on_a_phone_manage_spaces_lists_them_as_rows() {
     assert!(has(&doc, "new-space-wizard"), "New space… starts the wizard");
 }
 
-#[test]
-fn a_page_on_a_phone_has_no_developers_display_toggle() {
-    use margin_editor::testing::{bounds, settle};
+/// A phone at `car/README.md` holding `text`, opened at `path` (the page,
+/// or one of its headings: `car/README.md#end`), once the page is read;
+/// and the space's folder, kept while the phone reads it.
+fn phone_page(text: &str, path: &str) -> (DioxusDocument, tempfile::TempDir) {
+    use margin_editor::testing::settle;
     use osom_hub::{SpaceApi, spaces::Replica};
     let tmp = tempfile::tempdir().unwrap();
     let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
-    hub::block_on(space.write("car/README.md", "# Car\n\nOur CX-5.\n", None)).unwrap();
+    hub::block_on(space.write("car/README.md", text, None)).unwrap();
     let mut doc = phone((390, 844), 1.0);
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
@@ -490,12 +495,45 @@ fn a_page_on_a_phone_has_no_developers_display_toggle() {
             zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
         }));
         ui.go(Place::Topic("car".into()));
-        ui.open(Pane::Doc("car/README.md".into()));
+        ui.open(Pane::Doc(path.into()));
     });
-    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "toggle-debug"));
-    let [_, _, width, _] = bounds(&doc, "toggle-debug");
-    assert_eq!(width, 0.0, "hidden on a phone");
-    assert!(has(&doc, "save-page"), "Save stays");
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "paper"));
+    settle_slide(&mut doc);
+    (doc, tmp)
+}
+
+#[test]
+fn a_page_on_a_phone_has_a_phones_bar_and_its_tools_at_the_bottom() {
+    use margin_editor::testing::{attribute, bounds, click, commit_text};
+    let (mut doc, _space) = phone_page("# Car\n\nOur CX-5.\n", "car/README.md");
+    let bar = text(&doc, "doc-bar");
+    assert!(bar.contains("Mazda") && !bar.contains("README"), "the topic's page has the topic's name: {bar}");
+    assert!(attribute(&doc, "save-page", "disabled").is_some(), "nothing to save yet");
+    assert!(!has(&doc, "toggle-debug"), "no developer's display");
+    assert!(!text(&doc, "osom-phone").contains("3 words"), "no status bar");
+    let [_, top, _, height] = bounds(&doc, "mode-bar");
+    assert_eq!(top + height, 844.0, "the tools sit at the screen's bottom");
+    click(&mut doc, "paper");
+    commit_text(&mut doc, "x");
+    assert!(text(&doc, "doc-bar").contains("Edited"));
+    assert!(attribute(&doc, "save-page", "disabled").is_none(), "an edit can be saved");
+    tap(&mut doc, "toggle-comments");
+    let [left, _, width, _] = bounds(&doc, "comments-pane");
+    assert_eq!((left, width), (0.0, 390.0), "the comments cover the screen");
+    assert!(text(&doc, "comments-pane").contains("tap Comment"));
+    tap(&mut doc, "close-comments");
+    assert!(!has(&doc, "comments-pane"));
+}
+
+#[test]
+fn typing_at_the_end_of_a_long_page_on_a_phone_keeps_the_caret_in_view() {
+    use margin_editor::testing::{commit_text, id};
+    let lines: String = (1..=60).map(|i| format!("Line {i}\n\n")).collect();
+    let (mut doc, _space) = phone_page(&format!("# Car\n\n{lines}## End\n\nLast line\n"), "car/README.md#end");
+    commit_text(&mut doc, "x");
+    let scroller = id(&doc, "note-scroll");
+    let offset = doc.inner.borrow().get_node(scroller).unwrap().scroll_offset().y;
+    assert!(offset > 0.0, "the page scrolled to the caret");
 }
 
 #[test]
@@ -516,7 +554,8 @@ fn a_new_note_from_today_asks_its_topic_in_a_sheet() {
     tap(&mut doc, "phone-note-in-car");
     assert!(!has(&doc, "phone-note-sheet"));
     assert!(matches!(route(&doc).pane, Pane::NewNote(ref topic, _) if topic == "car"));
-    tap(&mut doc, "phone-nav-back");
+    assert!(text(&doc, "doc-bar").contains("New note"));
+    tap(&mut doc, "doc-bar-back");
     assert_eq!(route(&doc), Route::of(Place::Today), "back on Today, the note no step");
 }
 

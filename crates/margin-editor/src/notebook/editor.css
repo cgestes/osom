@@ -277,6 +277,13 @@ textarea.body-editor {
 .notebook.embedded .block-handle-anchor { padding-right: 6px; }
 .notebook.embedded .block-drop-line { left: 0; right: 0; }
 
+/* On a phone (`Host::phone`): the page spans the screen with a finger's
+   margin and its text is a size up. A touch has no hover to show the
+   blocks' drag handles, and the screen has no gutter to hold them. */
+.notebook.phone .paper { max-width: none; margin: 12px 0 0; padding: 0 16px 96px; }
+.notebook.phone .body-editor, .notebook.phone .prose-block .md-ink { font-size: 16px; line-height: 27px; }
+.notebook.phone :is(.block-handle-anchor, .prose-handles) { display: none; }
+
 /* Read-only: nothing to drag, insert or reshape. */
 .notebook.read-only .block-handle-anchor,
 .notebook.read-only .ledger-col-handle-wrap,

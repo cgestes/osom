@@ -89,9 +89,13 @@ pub(super) fn source_editor(ui: &Ui, key: &str, text: String, source: Option<Pag
         Some(live) => Comments::Agent(CommentAgent::unavailable(&live.endpoints.comment_agent, pair_hint)),
         None => Comments::Empty,
     };
-    let options = NotebookOptions { view: View::Rich, comments, host: Host { bar: Some(bar), open_page: Some(open_page), ..Default::default() }, ..options };
+    let host = Host { bar: Some(bar), open_page: Some(open_page), phone: (ui.phone)(), ..Default::default() };
+    let options = NotebookOptions { view: View::Rich, comments, host, ..options };
     rsx! { PageEditor { key: "{key}", text, source, options } }
 }
+
+/// Where a page's editor fills a phone's screen, between its bars.
+pub(super) const PHONE_DOC: &str = "flex flex-col flex-auto min-h-0 bg-page [&_.notebook]:flex-auto";
 
 /// Where a page's editor sits below the topic's header.
 pub(super) const DOC_PANE: &str = "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]";
@@ -108,10 +112,11 @@ pub(super) fn DocPane(path: String) -> Element {
     let opened = use_page(path.clone());
     let open_page = use_open_page(ui);
     let back_to = back_label(&ui);
-    let onback = use_callback(move |_| ui.close_pane());
-    // On a phone, the screen's bar has the way back and the page's name.
-    let host = if (ui.phone)() {
-        HostBar { back: None, crumb: String::new(), actions: Vec::new() }
+    let phone = (ui.phone)();
+    let onback = use_callback(move |_| if (ui.phone)() { phone::leave_page(ui) } else { ui.close_pane() });
+    // On a phone, the editor draws a phone's bar: the way back, the page's title.
+    let host = if phone {
+        phone::page_bar(ui, phone::page_title(&ui, &path), onback)
     } else {
         HostBar {
             back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
@@ -120,10 +125,12 @@ pub(super) fn DocPane(path: String) -> Element {
         }
     };
     match opened() {
+        None if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "py-6 text-center text-faint text-heading", "Opening the page…" } },
+        Some(Err(e)) if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "m-4", Banner { text: e, tone: Tone::Alert } } },
         None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.close_pane() } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
-            div { class: DOC_PANE, onkeydown: router::keep_history_keys,
+            div { class: if phone { PHONE_DOC } else { DOC_PANE }, onkeydown: router::keep_history_keys,
                 {page_editor(&ui, page, None, host, open_page, NotebookOptions { anchor: anchor.clone(), ..Default::default() })}
             }
         },

@@ -46,6 +46,8 @@ pub(super) type TrackedKey = (
 pub(crate) struct Writing {
     /// The notebook only reads its note (`NotebookOptions::read_only`).
     pub read_only: bool,
+    /// The app is laid out for a phone (`Host::phone`).
+    pub phone: bool,
     /// Opens a page of the store in the app (`Host::open_page`).
     pub open_page: Option<Callback<String>>,
     pub store: Signal<Option<super::Store>>,
