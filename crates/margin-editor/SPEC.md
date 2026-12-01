@@ -128,6 +128,7 @@ preserves concurrent edits and a recovery window.
 
 ## 6. Headings, Lists, Checkboxes & Images
 
+- **Front matter:** A note that opens with a `---` line, some `key: value` lines and a closing `---` (or `...`) line has front matter (`document::front_matter`). In Rich and Live it is no field: a small **Properties** line above the title (`#front-matter`) names its keys, and opens (`#front-matter-toggle`) to show its lines, with **Edit in Source** (`#front-matter-edit`, not on a read-only note), which opens Source just inside it. The note's title is the heading after it (`Sections::front`), and a title typed into a note without one goes after it. Source shows and edits it as it is. A `---` rule followed by prose and another rule is not front matter.
 - **Headings:**
   - Render as wrapping `<textarea>` fields auto-sized to content height.
   - **Editable inline `#` prefix in Live mode:** The `# ` / `## ` prefix is a true projected inline delimiter inside the heading `<textarea>` itself (exact heading font, size, and baseline; dimmed when cursor is elsewhere, full ink when cursor touches it). Users can arrow onto/before `#`, click between `#`s, add/remove `#` directly, or delete `# ` to convert the heading into a paragraph. At rest and in Rich mode, the `# ` prefix collapses tightly.

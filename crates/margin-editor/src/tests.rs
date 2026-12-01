@@ -723,6 +723,35 @@ fn open_markdown(doc: &mut DioxusDocument, md: &str, pos: usize) {
 }
 
 #[test]
+fn front_matter_is_a_block_of_properties_above_the_title() {
+    let mut doc = editor();
+    let md = "---\ntitle: Notes\ntags: [car]\n---\n\n# Notes\n\nSample topic.";
+    open_markdown(&mut doc, md, md.len());
+    click(&mut doc, "rich-mode");
+    assert_eq!(value(&doc, "note-title"), "Notes");
+    assert_eq!(value(&doc, "note-body"), "Sample topic.");
+    let block = text(&doc, "front-matter");
+    assert!(block.contains("Properties") && block.contains("title · tags"), "{block}");
+    assert!(!has(&doc, "front-matter-lines"), "closed at first");
+    click(&mut doc, "front-matter-toggle");
+    assert!(text(&doc, "front-matter-lines").contains("[car]"));
+    click(&mut doc, "front-matter-edit");
+    assert!(has(&doc, "markdown"), "Source shows the front matter to edit");
+    assert_eq!(value(&doc, "markdown"), md, "nothing changed");
+}
+
+#[test]
+fn a_title_typed_into_a_note_with_front_matter_goes_after_it() {
+    let mut doc = editor();
+    let md = "---\nid: 01jd\n---\nJust text.";
+    open_markdown(&mut doc, md, md.len());
+    click(&mut doc, "note-title");
+    commit_text(&mut doc, "Gift");
+    click(&mut doc, "source-mode");
+    assert_eq!(value(&doc, "markdown"), "---\nid: 01jd\n---\n# Gift\n\nJust text.");
+}
+
+#[test]
 fn each_heading_uses_its_own_prefix_and_caret_in_document_order() {
     let mut doc = editor();
     let md = "# One\n\nBody\n\n## Two\n\n### Three\n\nLast";

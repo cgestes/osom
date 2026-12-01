@@ -1,6 +1,7 @@
 //! The Live notebook: the editor surface, its editing modules and the view that ties them together.
 pub(crate) mod commands;
 pub(crate) mod formatting;
+mod front_matter;
 pub(crate) mod grid;
 pub(crate) mod inspector;
 pub(crate) mod link_card;
@@ -771,6 +772,16 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
             rsx! {},
         )
     };
+    // Front matter shows as a block above the title; Edit opens it in
+    // Source, just inside its opening line.
+    let properties = document::front_matter(&markdown);
+    let edit_properties = use_callback(move |()| {
+        writing.reset();
+        let at = contents.peek().find('\n').map_or(0, |i| i + 1);
+        bookmark.set([at; 2]);
+        focus.set(Some((Field::Source, [at; 2])));
+        view.set(Pane::Source);
+    });
     // The page and what floats over it. On a phone it scrolls between the
     // bars; elsewhere the window scrolls it.
     let middle = rsx! {
@@ -787,6 +798,9 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                     div { id: "block-drop-line", class: "block-drop-line", aria_hidden: "true", style: "top:{y:.1}px;",
                         span { class: "block-drop-dot" }
                     }
+                }
+                if let Some(block) = properties.clone() {
+                    front_matter::FrontMatter { text: markdown[block].to_string(), onedit: (!read_only).then_some(edit_properties) }
                 }
                 grid::Heading { writing, field: Field::Title }
             if title_gap {

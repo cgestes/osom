@@ -117,7 +117,7 @@ impl Writing {
             Field::Title => match (parts.hashes, parts.title) {
                 (Some(h), Some(t)) => h.start..t.end,
                 (_, Some(t)) => t,
-                _ => 0..0,
+                _ => parts.front..parts.front,
             },
             Field::TitleGap => {
                 let start = Sections::with_origin(md, BodyStart::AfterHeading).body;
@@ -162,7 +162,8 @@ impl Writing {
     pub fn field_at(self, pos: usize) -> Field {
         let md = self.contents.read();
         let parts = self.sections(&md);
-        if parts.title.is_some() && pos <= md.find(['\r', '\n']).unwrap_or(md.len()) {
+        let title_end = parts.front + md[parts.front..].find(['\r', '\n']).unwrap_or(md.len() - parts.front);
+        if parts.title.is_some() && pos <= title_end {
             return Field::Title;
         }
         if pos < parts.body && parts.origin == BodyStart::AfterBlankLine {
@@ -691,12 +692,15 @@ impl Writing {
                 } else {
                     format!("{} {eol}{eol}", "#".repeat(grow.clamp(1, 6)))
                 };
-                let caret = prefix.len() - eol.len() * 2;
-                report(self.note.write().replace(0..0, &prefix), self.message);
+                // A new title goes after any front matter.
+                let front = self.sections(&md).front;
+                let caret = front + prefix.len() - eol.len() * 2;
+                report(self.note.write().replace(front..front, &prefix), self.message);
                 self.open(Field::Title, [caret; 2]);
             } else {
+                let front = self.sections(&md).front;
                 let prefix = format!("{} {eol}{eol}", "#".repeat(grow.clamp(1, 6)));
-                report(self.note.write().replace(0..0, &prefix), self.message);
+                report(self.note.write().replace(front..front, &prefix), self.message);
             }
             return true;
         };
@@ -1336,11 +1340,11 @@ impl Writing {
         {
             let eol = table::eol(&md);
             let extra = eol.repeat(2);
-            let pos = hashes.len() + 1 + text.len();
+            let pos = parts.front + hashes.len() + 1 + text.len();
             report(
                 self.note
                     .write()
-                    .replace(0..absolute.end, &format!("{hashes} {text}{extra}")),
+                    .replace(parts.front..absolute.end, &format!("{hashes} {text}{extra}")),
                 self.message,
             );
             self.open(Field::Title, [pos; 2]);
@@ -1424,7 +1428,7 @@ impl Writing {
             && parts.title.is_none()
             && Sections::read(&self.contents.read()).title.is_some()
         {
-            let pos = 2 + value.len();
+            let pos = parts.front + 2 + value.len();
             self.open(Field::Title, [pos; 2]);
             return;
         }

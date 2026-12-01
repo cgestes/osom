@@ -7,12 +7,49 @@ pub enum BodyStart {
     AfterBlankLine,
 }
 
+/// A note's YAML front matter: the block from its opening `---` line to its
+/// closing `---` (or `...`) line, that line's newline included. It opens the
+/// note, and holds at least one `key:` line, so a note opening on a rule and
+/// some prose is not mistaken for one. `None` for a note without one.
+pub fn front_matter(md: &str) -> Option<Range<usize>> {
+    let mut lines = md.split_inclusive('\n');
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let mut end = md.find('\n')? + 1;
+    let mut keyed = false;
+    for line in lines {
+        end += line.len();
+        let text = line.trim_end();
+        if text == "---" || text == "..." {
+            return keyed.then_some(0..end);
+        }
+        keyed |= !line.starts_with([' ', '\t', '-', '#']) && text.contains(':');
+    }
+    None
+}
+
+/// Where the note proper starts: past its front matter and the blank lines
+/// after it, or 0.
+pub fn front_end(md: &str) -> usize {
+    let Some(block) = front_matter(md) else { return 0 };
+    let blank: usize = md[block.end..]
+        .split_inclusive('\n')
+        .take_while(|l| l.ends_with('\n') && l.trim().is_empty())
+        .map(str::len)
+        .sum();
+    block.end + blank
+}
+
 /// The live title and body are slices of the original Markdown, including its line endings.
 pub struct Sections {
     pub hashes: Option<Range<usize>>,
     pub title: Option<Range<usize>>,
     pub body: usize,
     pub origin: BodyStart,
+    /// Where the title (or, without one, the body) may start: past the
+    /// front matter (`front_end`), which no field holds.
+    pub front: usize,
 }
 
 impl Sections {
@@ -22,6 +59,7 @@ impl Sections {
             title: None,
             body: 0,
             origin: BodyStart::WholeNote,
+            front: 0,
         }
     }
 
@@ -29,7 +67,19 @@ impl Sections {
         Self::with_origin(markdown, BodyStart::AfterBlankLine)
     }
 
+    /// The title and body of `markdown`, past any front matter.
     pub fn with_origin(markdown: &str, origin: BodyStart) -> Self {
+        let front = front_end(markdown);
+        let mut parts = Self::after_front(&markdown[front..], origin);
+        let shift = |r: Range<usize>| front + r.start..front + r.end;
+        parts.hashes = parts.hashes.map(shift);
+        parts.title = parts.title.map(shift);
+        parts.body += front;
+        parts.front = front;
+        parts
+    }
+
+    fn after_front(markdown: &str, origin: BodyStart) -> Self {
         if origin == BodyStart::WholeNote {
             return Self::plain();
         }
@@ -77,6 +127,7 @@ impl Sections {
             title: Some(start..end),
             body,
             origin,
+            front: 0,
         }
     }
 
@@ -106,6 +157,7 @@ pub struct Landmark {
 /// The landmarks of a note, in source order.
 pub fn landmarks(md: &str, tables: &[margin_core::table::Table]) -> Vec<Landmark> {
     use pulldown_cmark::{Event, Options, Parser, Tag};
+    let front = front_end(md);
     let mut result: Vec<Landmark> = tables
         .iter()
         .enumerate()
@@ -119,9 +171,9 @@ pub fn landmarks(md: &str, tables: &[margin_core::table::Table]) -> Vec<Landmark
             continue;
         }
         let start = md[..span.start].rfind('\n').map_or(0, |i| i + 1);
-        if start == 0 {
+        if start <= front {
             continue;
-        } // The first ATX heading has the notebook title field.
+        } // The first ATX heading has the notebook title field; front matter has none.
         let end = start
             + md[start..]
                 .split('\n')
@@ -171,5 +223,34 @@ pub fn newline_len(text: &str) -> usize {
         2
     } else {
         usize::from(text.starts_with('\n'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOTE: &str = "---\ntitle: Notes\ntags: [car]\n---\n\n# Notes\n\nSample topic.\n";
+
+    #[test]
+    fn front_matter_is_kept_out_of_the_title_and_the_body() {
+        assert_eq!(front_matter(NOTE), Some(0..33));
+        let parts = Sections::read(NOTE);
+        assert_eq!(parts.front, 34);
+        assert_eq!(parts.title(NOTE), "Notes");
+        assert_eq!(&NOTE[parts.body..], "Sample topic.\n");
+        assert!(landmarks(NOTE, &[]).is_empty(), "the title is no landmark");
+        let untitled = "---\nid: 01jd\n---\nJust text.\n";
+        let parts = Sections::read(untitled);
+        assert_eq!((parts.title, &untitled[parts.body..]), (None, "Just text.\n"));
+        assert_eq!(Sections::with_origin(untitled, BodyStart::WholeNote).body, 17);
+    }
+
+    #[test]
+    fn a_rule_opening_a_note_is_not_front_matter() {
+        for md in ["---\nJust prose.\n---\nMore.\n", "---\nno: end\n", "# Title\n---\nkey: v\n---\n", "--- \n\n"] {
+            assert_eq!(front_matter(md), None, "{md:?}");
+            assert_eq!(Sections::read(md).front, 0, "{md:?}");
+        }
     }
 }
