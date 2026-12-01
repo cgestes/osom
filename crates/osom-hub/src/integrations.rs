@@ -15,6 +15,14 @@ impl ZeroClaw {
             .await
     }
 
+    /// The space's connections, with whether each Telegram bot reads every
+    /// message in its groups (`TelegramChannel::reads_groups`). The gateway
+    /// asks Telegram for it, so it can take a few seconds more.
+    pub async fn space_connections_checked(&self, id: &str) -> Result<Connections> {
+        self.get(&format!("/api/spaces/{}/connections?telegram_privacy=true", encode(id)))
+            .await
+    }
+
     async fn connection_action(&self, id: &str, action: &str, body: Value) -> Result<()> {
         let path = format!("/api/spaces/{}/connections/{action}", encode(id));
         self.send_json::<Value>(Method::POST, &path, &body, action, None)

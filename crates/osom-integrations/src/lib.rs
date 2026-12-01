@@ -713,7 +713,25 @@ pub fn telegram_person(identity: &str) -> String {
     }
 }
 
+/// The bot a space's reminders go out through, unless a chat has a bot of
+/// its own: the first of its bots ZeroClaw runs. Its first person is the
+/// one who connected it ([`TelegramChannel::owner`]).
+pub fn sending_bot(bots: &[TelegramChannel]) -> Option<&TelegramChannel> {
+    bots.iter().find(|b| b.runs())
+}
+
 impl TelegramChannel {
+    /// Whether ZeroClaw runs the bot: it is on, and ZeroClaw confirmed it.
+    pub fn runs(&self) -> bool {
+        self.enabled && !self.unconfirmed
+    }
+
+    /// The person who connected the bot: the first of its people, a numeric
+    /// ID or a username.
+    pub fn owner(&self) -> Option<&str> {
+        self.people.first().map(|p| p.trim()).filter(|p| !p.is_empty())
+    }
+
     pub fn display_name(&self) -> String {
         self.username
             .as_ref()

@@ -301,6 +301,8 @@ fn TestChat(
     bot: TelegramChannel,
     sender: String,
     onfinish: EventHandler<()>,
+    /// The bot changed (it reads its groups now): read the space's bots again.
+    onchanged: EventHandler<()>,
 ) -> Element {
     let mut checking = use_signal(|| false);
     let mut result = use_signal(|| None::<(String, Tone)>);
@@ -345,7 +347,7 @@ fn TestChat(
         }
         if let Some((text, tone)) = result() { Banner { text, tone } }
         if let Some((space_id, channel, name)) = privacy {
-            GroupPrivacy { gateway, space_id, channel, name }
+            GroupPrivacy { gateway, space_id, channel, name, ondone: move |_| onchanged.call(()) }
         }
     }
 }
@@ -528,7 +530,8 @@ pub(crate) fn TelegramOnboarding(
                             onclick: move |_| onclose.call(Some(format!("@{username} is connected."))) }
                     }
                     if bot.reads_groups == Some(false) {
-                        GroupPrivacy { gateway, space_id: space.id.clone(), channel: bot.channel, name }
+                        GroupPrivacy { gateway, space_id: space.id.clone(), channel: bot.channel, name,
+                            ondone: move |_| onconnected.call(()) }
                     }
                     p { class: "m-0 text-small leading-relaxed text-muted", "To let someone else chat with the bot, choose Add bot again and enter their username." }
                 },
@@ -558,7 +561,8 @@ pub(crate) fn TelegramOnboarding(
             let name = bot.display_name();
             (
                 rsx! { TestChat { gateway, space_id: space.id, bot, sender: peer(),
-                onfinish: move |_| onclose.call(Some(format!("You confirmed a reply from {name}."))) } },
+                onfinish: move |_| onclose.call(Some(format!("You confirmed a reply from {name}."))),
+                onchanged: move |_| onconnected.call(()) } },
                 None,
             )
         }

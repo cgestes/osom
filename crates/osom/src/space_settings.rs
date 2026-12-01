@@ -202,6 +202,8 @@ fn BotRow(
     onaddperson: EventHandler<()>,
     onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     onlookup: EventHandler<(TelegramChannelId, Option<String>)>,
+    /// The bot reads every message in its groups now: what to tell.
+    onprivacy: EventHandler<String>,
 ) -> Element {
     let test_bot = bot.clone();
     let people = bot.clone();
@@ -239,7 +241,7 @@ fn BotRow(
             }
         }
         if let Some((channel, name)) = privacy {
-            GroupPrivacy { gateway, space_id, channel, name }
+            GroupPrivacy { gateway, space_id, channel, name, ondone: onprivacy }
         }
         if listed {
             BotPeople { bot: people, busy, onaddperson, onremoveperson, onlookup }
@@ -291,7 +293,7 @@ pub(super) fn SpaceSettings(
             }
             live.ok_or("Connect to the gateway to manage integrations.")?
                 .zc
-                .space_connections(&id)
+                .space_connections_checked(&id)
                 .await
         }
     });
@@ -447,6 +449,10 @@ pub(super) fn SpaceSettings(
                                 onaddperson: move |_| wizard.set(Some(BotEntry::Person)),
                                 onremoveperson: move |(channel, person, name)| action.call(Action::RemovePerson(channel, person, name)),
                                 onlookup: move |(channel, token)| action.call(Action::LookUpNames(channel, token)),
+                                onprivacy: move |text| {
+                                    notice.set(Some((text, Tone::Ok)));
+                                    status.restart();
+                                },
                             }
                         }
                     }

@@ -63,7 +63,8 @@ impl Default for ServerConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct RemindersConfig {
-    /// Keep the jobs. `false` leaves ZeroClaw's jobs as they are.
+    /// Keep the jobs. Off by default: turning it on replaces the agents'
+    /// `reminder-sweeper…` jobs.
     pub enabled: bool,
     /// The IANA timezone of `hour`.
     pub timezone: String,
@@ -73,7 +74,7 @@ pub struct RemindersConfig {
 
 impl Default for RemindersConfig {
     fn default() -> Self {
-        Self { enabled: true, timezone: "Europe/Paris".into(), hour: 10 }
+        Self { enabled: false, timezone: "Europe/Paris".into(), hour: 10 }
     }
 }
 

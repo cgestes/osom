@@ -352,10 +352,19 @@ async fn update_choices(
     }).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the connection preferences. Reopen the space to check its current connections."))
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct StatusQuery {
+    /// Ask Telegram whether each bot reads its groups (`getMe`): Space
+    /// settings asks; the others, which want only the bots' names, don't wait on it.
+    telegram_privacy: bool,
+}
+
 async fn status(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Extension(token): Extension<Token>,
+    axum::extract::Query(query): axum::extract::Query<StatusQuery>,
 ) -> ApiResult<Json<Connections>> {
     let (agent, cfg) = config_for(&state, &id, &token).await?;
     let (registry, gateway_gmail) = tokio::join!(
@@ -378,7 +387,9 @@ async fn status(
     );
     telegram_names::attach(&mut telegram, &telegram_names::read(&state.config, &id));
     telegram_names::mark_readable(&config.zeroclaw.dir(), &mut telegram);
-    group_privacy::check(&state, &config.zeroclaw.dir(), &mut telegram).await;
+    if query.telegram_privacy {
+        group_privacy::check(&state, &config.zeroclaw.dir(), &mut telegram).await;
+    }
     let saved = google::read_grant(&state.config, &id)?;
     let current_grant = saved.as_ref().filter(|g| g.agent == agent);
     let gateway_client = google::client_config(&state.config).ok();

@@ -142,13 +142,26 @@ pub fn group_requests(readme: &str) -> Vec<GroupRequest> {
 /// The topic a `Folder` cell names: its first code span, else its first
 /// word, without a trailing `/` or `.md` (`` `car/` `` → `car`).
 pub(crate) fn folder_target(cell: &str) -> String {
+    cell_target(cell).0
+}
+
+/// What `folder_target` gives, and whether the cell names a page
+/// (`people/nikki-sample.md`) rather than a folder.
+fn cell_target(cell: &str) -> (String, bool) {
     let cell = inline(cell);
     let target = cell
         .code
         .into_iter()
         .next()
         .unwrap_or_else(|| cell.text.split_whitespace().next().unwrap_or_default().into());
-    target.trim_end_matches('/').trim_end_matches(".md").to_string()
+    let target = target.trim_end_matches('/');
+    (target.trim_end_matches(".md").to_string(), target.ends_with(".md"))
+}
+
+/// The routes of the README's channel map to a folder, leaving out those to
+/// a page: a page's chat isn't the chat of a folder that has its name.
+pub fn folder_routes(readme: &str) -> Vec<Route> {
+    rows(&maps(readme)).filter(|r| !cell_target(r.cell(r.cols.folder)).1).filter_map(|r| r.route()).collect()
 }
 
 /// `md` with `splices` applied; they must not overlap.

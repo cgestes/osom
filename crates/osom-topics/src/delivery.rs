@@ -16,7 +16,7 @@
 //! not where a chat's messages are filed. Which bot sends them is not
 //! written anywhere: it is the space's own.
 use crate::page::{blank, inline, md_tables, plain};
-use crate::routes::{Route, folder_target, routes};
+use crate::routes::{Route, folder_routes, folder_target, routes};
 use margin_core::edit::Splice;
 use margin_core::table;
 
@@ -110,7 +110,9 @@ pub fn set_reminder_chat(readme: &str, folder: &str, to: Option<(&str, &str)>) -
         let headers = texts.first()?;
         let col = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
         let cols = (col(FOLDER)?, col(LABEL)?, col(CHAT_ID)?);
-        let row = texts.iter().enumerate().skip(1).find(|(_, cells)| folder_cell(&cells[cols.0]).as_deref() == Some(folder)).map(|(i, _)| i);
+        // A row may have fewer cells than the header; space paths match in any case.
+        let names = |cells: &Vec<String>| cells.get(cols.0).and_then(|c| folder_cell(c)).is_some_and(|f| f.eq_ignore_ascii_case(folder));
+        let row = texts.iter().enumerate().skip(1).find(|(_, cells)| names(cells)).map(|(i, _)| i);
         Some((t, cols, row))
     });
     let Some((t, (folder_col, label_col, chat_col), row)) = found else {
@@ -193,7 +195,10 @@ pub struct Delivery {
 /// stands in when it says nothing.
 #[derive(Clone, Debug, Default)]
 pub struct Destinations {
+    /// The channel map's Telegram chats, to name a chat by its label.
     routes: Vec<Route>,
+    /// Those of them linked to a folder, not a page.
+    folders: Vec<Route>,
     chats: Vec<ReminderChat>,
     /// The person who connected the space's bot: their chat id.
     owner: Option<String>,
@@ -205,13 +210,15 @@ impl Destinations {
     pub fn new(readme: &str, owner: Option<&str>) -> Self {
         Self {
             routes: routes(readme).into_iter().filter(|r| is_telegram_chat(&r.channel)).collect(),
+            folders: folder_routes(readme).into_iter().filter(|r| is_telegram_chat(&r.channel)).collect(),
             chats: reminder_chats(readme),
             owner: owner.map(str::trim).filter(|o| is_dm(o)).map(str::to_owned),
         }
     }
 
+    /// The folder's row in the table. Space paths match in any case.
     fn set(&self, folder: &str) -> Option<&ReminderChat> {
-        self.chats.iter().find(|c| c.folder == folder)
+        self.chats.iter().find(|c| c.folder.eq_ignore_ascii_case(folder))
     }
 
     /// The chat id `chat` (a table's or a map's) stands for: [`OWNER_DM`]
@@ -273,7 +280,7 @@ impl Destinations {
             if let Some(c) = self.set(at).filter(|_| own_row || !own) {
                 return self.sent_to(&c.label, &c.chat, Why::Set(at.into()));
             }
-            if let Some(r) = self.routes.iter().find(|r| r.target == at) {
+            if let Some(r) = self.folders.iter().find(|r| r.target.eq_ignore_ascii_case(at)) {
                 return self.sent_to(&r.label, &r.channel, Why::Linked(at.into()));
             }
             own = false;
@@ -440,6 +447,31 @@ mod tests {
             "the DM first, a chat linked twice once, and no Slack channel"
         );
         assert_eq!(choices[0].1, OWNER_DM);
+    }
+
+    #[test]
+    fn a_persons_page_route_is_not_the_chat_of_their_folder() {
+        let at = Destinations::new(README, Some(CEDRIC));
+        assert_eq!(at.folder("people/nikki-kergozou").why, Why::Owner, "the Nikki group is linked to her page, not to a folder of that name");
+        assert_eq!(to(&at.deliver("people/nikki-kergozou", "Telegram Nikki group")).1, Some("-5358038143"), "naming the chat still works");
+    }
+
+    #[test]
+    fn folders_match_in_any_case() {
+        let at = Destinations::new(&README.replace("`car/` (current)", "`Car/` (current)"), None);
+        assert_eq!(at.folder("car/mazda-3").why, Why::Linked("car".into()));
+        let set = set_reminder_chat(README, "Wedding", Some((DM, OWNER_DM)));
+        assert_eq!(Destinations::new(&set, None).folder("wedding").why, Why::Set("wedding".into()));
+        let again = set_reminder_chat(&set, "wedding", Some(("Telegram · Car", "-1005801346517")));
+        assert_eq!(reminder_chats(&again).len(), 1, "the row is edited, not added again: {again}");
+    }
+
+    #[test]
+    fn a_short_row_in_the_table_is_read_without_panicking() {
+        let readme = "| Send reminders to | Chat ID | Folder |\n|---|---|---|\n| Telegram · Car | -1001 |\n";
+        assert!(reminder_chats(readme).is_empty());
+        let set = set_reminder_chat(readme, "car", Some(("Telegram DM", "DM")));
+        assert!(set.contains("| Telegram DM | DM | `car/` |"), "{set}");
     }
 
     #[test]

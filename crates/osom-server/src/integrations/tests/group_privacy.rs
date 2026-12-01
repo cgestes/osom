@@ -21,9 +21,14 @@ impl Mock {
 impl Fixture {
     /// Whether Space settings says the space's bot reads every group message.
     async fn bot_reads_groups(&self) -> Value {
-        let (status, body) = self.request(CONNECTIONS, "device-a", None).await;
+        let (status, body) = self.request(&format!("{CONNECTIONS}?telegram_privacy=true"), "device-a", None).await;
         assert_eq!(status, 200, "{body}");
         serde_json::from_str::<Value>(&body).unwrap()["telegram"][0]["reads_groups"].clone()
+    }
+
+    /// How many times a bot was asked `getMe`.
+    fn asked_me(&self) -> usize {
+        self.provider.calls.lock().unwrap().iter().filter(|(_, p, _)| p.ends_with("/getMe")).count()
     }
 }
 
@@ -44,6 +49,10 @@ async fn a_bot_that_sees_only_mentions_in_groups_is_let_read_them() {
     assert!(body.contains("send /setprivacy to @BotFather, choose @fixture_bot, then Disable"), "{body}");
 
     f.zeroclaw_token("osom_bot_12345", TOKEN);
+    let asked = f.asked_me();
+    let (_, plain) = f.request(CONNECTIONS, "device-a", None).await;
+    assert_eq!(serde_json::from_str::<Value>(&plain).unwrap()["telegram"][0]["reads_groups"], Value::Null);
+    assert_eq!(f.asked_me(), asked, "only Space settings waits on Telegram");
     assert_eq!(f.bot_reads_groups().await, false, "Space settings asks Telegram");
     let (status, body) = f.request(PRIVACY, "device-a", Some(bot.clone())).await;
     assert_eq!(status, 200, "{body}");

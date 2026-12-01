@@ -11,13 +11,15 @@ use hub::is_telegram_id;
 use osom_topics::{self as model, OWNER_DM};
 
 /// The choices for the space's default: the DM of the person who connected
-/// the bot (`DM`), each other person's DM, then the chats the README names.
-/// The first is what the space gets with no `/` row.
+/// the bot that sends (`DM`), the DM of each other person of that bot known
+/// by a numeric ID, then the chats the README names. The first is what the
+/// space gets with no `/` row. The server picks the same bot and person.
 fn choices(readme: &str, bots: &[TelegramChannel]) -> Vec<ComboboxItem> {
-    let people: Vec<(String, String)> = bots
-        .iter()
-        .filter(|b| b.enabled)
-        .flat_map(|b| b.people.iter().filter(|p| is_telegram_id(p)).map(|p| (p.trim().to_owned(), b.person(p).0)))
+    let bot = hub::sending_bot(bots);
+    let owner = bot.and_then(|b| Some((b, b.owner()?)));
+    let others: Vec<(String, String)> = bot
+        .into_iter()
+        .flat_map(|b| b.people.iter().skip(1).filter(|p| is_telegram_id(p)).map(move |p| (p.trim().to_owned(), b.person(p).0)))
         .collect();
     let item = |value: &str, label: String, hint: Option<&str>| ComboboxItem {
         value: value.into(),
@@ -26,11 +28,11 @@ fn choices(readme: &str, bots: &[TelegramChannel]) -> Vec<ComboboxItem> {
         keywords: Vec::new(),
         id: Some(format!("space-reminders-{value}")),
     };
-    let mut out = match people.first() {
-        Some((_, name)) => vec![item(OWNER_DM, format!("{} · {name}", model::DM), Some("connected the bot"))],
-        None => vec![item(OWNER_DM, model::DM.into(), Some("whoever connected the bot"))],
+    let mut out = match owner {
+        Some((bot, person)) => vec![item(OWNER_DM, format!("{} · {}", model::DM, bot.person(person).0), Some("connected the bot"))],
+        None => vec![item(OWNER_DM, model::DM.into(), Some("whoever connects the bot"))],
     };
-    for (id, name) in people.iter().skip(1) {
+    for (id, name) in &others {
         if !out.iter().any(|i| i.value == *id) {
             out.push(item(id, format!("{} · {name}", model::DM), None));
         }
@@ -113,8 +115,12 @@ mod tests {
     use super::*;
 
     fn bot(people: &[&str]) -> TelegramChannel {
+        bot_n(1, people)
+    }
+
+    fn bot_n(n: u64, people: &[&str]) -> TelegramChannel {
         TelegramChannel {
-            channel: TelegramChannelId::osom_bot(1),
+            channel: TelegramChannelId::osom_bot(n),
             username: Some("family_osom_bot".into()),
             bot_id: None,
             enabled: true,
@@ -141,5 +147,12 @@ mod tests {
             "whoever connected the bot first; a username has no DM to send to"
         );
         assert_eq!(labels(&[])[0], ("DM".to_string(), "Telegram DM".to_string()), "no bot yet: the DM of whoever connects it");
+
+        // Someone allowed by username connected it; another bot's people can't be reached by this one.
+        let off = TelegramChannel { unconfirmed: true, ..bot_n(3, &["555"]) };
+        let got = labels(&[off, bot(&["@cgestes", "4242"]), bot_n(2, &["777"])]);
+        assert_eq!(got[0], ("DM".to_string(), "Telegram DM · @cgestes".to_string()), "the bot that sends, and its first person");
+        assert_eq!(got[1], ("4242".to_string(), "Telegram DM · Telegram ID 4242".to_string()));
+        assert!(got.iter().all(|(v, _)| v != "777" && v != "555"), "{got:?}");
     }
 }
