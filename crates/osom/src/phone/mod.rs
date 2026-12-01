@@ -16,6 +16,10 @@ mod topics;
 /// How far from the left edge a swipe back starts, and how far it goes.
 const EDGE: f64 = 24.0;
 const SWIPE: f64 = 70.0;
+/// How far a screen scrolls before its large title has gone under the bar,
+/// and how far a pull from the top goes before it refreshes.
+const TITLE_GONE: f64 = 44.0;
+const PULL: f64 = 70.0;
 
 #[component]
 pub(super) fn PhoneShell() -> Element {
@@ -28,7 +32,7 @@ pub(super) fn PhoneShell() -> Element {
     let full = matches!(pane, Pane::Chat(_) | Pane::Doc(_) | Pane::NewNote(..));
     let loaded = ui.ws.read().is_some();
     let screen = match (pane, place) {
-        _ if !loaded => rsx! { Screen { bar: rsx! { NavBar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-4", Center {} } } },
+        _ if !loaded => rsx! { Screen { bar: rsx! { Bar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-2", Center {} } } },
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
         (Pane::Doc(path), _) => rsx! { PageScreen { title: route_title(&ui, &ui.route()), DocPane { key: "{path}", path } } },
         (Pane::NewNote(topic, n), _) => rsx! { PageScreen { title: "New note", NewNotePane { key: "{n}", topic } } },
@@ -43,7 +47,7 @@ pub(super) fn PhoneShell() -> Element {
             Some(t) if tab == Tab::Overview => rsx! { topic::TopicScreen { key: "{t.id}", topic: t } },
             Some(t) => rsx! { topic::SectionScreen { key: "{t.id}-{tab:?}", topic: t, tab } },
             None => rsx! {
-                Screen { bar: rsx! { NavBar { id: "phone-nav", back_label: back_label(ui), onback: move |_| ui.back() } },
+                Screen { bar: rsx! { Bar { back_label: back_label(ui), onback: move |_| ui.back() } },
                     div { class: "px-4 pt-4", div { class: EMPTY, "This topic is no longer in the space." } }
                 }
             },
@@ -107,14 +111,85 @@ fn PhoneTabs() -> Element {
     rsx! { TabBar { label: "Osom", items, onselect: move |i: usize| ui.select_tab(PhoneTab::ALL[i]) } }
 }
 
-/// A screen: its bar, then what it shows, scrolling under the bar, and an
-/// optional `footer` that stays at the bottom (a composer).
+/// Whether a screen has scrolled its own title under its bar.
+#[derive(Clone, Copy)]
+struct Scrolled(Signal<bool>);
+
+/// A screen's bar: `NavBar`, taking the screen's `scroll_title` once its
+/// large title has scrolled under it, with a rule under it while the screen
+/// scrolls.
 #[component]
-fn Screen(bar: Element, #[props(default)] id: Option<String>, #[props(default)] footer: Option<Element>, children: Element) -> Element {
+fn Bar(
+    #[props(default)] title: String,
+    #[props(default)] scroll_title: String,
+    #[props(default)] back_label: Option<String>,
+    #[props(default)] onback: Option<EventHandler<()>>,
+    #[props(default)] actions: Option<Element>,
+) -> Element {
+    let scrolled = try_use_context::<Scrolled>().is_some_and(|s| (s.0)());
+    let title = if scrolled && title.is_empty() { scroll_title } else { title };
+    match onback {
+        Some(onback) => rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions, edge: scrolled } },
+        None => rsx! { NavBar { id: "phone-nav", title, actions, edge: scrolled } },
+    }
+}
+
+/// A screen: its bar, then what it shows, scrolling under the bar, and an
+/// optional `footer` that stays at the bottom (a composer). With `refresh`,
+/// a pull down from its top reads the space again.
+#[component]
+fn Screen(
+    bar: Element,
+    #[props(default)] id: Option<String>,
+    #[props(default)] footer: Option<Element>,
+    #[props(default)] refresh: bool,
+    children: Element,
+) -> Element {
+    let ui = use_context::<Ui>();
+    let mut scrolled = use_signal(|| false);
+    use_context_provider(|| Scrolled(scrolled));
+    // How far down the screen is, read by the pull; drawing does not follow it.
+    let mut top = use_signal(|| 0.0_f64);
+    // Where a pull started, and how far it has come.
+    let mut pull = use_signal(|| None::<(f64, f64)>);
+    let refreshing = use_signal(|| false);
+    let drawn = pull().map_or(0.0, |(_, d)| d);
+    let shelf = if refreshing() { 40.0 } else { (drawn * 0.5).min(56.0) };
     rsx! {
         div { class: "flex flex-col flex-auto min-h-0",
             {bar}
             div { id, class: "flex-auto min-h-0 overflow-y-auto pb-8",
+                onscroll: move |e| {
+                    let t = e.data().scroll_top();
+                    top.set(t);
+                    if *scrolled.peek() != (t > TITLE_GONE) {
+                        scrolled.set(t > TITLE_GONE);
+                    }
+                },
+                onpointerdown: move |e| {
+                    if refresh && *top.peek() <= 0.5 && !*refreshing.peek() {
+                        pull.set(Some((e.client_coordinates().y, 0.0)));
+                    }
+                },
+                onpointermove: move |e| {
+                    let start = (*pull.peek()).map(|(y, _)| y);
+                    if let Some(y) = start {
+                        pull.set(Some((y, (e.client_coordinates().y - y).max(0.0))));
+                    }
+                },
+                onpointerup: move |_| {
+                    if let Some((_, d)) = pull.take()
+                        && d >= PULL
+                    {
+                        refresh_now(ui, refreshing);
+                    }
+                },
+                onpointercancel: move |_| pull.set(None),
+                if shelf > 0.0 {
+                    div { id: "phone-pull", class: "flex items-end justify-center pb-2 overflow-hidden text-small text-faint", style: "height: {shelf}px;",
+                        if refreshing() { "Refreshing…" } else if drawn >= PULL { "Release to refresh" } else { "Pull to refresh" }
+                    }
+                }
                 div { class: "flex flex-col [&>.ui-banner]:mx-4 [&>.ui-banner]:mt-2",
                     WindowBanners {}
                 }
@@ -123,6 +198,18 @@ fn Screen(bar: Element, #[props(default)] id: Option<String>, #[props(default)] 
             {footer}
         }
     }
+}
+
+/// Read the space and the list of spaces again, saying so for a moment.
+fn refresh_now(ui: Ui, mut refreshing: Signal<bool>) {
+    margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Tap);
+    refreshing.set(true);
+    ui.refresh.call(());
+    ui.refresh_spaces();
+    spawn(async move {
+        hub::pause(std::time::Duration::from_millis(900)).await;
+        refreshing.set(false);
+    });
 }
 
 /// A page or a new note, full screen: the phone's bar, then the editor

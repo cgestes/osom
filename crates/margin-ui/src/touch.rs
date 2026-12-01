@@ -10,7 +10,9 @@ use crate::prelude::*;
 /// and the screen before's title return to it (`{id}-back`); a sheet puts
 /// its `leading` action there instead (Cancel). The `title` (and a
 /// `subtitle` under it, such as who answers a chat) is centred; leave it
-/// empty under a `LargeTitle`. `actions` sit at its end (Done, Create).
+/// empty under a `LargeTitle` until that has scrolled away. `actions` sit
+/// at its end (Done, Create). `edge` rules it off from a page scrolled
+/// under it.
 #[component]
 pub fn NavBar(
     #[props(default)] title: String,
@@ -20,10 +22,12 @@ pub fn NavBar(
     #[props(default)] onback: Option<EventHandler<()>>,
     #[props(default)] leading: Option<Element>,
     #[props(default)] actions: Option<Element>,
+    #[props(default)] edge: bool,
 ) -> Element {
     let back_id = id.as_ref().map(|id| format!("{id}-back"));
     rsx! {
-        header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between h-11 pl-1 pr-2 bg-page",
+        header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between h-11 pl-1 pr-2 bg-page border-0 border-b border-solid",
+            class: if edge { "border-line" } else { "border-transparent" },
             if let Some(leading) = leading {
                 div { class: "relative z-[1] flex items-center", {leading} }
             } else if let (Some(label), Some(onback)) = (back_label.clone(), onback) {

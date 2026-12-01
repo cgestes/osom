@@ -215,32 +215,60 @@ fn settings_open_as_a_sheet_and_done_closes_it() {
     assert!(!has(&doc, "phone-settings-sheet"));
 }
 
+/// A finger (or a mouse, for a wheel) at `x`, `y` on the phone.
+fn finger(doc: &DioxusDocument, x: f32, y: f32, buttons: blitz_traits::events::MouseEventButtons) -> blitz_traits::events::BlitzPointerEvent {
+    let dom = doc.inner.borrow();
+    let id = dom.get_element_by_id("osom-phone").unwrap();
+    let mut p = dom.get_node(id).unwrap().synthetic_click_event_data(Modifiers::empty());
+    p.id = blitz_traits::events::BlitzPointerId::Finger(1);
+    p.buttons = buttons;
+    (p.coords.page_x, p.coords.client_x, p.coords.screen_x) = (x, x, x);
+    (p.coords.page_y, p.coords.client_y, p.coords.screen_y) = (y, y, y);
+    p
+}
+
+/// A finger put down at `from`, moved through `to`, and lifted there.
+fn drag(doc: &mut DioxusDocument, from: (f32, f32), to: (f32, f32)) {
+    use blitz_dom::Document;
+    use blitz_traits::events::{MouseEventButtons, UiEvent};
+    doc.handle_ui_event(UiEvent::PointerMove(finger(doc, from.0, from.1, MouseEventButtons::None)));
+    doc.handle_ui_event(UiEvent::PointerDown(finger(doc, from.0, from.1, MouseEventButtons::Primary)));
+    let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    doc.handle_ui_event(UiEvent::PointerMove(finger(doc, mid.0, mid.1, MouseEventButtons::Primary)));
+    doc.handle_ui_event(UiEvent::PointerMove(finger(doc, to.0, to.1, MouseEventButtons::Primary)));
+    doc.handle_ui_event(UiEvent::PointerUp(finger(doc, to.0, to.1, MouseEventButtons::None)));
+    render(doc);
+}
+
 #[test]
 fn a_swipe_from_the_left_edge_goes_back() {
-    use blitz_dom::Document;
-    use blitz_traits::events::{BlitzPointerId, MouseEventButtons, UiEvent};
     let mut doc = phone((390, 844), 1.0);
     tap(&mut doc, "phone-tab-topics");
     tap(&mut doc, "phone-topic-car");
-    let base = {
-        let dom = doc.inner.borrow();
-        let id = dom.get_element_by_id("osom-phone").unwrap();
-        dom.get_node(id).unwrap().synthetic_click_event_data(Modifiers::empty())
-    };
-    let at = |x: f32, buttons: MouseEventButtons| {
-        let mut p = base.clone();
-        p.id = BlitzPointerId::Finger(1);
-        p.buttons = buttons;
-        (p.coords.page_x, p.coords.client_x, p.coords.screen_x) = (x, x, x);
-        (p.coords.page_y, p.coords.client_y, p.coords.screen_y) = (400.0, 400.0, 400.0);
-        p
-    };
-    doc.handle_ui_event(UiEvent::PointerMove(at(6.0, MouseEventButtons::None)));
-    doc.handle_ui_event(UiEvent::PointerDown(at(6.0, MouseEventButtons::Primary)));
-    doc.handle_ui_event(UiEvent::PointerMove(at(120.0, MouseEventButtons::Primary)));
-    doc.handle_ui_event(UiEvent::PointerUp(at(200.0, MouseEventButtons::None)));
-    render(&mut doc);
+    drag(&mut doc, (6.0, 400.0), (200.0, 400.0));
     assert_eq!(route(&doc), Route::of(Place::Topics));
+}
+
+#[test]
+fn a_screen_scrolled_past_its_title_shows_it_in_the_bar() {
+    use blitz_dom::Document;
+    use blitz_traits::events::{BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons, UiEvent};
+    let mut doc = phone((390, 500), 1.0);
+    assert!(!text(&doc, "phone-nav").contains("Today"), "the large title says it");
+    let at = finger(&doc, 200.0, 300.0, MouseEventButtons::None);
+    doc.handle_ui_event(UiEvent::PointerMove(at.clone()));
+    doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, -160.0), coords: at.coords, buttons: MouseEventButtons::None, mods: Modifiers::empty(), element: at.element }));
+    render(&mut doc);
+    assert!(text(&doc, "phone-nav").contains("Today"), "scrolled away, the bar says it");
+}
+
+#[test]
+fn a_pull_from_the_top_reads_the_space_again() {
+    let mut doc = phone((390, 844), 1.0);
+    drag(&mut doc, (200.0, 150.0), (200.0, 190.0));
+    assert!(!has(&doc, "phone-pull"), "a short pull is a scroll");
+    drag(&mut doc, (200.0, 150.0), (200.0, 330.0));
+    assert!(text(&doc, "phone-pull").contains("Refreshing"));
 }
 
 #[test]
@@ -349,4 +377,38 @@ fn a_new_topic_is_a_sheet_with_cancel_and_create_in_its_bar() {
     assert!(text(&doc, "new-topic-dialog").contains("Saved as garden-shed/README.md"));
     tap(&mut doc, "new-topic-cancel");
     assert!(!has(&doc, "new-topic-dialog"));
+}
+
+/// Paint the phone's setup, Connection and Spaces screens into
+/// `target/phone-shots`. `cargo test -p osom phone_setup_shots -- --ignored`
+#[test]
+#[ignore = "writes screenshots"]
+fn phone_setup_shots() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").join("target/phone-shots");
+    let mut doc = phone((780, 1688), 2.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.ws.set(None);
+    });
+    render(&mut doc);
+    settle_slide(&mut doc);
+    margin_ui::testing::write_png(&doc, dir.join("12-setup-light.png"));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.ws.set(Some(sample()));
+        ui.spaces.set(vec![
+            hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
+            hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
+        ]);
+        ui.open_connection();
+    });
+    render(&mut doc);
+    margin_ui::testing::write_png(&doc, dir.join("13-connection-light.png"));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let ui = consume_context::<Ui>();
+        ui.close_connection();
+        ui.open_spaces();
+    });
+    render(&mut doc);
+    margin_ui::testing::write_png(&doc, dir.join("14-spaces-light.png"));
 }

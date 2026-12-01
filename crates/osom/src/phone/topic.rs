@@ -23,7 +23,8 @@ pub(super) fn TopicScreen(topic: TopicView) -> Element {
         t.lists.iter().map(|l| (Tab::Lists, l)).chain(t.procedures.iter().map(|p| (Tab::Procedures, p))).collect();
     rsx! {
         Screen { id: "phone-topic",
-            bar: rsx! { NavBar { id: "phone-nav", back_label: back_label(ui), onback: move |_| ui.back() } },
+            refresh: true,
+            bar: rsx! { Bar { scroll_title: t.title.clone(), back_label: back_label(ui), onback: move |_| ui.back() } },
             footer: rsx! { AskBar { id: "phone-ask", label: format!("Ask about {}…", t.title), onclick: move |_| ui.open(Pane::Chat(session.clone())) } },
             div { class: "flex items-center gap-3.5 px-5 pt-1 pb-4",
                 Tile { icon: t.icon, hue: t.hue, size: TileSize::Large }
@@ -140,7 +141,8 @@ pub(super) fn SectionScreen(topic: TopicView, tab: Tab) -> Element {
     };
     rsx! {
         Screen { id: "phone-section",
-            bar: rsx! { NavBar { id: "phone-nav", title: tab_label(tab), back_label: back_label(ui), onback: move |_| ui.back() } },
+            refresh: true,
+            bar: rsx! { Bar { title: tab_label(tab), back_label: back_label(ui), onback: move |_| ui.back() } },
             {body}
         }
     }

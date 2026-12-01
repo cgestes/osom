@@ -20,8 +20,8 @@ pub(super) fn TopicsScreen() -> Element {
         w.all().filter(|t| [&t.title, &t.subtitle, &t.id].iter().any(|s| s.to_lowercase().contains(&q))).collect()
     };
     rsx! {
-        Screen { id: "phone-topics",
-            bar: rsx! { NavBar { id: "phone-nav",
+        Screen { id: "phone-topics", refresh: true,
+            bar: rsx! { Bar { scroll_title: title.clone(),
                 actions: rsx! {
                     BarButton { id: "phone-new-topic", label: "New topic", icon: Icon::Plus, onclick: move |_| ui.open_new_topic() }
                     {settings_button(ui)}
@@ -91,7 +91,7 @@ pub(super) fn InboxScreen() -> Element {
         w.inbox.iter().filter_map(|i| done.get(&i.key).map(|to| (i.clone(), to.clone()))).collect()
     };
     rsx! {
-        Screen { id: "phone-inbox-screen", bar: rsx! { NavBar { id: "phone-nav", back_label: back_label(ui), onback: move |_| ui.back() } },
+        Screen { id: "phone-inbox-screen", refresh: true, bar: rsx! { Bar { scroll_title: w.inbox_title.clone(), back_label: back_label(ui), onback: move |_| ui.back() } },
             LargeTitle { title: w.inbox_title.clone() }
             p { class: "m-0 px-5 text-heading text-muted", "{w.inbox_note}" }
             ListSection { title: "To file",

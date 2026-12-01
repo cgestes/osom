@@ -58,7 +58,9 @@ pub fn DialogFrame(
 /// across its bottom (a guided task's `Steps`). `title_id` names the title
 /// for the panel's `aria-labelledby`. With `focus` the title takes the
 /// focus when it mounts, after the panel took it, so Escape reaches the
-/// handlers around it; key the header to focus each new step's title.
+/// handlers around it; key the header to focus each new step's title. On a
+/// phone-width window it is a sheet's bar: the title centred at the phone's
+/// size, the meta line small under it, the crumb left out.
 #[component]
 pub fn DialogHeader(
     title: String,
@@ -70,14 +72,14 @@ pub fn DialogHeader(
     #[props(default)] children: Element,
 ) -> Element {
     rsx! {
-        header { class: "flex-none flex flex-col gap-3 px-4 sm:px-5 py-4 border-0 border-b border-solid border-line bg-surface",
-            div { class: "flex items-start justify-between gap-3",
-                div { class: "min-w-0",
+        header { class: "flex-none flex flex-col gap-3 px-4 sm:px-5 py-4 max-sm:gap-2 max-sm:px-2 max-sm:pt-1 max-sm:pb-2.5 border-0 border-b border-solid border-line bg-surface max-sm:bg-page",
+            div { class: "relative flex items-start justify-between gap-3 max-sm:items-center max-sm:justify-center max-sm:min-h-11",
+                div { class: "min-w-0 max-sm:px-12 max-sm:text-center",
                     if !crumb.is_empty() {
-                        div { class: "mb-1 text-faint type-hint truncate", title: "{crumb}", "{crumb}" }
+                        div { class: "mb-1 text-faint type-hint truncate max-sm:hidden", title: "{crumb}", "{crumb}" }
                     }
                     h1 { id: title_id, tabindex: focus.then_some("-1"),
-                        class: "m-0 text-ink type-title break-words focus:outline-none",
+                        class: "m-0 text-ink type-title break-words focus:outline-none max-sm:text-phone max-sm:font-semibold",
                         onmounted: move |e| {
                             if focus {
                                 spawn(async move {
@@ -88,11 +90,11 @@ pub fn DialogHeader(
                         "{title}"
                     }
                     if !meta.is_empty() {
-                        p { class: "m-0 mt-1 text-muted type-ui", "{meta}" }
+                        p { class: "m-0 mt-1 text-muted type-ui max-sm:mt-0.5 max-sm:text-small", "{meta}" }
                     }
                 }
                 if let Some(action) = action {
-                    div { class: "flex-none flex items-center gap-1", {action} }
+                    div { class: "flex-none flex items-center gap-1 max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:h-11", {action} }
                 }
             }
             {children}

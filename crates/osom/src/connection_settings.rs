@@ -209,10 +209,11 @@ pub(super) fn ConnectionOnboarding() -> Element {
     rsx! {
         div {
             id: "osom-connection-onboarding",
-            class: "w-full max-w-[480px] mx-auto my-6 border border-solid border-line rounded-lg bg-surface p-5 shadow-pop",
+            // On a phone, the screen itself rather than a card on it.
+            class: "w-full max-w-[480px] mx-auto my-6 border border-solid border-line rounded-lg bg-surface p-5 shadow-pop max-sm:my-0 max-sm:p-0 max-sm:border-0 max-sm:rounded-none max-sm:shadow-none max-sm:bg-transparent",
             div { class: "mb-4",
                 div { class: CRUMB, "Osom · First-time setup" }
-                h1 { class: "m-0 text-ink type-title", "Connect to a gateway" }
+                h1 { class: "m-0 text-ink type-title max-sm:text-phone-title max-sm:font-bold max-sm:tracking-[-0.02em]", "Connect to a gateway" }
                 div { class: PAGE_META,
                     "Pick an Osom gateway on your tailnet or enter its URL, then pair this device. Spaces and agents load automatically from the server."
                 }

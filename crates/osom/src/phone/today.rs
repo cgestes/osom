@@ -18,7 +18,7 @@ pub(super) fn TodayScreen() -> Element {
     .collect::<Vec<_>>()
     .join(" · ");
     rsx! {
-        Screen { id: "phone-today", bar: rsx! { NavBar { id: "phone-nav", actions: settings_button(ui) } },
+        Screen { id: "phone-today", refresh: true, bar: rsx! { Bar { scroll_title: "Today", actions: settings_button(ui) } },
             LargeTitle { eyebrow: d.label.clone(), title: "Today" }
             p { class: "m-0 px-5 text-heading text-muted", "{summary}" }
             if !d.key_dates.is_empty() {
