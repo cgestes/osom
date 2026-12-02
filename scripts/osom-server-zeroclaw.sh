@@ -128,7 +128,7 @@ FEATURES=(
 
   # ── Platform / security ────────────────────────────────────
   sandbox-landlock        # the agents' shell and git commands (sandbox_backend = "landlock"); without
-                          # it ZeroClaw runs them unsandboxed, with only a warning in its log
+                          # it ZeroClaw refuses them
   # sandbox-bubblewrap      mounts no workspace: an agent's commands can't reach its files
   # webauthn
   # hardware
