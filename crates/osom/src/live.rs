@@ -406,15 +406,20 @@ async fn link_groups(space: &Space, agent: &str, data: &mut SpaceData, chats: &C
 }
 
 /// What the window says about the space's sync, when anything needs
-/// saying. `rejected` is where refused edits are kept.
-pub(super) fn sync_warning(status: &Status, rejected: Option<&Path>) -> Option<String> {
+/// saying. `rejected` is where refused edits are kept. When the gateway
+/// can't be used (`explained`), the window says why elsewhere: a sync that
+/// fails then is no news, unless the space has never reached this device.
+pub(super) fn sync_warning(status: &Status, rejected: Option<&Path>, explained: bool) -> Option<String> {
     let mut lines = Vec::new();
-    if let Some(why) = &status.offline {
-        lines.push(if status.never_synced {
-            format!("The space is not on this Mac yet: {why}")
-        } else {
-            format!("Showing this Mac's copy of the space; it could not sync: {why}")
-        });
+    let device = crate::connection_settings::device_noun();
+    match &status.offline {
+        Some(_) if explained && status.never_synced => {
+            lines.push(format!("The space is not on {device} yet: it comes once the gateway answers."));
+        }
+        Some(_) if explained => {}
+        Some(why) if status.never_synced => lines.push(format!("The space is not on {device} yet: {why}")),
+        Some(why) => lines.push(format!("Showing {device}'s copy of the space; it could not sync: {why}")),
+        None => {}
     }
     let kept = rejected.map(|d| format!("; kept in {}", d.display())).unwrap_or_default();
     match status.rejected {

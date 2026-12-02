@@ -286,6 +286,7 @@ fn Screen(
                     }
                 }
                 div { class: "flex flex-col [&>.ui-banner]:mx-4 [&>.ui-banner]:mt-2",
+                    OfflineStrip {}
                     WindowBanners {}
                 }
                 {children}
@@ -297,6 +298,33 @@ fn Screen(
                     {footer}
                 }
             }
+        }
+    }
+}
+
+/// A phone has no status menu: while the gateway can't be used, a line at
+/// the top of each screen says why, and Details opens Settings, which says
+/// more. For a moment after it answers again, the line says so. A screen
+/// with nothing to show yet says why itself (`Center`).
+#[component]
+fn OfflineStrip() -> Element {
+    let ui = use_context::<Ui>();
+    let sheets = use_context::<Sheets>();
+    if ui.ws.read().is_none() || !ui.live().is_some_and(|l| l.paired()) {
+        return rsx! {};
+    }
+    if (ui.back)() && ui.reach.read().trouble().is_none() {
+        return rsx! { Banner { id: "phone-back-online", text: "Back online", tone: Tone::Ok } };
+    }
+    let Some(words) = ui.reach_words() else {
+        return rsx! {};
+    };
+    rsx! {
+        Banner { id: "phone-offline", text: words.headline, tone: Tone::Neutral,
+            actions: rsx! {
+                Button { id: "phone-offline-details", label: "Connection details", text: "Details", variant: Variant::Touch,
+                    onclick: move |_| sheets.open(PhoneSheet::Settings) }
+            },
         }
     }
 }

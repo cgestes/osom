@@ -27,6 +27,28 @@ pub(super) fn SettingsSheet() -> Element {
                     leading: rsx! { Tile { icon: Icon::Folder, hue: Hue::Ochre } }, onclick: then(Ui::open_spaces) }
             }
             ListSection { title: "Connection",
+                if let Some(reach::Words { headline, hint, fix }) = ui.reach_words().filter(|_| paired) {
+                    {
+                        let pending = ui.sync.read().pending;
+                        let waits = match pending {
+                            0 => String::new(),
+                            1 => " 1 edit waits to be sent.".into(),
+                            n => format!(" {n} edits wait to be sent."),
+                        };
+                        let checking = (ui.checking)();
+                        rsx! {
+                            ListRow { id: "phone-reach", title: headline, subtitle: format!("{hint}{waits}"), wrap: true, chevron: false,
+                                div { class: "flex flex-wrap gap-2 mt-2.5",
+                                    Button { id: "phone-reach-retry", label: "Try now", text: if checking { "Checking…" } else { "Try now" }, variant: Variant::Touch,
+                                        disabled: checking, onclick: move |_| ui.check_reach() }
+                                    if let Some(fix) = fix {
+                                        Button { id: "phone-reach-fix", label: fix.label(), variant: Variant::Touch, onclick: move |_| { sheets.close(); fix.run(ui) } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 ListRow { id: "phone-settings-gateway", title: "Gateway", trailing: host.unwrap_or_else(|| "Not set".into()), onclick: then(Ui::open_connection) }
                 ListRow { title: "Status", trailing: view.summary.clone() }
                 if live.is_some() && !paired {

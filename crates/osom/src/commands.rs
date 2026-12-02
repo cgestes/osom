@@ -212,7 +212,7 @@ fn print() -> Result<(), String> {
         );
     }
     println!("Unfiled chats: {}", loaded.ws.inbox.len());
-    for w in [loaded.warning, sync_warning(&space.status(), space.rejected_dir().as_deref())].into_iter().flatten() {
+    for w in [loaded.warning, sync_warning(&space.status(), space.rejected_dir().as_deref(), false)].into_iter().flatten() {
         println!("{w}");
     }
     if !live.zc.paired() {

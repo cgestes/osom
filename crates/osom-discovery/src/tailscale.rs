@@ -186,6 +186,60 @@ pub fn parse_status(
     Ok((tailnet, peers))
 }
 
+/// What Tailscale says of a device: whether it is on the tailnet now, and
+/// when it was last seen there (RFC 3339), once it has gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerSeen {
+    pub online: bool,
+    pub last_seen: Option<String>,
+}
+
+/// The device at `host` (its MagicDNS name or one of its tailnet addresses)
+/// in `tailscale status --json`: `Ok(None)` when no device of the tailnet
+/// is at `host`, `Err` when Tailscale is not running on this device.
+pub fn peer_seen(bytes: &[u8], host: &str) -> Result<Option<PeerSeen>, (TailscaleState, String)> {
+    #[derive(Deserialize)]
+    struct Peer {
+        #[serde(rename = "DNSName", default)]
+        dns_name: String,
+        #[serde(rename = "TailscaleIPs", default)]
+        ips: Option<Vec<String>>,
+        #[serde(rename = "Online", default)]
+        online: bool,
+        #[serde(rename = "LastSeen", default)]
+        last_seen: Option<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Status {
+        backend_state: String,
+        #[serde(rename = "Self")]
+        this_device: Option<Peer>,
+        peer: Option<BTreeMap<String, Peer>>,
+    }
+    let status: Status = serde_json::from_slice(bytes)
+        .map_err(|_| (TailscaleState::Unavailable, "Could not read the device list from Tailscale.".to_string()))?;
+    if status.backend_state != "Running" {
+        return Err((TailscaleState::Stopped, "Tailscale is not connected on this device.".into()));
+    }
+    let host = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    let is = |p: &Peer| p.dns_name.trim_end_matches('.').eq_ignore_ascii_case(host) || p.ips.iter().flatten().any(|ip| ip == host);
+    if status.this_device.as_ref().is_some_and(is) {
+        return Ok(Some(PeerSeen { online: true, last_seen: None }));
+    }
+    Ok(status.peer.unwrap_or_default().into_values().find(is).map(|p| PeerSeen {
+        online: p.online,
+        // The zero time: Tailscale has not seen it go.
+        last_seen: p.last_seen.filter(|t| !t.starts_with("0001-")),
+    }))
+}
+
+/// [`peer_seen`], asking this device's Tailscale.
+#[cfg(not(target_os = "ios"))]
+pub async fn seen(host: &str) -> Result<Option<PeerSeen>, (TailscaleState, String)> {
+    peer_seen(&tailscale_cli(&["status", "--json"]).await?, host)
+}
+
 fn insert_candidate(map: &mut HashMap<String, Candidate>, candidate: Candidate) {
     if map
         .get(&candidate.url)
@@ -503,6 +557,22 @@ pub async fn discover_tailnet() -> crate::TailnetDiscovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gateway_is_found_on_the_tailnet_by_its_name_or_address() {
+        let status = br#"{"BackendState":"Running","Self":{"DNSName":"mac.net.ts.net.","TailscaleIPs":["100.64.0.2"]},"Peer":{
+          "1":{"DNSName":"home.net.ts.net.","TailscaleIPs":["100.64.0.9","fd7a:115c:a1e0::9"],"Online":false,"LastSeen":"2026-12-02T08:00:00Z"},
+          "2":{"DNSName":"nas.net.ts.net.","Online":true,"LastSeen":"0001-01-01T00:00:00Z"}}}"#;
+        let away = Some(PeerSeen { online: false, last_seen: Some("2026-12-02T08:00:00Z".into()) });
+        assert_eq!(peer_seen(status, "HOME.net.ts.net").unwrap(), away);
+        assert_eq!(peer_seen(status, "100.64.0.9").unwrap(), away);
+        assert_eq!(peer_seen(status, "[fd7a:115c:a1e0::9]").unwrap(), away);
+        assert_eq!(peer_seen(status, "nas.net.ts.net.").unwrap(), Some(PeerSeen { online: true, last_seen: None }));
+        assert_eq!(peer_seen(status, "mac.net.ts.net").unwrap(), Some(PeerSeen { online: true, last_seen: None }));
+        assert_eq!(peer_seen(status, "gone.net.ts.net").unwrap(), None);
+        let stopped = peer_seen(br#"{"BackendState":"Stopped"}"#, "home.net.ts.net").unwrap_err();
+        assert_eq!(stopped.0, TailscaleState::Stopped);
+    }
 
     #[test]
     fn a_known_gateway_can_still_be_checked_when_tailscale_cannot_list_peers() {

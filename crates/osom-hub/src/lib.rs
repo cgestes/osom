@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 mod api;
 pub mod discovery;
+pub mod reach;
 #[cfg(not(target_arch = "wasm32"))]
 mod space;
 #[cfg(target_arch = "wasm32")]
@@ -680,6 +681,11 @@ impl ZeroClaw {
 
     pub fn paired(&self) -> bool {
         self.token.is_some()
+    }
+
+    /// What stands between this device and the gateway now, if anything.
+    pub async fn trouble(&self) -> Option<reach::Trouble> {
+        reach::check(&self.base, self.token.as_deref()).await
     }
 
     fn token(&self) -> Result<&str> {

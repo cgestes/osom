@@ -51,7 +51,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &'static str) -> (temp
     assert_eq!(synced.offline.is_some(), failed.is_some());
     let loaded = osom_hub::block_on(load(&live, None, &Snapshot::default())).unwrap();
     let space = live.space.as_ref().unwrap();
-    let warning = sync_warning(&space.status(), space.rejected_dir().as_deref());
+    let warning = sync_warning(&space.status(), space.rejected_dir().as_deref(), false);
     (tmp, loaded, warning)
 }
 
@@ -81,6 +81,21 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
     assert_eq!(again.ws.find("house").unwrap().agenda.len(), 2);
     assert_eq!(offline.ws.key_dates.len(), 1);
     assert!(!offline.ws.reminders_unavailable);
+}
+
+#[test]
+fn a_sync_failure_the_connection_explains_is_no_news() {
+    let device = crate::connection_settings::device_noun();
+    let failed = Status { offline: Some("error sending request".into()), ..Default::default() };
+    assert_eq!(sync_warning(&failed, None, true), None);
+    let warning = sync_warning(&failed, None, false).unwrap();
+    assert_eq!(warning, format!("Showing {device}'s copy of the space; it could not sync: error sending request"));
+    // A space that never reached the device still says so, without the raw error.
+    let fresh = Status { never_synced: true, ..failed.clone() };
+    assert_eq!(sync_warning(&fresh, None, true).unwrap(), format!("The space is not on {device} yet: it comes once the gateway answers."));
+    // What the gateway refused is news whatever the connection.
+    let refused = Status { rejected: 2, ..failed };
+    assert_eq!(sync_warning(&refused, None, true).unwrap(), "The server refused 2 edits.");
 }
 
 #[test]

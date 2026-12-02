@@ -58,7 +58,15 @@ impl Ui {
         let space = live.space.clone();
         self.chat.set(ChatState::default());
         self.sync.set(space.as_ref().map(hub::Space::status).unwrap_or_default());
+        let same_gateway = self.live.peek().as_ref().is_some_and(|old| old.endpoints.zeroclaw == live.endpoints.zeroclaw);
         self.live.set(Some(live));
+        // What was known of another gateway is not of this one, until the
+        // window has asked.
+        if !same_gateway {
+            self.reach.set(Reach::Up);
+            self.back.set(false);
+        }
+        self.check_reach();
         self.start_sync.call(space);
         self.refresh_spaces();
         self.agent_model.set(None);

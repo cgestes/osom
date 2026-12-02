@@ -179,6 +179,11 @@ impl Space {
         }
     }
 
+    /// Sync now, rather than at the next retry: the gateway answers again.
+    pub fn sync_soon(&self) {
+        self.wake();
+    }
+
     fn wake(&self) {
         *lock(&self.shared.wake) = true;
         self.shared.woken.notify_all();

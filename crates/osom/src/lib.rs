@@ -21,6 +21,7 @@ mod connection_settings;
 mod new_space;
 mod new_topic;
 mod phone;
+mod reach;
 mod topic_telegram;
 mod topic_notes;
 mod pages;
@@ -49,6 +50,7 @@ use pages::*;
 use router::{HistoryButtons, PhoneTab, Route, Router, Way};
 use spaces_ui::*;
 use status_menu::*;
+use reach::{Reach, ReachCard};
 use today::*;
 use topic::*;
 use margin_ui as ui;
@@ -390,6 +392,14 @@ struct Ui {
     app_link: Signal<Option<String>>,
     /// A message for the agent waiting for the chat panel to show its session.
     queued_ask: Signal<Option<QueuedAsk>>,
+    /// Whether the gateway answers, and why not (`reach`).
+    reach: Signal<Reach>,
+    /// The window is asking whether the gateway answers.
+    checking: Signal<bool>,
+    /// The gateway answers again: for a moment, the window says so.
+    back: Signal<bool>,
+    /// Ask whether the gateway answers (`reach::follow`).
+    reach_kick: Callback<()>,
 }
 
 /// What the Inbox files a chat under when it is not about a topic.
@@ -633,6 +643,7 @@ impl Ui {
                     saved.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
                     if shown {
                         self.error.set(Some(e));
+                        self.suspect();
                     }
                 }
             }
@@ -656,7 +667,8 @@ impl Ui {
     async fn follow_sync(mut self, mut statuses: watch::Receiver<hub::Status>) {
         while statuses.changed().await.is_ok() {
             let status = statuses.borrow_and_update().clone();
-            self.sync.set(status);
+            let before = self.sync.replace(status.clone());
+            self.sync_changed(&before, &status);
         }
     }
 
@@ -723,6 +735,7 @@ pub fn Shell(start: Start) -> Element {
     });
     let (request, refreshes) = use_hook(|| watch::channel(Reloads::default()));
     let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
+    let (reach_tx, reach_kicks) = use_hook(|| watch::channel(0u64));
     let saved = use_hook(SavedPaths::default);
     let changed = request.clone();
     let mut syncing = use_signal(|| None::<hub::SyncHandle>);
@@ -790,6 +803,10 @@ pub fn Shell(start: Start) -> Element {
         new_topic_modal: use_signal(|| false),
         phone: margin_runtime::form::use_phone(),
         queued_ask: use_signal(|| None),
+        reach: use_signal(Reach::default),
+        checking: use_signal(|| false),
+        back: use_signal(|| false),
+        reach_kick: use_callback(move |()| reach_tx.send_modify(|n| *n += 1)),
         link: use_signal(|| start.link.clone()),
         app_link: use_signal(|| start.link.as_ref().filter(|_| cfg!(target_arch = "wasm32")).map(Link::app_url)),
     };
@@ -825,6 +842,7 @@ pub fn Shell(start: Start) -> Element {
     });
     use_future(move || ui.load_workspaces(refreshes.clone(), saved.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
+    use_future(move || reach::follow(ui, reach_kicks.clone()));
     // A link opens when its space is shown and read; it may switch spaces.
     use_effect(move || {
         let _ = (ui.link.read(), ui.live.read(), ui.spaces.read(), ui.ws.read());
@@ -999,16 +1017,22 @@ pub fn Shell(start: Start) -> Element {
 #[component]
 fn WindowBanners() -> Element {
     let ui = use_context::<Ui>();
+    // While the gateway can't be used, the status menu (a phone's strip)
+    // says why: what fails meanwhile says nothing of its own.
+    let explained = ui.reach.read().explains_failures();
     rsx! {
         if let Some(e) = ui.error.read().clone()
             && (ui.live().is_some() || ui.ws.read().is_some())
+            && !explained
         {
             Banner { text: e, tone: Tone::Alert }
         }
         if let Some(e) = ui.link_error.read().clone() {
             Banner { id: "osom-link-error", text: e, tone: Tone::Alert }
         }
-        if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref()))) { Banner { text: w, tone: Tone::Warn } }
+        if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref(), explained))) {
+            Banner { id: "osom-sync-warning", text: w, tone: Tone::Warn }
+        }
         OpenInApp {}
     }
 }
@@ -1341,6 +1365,9 @@ fn Center() -> Element {
                     }
                 }
             };
+        }
+        if ui.reach.read().trouble().is_some() {
+            return rsx! { div { class: "{EMPTY} flex justify-center", ReachCard { id: "osom-reach-center" } } };
         }
         return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
     }

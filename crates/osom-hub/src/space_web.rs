@@ -54,6 +54,9 @@ impl Space {
         None
     }
 
+    /// Nothing waits to sync in a browser.
+    pub fn sync_soon(&self) {}
+
     /// Nothing to sync: `on_update` hears of each save made here, once
     /// the server holds it, as the Mac's listener does.
     pub fn start_sync(&self, on_update: impl Fn(&Status, &Changed) + Send + 'static) -> SyncHandle {

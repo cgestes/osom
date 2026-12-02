@@ -21,6 +21,23 @@ pub fn short_host(host: &str) -> String {
     let dns = host.trim_end_matches('.');
     dns.split('.').next().unwrap_or(dns).to_owned()
 }
+/// Whether `host` is reached through Tailscale: a MagicDNS name (`*.ts.net`)
+/// or a tailnet address (100.64.0.0/10, fd7a:115c:a1e0::/48).
+pub fn on_tailnet(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => tailnet_v4(ip),
+        Ok(std::net::IpAddr::V6(ip)) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        Err(_) => bare.to_ascii_lowercase().ends_with(".ts.net"),
+    }
+}
+
+/// Whether `ip` is a tailnet address (100.64.0.0/10).
+pub fn tailnet_v4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..128).contains(&b)
+}
+
 pub const MAX_DISCOVER_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -419,6 +436,16 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn a_tailnet_host_is_a_magicdns_name_or_a_tailnet_address() {
+        for host in ["home.tail0b.ts.net", "HOME.tail0b.TS.NET.", "100.64.0.1", "100.101.2.3", "[fd7a:115c:a1e0::1]"] {
+            assert!(on_tailnet(host), "{host}");
+        }
+        for host in ["localhost", "127.0.0.1", "192.168.1.4", "100.128.0.1", "100.63.0.1", "example.com", "fd00::1"] {
+            assert!(!on_tailnet(host), "{host}");
+        }
+    }
 
     #[test]
     fn a_host_is_named_by_its_machine_or_its_whole_address() {
