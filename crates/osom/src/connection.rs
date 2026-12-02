@@ -24,7 +24,7 @@ impl Ui {
         self.spaces
             .read()
             .iter()
-            .find(|s| s.enabled && s.id == active_id)
+            .find(|s| s.enabled && crate::spaces_ui::is_shown(s, &active_id))
             .map(|s| s.display_title().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or(active_id)

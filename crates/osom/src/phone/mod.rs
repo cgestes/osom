@@ -23,19 +23,35 @@ const SWIPE: f64 = 70.0;
 const TITLE_GONE: f64 = 44.0;
 const PULL: f64 = 70.0;
 
-/// The phone's own sheets, over the screen.
+/// One of the phone's own sheets over the screen.
+#[derive(Clone, Copy, PartialEq)]
+enum PhoneSheet {
+    /// Settings (`settings::SettingsSheet`), from the round button.
+    Settings,
+    /// The choice of space (`spaces::SpacesSheet`), from the Topics title.
+    Spaces,
+    /// The topic a new note goes in (`note::NoteSheet`), from Today's pencil.
+    Note,
+}
+
+/// The phone's sheet that is open, if one is: there is one at a time.
 #[derive(Clone, Copy)]
-struct Sheets {
-    /// The choice of space (`spaces::SpacesSheet`).
-    spaces: Signal<bool>,
-    /// The topic a new note goes in (`note::NoteSheet`).
-    note: Signal<bool>,
+struct Sheets(Signal<Option<PhoneSheet>>);
+
+impl Sheets {
+    fn open(mut self, sheet: PhoneSheet) {
+        self.0.set(Some(sheet));
+    }
+
+    fn close(mut self) {
+        self.0.set(None);
+    }
 }
 
 #[component]
 pub(super) fn PhoneShell() -> Element {
     let ui = use_context::<Ui>();
-    let sheets = use_context_provider(|| Sheets { spaces: Signal::new(false), note: Signal::new(false) });
+    let sheets = use_context_provider(|| Sheets(Signal::new(None)));
     let place = (ui.place)();
     let tab = (ui.tab)();
     let pane = (ui.pane)();
@@ -49,7 +65,7 @@ pub(super) fn PhoneShell() -> Element {
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
         // A page draws its own bars (`page_bar`), a transcript its `PaneBar`.
         (Pane::Doc(path), _) => rsx! { div { class: FULL_SCREEN, DocPane { key: "{path}", path } } },
-        (Pane::NewNote(topic, n), _) => rsx! { div { class: FULL_SCREEN, NewNotePane { key: "{n}", topic } } },
+        (Pane::NewNote(topic, n), _) => rsx! { div { class: FULL_SCREEN, NewNotePane { key: "{n}", topic, n } } },
         (Pane::Thread(key, title), _) => rsx! { div { class: FULL_SCREEN, TranscriptPane { key: "{key}", session_key: key, title } } },
         (Pane::Tab, Place::Today) => rsx! { today::TodayScreen {} },
         (Pane::Tab, Place::Topics) => rsx! { topics::TopicsScreen {} },
@@ -75,7 +91,7 @@ pub(super) fn PhoneShell() -> Element {
     let step = format!("{:?}", ui.route());
     rsx! {
         div { id: "osom-phone", class: "relative flex flex-col w-full h-full min-h-0 overflow-hidden bg-rail text-ink [--screen:var(--rail)]",
-            inert: ((ui.spaces_modal)() || (ui.settings_open)() || (sheets.spaces)() || (sheets.note)()).then_some(""),
+            inert: ((ui.spaces_modal)() || (sheets.0)().is_some()).then_some(""),
             div { class: "flex flex-col flex-auto min-h-0",
                 onpointerdown: move |e| {
                     let p = e.client_coordinates();
@@ -99,14 +115,11 @@ pub(super) fn PhoneShell() -> Element {
                 }
             }
         }
-        if (ui.settings_open)() {
-            settings::SettingsSheet {}
-        }
-        if (sheets.spaces)() {
-            spaces::SpacesSheet {}
-        }
-        if (sheets.note)() {
-            note::NoteSheet {}
+        match (sheets.0)() {
+            Some(PhoneSheet::Settings) => rsx! { settings::SettingsSheet {} },
+            Some(PhoneSheet::Spaces) => rsx! { spaces::SpacesSheet {} },
+            Some(PhoneSheet::Note) => rsx! { note::NoteSheet {} },
+            None => rsx! {},
         }
     }
 }
@@ -187,6 +200,26 @@ fn Screen(
             pulled.set(d);
         }
     };
+    let mut pull_from = move |y: f64| {
+        if refresh && *top.peek() <= 0.5 && !*refreshing.peek() {
+            start.set(Some(y));
+        }
+    };
+    let mut pull_to = move |y: f64| {
+        if let Some(from) = *start.peek() {
+            draw((y - from).max(0.0));
+        }
+    };
+    let mut release = move || {
+        if start.take().is_some() && *pulled.peek() >= PULL {
+            refresh_now(ui, refreshing);
+        }
+        draw(0.0);
+    };
+    let mut cancel = move || {
+        start.set(None);
+        draw(0.0);
+    };
     let shelf = if refreshing() { 40.0 } else { (drawn * 0.5).min(56.0) };
     // Room at the bottom for what floats there: the tab bar, the footer, both.
     let tabs = tabs_shown(&ui);
@@ -197,7 +230,9 @@ fn Screen(
     };
     rsx! {
         div { class: "relative flex-auto min-h-0",
-            div { id, class: "absolute inset-0 overflow-y-auto pt-14 {room}",
+            // `overscroll-y-contain`: a phone's browser keeps its own pull
+            // (a reload) and its bounce off this list.
+            div { id, class: "absolute inset-0 overflow-y-auto overscroll-y-contain pt-14 {room}",
                 onscroll: move |e| {
                     let t = e.data().scroll_top();
                     top.set(t);
@@ -205,26 +240,41 @@ fn Screen(
                         scrolled.set(t > TITLE_GONE);
                     }
                 },
+                // A pull: a mouse's, or natively a finger's, as pointer events.
                 onpointerdown: move |e| {
-                    if refresh && *top.peek() <= 0.5 && !*refreshing.peek() {
-                        start.set(Some(e.client_coordinates().y));
+                    if !browser_finger(&e) {
+                        pull_from(e.client_coordinates().y);
                     }
                 },
                 onpointermove: move |e| {
-                    if let Some(y) = *start.peek() {
-                        draw((e.client_coordinates().y - y).max(0.0));
+                    if !browser_finger(&e) {
+                        pull_to(e.client_coordinates().y);
                     }
                 },
-                onpointerup: move |_| {
-                    if start.take().is_some() && *pulled.peek() >= PULL {
-                        refresh_now(ui, refreshing);
+                onpointerup: move |e| {
+                    if !browser_finger(&e) {
+                        release();
                     }
-                    draw(0.0);
                 },
-                onpointercancel: move |_| {
-                    start.set(None);
-                    draw(0.0);
+                onpointercancel: move |e| {
+                    if !browser_finger(&e) {
+                        cancel();
+                    }
                 },
+                // A finger in a browser, as touches: the browser cancels a
+                // finger's pointer events once it pans, its touches go on.
+                ontouchstart: move |e| {
+                    if let Some(t) = e.data().touches().first() {
+                        pull_from(t.client_coordinates().y);
+                    }
+                },
+                ontouchmove: move |e| {
+                    if let Some(t) = e.data().touches().first() {
+                        pull_to(t.client_coordinates().y);
+                    }
+                },
+                ontouchend: move |_| release(),
+                ontouchcancel: move |_| cancel(),
                 if shelf > 0.0 {
                     div { id: "phone-pull", class: "flex items-end justify-center pb-2 overflow-hidden text-small text-faint", style: "height: {shelf}px;",
                         if refreshing() { "Refreshing…" } else if drawn >= PULL { "Release to refresh" } else { "Pull to refresh" }
@@ -244,6 +294,12 @@ fn Screen(
             }
         }
     }
+}
+
+/// A finger's pointer event in a browser, which the browser cancels once the
+/// finger pans: its touches drive a pull there instead.
+fn browser_finger(e: &PointerEvent) -> bool {
+    cfg!(target_arch = "wasm32") && e.data().pointer_type() == "touch"
 }
 
 /// Read the space and the list of spaces again, saying so for a moment.
@@ -309,10 +365,11 @@ pub(super) fn PaneBar(title: String, #[props(default)] subtitle: String, #[props
 }
 
 /// The round button that opens Settings, marked with the space's initial.
-fn settings_button(mut ui: Ui) -> Element {
+fn settings_button(ui: Ui) -> Element {
     let title = ui.active_space_title();
     let mark = title.chars().next().map_or_else(|| "O".to_string(), |c| c.to_uppercase().to_string());
-    rsx! { BarButton { id: "phone-settings", label: "Settings", mark, onclick: move |_| ui.settings_open.set(true) } }
+    let sheets = consume_context::<Sheets>();
+    rsx! { BarButton { id: "phone-settings", label: "Settings", mark, onclick: move |_| sheets.open(PhoneSheet::Settings) } }
 }
 
 /// What the back button names: the step it returns to.

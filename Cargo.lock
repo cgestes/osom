@@ -4626,6 +4626,7 @@ dependencies = [
  "dioxus",
  "dioxus-native",
  "elsa",
+ "futures-channel",
  "js-sys",
  "loro",
  "margin-core",

@@ -11,8 +11,8 @@ struct Conversation {
     title: String,
     subtitle: String,
     when: String,
-    /// Local time, `YYYY-MM-DD HH:MM`, for the order.
-    sort: String,
+    /// When it last moved, in Unix seconds, for the order.
+    sort: i64,
     unread: bool,
     open: Open,
 }
@@ -26,7 +26,7 @@ enum Open {
 }
 
 /// The last thing said in a chat, as a line, and when.
-fn last_said(lines: &[ChatLine], today: &str) -> (String, String, String) {
+fn last_said(lines: &[ChatLine], today: &str) -> (String, String, i64) {
     let Some(last) = lines.last() else { return Default::default() };
     let at = display_at(last);
     let when = match day_of(&at) {
@@ -34,8 +34,13 @@ fn last_said(lines: &[ChatLine], today: &str) -> (String, String, String) {
         Some(day) => day_divider_label(day, today),
         None => String::new(),
     };
+    // Its own time when it has one; else its local time, put back in UTC.
+    let sort = last
+        .timestamp
+        .or_else(|| dates::parse_time(&last.at).map(|t| t - hub::local_tz_offset_secs(t)))
+        .unwrap_or_default();
     // A row shows one line; it ends in … where it is cut.
-    (crate::live::first_line(&last.text, 160), when, at)
+    (crate::live::first_line(&last.text, 160), when, sort)
 }
 
 fn conversations(w: &Workspace, today: &str) -> Vec<Conversation> {
@@ -49,7 +54,7 @@ fn conversations(w: &Workspace, today: &str) -> Vec<Conversation> {
         .collect();
     all.extend(crate::today::all_threads(w).into_iter().map(|(th, topic)| Conversation {
         subtitle: format!("{topic} · {}", th.snippet),
-        sort: th.sort.replacen('T', " ", 1),
+        sort: dates::parse_time(&th.sort).unwrap_or_default(),
         unread: th.unread,
         open: Open::Thread { key: th.key.clone(), source: th.source },
         title: th.title,
@@ -123,5 +128,24 @@ pub(super) fn ChatScreen(session: String) -> Element {
                 NavBar { id: "phone-nav", title, subtitle, back_label: back_label(ui), onback: move |_| ui.back() }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversations_are_in_the_order_they_moved_whatever_the_zone_of_their_times() {
+        // A topic's chat at 10:00 UTC; a discussion at 11:30 UTC, stamped in a
+        // zone twelve hours behind, which a string sort puts first in any zone.
+        let chat = ChatLine { text: "Booked".into(), at: "2026-12-01 10:00".into(), timestamp: dates::parse_time("2026-12-01T10:00:00Z"), ..Default::default() };
+        let thread = ThreadRow { key: "tg".into(), title: "Car group".into(), sort: "2026-11-30T23:30:00-12:00".into(), ..Default::default() };
+        let w = Workspace {
+            topics: vec![TopicView { id: "car".into(), title: "Mazda".into(), chat: vec![chat], threads: vec![thread], ..Default::default() }],
+            ..Default::default()
+        };
+        let order: Vec<String> = conversations(&w, "2026-12-01").into_iter().map(|c| c.title).collect();
+        assert_eq!(order, ["Car group", "Mazda"]);
     }
 }

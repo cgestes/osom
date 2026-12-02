@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn TopicsScreen() -> Element {
     let ui = use_context::<Ui>();
     let query = use_signal(String::new);
-    let mut spaces = use_context::<Sheets>().spaces;
+    let sheets = use_context::<Sheets>();
     let q = query.read().trim().to_lowercase();
     let ws = ui.ws.read();
     let Some(w) = ws.as_ref() else { return rsx! {} };
@@ -27,7 +27,7 @@ pub(super) fn TopicsScreen() -> Element {
                     BarButton { id: "phone-new-topic", label: "New topic", icon: Icon::Plus, onclick: move |_| ui.open_new_topic() }
                     {settings_button(ui)}
                 } } },
-            LargeTitle { id: "phone-space", title, onclick: move |_| spaces.set(true) }
+            LargeTitle { id: "phone-space", title, onclick: move |_| sheets.open(PhoneSheet::Spaces) }
             div { class: "flex items-center gap-1.5 h-9 mx-4 mt-1.5 px-2.5 rounded-[10px] bg-surface text-faint text-phone [&_input]:text-phone [&_.ui-field-ph]:text-phone",
                 {ui::icon(Icon::Search)}
                 TextField { id: "phone-topic-search", value: query, placeholder: "Search topics" }

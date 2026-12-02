@@ -101,6 +101,8 @@ pub(crate) struct Writing {
     /// The page this notebook edits, if any, and where it stands.
     pub page: Signal<Option<super::page::PageSource>>,
     pub page_state: Signal<super::page::PageState>,
+    /// The save on its way, if one is (`page::InFlight`).
+    pub in_flight: Signal<Option<std::rc::Rc<super::page::InFlight>>>,
 }
 
 impl Writing {

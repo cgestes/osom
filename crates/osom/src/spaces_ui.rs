@@ -7,6 +7,23 @@ use crate::new_space::{NewSpace, WIZARD_SIZING};
 use crate::space_settings::SpaceSettings;
 use osom_hub::{SpaceInfo, SpaceRegistry};
 
+/// Whether `space` is the one shown (`shown`, the window's space id). Ids
+/// are compared ignoring case: the Mac's disk ignores it and the server's
+/// does not.
+pub(super) fn is_shown(space: &SpaceInfo, shown: &str) -> bool {
+    space.id.eq_ignore_ascii_case(shown)
+}
+
+/// A space's line under its name: its agent, or its id when it has none.
+pub(super) fn space_hint(space: &SpaceInfo) -> String {
+    if space.agent.is_empty() { space.id.clone() } else { format!("@{}", space.agent) }
+}
+
+/// A space's tile: a folder, ochre for the one shown.
+pub(super) fn space_tile(shown: bool) -> Element {
+    rsx! { Tile { icon: Icon::Folder, hue: if shown { Hue::Ochre } else { Hue::Slate } } }
+}
+
 /// Compact space switcher pinned at the top of the sidebar.
 #[component]
 pub(super) fn SpaceSwitcher() -> Element {
@@ -43,9 +60,9 @@ pub(super) fn SpaceSwitcher() -> Element {
                     }
                     for s in active_spaces {
                         {
-                            let is_current = s.id == active_id;
+                            let is_current = is_shown(&s, &active_id);
                             let title = s.display_title().to_string();
-                            let hint = if s.agent.is_empty() { s.id.clone() } else { format!("@{}", s.agent) };
+                            let hint = space_hint(&s);
                             let target = s.clone();
                             rsx! {
                                 NavItem {
@@ -53,7 +70,7 @@ pub(super) fn SpaceSwitcher() -> Element {
                                     label: title,
                                     hint,
                                     selected: is_current,
-                                    leading: rsx! { Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } } },
+                                    leading: space_tile(is_current),
                                     onclick: move |_| {
                                         open.set(false);
                                         if !is_current {
@@ -220,9 +237,9 @@ pub(super) fn SpacesDialog() -> Element {
                     if active_spaces.is_empty() { margin_ui::ListRow { title: "No active spaces found." } }
                     for s in active_spaces.clone() {
                         {
-                            let is_current = s.id == active_id;
+                            let is_current = is_shown(&s, &active_id);
                             let subtitle = format!("@{} · reviews by @{}{}", s.agent, s.review_agent_or("scribe"), if is_current { " · current" } else { "" });
-                            let leading = rsx! { Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } } };
+                            let leading = space_tile(is_current);
                             let target = s.clone();
                             rsx! {
                                 margin_ui::ListRow { key: "{s.id}", id: format!("space-row-{}", s.id), title: s.display_title().to_string(), subtitle, leading,
@@ -265,7 +282,7 @@ pub(super) fn SpacesDialog() -> Element {
                     Rows {
                         for s in active_spaces {
                             {
-                                let is_current = s.id == active_id;
+                                let is_current = is_shown(&s, &active_id);
                                 let id = s.id.clone();
                                 let title = s.display_title().to_string();
                                 let meta = format!(

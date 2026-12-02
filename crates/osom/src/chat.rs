@@ -175,7 +175,9 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
         c.error = None;
     }
     pending.set(Some(ChatLine::default()));
-    spawn(async move {
+    // The window's task, not the chat screen's: a phone's chat screen goes
+    // when you step back, and the reply must still land and free the chat.
+    spawn_forever(async move {
         let mut stopped = false;
         loop {
             let next = {
@@ -636,6 +638,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                             placeholder: format!("Ask about {name}…"),
                             multiline: true,
                             touch: phone,
+                            field_id: "osom-chat-field".to_string(),
                             send_id: "osom-chat-send".to_string(),
                             busy: busy(),
                             onstop: move |()| stop(ui),

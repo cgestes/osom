@@ -335,15 +335,29 @@ impl Ui {
     /// nowhere.
     pub(crate) fn start_over(mut self, place: Place) {
         let from = self.route();
-        self.router.history.set(History::new(Route::of(place)));
+        let route = Route::of(place);
+        // A phone's tabs start afresh too, on the tab the place belongs to.
+        self.router.tabs.set(Tabs { shown: PhoneTab::of(&route), parked: Default::default() });
+        self.router.history.set(History::new(route));
         self.router.motion.set(None);
         self.show_workspace();
         self.arrive(&from);
     }
 
-    /// Forget the steps behind and ahead, staying where the window is.
+    /// Show `route` in place of the current step, adding none: a new note
+    /// written as its pane closed opens as its page.
+    pub(crate) fn replace(mut self, route: Route) {
+        let from = self.route();
+        self.router.history.write().current = route;
+        self.arrive(&from);
+    }
+
+    /// Forget the steps behind and ahead, staying where the window is, and
+    /// those a phone's other tabs kept.
     pub(crate) fn forget_steps(mut self) {
         self.router.history.write().forget();
+        let shown = PhoneTab::of(&self.route());
+        self.router.tabs.set(Tabs { shown, parked: Default::default() });
     }
 
     /// On a phone, the page a move shows takes the screen.
@@ -384,14 +398,30 @@ pub(crate) fn use_forget_gone_topics(ui: Ui) {
         };
         let mut history = ui.router.history;
         // Most reloads lose no topic: look before copying the steps.
-        let gone = {
-            let h = history.peek();
-            !h.back.iter().chain(h.forward.iter()).all(keep)
-        };
-        if gone {
+        // A step behind or ahead at a gone topic (the one shown says it is gone).
+        let lost = |h: &History| !h.back.iter().chain(h.forward.iter()).all(keep);
+        if lost(&history.peek()) {
             let mut next = history.peek().clone();
             next.retain(keep);
             history.set(next);
+        }
+        // A phone's other tabs keep steps too; one at a gone topic starts afresh.
+        let mut tabs = ui.router.tabs;
+        let stale = |h: &History| lost(h) || !keep(&h.current);
+        if tabs.peek().parked.iter().flatten().any(|h| stale(h)) {
+            let mut next = tabs.peek().clone();
+            for (i, parked) in next.parked.iter_mut().enumerate() {
+                if let Some(h) = parked.as_mut()
+                    && stale(h)
+                {
+                    if keep(&h.current) {
+                        h.retain(keep);
+                    } else {
+                        *parked = Some(PhoneTab::ALL[i].start());
+                    }
+                }
+            }
+            tabs.set(next);
         }
     });
 }

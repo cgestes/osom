@@ -74,7 +74,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
         match (ui.pane)() {
         Pane::Doc(path) => rsx! { DocPane { key: "{path}", path } },
         Pane::Thread(key, title) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
-        Pane::NewNote(topic, n) => rsx! { NewNotePane { key: "{n}", topic } },
+        Pane::NewNote(topic, n) => rsx! { NewNotePane { key: "{n}", topic, n } },
         Pane::Chat(session) => {
             let key = model::session_key(&session);
             rsx! { TranscriptPane { key: "{key}", session_key: key, title: "Chat" } }

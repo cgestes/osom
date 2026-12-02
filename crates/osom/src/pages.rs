@@ -50,6 +50,9 @@ fn use_page(path: String) -> Signal<Option<Result<Page, String>>> {
     use_hook(move || {
         let Some(space) = ui.live().and_then(|l| l.space) else { return };
         spawn(async move {
+            // After any save of it on its way, as when the window just
+            // changed layout and the page's editor before saved as it closed.
+            margin_editor::page_settled(&path).await;
             opened.set(Some(space.read(&path).await));
         });
     });
@@ -70,7 +73,7 @@ pub(super) fn use_open_page(ui: Ui) -> Callback<String> {
 /// list's ticked items.
 pub(super) fn page_editor(ui: &Ui, page: Page, files: Option<Arc<dyn PageFiles>>, bar: HostBar, open_page: Callback<String>, options: NotebookOptions) -> Element {
     let files = files.or_else(|| ui.live().and_then(|live| live.space).map(|space| Arc::new(space) as Arc<dyn PageFiles>));
-    let source = files.map(|files| PageSource { path: page.path.clone(), files, etag: page.etag.clone(), naming: None });
+    let source = files.map(|files| PageSource { path: page.path.clone(), files, etag: page.etag.clone(), naming: None, named: None });
     let key = format!("{}@{}", page.path, page.etag.unwrap_or_default());
     source_editor(ui, &key, page.text, source, bar, open_page, options)
 }
@@ -244,28 +247,40 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
         None if ui.live().is_none() => Some(Ok(Vec::new())),
         None => fetched(),
     };
-    if (ui.phone)() {
+    // The conversation, a phone's or a Mac's: the same states, in each's look.
+    let phone = (ui.phone)();
+    let (list, quiet, style) = if phone {
+        ("flex flex-col gap-4", "py-6 text-heading text-faint", MessageStyle::Phone)
+    } else {
+        ("flex flex-col gap-3.5 max-w-[760px] pt-3.5", "py-6 text-faint", MessageStyle::Card)
+    };
+    let body = match turns {
+        None => rsx! { div { class: quiet, "Loading the conversation…" } },
+        Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
+        Some(Ok(turns)) => rsx! {
+            div { class: list,
+                if turns.is_empty() { div { class: if phone { quiet } else { EMPTY }, "No messages." } }
+                for (i, t) in turns.into_iter().enumerate() {
+                    {
+                        let at = display_at(&t);
+                        let at = if phone { clock_of(&at) } else { (!at.is_empty()).then_some(at) };
+                        rsx! {
+                            Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
+                                tools: t.tools, at, style, rich: rsx! { MarkdownView { text: t.text } } }
+                        }
+                    }
+                }
+            }
+        },
+    };
+    if phone {
         let open = telegram.map(|url| rsx! {
             margin_ui::BarButton { id: "transcript-open-telegram", label: "Open in Telegram", icon: Icon::Open, onclick: move |_| margin_runtime::open_url(&url) }
         });
+        // Room at the bottom for the tab bar floating over it.
         return rsx! {
             crate::phone::PaneBar { title, actions: open }
-            div { class: "flex-auto min-h-0 overflow-y-auto px-4 pt-3 pb-8 border-0 border-t border-solid border-line",
-                match turns {
-                    None => rsx! { div { class: "py-6 text-heading text-faint", "Loading the conversation…" } },
-                    Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
-                    Some(Ok(turns)) => rsx! {
-                        div { class: "flex flex-col gap-4",
-                            if turns.is_empty() { div { class: "py-6 text-heading text-faint", "No messages." } }
-                            for (i, t) in turns.into_iter().enumerate() {
-                                Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
-                                    tools: t.tools.clone(), at: clock_of(&display_at(&t)), style: MessageStyle::Phone,
-                                    rich: rsx! { MarkdownView { text: t.text } } }
-                            }
-                        }
-                    },
-                }
-            }
+            div { id: "phone-transcript", class: "flex-auto min-h-0 overflow-y-auto px-4 pt-3 pb-28 border-0 border-t border-solid border-line", {body} }
         };
     }
     rsx! {
@@ -279,25 +294,7 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
                     variant: Variant::Ghost, tip: url.clone(), onclick: move |_| margin_runtime::open_url(&url) }
             }
         }
-        match turns {
-            None => rsx! { div { class: "py-6 text-faint", "Loading the conversation…" } },
-            Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
-            Some(Ok(turns)) => rsx! {
-                div { class: "flex flex-col gap-3.5 max-w-[760px] pt-3.5",
-                    if turns.is_empty() { div { class: EMPTY, "No messages." } }
-                    for (i, t) in turns.into_iter().enumerate() {
-                        {
-                            let at = display_at(&t);
-                            rsx! {
-                                Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
-                                    tools: t.tools, at: (!at.is_empty()).then_some(at), style: MessageStyle::Card,
-                                    rich: rsx! { MarkdownView { text: t.text } } }
-                            }
-                        }
-                    }
-                }
-            },
-        }
+        {body}
     }
 }
 
@@ -371,7 +368,7 @@ mod tests {
         hub::block_on(space.sync()).unwrap();
         let read = hub::block_on(space.read(page)).unwrap();
         let watched = Watched { space: space.clone(), reads: Default::default(), writes: Default::default() };
-        let source = PageSource { path: page.into(), files: Arc::new(watched.clone()), etag: read.etag, naming: None };
+        let source = PageSource { path: page.into(), files: Arc::new(watched.clone()), etag: read.etag, naming: None, named: None };
         let options = NotebookOptions {
             comments: Comments::Agent(CommentAgent { alias: e.comment_agent.clone(), chat: Arc::new(e.zeroclaw()) }),
             ..Default::default()

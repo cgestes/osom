@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn TodayScreen() -> Element {
     let ui = use_context::<Ui>();
     let data = use_memo(move || ui.ws.read().as_ref().map(today_data));
-    let mut note = use_context::<Sheets>().note;
+    let sheets = use_context::<Sheets>();
     let Some(d) = data() else { return rsx! {} };
     let waiting = ui.unfiled_count();
     let to_file = ui.unfiled(3);
@@ -23,7 +23,7 @@ pub(super) fn TodayScreen() -> Element {
         Screen { id: "phone-today", refresh: true,
             bar: rsx! { Bar { scroll_title: "Today",
                 actions: rsx! {
-                    BarButton { id: "phone-new-note", label: "New note", icon: Icon::Pencil, disabled: !ui.can_write(), onclick: move |_| note.set(true) }
+                    BarButton { id: "phone-new-note", label: "New note", icon: Icon::Pencil, disabled: !ui.can_write(), onclick: move |_| sheets.open(PhoneSheet::Note) }
                     {settings_button(ui)}
                 } } },
             LargeTitle { eyebrow: d.label.clone(), title: "Today" }

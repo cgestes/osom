@@ -137,13 +137,27 @@ pub(super) fn RecentNotes(notes: Vec<NoteRow>) -> Element {
 /// save names it (`NoteDraft`), and the window reads it after each save, so
 /// the Notes tab lists it.
 #[component]
-pub(super) fn NewNotePane(topic: String) -> Element {
+pub(super) fn NewNotePane(topic: String, n: u64) -> Element {
     let ui = use_context::<Ui>();
     let open_page = use_open_page(ui);
+    // Whether this pane still shows. One closed with its note still to be
+    // written (the window changed layout, and a new pane took its step)
+    // turns that step into the note's page once it is written.
+    let open = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(true)));
+    use_drop({
+        let open = open.clone();
+        move || open.set(false)
+    });
     let source = use_hook(move || {
         let space = ui.live()?.space?;
         let draft = NoteDraft::new(space.clone(), &topic);
-        Some(PageSource::new_page(Arc::new(space) as Arc<dyn PageFiles>, Arc::new(move |text: String| draft.name(text))))
+        let step = Pane::NewNote(topic.clone(), n);
+        let named: margin_editor::Named = std::rc::Rc::new(move |path: String| {
+            if !open.get() && ui.route().pane == step {
+                ui.replace(Route { pane: Pane::Doc(path), ..ui.route() });
+            }
+        });
+        Some(PageSource::new_page(Arc::new(space) as Arc<dyn PageFiles>, Arc::new(move |text: String| draft.name(text))).when_named(named))
     });
     let phone = (ui.phone)();
     let onback = use_leave_pane(ui);

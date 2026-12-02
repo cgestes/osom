@@ -3345,7 +3345,7 @@ impl NoteStore for OnServer {
 /// A notebook in the Rich view showing `md`, the page at `path` of `files`
 /// read at version `etag`.
 fn on_server(md: &'static str, path: &str, files: impl PageFiles + 'static, etag: Option<&str>) -> DioxusDocument {
-    let source = PageSource { path: path.into(), files: std::sync::Arc::new(files), etag: etag.map(Into::into), naming: None };
+    let source = PageSource { path: path.into(), files: std::sync::Arc::new(files), etag: etag.map(Into::into), naming: None, named: None };
     open(VirtualDom::new_with_props(
         move |props: NotebookWithProps| notebook_view(md, NotebookOptions { store: Some(props.store), view: View::Rich, ..Default::default() }),
         NotebookWithProps { store: Store::new(OnServer(source)) },
@@ -3379,6 +3379,82 @@ fn typing_in_a_page_marks_it_edited_and_cmd_s_saves_it() {
     click(&mut doc, "note-title");
     commit_text(&mut doc, "Tyres");
     assert!(text(&doc, "mode-bar").contains("Edited"), "an edit of the title alone: {}", text(&doc, "mode-bar"));
+}
+
+/// `ServerPages` whose first write waits until the test opens the gate.
+struct Gated(ServerPages, std::sync::Arc<std::sync::Mutex<Option<futures_channel::oneshot::Receiver<()>>>>);
+
+impl PageFiles for Gated {
+    fn read(&self, path: String) -> margin_core::files::FileFuture<Result<Option<margin_core::files::Versioned>, String>> {
+        self.0.read(path)
+    }
+
+    fn write(&self, path: String, text: String, etag: Option<String>) -> margin_core::files::FileFuture<Result<Option<String>, margin_core::files::WriteError>> {
+        let gate = self.1.lock().unwrap().take();
+        let pages = self.0.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            pages.write(path, text, etag).await
+        })
+    }
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct ClosingProps {
+    store: Store,
+}
+
+/// A notebook on a page that the test closes (`Signal<bool>` in context).
+#[component]
+fn ClosingPage(store: Store) -> Element {
+    notebook_view("# Log\n\nTyres.", NotebookOptions { store: Some(store), view: View::Rich, ..Default::default() })
+}
+
+/// Closing a page while its save is on its way: the save still lands, and
+/// what was typed after it is written once it has.
+#[test]
+fn closing_a_page_during_its_save_keeps_the_save_and_what_followed() {
+    let pages = ServerPages::default();
+    let (open_gate, gate) = futures_channel::oneshot::channel();
+    let files = Gated(pages.clone(), std::sync::Arc::new(std::sync::Mutex::new(Some(gate))));
+    let source = PageSource { path: "car/log.md".into(), files: std::sync::Arc::new(files), etag: Some("1".into()), naming: None, named: None };
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: ClosingProps| {
+            let shown = use_context_provider(|| Signal::new(true));
+            rsx! { if shown() { ClosingPage { store: props.store } } }
+        },
+        ClosingProps { store: Store::new(OnServer(source)) },
+    ));
+    click(&mut doc, "note-body");
+    select(&doc, "note-body", ["Tyres.".len(); 2]);
+    commit_text(&mut doc, " Front left.");
+    click(&mut doc, "save-page");
+    assert!(text(&doc, "mode-bar").contains("Saving"), "{}", text(&doc, "mode-bar"));
+    click(&mut doc, "note-body");
+    select(&doc, "note-body", ["Tyres. Front left.".len(); 2]);
+    commit_text(&mut doc, " Rear too.");
+    assert!(text(&doc, "mode-bar").contains("Saving"), "still on its way: {}", text(&doc, "mode-bar"));
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<bool>>().set(false));
+    render(&mut doc);
+    assert!(!has(&doc, "note-body"), "the page is closed");
+    // Whoever opens the page next reads it once its saves have landed.
+    let saved = |p: &ServerPages| p.0.lock().unwrap().get("car/log.md").cloned();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None::<Option<String>>));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let (seen, pages) = (seen.clone(), pages.clone());
+        spawn(async move {
+            crate::page_settled("car/log.md").await;
+            *seen.lock().unwrap() = Some(saved(&pages));
+        });
+    });
+    settle(&mut doc, std::time::Duration::from_millis(300), |_| false);
+    assert!(seen.lock().unwrap().is_none(), "nothing has landed yet");
+    open_gate.send(()).unwrap();
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| seen.lock().unwrap().is_some());
+    assert_eq!(saved(&pages).as_deref(), Some("# Log\n\nTyres. Front left. Rear too."));
+    assert_eq!(seen.lock().unwrap().clone().flatten().as_deref(), Some("# Log\n\nTyres. Front left. Rear too."), "read after both saves");
 }
 
 /// `ServerPages`, and each file read or written through it, in order.

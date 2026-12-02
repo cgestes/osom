@@ -5,7 +5,8 @@ use crate::connection_settings::gateway_display_host;
 
 #[component]
 pub(super) fn SettingsSheet() -> Element {
-    let mut ui = use_context::<Ui>();
+    let ui = use_context::<Ui>();
+    let sheets = use_context::<Sheets>();
     let live = ui.live();
     let sync = ui.sync.read().clone();
     let paired = live.as_ref().is_some_and(Live::paired);
@@ -16,13 +17,13 @@ pub(super) fn SettingsSheet() -> Element {
     let host = live.as_ref().map(|l| gateway_display_host(&l.endpoints.zeroclaw));
     let then = move |f: fn(Ui)| {
         move |_| {
-            ui.settings_open.set(false);
+            sheets.close();
             f(ui);
         }
     };
     rsx! {
-        Sheet { id: "phone-settings-sheet", label: "Settings", title: "Settings", onclose: move |_| ui.settings_open.set(false),
-            actions: rsx! { BarButton { id: "phone-settings-done", label: "Done", text: "Done", primary: true, onclick: move |_| ui.settings_open.set(false) } },
+        Sheet { id: "phone-settings-sheet", label: "Settings", title: "Settings", onclose: move |_| sheets.close(),
+            actions: rsx! { BarButton { id: "phone-settings-done", label: "Done", text: "Done", primary: true, onclick: move |_| sheets.close() } },
             ListSection { title: "Space",
                 ListRow { id: "phone-settings-space", title: space, subtitle: agent.map_or_else(|| view.space_state.clone(), |a| format!("{} · @{a}", view.space_state)),
                     leading: rsx! { Tile { icon: Icon::Folder, hue: Hue::Ochre } }, onclick: then(Ui::open_spaces) }

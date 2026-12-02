@@ -27,7 +27,8 @@ fn sample() -> Workspace {
         snippet: snippet.into(),
         place: "Home › Car".into(),
         when: when.into(),
-        sort: sort.into(),
+        // The gateway's times carry their zone; these are the window's.
+        sort: dates::parse_time(sort).map(|t| dates::rfc3339(t - hub::local_tz_offset_secs(t))).unwrap(),
         messages: 4,
         unread,
         ..Default::default()
@@ -182,6 +183,21 @@ fn each_tab_keeps_its_steps_and_its_own_tap_returns_to_the_first() {
 }
 
 #[test]
+fn another_space_starts_every_tab_afresh() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    tap(&mut doc, "phone-tab-chat");
+    // What switching space does: the window starts over on Today.
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().start_over(Place::Today));
+    render(&mut doc);
+    settle_slide(&mut doc);
+    assert_eq!(margin_editor::testing::attribute(&doc, "phone-tab-today", "aria-selected").as_deref(), Some("true"), "the tab bar follows");
+    tap(&mut doc, "phone-tab-topics");
+    assert_eq!(route(&doc), Route::of(Place::Topics), "no step of the space before");
+}
+
+#[test]
 fn the_chat_tab_opens_on_the_general_conversation_with_every_chat_behind_it() {
     let mut doc = phone((390, 844), 1.0);
     tap(&mut doc, "phone-tab-chat");
@@ -195,6 +211,47 @@ fn the_chat_tab_opens_on_the_general_conversation_with_every_chat_behind_it() {
     let (topic, thread) = (chats.find("Mazda").unwrap(), chats.find("Car group").unwrap());
     assert!(topic < thread, "newest first: {chats}");
     assert!(chats.contains("Insurance options"));
+}
+
+#[test]
+fn a_reply_still_frees_the_chat_after_stepping_back_from_it() {
+    use margin_editor::testing::{click, commit_text, settle};
+    // An agent that takes the question and keeps quiet until it goes away.
+    let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent = format!("http://{}", quiet.local_addr().unwrap());
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(Some(Live { endpoints: Endpoints::new("home", &agent, "test"), space: None, zc: Arc::new(hub::ZeroClaw::new(&agent, Some("token".into()))) }));
+    });
+    render(&mut doc);
+    tap(&mut doc, "phone-tab-chat");
+    click(&mut doc, "osom-chat-field");
+    commit_text(&mut doc, "what's due?");
+    tap(&mut doc, "osom-chat-send");
+    assert!(text(&doc, "phone-chat").contains("Thinking…"), "the agent is answering");
+    // Back to the list of chats before it does: the chat screen goes.
+    tap(&mut doc, "phone-nav-back");
+    assert!(!has(&doc, "osom-chat-field"));
+    // The agent goes away: the turn ends in an error, if it is still running.
+    drop(quiet);
+    settle(&mut doc, Duration::from_secs(3), |_| false);
+    tap(&mut doc, "phone-chat-general");
+    let chat = text(&doc, "phone-chat");
+    assert!(!chat.contains("Thinking…") && !text(&doc, "phone-nav").contains("answering"), "the turn ended and freed the chat: {chat}");
+}
+
+#[test]
+fn a_transcripts_last_lines_clear_the_tab_bar() {
+    use margin_editor::testing::{bounds, id};
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().open(Pane::Thread("t1".into(), "Car group".into())));
+    render(&mut doc);
+    settle_slide(&mut doc);
+    let [_, tab_top, _, _] = bounds(&doc, "phone-tab-today");
+    let [_, top, _, height] = bounds(&doc, "phone-transcript");
+    let pad = f64::from(doc.inner.borrow().get_node(id(&doc, "phone-transcript")).unwrap().final_layout().padding.bottom);
+    assert!(top + height - pad <= tab_top, "scrolled to its end, the last line sits above the tabs: {pad} px of room, tabs at {tab_top}");
 }
 
 #[test]
@@ -466,6 +523,29 @@ fn the_topics_title_chooses_the_space_in_a_sheet() {
 }
 
 #[test]
+fn the_space_shown_is_the_current_one_whatever_the_case_of_its_id() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        // The Mac's copy keeps "Family"; the server lists "family".
+        ui.live.set(Some(Live { endpoints: Endpoints::new("Family", "http://127.0.0.1:1", "test"), space: None, zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.open_spaces();
+    });
+    // The window reads the gateway's list as it opens; the server's comes after.
+    margin_editor::testing::settle(&mut doc, Duration::from_millis(600), |_| false);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![
+            hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
+            hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
+        ]);
+    });
+    render(&mut doc);
+    assert!(text(&doc, "space-row-family").contains("current"), "{}", text(&doc, "space-row-family"));
+    assert!(!text(&doc, "space-row-personal").contains("current"));
+}
+
+#[test]
 fn on_a_phone_manage_spaces_lists_them_as_rows() {
     let mut doc = phone((390, 844), 1.0);
     doc.vdom.in_scope(ScopeId::APP, || {
@@ -600,6 +680,24 @@ fn a_code_blocks_tools_hang_under_it_on_a_phone_clear_of_its_code() {
     let [_, top, _, height] = bounds(&doc, &format!("code-block-{start}"));
     let [_, copy_top, _, _] = bounds(&doc, &format!("code-copy-{start}"));
     assert!(copy_top >= top + height, "the copy button is under the block: {copy_top} < {}", top + height);
+}
+
+#[test]
+fn a_new_note_written_as_the_window_changes_layout_opens_as_its_page() {
+    use margin_editor::testing::{commit_text, settle};
+    let (mut doc, _space) = phone_page("# Car\n", "car/README.md");
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().new_note("car"));
+    render(&mut doc);
+    settle_slide(&mut doc);
+    commit_text(&mut doc, "Tyre pressure");
+    // The window widens past a phone's: the panes take over, with a new
+    // pane for the note's step, and the phone's closes, saving the note.
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone.set(false));
+    render(&mut doc);
+    settle(&mut doc, Duration::from_secs(5), |doc| matches!(route(doc).pane, Pane::Doc(_)));
+    let Pane::Doc(path) = route(&doc).pane else { panic!("the note opens as its page: {:?}", route(&doc)) };
+    assert!(path.starts_with("car/notes/"), "{path}");
+    assert!(saved_page(&doc, &path).unwrap_or_default().contains("Tyre pressure"));
 }
 
 #[test]

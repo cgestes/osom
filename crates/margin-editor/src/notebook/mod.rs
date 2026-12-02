@@ -432,6 +432,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
             move || page::PageState { etag, saved_rev: *doc_rev.peek(), ..Default::default() }
         }),
         page: use_signal(move || page_source),
+        in_flight: use_signal(|| None),
     };
     // A link to a heading of this page (`#schedule`) opens there, once: the
     // anchor is spent on first use, so later edits don't jump back to it. A

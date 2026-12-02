@@ -379,8 +379,6 @@ struct Ui {
     connection_modal: Signal<bool>,
     /// Whether the window is a phone's (`phone::PhoneShell`).
     phone: Signal<bool>,
-    /// Whether the phone's Settings sheet is open.
-    settings_open: Signal<bool>,
     /// The model the window's agent answers with, as `(alias, model)`.
     agent_model: Signal<Option<(String, String)>>,
     /// Whether the New topic dialog is open on top of the window.
@@ -779,7 +777,6 @@ pub fn Shell(start: Start) -> Element {
         agent_model: use_signal(|| None),
         new_topic_modal: use_signal(|| false),
         phone: margin_runtime::form::use_phone(),
-        settings_open: use_signal(|| false),
         queued_ask: use_signal(|| None),
         link: use_signal(|| start.link.clone()),
         app_link: use_signal(|| start.link.as_ref().filter(|_| cfg!(target_arch = "wasm32")).map(Link::app_url)),
@@ -839,10 +836,18 @@ pub fn Shell(start: Start) -> Element {
         let mut chat = ui.chat;
         if chat.peek().session != session {
             // Stop any in-flight turn from the previous session so streamed chunks
-            // never bleed into the newly selected conversation.
+            // never bleed into the newly selected conversation. Its reply goes on
+            // on the server, so the copy kept here would miss it: forget it, and
+            // the conversation is read again when it opens.
+            let was_answering = ui.pending.peek().is_some();
             chat::stop(ui);
             let mut pending = ui.pending;
             pending.set(None);
+            if was_answering {
+                let left = model::session_key(&chat.peek().session);
+                let mut turns = ui.turns;
+                turns.write().remove(&left);
+            }
             let key = model::session_key(&session);
             let known = ui.turns.read().get(&key).cloned();
             let fetch = known.is_none() && !asked;
