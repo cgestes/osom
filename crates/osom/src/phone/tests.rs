@@ -278,6 +278,19 @@ fn settings_open_as_a_sheet_and_done_closes_it() {
     assert!(!has(&doc, "phone-settings-sheet"));
 }
 
+#[test]
+fn settings_offer_to_pair_the_device_they_run_on() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let agent = "http://127.0.0.1:9";
+        consume_context::<Ui>().live.set(Some(Live { endpoints: Endpoints::new("home", agent, "test"), space: None, zc: Arc::new(hub::ZeroClaw::new(agent, None)) }));
+    });
+    render(&mut doc);
+    tap(&mut doc, "phone-settings");
+    // The tests run on a Mac; the phone's layout also runs in a browser.
+    assert_eq!(text(&doc, "phone-settings-pair"), "Pair this Mac…");
+}
+
 /// A finger (or a mouse, for a wheel) at `x`, `y` on the phone.
 fn finger(doc: &DioxusDocument, x: f32, y: f32, buttons: blitz_traits::events::MouseEventButtons) -> blitz_traits::events::BlitzPointerEvent {
     let dom = doc.inner.borrow();

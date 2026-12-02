@@ -2,7 +2,7 @@
 //! ZeroClaw status, manual Refresh, Space management, and opens the Connection
 //! dialog on both native (macOS/iOS) and web.
 use super::*;
-use crate::connection_settings::gateway_display_host;
+use crate::connection_settings::{gateway_display_host, gateway_name};
 use margin_ui::{Align, MenuButton, MenuItem, MenuSeparator};
 
 /// Derived health dots and labels for the trigger pill and status menu rows.
@@ -109,7 +109,7 @@ pub(super) fn StatusMenu() -> Element {
                     {
                         // The space and its agent, then the gateway that serves them.
                         let host = gateway_display_host(&l.endpoints.zeroclaw);
-                        let gateway_name = host.split('.').next().unwrap_or(&host).to_owned();
+                        let gateway_name = gateway_name(&l.endpoints.zeroclaw);
                         let space_title = ui.active_space_title();
                         let space_name = if l.endpoints.space.is_empty() {
                             "No space".to_string()

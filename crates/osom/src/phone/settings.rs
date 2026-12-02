@@ -1,7 +1,7 @@
 //! Settings on a phone, as a sheet over the screen: the space, the gateway
 //! and how the app looks. On a Mac, the title bar's status menu holds them.
 use super::*;
-use crate::connection_settings::gateway_display_host;
+use crate::connection_settings::{device_noun, gateway_display_host};
 
 #[component]
 pub(super) fn SettingsSheet() -> Element {
@@ -32,7 +32,7 @@ pub(super) fn SettingsSheet() -> Element {
                 ListRow { id: "phone-settings-gateway", title: "Gateway", trailing: host.unwrap_or_else(|| "Not set".into()), onclick: then(Ui::open_connection) }
                 ListRow { title: "Status", trailing: view.summary.clone() }
                 if live.is_some() && !paired {
-                    ListRow { title: "Pair this iPhone…", tone: Tone::Accent, onclick: then(Ui::open_connection) }
+                    ListRow { id: "phone-settings-pair", title: format!("Pair {}…", device_noun()), tone: Tone::Accent, onclick: then(Ui::open_connection) }
                 }
                 ListRow { id: "phone-settings-refresh", title: "Refresh now", tone: Tone::Accent, chevron: false,
                     onclick: then(Ui::refresh_all) }

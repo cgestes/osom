@@ -95,11 +95,7 @@ pub fn short_label(dns: &str, host_name: &str) -> String {
     if !trimmed.is_empty() {
         return trimmed.to_owned();
     }
-    dns.trim_end_matches('.')
-        .split('.')
-        .next()
-        .unwrap_or(dns)
-        .to_owned()
+    crate::short_host(dns)
 }
 
 pub fn parse_serve_urls(bytes: &[u8]) -> Vec<(String, String)> {

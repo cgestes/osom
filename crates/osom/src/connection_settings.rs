@@ -43,6 +43,14 @@ pub(super) fn gateway_display_host(url: &str) -> String {
     host(url)
 }
 
+/// A gateway's short name: `box :8443`, `127.0.0.1 :18845`, or the page's
+/// own server's (`osom :8444`).
+pub(super) fn gateway_name(url: &str) -> String {
+    let h = gateway_display_host(url);
+    // The page's own server comes back as the page's whole host: cut it too.
+    if url.starts_with('/') { host(&h) } else { h }
+}
+
 fn display_gateway_name(active_url: &str, verified: Option<&DiscoveredGateway>) -> String {
     if let Some(v) = verified
         && !v.name.trim().is_empty()
@@ -52,9 +60,7 @@ fn display_gateway_name(active_url: &str, verified: Option<&DiscoveredGateway>) 
     if active_url.is_empty() {
         return "Not connected".into();
     }
-    let h = gateway_display_host(active_url);
-    // The page's own server comes back as the page's whole host: cut it too.
-    if active_url.starts_with('/') { host(&h) } else { h }
+    gateway_name(active_url)
 }
 
 /// How the current gateway's line reads: its URL in mono, cut anywhere;
@@ -107,7 +113,7 @@ fn scan_badge(scan: &ScanState, count: usize) -> (String, Tone) {
 }
 
 /// How the dialog names the device it runs on.
-fn device_noun() -> &'static str {
+pub(super) fn device_noun() -> &'static str {
     if cfg!(target_arch = "wasm32") {
         "this browser"
     } else if cfg!(target_os = "ios") {
@@ -966,8 +972,7 @@ fn UsedBefore(gateways: Vec<String>, scanned: bool, onselect: EventHandler<Strin
             margin_ui::ListSection { id: "osom-used-before", title: "Used before",
                 for url in gateways {
                     {
-                        let host = gateway_display_host(&url);
-                        let name = host.split('.').next().unwrap_or(&host).to_owned();
+                        let name = gateway_name(&url);
                         let paired = Endpoints::has_token_for(&url);
                         let asking = confirming.read().as_deref() == Some(url.as_str());
                         let (switch_url, forget_url, ask_url) = (url.clone(), url.clone(), url.clone());
@@ -999,8 +1004,7 @@ fn UsedBefore(gateways: Vec<String>, scanned: bool, onselect: EventHandler<Strin
             div { class: "flex flex-col border border-solid border-line rounded-lg bg-surface overflow-hidden",
                 for url in gateways {
                     {
-                        let host = gateway_display_host(&url);
-                        let name = host.split('.').next().unwrap_or(&host).to_owned();
+                        let name = gateway_name(&url);
                         let paired = Endpoints::has_token_for(&url);
                         let asking = confirming.read().as_deref() == Some(url.as_str());
                         let (switch_url, forget_url) = (url.clone(), url.clone());
@@ -1381,5 +1385,7 @@ mod tests {
         assert_eq!(display_gateway_name("https://box.tail0.ts.net:8444", None), "box :8444");
         assert_eq!(display_gateway_name("http://127.0.0.1:18845", None), "127.0.0.1 :18845");
         assert_eq!(display_gateway_name("", None), "Not connected");
+        // The name in Used before and the status menu.
+        assert_eq!(gateway_name("http://127.0.0.1:18845"), "127.0.0.1 :18845");
     }
 }

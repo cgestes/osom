@@ -1123,7 +1123,7 @@ fn host(url: &str) -> String {
         Some(v6) => v6.split_once(']').map_or((v6, ""), |(h, p)| (h, p.trim_start_matches(':'))),
         None => hostport.split_once(':').unwrap_or((hostport, "")),
     };
-    let name = if host.parse::<std::net::IpAddr>().is_ok() { host } else { host.split('.').next().unwrap_or(host) };
+    let name = hub::discovery::short_host(host);
     if port.is_empty() { name.into() } else { format!("{name} :{port}") }
 }
 

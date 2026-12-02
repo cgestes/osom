@@ -5,7 +5,7 @@
 //! the bundled ones come from `osom-tailnet-hints` at install time).
 pub use osom_discovery::{
     Checked, DiscoverInfo, DiscoveredGateway, GatewayKind, Miss, TailnetDiscovery, TailscaleState, merge_gateways,
-    sort_checked, sort_gateways,
+    short_host, sort_checked, sort_gateways,
 };
 
 use crate::{Endpoints, Result, ZeroClaw, gateway_url, resolve_url, ws};
@@ -16,14 +16,14 @@ fn short_name_from_url(url: &str) -> String {
     if trimmed.starts_with('/') {
         #[cfg(target_arch = "wasm32")]
         if let Some(host) = crate::browser_origin_host() {
-            return host.split('.').next().unwrap_or(&host).to_owned();
+            return short_host(host.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok()).map_or(&host, |(h, _)| h));
         }
         return "This server".into();
     }
     reqwest::Url::parse(trimmed)
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
-        .map(|h| h.split('.').next().unwrap_or(&h).to_owned())
+        .map(|h| short_host(&h))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| trimmed.to_owned())
 }
@@ -413,6 +413,12 @@ fn verify_gateway_reads_discover_metadata_and_falls_back_to_health() {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gateway_checked_by_its_address_is_named_by_its_machine_or_its_whole_address() {
+        assert_eq!(short_name_from_url("https://box.tail0b.ts.net:8444/"), "box");
+        assert_eq!(short_name_from_url("http://127.0.0.1:18845"), "127.0.0.1");
+    }
 
     fn row(url: &str, kind: GatewayKind, also: &[&str]) -> DiscoveredGateway {
         DiscoveredGateway {

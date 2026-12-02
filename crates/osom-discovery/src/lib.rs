@@ -10,6 +10,17 @@ use std::time::Duration;
 pub mod tailscale;
 
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+
+/// A host's short name: a DNS name's first label (`box` for
+/// `box.tail0b.ts.net.`), an IP address whole (`127.0.0.1`, `fd7a::1`).
+pub fn short_host(host: &str) -> String {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        return bare.to_owned();
+    }
+    let dns = host.trim_end_matches('.');
+    dns.split('.').next().unwrap_or(dns).to_owned()
+}
 pub const MAX_DISCOVER_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +419,14 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn a_host_is_named_by_its_machine_or_its_whole_address() {
+        assert_eq!(short_host("box.tail0b.ts.net."), "box");
+        assert_eq!(short_host("localhost"), "localhost");
+        assert_eq!(short_host("127.0.0.1"), "127.0.0.1");
+        assert_eq!(short_host("[fd7a:115c::1]"), "fd7a:115c::1");
+    }
 
     fn found(url: &str, kind: GatewayKind, id: Option<&str>) -> DiscoveredGateway {
         DiscoveredGateway {
