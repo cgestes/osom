@@ -606,6 +606,16 @@ pub enum TelegramClaim {
     Failed { message: String },
 }
 
+/// An invite link to a bot ZeroClaw already runs: whoever opens it first in
+/// Telegram and taps Start can chat with the bot. `id` reads where it stands
+/// (as a [`TelegramClaim`]) or cancels it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelegramInvite {
+    pub id: String,
+    pub link: String,
+    pub expires_in: u64,
+}
+
 /// A Telegram group as the space's bots see it, from Telegram's `getChat`.
 /// Only its title leaves the gateway, never a bot's token.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

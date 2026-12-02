@@ -8,6 +8,8 @@ pub mod reminder_jobs;
 mod telegram;
 mod telegram_names;
 mod telegram_chat;
+// Add a person to a running bot with a one-time link.
+mod telegram_invite;
 mod tools;
 // The names of the groups a space's bots are in.
 mod telegram_chats;
@@ -31,12 +33,14 @@ pub use tools::serve_tools;
 
 type PendingSignIns = HashMap<(String, [u8; 32]), google::Flow>;
 type PendingClaims = HashMap<(String, [u8; 32]), telegram::Claim>;
+type PendingInvites = HashMap<String, telegram_invite::Invite>;
 
 #[derive(Clone)]
 pub struct Integrations {
     http: reqwest::Client,
     flows: Arc<Mutex<PendingSignIns>>,
     claims: Arc<Mutex<PendingClaims>>,
+    invites: Arc<Mutex<PendingInvites>>,
     changes: Arc<tokio::sync::Mutex<()>>,
     telegram_api: String,
     gws: std::path::PathBuf,
@@ -55,6 +59,7 @@ impl Default for Integrations {
                 .expect("HTTP client"),
             flows: Default::default(),
             claims: Default::default(),
+            invites: Default::default(),
             changes: Default::default(),
             telegram_api: "https://api.telegram.org".into(),
             gws: "gws".into(),
@@ -91,6 +96,18 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/claim/cancel",
             post(telegram::cancel_claim),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/invite",
+            post(telegram_invite::create),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/invite/{invite}",
+            get(telegram_invite::status),
+        )
+        .route(
+            "/api/spaces/{id}/connections/telegram/invite/{invite}/cancel",
+            post(telegram_invite::cancel),
         )
         .route(
             "/api/spaces/{id}/connections/telegram/chats",
@@ -204,6 +221,14 @@ async fn gateway(
             .as_u64()
             .and_then(|index| body.as_ref()?.get(index as usize));
         let message = match (path, error["code"].as_str()) {
+            (telegram_invite::INVITES, None)
+                if matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) =>
+            {
+                telegram_invite::OLD_ZEROCLAW
+            }
+            (telegram_invite::INVITES, Some("path_not_found")) => {
+                "ZeroClaw doesn't run this bot. Check that it is set up under [channels.telegram] in ZeroClaw's config.toml."
+            }
             ("/api/channels/bind", Some("validation_failed")) => {
                 "ZeroClaw could not authorize this Telegram identity. Check the channel’s peer group and blocked users."
             }

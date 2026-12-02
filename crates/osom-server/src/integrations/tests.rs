@@ -3,6 +3,7 @@ mod people_names;
 mod reconnect;
 mod reminder_jobs;
 mod telegram_chats;
+mod telegram_invite;
 mod telegram_test;
 
 use super::*;
@@ -53,6 +54,9 @@ struct Mock {
     cron: Arc<Mutex<Vec<Value>>>,
     /// ZeroClaw's conversations, as `GET /api/sessions` lists them.
     sessions: Arc<Mutex<Vec<Value>>>,
+    /// ZeroClaw's invites by id, as `GET /api/channels/invites/{id}` gives
+    /// each.
+    invites: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 impl Mock {
@@ -186,6 +190,18 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             }
             json!({"channel":channel,"saved":true})
         }
+        "/api/channels/invites" => telegram_invite::made(&m, &bytes),
+        _ if path.starts_with("/api/channels/invites/") => {
+            let id = &path["/api/channels/invites/".len()..];
+            let mut invites = m.invites.lock().unwrap();
+            match method {
+                Method::DELETE => json!({"cancelled": invites.remove(id).is_some()}),
+                _ => match invites.get(id) {
+                    Some(status) => status.clone(),
+                    None => return (StatusCode::NOT_FOUND, Json(json!({"code":"path_not_found"}))).into_response(),
+                },
+            }
+        }
         "/gmail/abc" => {
             json!({"payload":{"headers":[{"name":"Subject","value":"Plans"}],"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":"PGI-aGk8L2I-"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}})
         }
@@ -305,6 +321,7 @@ async fn fixture() -> Fixture {
         chats: Default::default(),
         cron: Default::default(),
         sessions: Default::default(),
+        invites: Default::default(),
     };
     m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1191,7 +1208,7 @@ async fn a_start_link_gives_the_bot_to_the_first_person_who_taps_start() {
     assert_eq!(f.request(claim, "device-b", None).await.1, "null", "another device has no Start link");
 
     // The bot now runs in ZeroClaw, which reads its messages: a second
-    // person is added by username instead.
+    // person is invited through ZeroClaw instead (`telegram_invite`).
     assert_eq!(f.request(claim, "device-a", Some(json!({"token": TOKEN}))).await.0, 409);
 }
 

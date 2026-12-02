@@ -161,6 +161,12 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl ApiError {
+    pub(crate) fn status(&self) -> StatusCode {
+        self.0.status()
+    }
+}
+
 impl From<SpaceError> for ApiError {
     fn from(e: SpaceError) -> Self {
         Self(Box::new(error_response(&e)))

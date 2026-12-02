@@ -186,6 +186,18 @@ pub(super) async fn after_bind(
     Json(done)
 }
 
+/// Keep `name` for `peer`, just let in through an invite, beside the names
+/// of everyone the space's bots list.
+pub(super) async fn remember(state: &AppState, id: &str, device: &Token, peer: &str, name: TelegramName) {
+    if let Ok((agent, cfg)) = config_for(state, id, device).await {
+        let listed: BTreeSet<String> = telegram::inventory(&cfg, &agent, &Value::Null, &BTreeMap::new())
+            .into_iter()
+            .flat_map(|b| b.people)
+            .collect();
+        keep(&state.config, id, &listed, Names::from([(peer.to_owned(), name)]));
+    }
+}
+
 /// Mark the `bots` whose token the gateway can read in ZeroClaw's config
 /// (`tokens`, from `bot_api::bot_tokens`), so Show names asks for none.
 pub(super) fn mark_readable(tokens: &[(String, String)], bots: &mut [TelegramChannel]) {

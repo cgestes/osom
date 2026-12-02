@@ -199,7 +199,7 @@ fn BotRow(
     space_id: String,
     ontest: EventHandler<TelegramChannel>,
     onremove: EventHandler<TelegramChannelId>,
-    onaddperson: EventHandler<()>,
+    onaddperson: EventHandler<TelegramChannel>,
     onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     onlookup: EventHandler<(TelegramChannelId, Option<String>)>,
     /// The bot reads every message in its groups now.
@@ -443,7 +443,7 @@ pub(super) fn SpaceSettings(
                             BotRow { key: "{bot.channel}", bot, busy: busy(), gateway: ui.live, space_id: space.id.clone(),
                                 ontest: move |bot| wizard.set(Some(BotEntry::Test(bot))),
                                 onremove: move |channel| action.call(Action::RemoveBot(channel)),
-                                onaddperson: move |_| wizard.set(Some(BotEntry::Person)),
+                                onaddperson: move |bot| wizard.set(Some(BotEntry::Person(bot))),
                                 onremoveperson: move |(channel, person, name)| action.call(Action::RemovePerson(channel, person, name)),
                                 onlookup: move |(channel, token)| action.call(Action::LookUpNames(channel, token)),
                                 // The bot's own banner says so: only its bots are read again.

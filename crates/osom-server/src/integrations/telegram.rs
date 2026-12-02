@@ -776,12 +776,11 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
             };
             match bound {
                 Ok(Json(done)) => {
-                    let title = state.config.get().spaces.get(&id).map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone());
                     let _ = state
                         .integrations
                         .http
                         .post(format!("{api}/sendMessage"))
-                        .json(&json!({"chat_id": sender, "text": format!("Hi! I'm the assistant of {title} in Osom. Ask me anything here.")}))
+                        .json(&json!({"chat_id": sender, "text": greeting(&state, &id)}))
                         .send()
                         .await;
                     set(ClaimStage::Connected {
@@ -795,6 +794,12 @@ async fn watch_for_start(state: AppState, id: String, device: Token, token: Stri
             return;
         }
     }
+}
+
+/// What the space `id`'s bot says to someone just let in to chat with it.
+pub(super) fn greeting(state: &AppState, id: &str) -> String {
+    let title = state.config.get().spaces.get(id).map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
+    format!("Hi! I'm the assistant of {title} in Osom. Ask me anything here.")
 }
 
 /// The message of error `e`, for a step that finished in the background, or

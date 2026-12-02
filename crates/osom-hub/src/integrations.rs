@@ -61,6 +61,25 @@ impl ZeroClaw {
         self.connection_action(id, "telegram/claim/cancel", json!({})).await
     }
 
+    /// A one-time invite link to `channel`, a bot ZeroClaw already runs:
+    /// whoever opens it and taps Start can chat with the bot. No token or
+    /// username is needed.
+    pub async fn start_telegram_invite(&self, id: &str, channel: &TelegramChannelId) -> Result<TelegramInvite> {
+        let path = format!("/api/spaces/{}/connections/telegram/invite", encode(id));
+        self.send_json(Method::POST, &path, &json!({"channel": channel}), "Telegram invite link", None)
+            .await
+    }
+
+    /// Whether someone used the invite `invite`, and who.
+    pub async fn telegram_invite(&self, id: &str, invite: &str) -> Result<TelegramClaim> {
+        self.get(&format!("/api/spaces/{}/connections/telegram/invite/{}", encode(id), encode(invite)))
+            .await
+    }
+
+    pub async fn cancel_telegram_invite(&self, id: &str, invite: &str) -> Result<()> {
+        self.connection_action(id, &format!("telegram/invite/{}/cancel", encode(invite)), json!({})).await
+    }
+
     pub async fn telegram_health(&self, id: &str, channel: &TelegramChannelId) -> Result<TelegramHealth> {
         self.get(&format!(
             "/api/spaces/{}/connections/telegram/status?channel={}",

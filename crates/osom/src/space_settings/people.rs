@@ -15,7 +15,7 @@ pub(super) const NO_NAMES: &str =
 pub(super) fn BotPeople(
     bot: TelegramChannel,
     busy: bool,
-    onaddperson: EventHandler<()>,
+    onaddperson: EventHandler<TelegramChannel>,
     /// (channel, identity, the name shown)
     onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     /// (channel, the token pasted when the gateway can't read it): ask
@@ -27,6 +27,7 @@ pub(super) fn BotPeople(
     let mut token = use_signal(String::new);
     let bot_name = bot.display_name();
     let channel = bot.channel.clone();
+    let invited = bot.clone();
     let lookup_channel = channel.clone();
     let look_up = use_callback(move |()| {
         let text = token.peek().trim().to_owned();
@@ -76,7 +77,7 @@ pub(super) fn BotPeople(
                         } }
                 }
                 Button { label: format!("Let someone else chat with {bot_name}"), text: "Add a person", icon: Icon::Plus,
-                    variant: Variant::Ghost, disabled: busy, onclick: move |_| onaddperson.call(()) }
+                    variant: Variant::Ghost, disabled: busy, onclick: move |_| onaddperson.call(invited.clone()) }
                 if unnamed && !asking() {
                     Button { id: "telegram-show-names", label: format!("Show the names of {bot_name}'s Telegram IDs"), text: "Show names",
                         variant: Variant::Ghost, disabled: busy, onclick: show_names }
