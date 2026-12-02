@@ -208,20 +208,7 @@ async fn family_can_consent_with_its_own_web_client_and_refresh_without_a_shared
     let sibling = f.status("other", "device-a").await;
     assert!(sibling.google.is_none() && sibling.sign_in.is_none());
     assert_eq!(sibling.google_setup, Some(GoogleSetup::NeedsWebClient));
-    let grant = google::read_grant(&f.state.config, "family")
-        .unwrap()
-        .unwrap();
-    tools::dispatch(
-        &json!({"method":"tools/call", "params":{"name":"read_gmail","arguments":{"id":"abc"}}}),
-        &f.state.config,
-        "family",
-        "family",
-        &f.state.integrations,
-        &grant.tool_key,
-        &mut None,
-    )
-    .await
-    .unwrap();
+    f.call("read_gmail", json!({"id":"abc"})).await;
     assert!(
         f.provider
             .calls

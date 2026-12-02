@@ -10,6 +10,8 @@ use reqwest::{Client, RequestBuilder, Url};
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+mod calendar;
+
 #[derive(Clone)]
 pub(super) struct Endpoints {
     pub drive: String,
@@ -17,6 +19,7 @@ pub(super) struct Endpoints {
     pub docs: String,
     pub sheets: String,
     pub gmail: String,
+    pub calendar: String,
 }
 impl Default for Endpoints {
     fn default() -> Self {
@@ -26,6 +29,7 @@ impl Default for Endpoints {
             gmail: "https://gmail.googleapis.com/gmail/v1/users/me/messages".into(),
             docs: "https://docs.googleapis.com/v1/documents".into(),
             sheets: "https://sheets.googleapis.com/v4/spreadsheets".into(),
+            calendar: "https://www.googleapis.com/calendar/v3".into(),
         }
     }
 }
@@ -45,6 +49,12 @@ enum Tool {
     Sheet,
     CreateSheet,
     WriteCells,
+    Calendars,
+    Events,
+    Event,
+    CreateEvent,
+    UpdateEvent,
+    DeleteEvent,
 }
 use Tool::*;
 const TOOLS: &[Tool] = &[
@@ -59,13 +69,19 @@ const TOOLS: &[Tool] = &[
     Sheet,
     CreateSheet,
     WriteCells,
+    Calendars,
+    Events,
+    Event,
+    CreateEvent,
+    UpdateEvent,
+    DeleteEvent,
 ];
 
 impl Tool {
     /// The access the tool needs: any one of these services at this level.
     fn needs(self) -> &'static [(GoogleService, Access)] {
         use Access::{Read, Write};
-        use GoogleService::{Docs, Drive, Gmail, Sheets};
+        use GoogleService::{Calendar, Docs, Drive, Gmail, Sheets};
         match self {
             Search => &[(Drive, Read), (Docs, Read), (Sheets, Read)],
             File => &[(Drive, Read)],
@@ -75,6 +91,8 @@ impl Tool {
             CreateDoc | EditDoc => &[(Docs, Write)],
             Sheet => &[(Sheets, Read)],
             CreateSheet | WriteCells => &[(Sheets, Write)],
+            Calendars | Events | Event => &[(Calendar, Read)],
+            CreateEvent | UpdateEvent | DeleteEvent => &[(Calendar, Write)],
         }
     }
     fn allowed(self, a: GoogleAccess) -> bool {
@@ -155,6 +173,42 @@ impl Tool {
                 &["id", "range", "values"],
                 &[],
             ),
+            Calendars => (
+                "list_calendars",
+                "List the Google calendars this account sees, with their IDs, time zones and whether it can edit them.",
+                &[],
+                &["page_token"],
+            ),
+            Events => (
+                "search_events",
+                "List the events of a Google calendar from time_min, soonest first, recurring ones as each occurrence. Times are RFC 3339, such as 2026-12-02T00:00:00+01:00. Optionally stop at time_max or match text in query. read_event gives an event's description and guests.",
+                &["time_min"],
+                &["time_max", "query", "calendar_id", "page_token"],
+            ),
+            Event => (
+                "read_event",
+                "Read a Google Calendar event by ID.",
+                &["id"],
+                &["calendar_id"],
+            ),
+            CreateEvent => (
+                "create_event",
+                "Create an event from a Google Calendar event object: summary, start and end (dateTime with an offset, or date for all day), and optionally description, location, attendees and recurrence. Guests are not emailed.",
+                &["event"],
+                &["calendar_id"],
+            ),
+            UpdateEvent => (
+                "update_event",
+                "Change an event: only the fields in the Google Calendar event object given. Guests are not emailed.",
+                &["id", "event"],
+                &["calendar_id"],
+            ),
+            DeleteEvent => (
+                "delete_event",
+                "Delete an event by ID. Guests are not emailed.",
+                &["id"],
+                &["calendar_id"],
+            ),
         }
     }
     fn schema(self) -> Value {
@@ -163,6 +217,8 @@ impl Tool {
         for &key in required.iter().chain(optional.iter()) {
             let schema = match key {
                 "requests" => json!({"type":"array","items":{"type":"object"}}),
+                "event" => json!({"type":"object"}),
+                "calendar_id" => json!({"type":"string","description":"Defaults to the account's own calendar."}),
                 "values" => {
                     json!({"type":"array","items":{"type":"array","items":{"type":["string","number","boolean"]}}})
                 }
@@ -180,6 +236,30 @@ fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| format!("Missing {key}."))
 }
+/// `req` continuing from the `page_token` a previous page gave.
+fn paged(req: RequestBuilder, args: &Value) -> RequestBuilder {
+    match args["page_token"].as_str().filter(|p| !p.is_empty()) {
+        Some(token) => req.query(&[("pageToken", token)]),
+        None => req,
+    }
+}
+
+/// `s`, something the agent named (`what`), as one segment of a Google URL.
+fn segment<'a>(s: &'a str, what: &str) -> Result<&'a str, String> {
+    if s.is_empty() || s.len() > 1024 || matches!(s, "." | "..") || s.chars().any(char::is_control) {
+        return Err(format!("Invalid {what}."));
+    }
+    Ok(s)
+}
+
+/// The Google API at `base` with `segments` after it, each one segment
+/// however it is spelled.
+fn endpoint(base: &str, segments: &[&str]) -> Result<Url, String> {
+    let mut url = Url::parse(base).map_err(|_| "Invalid Google endpoint.")?;
+    url.path_segments_mut().map_err(|_| "Invalid Google endpoint.")?.extend(segments);
+    Ok(url)
+}
+
 fn file_id(s: &str) -> Result<&str, String> {
     if s.is_empty()
         || s.len() > 256
@@ -297,8 +377,12 @@ impl GoogleApi<'_> {
         Ok(read_body(response).await?)
     }
     async fn json(&self, req: RequestBuilder) -> Result<Value, GoogleError> {
-        serde_json::from_slice(&self.bytes(req).await?)
-            .map_err(|_| "Invalid response from Google.".into())
+        let body = self.bytes(req).await?;
+        // Google answers a deletion with no body.
+        if body.is_empty() {
+            return Ok(json!({}));
+        }
+        serde_json::from_slice(&body).map_err(|_| "Invalid response from Google.".into())
     }
     fn search_files(&self, args: &Value, access: GoogleAccess) -> RequestBuilder {
         let drive = &self.endpoints.drive;
@@ -318,7 +402,7 @@ impl GoogleApi<'_> {
             let formats: Vec<_> = typed.filter(|(_, on)| *on).map(|(mime, _)| format!("mimeType = '{mime}'")).collect();
             filters.push(format!("({})", formats.join(" or ")));
         }
-        let mut req = self.http.get(format!("{drive}/files")).query(&[
+        let req = self.http.get(format!("{drive}/files")).query(&[
             ("q", filters.join(" and ")),
             ("orderBy", "modifiedTime desc".into()),
             (
@@ -329,10 +413,7 @@ impl GoogleApi<'_> {
             ("supportsAllDrives", "true".into()),
             ("includeItemsFromAllDrives", "true".into()),
         ]);
-        if let Some(page) = args["page_token"].as_str() {
-            req = req.query(&[("pageToken", page)]);
-        }
-        req
+        paged(req, args)
     }
 
     async fn read_file(&self, id: &str, access: GoogleAccess) -> Result<Value, GoogleError> {
@@ -428,21 +509,20 @@ impl GoogleApi<'_> {
         } = self.endpoints;
         let id = || file_id(text(args, "id")?);
         let title = || text(args, "title");
-        let page = args["page_token"].as_str().unwrap_or("");
+        let cal = calendar::Calendar { http: self.http, base: &self.endpoints.calendar, args };
         let req = match tool {
+            Calendars => cal.list()?,
+            Events => cal.search()?,
+            Event => cal.read()?,
+            CreateEvent => cal.create()?,
+            UpdateEvent => cal.update()?,
+            DeleteEvent => cal.delete()?,
             Search => self.search_files(args, a),
             File => return self.read_file(id()?, a).await,
             Upload => self.upload_file(args, space).await?,
             Messages => {
                 let query = args["query"].as_str().unwrap_or("");
-                let mut request = self
-                    .http
-                    .get(gmail)
-                    .query(&[("q", query), ("maxResults", "40")]);
-                if !page.is_empty() {
-                    request = request.query(&[("pageToken", page)]);
-                }
-                request
+                paged(self.http.get(gmail).query(&[("q", query), ("maxResults", "40")]), args)
             }
             Message => {
                 let request = self
@@ -466,18 +546,12 @@ impl GoogleApi<'_> {
                 .post(sheets)
                 .json(&json!({"properties": {"title": title()?}})),
             Sheet | WriteCells => {
-                let mut url = Url::parse(&format!("{sheets}/{}", id()?))
-                    .map_err(|_| "Invalid Sheets endpoint.")?;
+                let id = id()?;
                 if tool == Sheet && args["range"].is_null() {
-                    self.http.get(url)
+                    self.http.get(endpoint(sheets, &[id])?)
                 } else {
-                    let range = text(args, "range")?;
-                    if matches!(range, "." | "..") {
-                        return Err("Invalid A1 range.".into());
-                    }
-                    url.path_segments_mut()
-                        .map_err(|_| "Invalid Sheets endpoint.")?
-                        .extend(["values", range]);
+                    let range = segment(text(args, "range")?, "A1 range")?;
+                    let url = endpoint(sheets, &[id, "values", range])?;
                     if tool == Sheet {
                         self.http.get(url)
                     } else {
@@ -594,7 +668,8 @@ pub(super) async fn dispatch(
     let result: Result<Value, String> = async {
         let resolved =
             ResolvedSpace::resolve(&config, &ws, space).ok_or("This space is unavailable.")?;
-        let can_retry = matches!(tool, Search | File | Messages | Message | Doc | Sheet);
+        // Only a tool that reads may be sent twice.
+        let can_retry = tool.needs().iter().all(|(_, level)| *level == Access::Read);
         for attempt in 0..2 {
             let access = bearer(service, store, &grant, cache).await?;
             let api = GoogleApi {

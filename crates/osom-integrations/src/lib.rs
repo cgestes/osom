@@ -17,13 +17,28 @@ pub enum Access {
     Write,
 }
 
+impl Access {
+    fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
+/// What a space's agent may do with each Google service. A service left
+/// off isn't written, so apps and saved grants from before it was added
+/// still read the rest.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GoogleAccess {
+    #[serde(skip_serializing_if = "Access::is_off")]
     pub drive: Access,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gmail: bool,
+    #[serde(skip_serializing_if = "Access::is_off")]
     pub docs: Access,
+    #[serde(skip_serializing_if = "Access::is_off")]
     pub sheets: Access,
+    #[serde(skip_serializing_if = "Access::is_off")]
+    pub calendar: Access,
 }
 
 /// Where the full name of a Google OAuth scope starts.
@@ -41,11 +56,12 @@ pub enum GoogleService {
     Gmail,
     Docs,
     Sheets,
+    Calendar,
 }
 
 impl GoogleService {
     /// In the order the apps list them.
-    pub const ALL: [Self; 4] = [Self::Drive, Self::Gmail, Self::Docs, Self::Sheets];
+    pub const ALL: [Self; 5] = [Self::Drive, Self::Gmail, Self::Docs, Self::Sheets, Self::Calendar];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -53,6 +69,7 @@ impl GoogleService {
             Self::Gmail => "Gmail",
             Self::Docs => "Google Docs",
             Self::Sheets => "Google Sheets",
+            Self::Calendar => "Google Calendar",
         }
     }
 
@@ -81,6 +98,7 @@ impl GoogleService {
             Self::Gmail => Access::Off,
             Self::Docs => access.docs,
             Self::Sheets => access.sheets,
+            Self::Calendar => access.calendar,
         }
     }
 
@@ -92,6 +110,7 @@ impl GoogleService {
             Self::Gmail => access.gmail = level != Access::Off,
             Self::Docs => access.docs = level,
             Self::Sheets => access.sheets = level,
+            Self::Calendar => access.calendar = level,
         }
     }
 
@@ -106,6 +125,9 @@ impl GoogleService {
             (Self::Docs, Access::Write) => &["documents"],
             (Self::Sheets, Access::Read) => &["spreadsheets.readonly"],
             (Self::Sheets, Access::Write) => &["spreadsheets"],
+            // Listing the calendars takes the read scope; `calendar.events` only reaches events.
+            (Self::Calendar, Access::Read) => &["calendar.readonly"],
+            (Self::Calendar, Access::Write) => &["calendar.readonly", "calendar.events"],
         }
     }
 
@@ -117,6 +139,7 @@ impl GoogleService {
             Self::Gmail => None,
             Self::Docs => Some(("Create and edit Docs", "Any document this Google account can edit.")),
             Self::Sheets => Some(("Create and edit Sheets", "Any spreadsheet this Google account can edit.")),
+            Self::Calendar => Some(("Create and edit events", "On any calendar this Google account can edit, deleting included. Guests aren’t emailed.")),
         }
     }
 
@@ -126,7 +149,7 @@ impl GoogleService {
         match self {
             Self::Docs => Some("application/vnd.google-apps.document"),
             Self::Sheets => Some("application/vnd.google-apps.spreadsheet"),
-            Self::Drive | Self::Gmail => None,
+            Self::Drive | Self::Gmail | Self::Calendar => None,
         }
     }
 
@@ -142,12 +165,13 @@ impl GoogleService {
             Self::Gmail => ("Gmail API", "gmail.googleapis.com"),
             Self::Docs => ("Google Docs API", "docs.googleapis.com"),
             Self::Sheets => ("Google Sheets API", "sheets.googleapis.com"),
+            Self::Calendar => ("Google Calendar API", "calendar-json.googleapis.com"),
         }
     }
 
     /// Its files are found through Drive's file list.
     fn in_drive(self) -> bool {
-        self != Self::Gmail
+        self == Self::Drive || self.drive_mime().is_some()
     }
 }
 
@@ -226,6 +250,7 @@ impl GoogleAccess {
             gmail: self.gmail || other.gmail,
             docs: self.docs.max(other.docs),
             sheets: self.sheets.max(other.sheets),
+            calendar: self.calendar.max(other.calendar),
         }
     }
 
@@ -293,8 +318,7 @@ impl GoogleAccount {
             }
         }
         list.sort_by_key(|p| {
-            let rank = SCOPE_ORDER.iter().position(|n| *n == p.name()).unwrap_or(SCOPE_ORDER.len());
-            (p.group(), rank, p.name().to_owned())
+            (p.group(), scope_rank(p.name()), p.name().to_owned())
         });
         let mut groups = Vec::<(PermissionGroup, Vec<GooglePermission>)>::new();
         for permission in list {
@@ -357,25 +381,27 @@ pub fn google_scope_purpose(name: &str) -> &'static str {
         "documents" => "Create and edit Docs",
         "spreadsheets.readonly" => "Read Sheets",
         "spreadsheets" => "Create and edit Sheets",
+        "calendar.readonly" => "See your calendars and their events",
+        "calendar.events" => "Create, edit and delete events",
         _ => "",
     }
 }
 
-/// The order permissions are listed in within a service: reading before
-/// changing.
-const SCOPE_ORDER: [&str; 11] = [
-    "drive.readonly",
-    "drive.metadata.readonly",
-    "drive.file",
-    "gmail.readonly",
-    "documents.readonly",
-    "documents",
-    "spreadsheets.readonly",
-    "spreadsheets",
-    "userinfo.email",
-    "userinfo.profile",
-    "openid",
-];
+/// Where a scope, by short name, is listed within its group: a service's
+/// reading scopes, then Drive's file list for Drive, then its changing
+/// ones; the account's in Google's order; any other after them.
+fn scope_rank(name: &str) -> usize {
+    let order: Vec<&str> = match google_scope_group(name) {
+        PermissionGroup::Service(service) => {
+            let reading = service.scopes(Access::Read).iter().copied();
+            let file_list = (service == GoogleService::Drive).then_some(DRIVE_LIST);
+            reading.chain(file_list).chain(service.scopes(Access::Write).iter().copied()).collect()
+        }
+        PermissionGroup::Account => vec!["userinfo.email", "userinfo.profile", "openid"],
+        PermissionGroup::Other => Vec::new(),
+    };
+    order.iter().position(|n| *n == name).unwrap_or(usize::MAX)
+}
 
 /// A scope's short name (`drive.readonly`), from Google's full name or a
 /// short one. `email` and `profile` are Google's shorthands for the
@@ -389,19 +415,15 @@ pub fn google_scope_name(scope: &str) -> &str {
 }
 
 /// Whether the scope `granted` allows what `needed` does: the same scope,
-/// or a broader one of the same service (`documents` covers
-/// `documents.readonly`, `drive.readonly` covers `drive.metadata.readonly`).
-/// By full or short name.
+/// or a broader one: a scope covers the ones its name begins
+/// (`documents` covers `documents.readonly`, `calendar` covers
+/// `calendar.events`), and `drive.readonly` covers
+/// `drive.metadata.readonly`. By full or short name.
 pub fn google_scope_covers(granted: &str, needed: &str) -> bool {
     let (granted, needed) = (google_scope_name(granted), google_scope_name(needed));
     granted == needed
-        || matches!(
-            (granted, needed),
-            ("documents", "documents.readonly")
-                | ("spreadsheets", "spreadsheets.readonly")
-                | ("drive.readonly", "drive.metadata.readonly")
-                | ("drive", "drive.readonly" | "drive.file" | "drive.metadata.readonly")
-        )
+        || needed.strip_prefix(granted).is_some_and(|rest| rest.starts_with('.'))
+        || (granted, needed) == ("drive.readonly", DRIVE_LIST)
 }
 
 /// Where a permission shows in a space's settings: under its service, the
@@ -426,15 +448,16 @@ impl PermissionGroup {
 
 /// Where a scope shows, by full or short name.
 pub fn google_scope_group(scope: &str) -> PermissionGroup {
-    let name = google_scope_name(scope);
-    match name.split('.').next().unwrap_or(name) {
-        "drive" => PermissionGroup::Service(GoogleService::Drive),
-        "gmail" => PermissionGroup::Service(GoogleService::Gmail),
-        "documents" => PermissionGroup::Service(GoogleService::Docs),
-        "spreadsheets" => PermissionGroup::Service(GoogleService::Sheets),
-        "userinfo" | "openid" => PermissionGroup::Account,
-        _ => PermissionGroup::Other,
+    let first = |name: &str| name.split('.').next().unwrap_or(name).to_owned();
+    let word = first(google_scope_name(scope));
+    if matches!(word.as_str(), "userinfo" | "openid") {
+        return PermissionGroup::Account;
     }
+    // The service whose own scopes begin with the same word.
+    GoogleService::ALL
+        .into_iter()
+        .find(|service| service.scopes(service.most()).iter().any(|own| first(own) == word))
+        .map_or(PermissionGroup::Other, PermissionGroup::Service)
 }
 
 /// Where one of a connected account's Google permissions stands.
@@ -864,13 +887,16 @@ mod tests {
 
     #[test]
     fn each_google_service_names_its_scopes_and_apis() {
-        let everything = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Write, sheets: Access::Read };
+        let everything = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Write, sheets: Access::Read, calendar: Access::Write };
         assert_eq!(
             everything.scope_names(),
-            ["userinfo.email", "drive.readonly", "drive.file", "gmail.readonly", "documents", "spreadsheets.readonly"]
+            ["userinfo.email", "drive.readonly", "drive.file", "gmail.readonly", "documents", "spreadsheets.readonly", "calendar.readonly", "calendar.events"]
         );
         assert_eq!(everything.scopes()[0], "https://www.googleapis.com/auth/userinfo.email");
-        assert_eq!(everything.apis().len(), 4);
+        assert_eq!(everything.apis().len(), 5);
+        let calendar = GoogleAccess { calendar: Access::Read, ..Default::default() };
+        assert_eq!(calendar.scope_names(), ["userinfo.email", "calendar.readonly"], "Calendar doesn't need Drive's file list");
+        assert_eq!(calendar.apis(), [("Google Calendar API", "calendar-json.googleapis.com")]);
         let sheets = GoogleAccess { sheets: Access::Write, ..Default::default() };
         assert_eq!(sheets.scope_names(), ["userinfo.email", "drive.metadata.readonly", "spreadsheets"]);
         assert_eq!(
@@ -920,15 +946,16 @@ mod tests {
             ("https://www.googleapis.com/auth/drive.metadata.readonly", Service(Drive), "drive.metadata.readonly"),
             ("https://www.googleapis.com/auth/documents", Service(Docs), "documents"),
             ("https://www.googleapis.com/auth/spreadsheets.readonly", Service(Sheets), "spreadsheets.readonly"),
+            ("https://www.googleapis.com/auth/calendar.events", Service(Calendar), "calendar.events"),
             ("email", Account, "userinfo.email"),
             ("openid", Account, "openid"),
-            ("https://www.googleapis.com/auth/calendar.readonly", Other, "calendar.readonly"),
+            ("https://www.googleapis.com/auth/tasks.readonly", Other, "tasks.readonly"),
         ] {
             assert_eq!((google_scope_group(scope), google_scope_name(scope)), (group, name), "{scope}");
         }
         let permission = |scope: &str| GooglePermission { scope: scope.into(), state: ScopeState::Granted };
         assert_eq!(permission("https://www.googleapis.com/auth/gmail.readonly").purpose(), "Search and read Gmail, without sending");
-        assert_eq!(permission("https://www.googleapis.com/auth/calendar.readonly").purpose(), "calendar.readonly", "an unknown scope shows its name");
+        assert_eq!(permission("https://www.googleapis.com/auth/tasks.readonly").purpose(), "tasks.readonly", "an unknown scope shows its name");
         assert!(!permission("openid").purpose().is_empty());
     }
 
@@ -993,6 +1020,16 @@ mod tests {
         );
         assert_eq!(older.ask_again(), None);
 
+        let shuffled = GoogleAccount {
+            scopes: Some(["drive.file", "calendar.events", "drive.metadata.readonly", "openid", "calendar.readonly", "drive.readonly", "email"].map(String::from).into()),
+            ..account.clone()
+        };
+        assert_eq!(
+            shown(&shuffled).iter().map(|line| line.split(' ').nth_back(1).unwrap()).collect::<Vec<_>>(),
+            ["drive.readonly", "drive.metadata.readonly", "drive.file", "gmail.readonly", "documents", "calendar.readonly", "calendar.events", "userinfo.email", "openid"],
+            "each service reads before it changes, Drive's file list between"
+        );
+
         let ended = GoogleAccount { scopes: Some(vec![]), ..account };
         assert!(shown(&ended).iter().all(|line| line.ends_with("Declined")));
         assert_eq!(ended.ask_again(), Some(ended.access), "after Google ends a sign-in, sign in again with what the space uses");
@@ -1000,15 +1037,29 @@ mod tests {
 
     #[test]
     fn each_service_keeps_the_level_its_granted_scopes_allow() {
-        let all = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Read, sheets: Access::Write };
+        let all = GoogleAccess { drive: Access::Write, gmail: true, docs: Access::Read, sheets: Access::Write, calendar: Access::Write };
         assert_eq!(all.granted_by(&all.scopes()), all);
-        let read_only = GoogleAccess { drive: Access::Read, sheets: Access::Read, ..Default::default() };
+        let read_only = GoogleAccess { drive: Access::Read, sheets: Access::Read, calendar: Access::Read, ..Default::default() };
         assert_eq!(all.granted_by(&read_only.scopes()), read_only, "a service granted only its read scope keeps read access");
-        assert_eq!(all.granted_by(&["drive.readonly", "spreadsheets.readonly"]), read_only, "short names count too");
+        assert_eq!(all.granted_by(&["drive.readonly", "spreadsheets.readonly", "calendar.readonly"]), read_only, "short names count too");
+        let calendar = GoogleAccess { calendar: Access::Write, ..Default::default() };
+        assert_eq!(calendar.granted_by(&["calendar"]), calendar, "Calendar's full scope covers both");
+        assert_eq!(calendar.granted_by(&["calendar.events"]), GoogleAccess::default(), "events alone can't list the calendars");
         let docs = GoogleAccess { docs: Access::Read, ..Default::default() };
         assert_eq!(docs.granted_by(&[format!("{GOOGLE_SCOPES}documents.readonly")]), GoogleAccess::default(), "without Drive, documents are found through Drive's file list");
         assert_eq!(docs.granted_by(&docs.scopes()), docs);
         assert_eq!(docs.union(GoogleAccess { docs: Access::Write, gmail: true, ..Default::default() }), GoogleAccess { docs: Access::Write, gmail: true, ..Default::default() });
+    }
+
+    #[test]
+    fn an_off_service_is_left_out_so_older_readers_still_read_the_rest() {
+        let before: GoogleAccess = serde_json::from_str(r#"{"drive":"read","gmail":true,"docs":"off","sheets":"write"}"#).unwrap();
+        assert_eq!(before.calendar, Access::Off);
+        assert_eq!(serde_json::to_value(before).unwrap(), serde_json::json!({"drive":"read","gmail":true,"sheets":"write"}), "an off service is left out");
+        assert_eq!(serde_json::to_value(GoogleAccess::default()).unwrap(), serde_json::json!({}));
+        let calendar = GoogleAccess { calendar: Access::Read, ..before };
+        assert_eq!(serde_json::to_value(calendar).unwrap()["calendar"], "read");
+        assert!(serde_json::from_str::<GoogleAccess>(r#"{"photos":"read"}"#).is_err(), "an unknown service is refused");
     }
 
     #[test]

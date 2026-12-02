@@ -1,3 +1,4 @@
+mod calendar;
 mod group_privacy;
 mod people_names;
 mod reconnect;
@@ -22,14 +23,19 @@ const ACCESS: GoogleAccess = GoogleAccess {
     gmail: true,
     docs: Access::Read,
     sheets: Access::Write,
+    calendar: Access::Off,
 };
 const TOKEN: &str = "12345:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const CONFIRM: &str = "/api/spaces/family/connections/google/confirm";
 
 struct Fixture {
     _tmp: tempfile::TempDir,
     app: Router,
     state: AppState,
     provider: Mock,
+    /// The access token the agents' Google tools keep between requests, as
+    /// the one process ZeroClaw starts for an agent does.
+    tokens: tokio::sync::Mutex<Option<tools::CachedToken>>,
 }
 
 type RecordedCall = (String, String, Vec<u8>);
@@ -277,6 +283,11 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
                         ..Default::default()
                     })
                     .join(" "),
+                    "calendar" => GoogleAccess::scopes(GoogleAccess {
+                        calendar: Access::Write,
+                        ..Default::default()
+                    })
+                    .join(" "),
                     _ => GoogleAccess::scopes(ACCESS).join(" "),
                 };
                 json!({"access_token":"fixture-access","refresh_token":"fixture-refresh","scope":scope})
@@ -288,6 +299,11 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
         }
         "/api/cron" if method == Method::GET => json!({"jobs": m.cron.lock().unwrap().clone()}),
         "/api/sessions" => json!({"sessions": m.sessions.lock().unwrap().clone()}),
+        // Google answers a deleted event with no body.
+        _ if path.starts_with("/calendar/") && method == Method::DELETE => {
+            assert_eq!(auth, "Bearer fixture-access");
+            return StatusCode::NO_CONTENT.into_response();
+        }
         "/api/cron" => reminder_jobs::added(&m, &bytes),
         _ if path.starts_with("/api/cron/") && method == Method::PATCH => reminder_jobs::patched(&m, &path["/api/cron/".len()..], &bytes),
         _ if path.starts_with("/api/cron/") && method == Method::DELETE => {
@@ -390,6 +406,7 @@ async fn fixture() -> Fixture {
                 docs: format!("{base}/docs"),
                 sheets: format!("{base}/sheets"),
                 upload: format!("{base}/upload"),
+                calendar: format!("{base}/calendar"),
             },
             ..Default::default()
         },
@@ -399,6 +416,7 @@ async fn fixture() -> Fixture {
         app: crate::router(state.clone()),
         state,
         provider: m,
+        tokens: Default::default(),
     }
 }
 
@@ -592,6 +610,53 @@ impl Fixture {
         assert_eq!(self.request(&callback, "", None).await.0, 400);
         (params["state"].clone(), params["code_challenge"].clone())
     }
+
+    /// Family signs in with Google (`code` says what the mock grants) and
+    /// confirms the account.
+    async fn connect_google(&self, code: &str, access: GoogleAccess) {
+        let (ticket, _) = self.signin(code, access).await;
+        assert_eq!(self.request(CONFIRM, "device-a", Some(json!({"ticket": ticket}))).await.0, 200);
+    }
+
+    /// The Google tools of `space`'s agent, started with tool key `key`,
+    /// answer the MCP request `req`.
+    async fn mcp_as(&self, space: &str, key: &str, req: Value) -> Result<Value, (i32, String)> {
+        let mut tokens = self.tokens.lock().await;
+        tools::dispatch(&req, &self.state.config, space, space, &self.state.integrations, key, &mut tokens).await
+    }
+
+    /// Family's agent, with the key its grant holds.
+    async fn mcp(&self, req: Value) -> Result<Value, (i32, String)> {
+        let key = google::read_grant(&self.state.config, "family").unwrap().unwrap().tool_key;
+        self.mcp_as("family", &key, req).await
+    }
+
+    /// Family's agent calls tool `name` with `args`: its result, or the
+    /// refusal of a tool the space hasn't got.
+    async fn try_call(&self, name: &str, args: Value) -> Result<Value, (i32, String)> {
+        self.mcp(json!({"method":"tools/call","params":{"name":name,"arguments":args}})).await
+    }
+
+    async fn call(&self, name: &str, args: Value) -> Value {
+        self.try_call(name, args).await.unwrap()
+    }
+
+    /// The names of the tools `space`'s agent has, started with `key`.
+    async fn tool_names_as(&self, space: &str, key: &str) -> Vec<String> {
+        let tools = self.mcp_as(space, key, json!({"method":"tools/list"})).await.unwrap();
+        tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+    }
+
+    /// The names of the tools family's agent has.
+    async fn tool_names(&self) -> Vec<String> {
+        let key = google::read_grant(&self.state.config, "family").unwrap().unwrap().tool_key;
+        self.tool_names_as("family", &key).await
+    }
+
+    /// The last request anything sent the mock: method, path and query, body.
+    fn last_call(&self) -> RecordedCall {
+        self.provider.calls.lock().unwrap().last().unwrap().clone()
+    }
 }
 
 #[tokio::test]
@@ -638,10 +703,9 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
         URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
     );
     let json = json!({"ticket":ticket});
-    let confirm = "/api/spaces/family/connections/google/confirm";
     assert!(f.status("family", "device-a").await.google.is_none());
     assert_eq!(
-        f.request(confirm, "device-b", Some(json.clone())).await.0,
+        f.request(CONFIRM, "device-b", Some(json.clone())).await.0,
         409
     );
     assert_eq!(
@@ -654,7 +718,7 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
         .0,
         409
     );
-    assert_eq!(f.request(confirm, "device-a", Some(json)).await.0, 200);
+    assert_eq!(f.request(CONFIRM, "device-a", Some(json)).await.0, 200);
     assert_eq!(
         f.status("family", "device-a").await.google.unwrap().access,
         ACCESS
@@ -704,22 +768,10 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
         assert!(!wire.contains(secret));
     }
 
-    let mut cache = None;
-    let service = &f.state.integrations;
-    let store = &f.state.config;
-    let list = json!({"method":"tools/list"});
-    let dispatch = |space: &'static str, key: String| {
-        let req = list.clone();
-        async move {
-            tools::dispatch(&req, store, space, space, service, &key, &mut None)
-                .await
-                .unwrap()["tools"]
-                .clone()
-        }
-    };
-    assert_eq!(dispatch("other", grant.tool_key.clone()).await, json!([]));
-    assert_eq!(dispatch("family", "wrong".into()).await, json!([]));
-    let found = dispatch("family", grant.tool_key.clone()).await.to_string();
+    assert!(f.tool_names_as("other", &grant.tool_key).await.is_empty());
+    assert!(f.tool_names_as("family", "wrong").await.is_empty());
+    let found = f.tool_names().await;
+    let has = |tool: &str| found.iter().any(|name| name == tool);
     for allowed in [
         "search_files",
         "upload_file",
@@ -728,10 +780,10 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
         "create_spreadsheet",
         "write_cells",
     ] {
-        assert!(found.contains(allowed));
+        assert!(has(allowed), "{allowed}");
     }
-    assert!(!found.contains("edit_document"));
-    assert!(!found.contains("send_gmail"));
+    assert!(!has("edit_document"));
+    assert!(!has("send_gmail"));
     for (name, args, expected) in [
         ("read_gmail", json!({"id":"abc"}), "/gmail/abc"),
         ("read_document", json!({"id":"doc"}), "/docs/doc"),
@@ -748,18 +800,7 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
             "/upload",
         ),
     ] {
-        let req = json!({"method":"tools/call","params":{"name":name,"arguments":args}});
-        let res = tools::dispatch(
-            &req,
-            store,
-            "family",
-            "family",
-            service,
-            &grant.tool_key,
-            &mut cache,
-        )
-        .await
-        .unwrap();
+        let res = f.call(name, args).await;
         assert_eq!(res["isError"], false, "{res}");
         if name == "read_gmail" {
             let email: Value =
@@ -767,42 +808,16 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
             assert_eq!(email["text"], "Hello");
             assert_eq!(email["headers"][0]["value"], "Plans");
         }
-        assert!(
-            f.provider
-                .calls
-                .lock()
-                .unwrap()
-                .last()
-                .unwrap()
-                .1
-                .starts_with(expected)
-        );
+        assert!(f.last_call().1.starts_with(expected), "{name}");
     }
-    assert!(
-        String::from_utf8(f.provider.calls.lock().unwrap().last().unwrap().2.clone())
-            .unwrap()
-            .contains("fixture upload")
-    );
-    let denied = json!({"method":"tools/call","params":{"name":"edit_document","arguments":{}}});
-    assert!(
-        tools::dispatch(
-            &denied,
-            store,
-            "family",
-            "family",
-            service,
-            &grant.tool_key,
-            &mut cache
-        )
-        .await
-        .is_err()
-    );
+    assert!(String::from_utf8(f.last_call().2).unwrap().contains("fixture upload"));
+    assert!(f.try_call("edit_document", json!({})).await.is_err());
     // A running agent must stop even if a disconnect was interrupted between
     // removing the agent's bundle and deleting the refresh token.
     let mut stale = f.provider.cfg.lock().unwrap().clone();
     stale["agents"]["family"]["mcp_bundles"] = json!(["local"]);
     std::fs::write(&f.provider.config_file, toml::to_string(&stale).unwrap()).unwrap();
-    assert_eq!(dispatch("family", grant.tool_key.clone()).await, json!([]));
+    assert!(f.tool_names_as("family", &grant.tool_key).await.is_empty());
     assert!(path.exists());
     assert_eq!(
         f.request(
@@ -815,7 +830,7 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
         200
     );
     assert!(!path.exists());
-    assert_eq!(dispatch("family", grant.tool_key).await, json!([]));
+    assert!(f.tool_names_as("family", &grant.tool_key).await.is_empty());
 }
 
 #[tokio::test]
@@ -994,21 +1009,7 @@ async fn document_editors_can_create_and_edit_and_revoked_tokens_never_replay_wr
         docs: Access::Write,
         ..Default::default()
     };
-    let (ticket, _) = f.signin("editor", access).await;
-    assert_eq!(
-        f.request(
-            "/api/spaces/family/connections/google/confirm",
-            "device-a",
-            Some(json!({"ticket":ticket}))
-        )
-        .await
-        .0,
-        200
-    );
-    let grant = google::read_grant(&f.state.config, "family")
-        .unwrap()
-        .unwrap();
-    let mut cache = None;
+    f.connect_google("editor", access).await;
     for (name, args, path, response) in [
         ("create_document", json!({"title":"Plan"}), "/docs", None),
         (
@@ -1041,18 +1042,7 @@ async fn document_editors_can_create_and_edit_and_revoked_tokens_never_replay_wr
         };
         let before = count();
         *f.provider.next_error.lock().unwrap() = response.map(|code| (path.to_owned(), code));
-        let req = json!({"method":"tools/call","params":{"name":name,"arguments":args}});
-        let result = tools::dispatch(
-            &req,
-            &f.state.config,
-            "family",
-            "family",
-            &f.state.integrations,
-            &grant.tool_key,
-            &mut cache,
-        )
-        .await
-        .unwrap();
+        let result = f.call(name, args).await;
         let retry_read = name == "read_document" && response.is_some();
         assert_eq!(
             result["isError"],
@@ -1084,8 +1074,7 @@ async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_go
     };
     assert_eq!((account.access, requested), (allowed, ACCESS));
     assert_eq!(ACCESS.declined(allowed), GoogleAccess { docs: Access::Read, sheets: Access::Write, ..Default::default() });
-    let confirm = "/api/spaces/family/connections/google/confirm";
-    assert_eq!(f.request(confirm, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
+    assert_eq!(f.request(CONFIRM, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
     assert_eq!(f.status("family", "device-a").await.google.unwrap().access, allowed);
 
     let narrow = "/api/spaces/family/connections/google/access";
@@ -1102,21 +1091,14 @@ async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_go
     assert_eq!(f.request(narrow, "device-a", Some(json!(GoogleAccess::default()))).await.0, 400);
     assert_eq!(f.request(narrow, "wrong", Some(json!(less))).await.0, 401);
 
-    let grant = google::read_grant(&f.state.config, "family").unwrap().unwrap();
-    let list = json!({"method":"tools/list"});
-    let tools = tools::dispatch(&list, &f.state.config, "family", "family", &f.state.integrations, &grant.tool_key, &mut None)
-        .await
-        .unwrap()["tools"]
-        .to_string();
-    assert!(tools.contains("search_files") && !tools.contains("read_gmail") && !tools.contains("upload_file"));
+    let tools = f.tool_names().await;
+    assert!(tools.contains(&"search_files".into()) && !tools.contains(&"read_gmail".into()) && !tools.contains(&"upload_file".into()));
 }
 
 #[tokio::test]
 async fn the_account_shows_the_scopes_google_granted_and_can_ask_google_again() {
     let f = fixture().await;
-    let (ticket, _) = f.signin("subset", ACCESS).await;
-    let confirm = "/api/spaces/family/connections/google/confirm";
-    assert_eq!(f.request(confirm, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
+    f.connect_google("subset", ACCESS).await;
     let allowed = GoogleAccess { drive: Access::Write, gmail: true, ..Default::default() };
     let account = f.status("family", "device-a").await.google.unwrap();
     assert_eq!(account.scopes, Some(allowed.scopes()), "the scopes Google granted at sign-in");
@@ -1156,9 +1138,7 @@ async fn the_account_shows_the_scopes_google_granted_and_can_ask_google_again() 
 #[tokio::test]
 async fn checking_with_google_holds_up_no_other_connection_change() {
     let f = fixture().await;
-    let (ticket, _) = f.signin("subset", ACCESS).await;
-    let confirm = "/api/spaces/family/connections/google/confirm";
-    assert_eq!(f.request(confirm, "device-a", Some(json!({"ticket":ticket}))).await.0, 200);
+    f.connect_google("subset", ACCESS).await;
     *f.provider.token_delay.lock().unwrap() = Duration::from_millis(600);
     let check = "/api/spaces/family/connections/google/check";
     let ((status, body), free) = tokio::join!(f.request(check, "device-a", Some(json!({}))), async {

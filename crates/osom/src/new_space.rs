@@ -621,7 +621,7 @@ pub(super) fn NewSpace(
         }
         Step::Google => (
             "Connect Google".into(),
-            "Optional. Let the agent search and read your Drive, Gmail, Docs and Sheets, and, if you allow it, make changes.".into(),
+            "Optional. Let the agent search and read your Drive, Gmail, Docs, Sheets and Calendar, and, if you allow it, make changes.".into(),
             match space.clone() {
                 Some(space) => rsx! {
                     ConnectGoogle { gateway, space, busy, onescape: escape,
@@ -874,8 +874,10 @@ mod tests {
         render(&mut doc);
         assert!(step_state(&doc, "Telegram: left for later"));
         let checked = |doc: &DioxusDocument, id: &str| attribute(doc, id, "aria-checked").as_deref() == Some("true");
-        for service in ["Drive", "Gmail", "Docs", "Sheets"] {
-            assert!(!checked(&doc, &format!("space-read-{service}")), "{service} starts off");
+        for service in hub::GoogleService::ALL {
+            let read = format!("space-read-{service:?}");
+            assert!(has(&doc, &read) && !checked(&doc, &read), "{service:?} is offered, off");
+            assert_eq!(has(&doc, &format!("space-write-{service:?}")), service.change().is_some(), "{service:?} changes");
         }
         assert!(disabled(&doc, "new-space-google-start"), "nothing to ask Google for yet");
         tap(&mut doc, "space-write-Docs");

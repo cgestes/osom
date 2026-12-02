@@ -9,6 +9,7 @@ fn service_icon(group: PermissionGroup) -> Icon {
         PermissionGroup::Service(GoogleService::Gmail) => Icon::Inbox,
         PermissionGroup::Service(GoogleService::Docs) => Icon::File,
         PermissionGroup::Service(GoogleService::Sheets) => Icon::Table,
+        PermissionGroup::Service(GoogleService::Calendar) => Icon::Calendar,
         PermissionGroup::Account => Icon::Person,
         PermissionGroup::Other => Icon::Link,
     }
