@@ -140,21 +140,30 @@ pub(super) fn RecentNotes(notes: Vec<NoteRow>) -> Element {
 pub(super) fn NewNotePane(topic: String, n: u64) -> Element {
     let ui = use_context::<Ui>();
     let open_page = use_open_page(ui);
-    // Whether this pane still shows. One closed with its note still to be
-    // written (the window changed layout, and a new pane took its step)
-    // turns that step into the note's page once it is written.
+    // Whether this pane still shows, and the path the note's first save gave
+    // it. Once the pane has closed and the note has its path, a window still
+    // at its step (it changed layout, and a new pane took the step) shows
+    // the note's page instead.
     let open = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(true)));
+    let path = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<String>)));
+    let step = Pane::NewNote(topic.clone(), n);
     use_drop({
-        let open = open.clone();
-        move || open.set(false)
+        let (open, path, step) = (open.clone(), path.clone(), step.clone());
+        move || {
+            open.set(false);
+            // Named while it showed: the window moves on after this drop.
+            if let Some(path) = path.borrow().clone() {
+                spawn_forever(async move { open_named(ui, &step, path) });
+            }
+        }
     });
     let source = use_hook(move || {
         let space = ui.live()?.space?;
         let draft = NoteDraft::new(space.clone(), &topic);
-        let step = Pane::NewNote(topic.clone(), n);
-        let named: margin_editor::Named = std::rc::Rc::new(move |path: String| {
-            if !open.get() && ui.route().pane == step {
-                ui.replace(Route { pane: Pane::Doc(path), ..ui.route() });
+        let named: margin_editor::Named = std::rc::Rc::new(move |named: String| {
+            *path.borrow_mut() = Some(named.clone());
+            if !open.get() {
+                open_named(ui, &step, named);
             }
         });
         Some(PageSource::new_page(Arc::new(space) as Arc<dyn PageFiles>, Arc::new(move |text: String| draft.name(text))).when_named(named))
@@ -170,6 +179,14 @@ pub(super) fn NewNotePane(topic: String, n: u64) -> Element {
         div { id: "new-note", class: if phone { PHONE_DOC } else { DOC_PANE }, onkeydown: router::keep_history_keys,
             {source_editor(&ui, "new-note", NEW_NOTE.into(), Some(source), bar, open_page, options)}
         }
+    }
+}
+
+/// A new note (its `step`) was written at `path`: a window still at that
+/// step shows the note's page.
+fn open_named(ui: Ui, step: &Pane, path: String) {
+    if ui.route().pane == *step {
+        ui.replace(Route { pane: Pane::Doc(path), ..ui.route() });
     }
 }
 

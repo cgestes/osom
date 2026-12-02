@@ -658,16 +658,18 @@ impl Writing {
     /// (`save_on_leave`): each thread anchored in the text being saved, its
     /// proposals as they stand; and the version of the file it replaces.
     /// `None` when there is nothing to write: the file was not read yet, a
-    /// save of it is under way, or there are no threads and no file.
+    /// save of it is under way, or there are no threads and no file. A new
+    /// page has no file yet: its threads are kept for the path its first
+    /// save gives it.
     pub(crate) fn comment_file_at_leave(&self) -> Option<(file::Sidecar, Option<String>)> {
         let (loaded, saving, etag) = {
             let f = self.discussion.file.peek();
             (f.loaded, f.saving, f.etag.clone())
         };
-        if !loaded || saving {
+        let page = self.page.peek().clone()?;
+        if page.named() && (!loaded || saving) {
             return None;
         }
-        let page = self.page.peek().clone().filter(PageSource::named)?;
         let out = self.comment_file(&page.path, true);
         (!out.threads.is_empty() || etag.is_some()).then_some((out, etag))
     }

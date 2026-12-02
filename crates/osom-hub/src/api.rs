@@ -172,7 +172,7 @@ impl SpaceApi {
                 return Ok(FileRead { bytes: None, commit });
             }
             let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-            if !(200..300).contains(&status) {
+            if status == 204 || !(200..300).contains(&status) {
                 return Err(format!("HTTP {status}: {}", String::from_utf8_lossy(&bytes).trim()));
             }
             Ok(FileRead { bytes: Some(bytes), commit })

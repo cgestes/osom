@@ -328,9 +328,9 @@ fn only_a_missing_answer_naming_its_commit_means_no_such_file() {
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let mut asked = Vec::new();
-        // This server's answer (204), an older one's (404), then a 404 that
-        // names no commit.
-        for (status, headers) in [("204 No Content", "X-Commit: c8\r\n"), ("404 Not Found", "X-Commit: c7\r\n"), ("404 Not Found", "")] {
+        // This server's answer (204), an older one's (404), then a 404 and a
+        // 204 that name no commit.
+        for (status, headers) in [("204 No Content", "X-Commit: c8\r\n"), ("404 Not Found", "X-Commit: c7\r\n"), ("404 Not Found", ""), ("204 No Content", "")] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 2048];
             let n = stream.read(&mut buf).unwrap_or(0);
@@ -346,6 +346,7 @@ fn only_a_missing_answer_naming_its_commit_means_no_such_file() {
     let absent = block_on(api.get_file("new.md", None)).unwrap();
     assert_eq!((absent.bytes, absent.commit.as_deref()), (None, Some("c7")), "an older server's 404");
     assert!(block_on(api.get_file("new.md", None)).is_err(), "a bare 404 is not an empty file");
+    assert!(block_on(api.get_file("new.md", None)).is_err(), "nor is a bare 204");
     let asked = server.join().unwrap();
     assert!(asked[0].contains("missing=ok"), "it asks for a quiet answer: {}", asked[0]);
 }

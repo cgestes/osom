@@ -3131,6 +3131,8 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
         "selecting Python should update the fence info: {}",
         markdown(&doc)
     );
+    // The caret is back in the code, not on the language's button.
+    assert_eq!(doc.inner.borrow().get_focussed_node_id(), Some(id(&doc, "note-body")), "a pick returns to the code");
     click(&mut doc, "undo");
     assert!(markdown(&doc).contains("```rust\nfn main() {}\n```"));
     // A typed language is kept to one word without fence characters: a
@@ -3145,6 +3147,7 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
     assert!(doc.inner.borrow().get_element_by_id("code-lang-menu").is_some());
     press(&mut doc, Key::Named(NamedKey::Escape), false);
     assert!(doc.inner.borrow().get_element_by_id("code-lang-menu").is_none());
+    assert_eq!(doc.inner.borrow().get_focussed_node_id(), Some(id(&doc, "note-body")), "Escape returns to the code");
     click(&mut doc, "live-mode");
 
     // 4. Smart URL paste onto selected text wraps it as `[selection](url)` in one undoable edit.
@@ -3562,6 +3565,109 @@ fn closing_a_new_page_while_its_comment_file_is_written_keeps_the_file() {
     let file = margin_core::comments::sidecar_path("car/notes/tyres.md");
     let saved = pages.0.lock().unwrap().get(&file).map(|t| margin_core::comments::Sidecar::parse(t).unwrap());
     assert_eq!(saved.map(|f| f.threads.len()), Some(1));
+}
+
+/// A new page written and commented on, then closed before anything lands:
+/// during its first save (with `more` typed after it), or with no save at
+/// all. Returns the server's pages, each path `named` was told with the
+/// page as the server had it then, and the page as read once
+/// `page_settled` (asked with the path's case changed) said it had landed.
+fn close_a_new_page(save: bool, more: &str) -> (ServerPages, Vec<(String, Option<String>)>, Option<String>) {
+    use std::sync::{Arc, Mutex};
+    let pages = ServerPages::default();
+    let (open_gate, gate) = futures_channel::oneshot::channel();
+    let files = Gated(pages.clone(), Arc::new(Mutex::new(Some(gate))));
+    let naming: Naming = Arc::new(|_text: String| -> margin_core::files::FileFuture<Result<String, margin_core::files::WriteError>> {
+        Box::pin(async { Ok("car/notes/tyres.md".to_string()) })
+    });
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let named: crate::Named = std::rc::Rc::new({
+        let (told, pages) = (told.clone(), pages.clone());
+        move |path: String| {
+            let now = pages.0.lock().unwrap().get(&path).cloned();
+            told.borrow_mut().push((path, now));
+        }
+    });
+    let agent = CommentAgent {
+        alias: "Claude".into(),
+        chat: Arc::new(margin_core::agent::Canned { reply: Box::new(|_: &margin_core::agent::Ask| "Noted.".into()), pause: None }),
+    };
+    let source = PageSource::new_page(Arc::new(files), naming).when_named(named);
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: PageWithAgentProps| {
+            let shown = use_context_provider(|| Signal::new(true));
+            rsx! { if shown() { NewPageWithAgent { store: props.store, agent: props.agent } } }
+        },
+        PageWithAgentProps { store: Store::new(OnServer(source)), agent },
+    ));
+    commit_text(&mut doc, "Tyres");
+    press(&mut doc, Key::Named(NamedKey::Enter), false);
+    commit_text(&mut doc, "Front left is low.");
+    comment_on(&mut doc, "Front left is low.", "Which garage?");
+    settle(&mut doc, std::time::Duration::from_secs(2), |doc| text(doc, "comments-pane").contains("Noted."));
+    if save {
+        click(&mut doc, "save-page");
+        assert!(text(&doc, "mode-bar").contains("Saving"), "{}", text(&doc, "mode-bar"));
+        if !more.is_empty() {
+            click(&mut doc, "note-body");
+            select(&doc, "note-body", ["Front left is low.".len(); 2]);
+            commit_text(&mut doc, more);
+        }
+    }
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<bool>>().set(false));
+    render(&mut doc);
+    assert!(!has(&doc, "note-body"), "the page is closed");
+    settle(&mut doc, std::time::Duration::from_millis(100), |_| false);
+    let seen = Arc::new(Mutex::new(None::<Option<String>>));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let (seen, pages) = (seen.clone(), pages.clone());
+        spawn(async move {
+            crate::page_settled("Car/Notes/Tyres.md").await;
+            *seen.lock().unwrap() = Some(pages.0.lock().unwrap().get("car/notes/tyres.md").cloned());
+        });
+    });
+    settle(&mut doc, std::time::Duration::from_millis(300), |_| false);
+    assert!(seen.lock().unwrap().is_none(), "the page waits for the write on its way");
+    open_gate.send(()).unwrap();
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| seen.lock().unwrap().is_some());
+    let seen = seen.lock().unwrap().clone().flatten();
+    let told = told.borrow().clone();
+    (pages, told, seen)
+}
+
+/// The comment file a new page's notebook left at `car/notes/tyres.md`.
+fn tyres_comments(pages: &ServerPages) -> Option<margin_core::comments::Sidecar> {
+    let file = margin_core::comments::sidecar_path("car/notes/tyres.md");
+    pages.0.lock().unwrap().get(&file).map(|t| margin_core::comments::Sidecar::parse(t).unwrap())
+}
+
+#[test]
+fn closing_a_new_page_during_its_first_save_writes_all_of_it_before_naming_it() {
+    let (pages, told, seen) = close_a_new_page(true, " Rear too.");
+    let page = pages.0.lock().unwrap().get("car/notes/tyres.md").cloned().unwrap();
+    assert!(page.contains("low. Rear too."), "{page}");
+    assert_eq!(told, [("car/notes/tyres.md".to_string(), Some(page.clone()))], "named once what followed is written");
+    assert_eq!(seen.as_deref(), Some(page.as_str()), "read after both writes");
+    let comments = tyres_comments(&pages).expect("the comment file");
+    assert_eq!((comments.page.as_str(), comments.threads.len()), ("car/notes/tyres.md", 1));
+}
+
+#[test]
+fn closing_a_new_page_during_its_first_save_keeps_its_comments() {
+    let (pages, told, _) = close_a_new_page(true, "");
+    assert_eq!(told.len(), 1);
+    let comments = tyres_comments(&pages).expect("the comment file");
+    assert_eq!((comments.page.as_str(), comments.threads.len()), ("car/notes/tyres.md", 1));
+    assert_eq!(comments.threads[0].anchor.exact, "Front left is low.");
+}
+
+#[test]
+fn leaving_a_new_page_before_its_first_save_keeps_its_comments() {
+    let (pages, told, seen) = close_a_new_page(false, "");
+    assert!(seen.is_some_and(|page| page.contains("Front left is low.")));
+    assert_eq!(told.len(), 1);
+    let comments = tyres_comments(&pages).expect("the comment file");
+    assert_eq!((comments.page.as_str(), comments.threads.len()), ("car/notes/tyres.md", 1));
 }
 
 /// `ServerPages`, and each file read or written through it, in order.

@@ -70,7 +70,8 @@ impl PartialEq for PageSource {
 }
 
 thread_local! {
-    /// The saves on their way, by page path, and who waits for them to land.
+    /// The saves on their way, by page path (case folded: the Mac's disk
+    /// ignores case), and who waits for them to land.
     static SAVING: std::cell::RefCell<std::collections::HashMap<String, (usize, Vec<futures_channel::oneshot::Sender<()>>)>> = Default::default();
 }
 
@@ -80,8 +81,9 @@ struct Saving(String);
 impl Saving {
     fn of(path: &str) -> Option<Self> {
         (!path.is_empty()).then(|| {
-            SAVING.with(|s| s.borrow_mut().entry(path.to_string()).or_default().0 += 1);
-            Self(path.to_string())
+            let key = path.to_lowercase();
+            SAVING.with(|s| s.borrow_mut().entry(key.clone()).or_default().0 += 1);
+            Self(key)
         })
     }
 }
@@ -108,7 +110,7 @@ impl Drop for Saving {
 pub async fn page_settled(path: &str) {
     let wait = SAVING.with(|s| {
         let mut s = s.borrow_mut();
-        let (count, waiting) = s.get_mut(path)?;
+        let (count, waiting) = s.get_mut(&path.to_lowercase())?;
         (*count > 0).then(|| {
             let (tx, rx) = futures_channel::oneshot::channel();
             waiting.push(tx);
@@ -136,10 +138,32 @@ pub struct PageState {
 }
 
 /// What a notebook closing during a save leaves to that save: the text
-/// typed since it began, and the comment file as it stands then.
+/// typed since it began, if any, and the comment file as it stands then.
 pub(crate) struct Leftover {
-    text: String,
+    text: Option<String>,
     comments: Option<(margin_core::comments::Sidecar, Option<String>)>,
+}
+
+impl Leftover {
+    /// Write it over the version of `path` a save just made (`etag`). The
+    /// comment file follows the text it describes, so it waits for it.
+    async fn write(self, files: &Arc<dyn PageFiles>, path: &str, etag: Option<String>) {
+        if let Some(text) = self.text
+            && files.write(path.to_owned(), text, etag).await.is_err()
+        {
+            return;
+        }
+        write_comments(files, path, self.comments).await;
+    }
+}
+
+/// Write a comment file kept as a notebook closed. A new page's was kept
+/// before the page had its path.
+async fn write_comments(files: &Arc<dyn PageFiles>, path: &str, comments: Option<(margin_core::comments::Sidecar, Option<String>)>) {
+    if let Some((mut sidecar, etag)) = comments {
+        sidecar.page = path.to_owned();
+        let _ = crate::comments::write_comment_file(files, path, &sidecar, etag).await;
+    }
 }
 
 /// A save on its way, shared with the task writing it: the `Leftover` to
@@ -185,24 +209,30 @@ impl Writing {
                 Some(name) => name(text.clone()).await,
                 None => Ok(path),
             };
+            // A new page has its path now: whoever opens it waits for this.
+            let _landing = naming.as_ref().and(path.as_ref().ok()).and_then(|path| Saving::of(path));
             let result = match path {
                 Ok(path) => files.write(path.clone(), text, etag).await.map(|etag| (path, etag)),
                 Err(e) => Err(e),
             };
-            if let (Ok((path, _)), true, Some(named)) = (&result, naming.is_some(), &named) {
-                named(path.clone());
-            }
-            // The notebook closed while this was on its way, typing more:
-            // write that over the version this save made.
+            let tell = |path: &str| {
+                if let (true, Some(named)) = (naming.is_some(), &named) {
+                    named(path.to_owned());
+                }
+            };
+            // The notebook closed while this was on its way: write what it
+            // left (the text typed since, the comment file) over the version
+            // this save made, and only then say where a new page is.
             let left = flight.0.borrow_mut().take();
             if let Some(left) = left {
-                if let Ok((path, etag)) = result
-                    && files.write(path.clone(), left.text, etag).await.is_ok()
-                    && let Some((sidecar, etag)) = left.comments
-                {
-                    let _ = crate::comments::write_comment_file(&files, &path, &sidecar, etag).await;
+                if let Ok((path, etag)) = result {
+                    left.write(&files, &path, etag).await;
+                    tell(&path);
                 }
                 return;
+            }
+            if let Ok((path, _)) = &result {
+                tell(path);
             }
             // Closed with nothing more: nothing left to show the outcome on.
             if state.try_peek().is_err() {
@@ -255,11 +285,11 @@ impl Writing {
         let state = self.page_state.peek().clone();
         let rev = *self.doc_rev.peek();
         if state.saving {
-            // The save on its way writes what was typed since, once it lands.
-            if rev != state.saving_rev
-                && let Some(flight) = self.in_flight.peek().as_ref()
-            {
-                *flight.0.borrow_mut() = Some(Leftover { text: self.contents.peek().clone(), comments: self.comment_file_at_leave() });
+            // The save on its way writes what was typed since and the comment
+            // file, once it lands: with the notebook gone, nothing else will.
+            if let Some(flight) = self.in_flight.peek().as_ref() {
+                let text = (rev != state.saving_rev).then(|| self.contents.peek().clone());
+                *flight.0.borrow_mut() = Some(Leftover { text, comments: self.comment_file_at_leave() });
             }
             return;
         }
@@ -277,14 +307,13 @@ impl Writing {
                 None => Ok(path),
             };
             let Ok(path) = path else { return };
+            let _landing = naming.as_ref().and_then(|_| Saving::of(&path));
             if files.write(path.clone(), text, state.etag).await.is_err() {
                 return;
             }
+            write_comments(&files, &path, comments).await;
             if let (true, Some(named)) = (naming.is_some(), &named) {
-                named(path.clone());
-            }
-            if let Some((sidecar, etag)) = comments {
-                let _ = crate::comments::write_comment_file(&files, &path, &sidecar, etag).await;
+                named(path);
             }
         });
     }

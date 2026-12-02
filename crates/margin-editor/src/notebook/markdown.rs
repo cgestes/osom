@@ -261,6 +261,8 @@ fn CodeBlockTools(
                     onescape: move |_| {
                         writing.close_code_lang_menu(start);
                     },
+                    // Both handlers return the caret to the code.
+                    return_focus: false,
                 }
             }
             Button {

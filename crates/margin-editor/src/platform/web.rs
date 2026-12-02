@@ -1032,7 +1032,8 @@ pub fn keep_caret_in_view(_doc: &mut Document, _id: NodeId) {}
 
 /// The nearest ancestor of `id` that scrolls up and down (`overflow-y`
 /// `auto` or `scroll`: an app's pane, the phone's page under its bars), or
-/// none when the window scrolls it.
+/// none when the window scrolls it. One that only scrolls sideways (a
+/// table's) is passed over.
 pub fn scroller_of(doc: &Document, id: NodeId) -> Option<NodeId> {
     let mut at = doc.get_node(id)?.parent;
     while let Some(node) = at.and_then(|i| doc.get_node(i)) {
@@ -1041,7 +1042,9 @@ pub fn scroller_of(doc: &Document, id: NodeId) -> Option<NodeId> {
             let overflow = style.get_property_value("overflow-y").ok()?;
             Some(matches!(overflow.as_str(), "auto" | "scroll"))
         };
-        if node.parent.is_some() && scrolls() == Some(true) {
+        // A sideways scroller computes as `overflow-y: auto` too.
+        let taller = node.element.scroll_height() > node.element.client_height();
+        if node.parent.is_some() && taller && scrolls() == Some(true) {
             return Some(node.id);
         }
         at = node.parent;

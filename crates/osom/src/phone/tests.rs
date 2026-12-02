@@ -160,6 +160,24 @@ fn a_topic_opens_over_the_list_and_back_returns_to_it() {
 }
 
 #[test]
+fn a_tab_left_at_a_topic_the_space_no_longer_has_starts_afresh() {
+    let mut doc = phone((390, 844), 1.0);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    tap(&mut doc, "phone-tab-today");
+    // The space is read again without the car.
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        let mut ws = sample();
+        ws.topics.retain(|t| t.id != "car");
+        ui.ws.set(Some(ws));
+    });
+    render(&mut doc);
+    tap(&mut doc, "phone-tab-topics");
+    assert_eq!(route(&doc), Route::of(Place::Topics), "Topics opens on its list, not the gone topic");
+}
+
+#[test]
 fn each_tab_keeps_its_steps_and_its_own_tap_returns_to_the_first() {
     let mut doc = phone((390, 844), 1.0);
     tap(&mut doc, "phone-tab-topics");
@@ -704,6 +722,24 @@ fn a_new_note_written_as_the_window_changes_layout_opens_as_its_page() {
 }
 
 #[test]
+fn a_new_note_saved_then_shown_in_the_other_layout_opens_as_its_page() {
+    use margin_editor::testing::{commit_text, settle};
+    let (mut doc, _space) = phone_page("# Car\n", "car/README.md");
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().new_note("car"));
+    render(&mut doc);
+    settle_slide(&mut doc);
+    commit_text(&mut doc, "Tyre pressure");
+    tap(&mut doc, "save-page");
+    settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "doc-bar").contains("Saved"));
+    assert!(matches!(route(&doc).pane, Pane::NewNote(..)), "a note saved stays in its pane");
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone.set(false));
+    render(&mut doc);
+    settle(&mut doc, Duration::from_secs(5), |doc| matches!(route(doc).pane, Pane::Doc(_)));
+    let Pane::Doc(path) = route(&doc).pane else { panic!("the note opens as its page: {:?}", route(&doc)) };
+    assert!(saved_page(&doc, &path).unwrap_or_default().contains("Tyre pressure"), "{path}");
+}
+
+#[test]
 fn typing_at_the_end_of_a_long_page_on_a_phone_keeps_the_caret_in_view() {
     use margin_editor::testing::{commit_text, id};
     let lines: String = (1..=60).map(|i| format!("Line {i}\n\n")).collect();
@@ -743,6 +779,37 @@ fn typing_at_the_end_of_a_long_page_on_a_mac_keeps_the_caret_in_view() {
     let field = doc.inner.borrow().get_focussed_node_id().unwrap();
     let rect = doc.inner.borrow().get_client_bounding_rect(field).unwrap();
     assert!(rect.y > 0.0 && rect.y < 700.0, "the caret's field is in the window: {}", rect.y);
+}
+
+#[test]
+fn typing_in_a_table_at_the_end_of_a_long_page_on_a_mac_keeps_the_caret_in_view() {
+    use margin_editor::testing::{click, commit_text, id, settle};
+    use osom_hub::{SpaceApi, spaces::Replica};
+    let lines: String = (1..=60).map(|i| format!("Line {i}\n\n")).collect();
+    let tmp = tempfile::tempdir().unwrap();
+    let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+    let page = format!("# Car\n\n{lines}## End\n\n| Part | Due |\n|---|---|\n| Tyres | May |\n| Oil | June |\n");
+    hub::block_on(space.write("car/README.md", &page, None)).unwrap();
+    let mut doc = phone((1200, 700), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.phone.set(false);
+        ui.live.set(Some(Live { endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"), space: Some(space.clone()), zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.go(Place::Topic("car".into()));
+        ui.open(Pane::Doc("car/README.md#end".into()));
+    });
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "cell-0-2-0"));
+    click(&mut doc, "cell-0-2-0");
+    // Back at the top, then a key in the table's last cell. The table
+    // scrolls sideways, not up and down: the pane is what moves.
+    let main = id(&doc, "osom-main");
+    doc.inner.borrow_mut().scroll_to(main, 0.0, 0.0, blitz_dom::ScrollBehavior::Instant);
+    render(&mut doc);
+    commit_text(&mut doc, "x");
+    let offset = doc.inner.borrow().get_node(main).unwrap().scroll_offset().y;
+    assert!(offset > 0.0, "the pane scrolled to the caret");
+    let rect = doc.inner.borrow().get_client_bounding_rect(id(&doc, "cell-0-2-0")).unwrap();
+    assert!(rect.y > 0.0 && rect.y < 700.0, "the cell is in the window: {}", rect.y);
 }
 
 #[test]

@@ -255,7 +255,9 @@ fn filter_items<'a>(items: &'a [ComboboxItem], query: &str) -> Vec<&'a ComboboxI
 /// The caller controls `open` (so a surface can enforce one open menu at a
 /// time) and passes the selectable `items`. Filtering, keyboard navigation
 /// (`ArrowUp`, `ArrowDown`, `Enter`, `Escape`) and search-input focus live
-/// inside this component.
+/// inside this component. Escape or a pick gives the focus back to the
+/// button, unless `return_focus` is false: the caller puts it somewhere
+/// itself (the editor's code-language picker returns the caret to the code).
 #[component]
 pub fn Combobox(
     label: String,
@@ -277,6 +279,7 @@ pub fn Combobox(
     #[props(default)] placeholder_id: Option<String>,
     #[props(default)] class: String,
     #[props(default)] menu_class: String,
+    #[props(default = true)] return_focus: bool,
 ) -> Element {
     let mut query = use_signal(String::new);
     let mut active_idx = use_signal(|| 0usize);
@@ -424,7 +427,9 @@ pub fn Combobox(
                                             if let Some(val) = option_values.get(clamped_active).cloned() {
                                                 reset_search();
                                                 onselect.call(val);
-                                                focus_trigger(trigger_handle);
+                                                if return_focus {
+                                                    focus_trigger(trigger_handle);
+                                                }
                                             }
                                         }
                                         Key::Named(NamedKey::Escape) => {
@@ -435,7 +440,9 @@ pub fn Combobox(
                                             } else {
                                                 ontoggle.call(false);
                                             }
-                                            focus_trigger(trigger_handle);
+                                            if return_focus {
+                                                focus_trigger(trigger_handle);
+                                            }
                                         }
                                         _ => {}
                                     }
@@ -483,7 +490,9 @@ pub fn Combobox(
                                         onclick: move |_| {
                                             reset_search();
                                             onselect.call(val.clone());
-                                            focus_trigger(trigger_handle);
+                                            if return_focus {
+                                                focus_trigger(trigger_handle);
+                                            }
                                         },
                                     }
                                 }

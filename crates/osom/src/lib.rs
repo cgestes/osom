@@ -504,7 +504,6 @@ impl Ui {
         self.save_layout();
     }
 
-    /// The current topic's title and chat context (or `None` when pinned to General).
     /// A place's name: Today, the Inbox's title, a topic's.
     fn place_title(&self, place: &Place) -> String {
         let ws = self.ws.read();
@@ -517,6 +516,7 @@ impl Ui {
         }
     }
 
+    /// The current topic's title and chat context (or `None` when pinned to General).
     fn topic_brief(&self) -> Option<(String, String)> {
         if (self.chat_scope)() == ChatScope::General {
             return None;
