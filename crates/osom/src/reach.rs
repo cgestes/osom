@@ -109,17 +109,57 @@ impl Ui {
     }
 }
 
-/// Ask whether the gateway answers each time the window is asked to, and,
-/// while it is down, again after a while or when the network changes.
-pub(crate) async fn follow(mut ui: Ui, mut kicks: watch::Receiver<u64>) {
+/// The hub's signs (`hub::reach::Sign`) as counts, for `follow`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Signs {
+    /// Calls that got no answer, and event streams lost.
+    no_answer: u64,
+    /// Event streams back.
+    answered: u64,
+}
+
+/// Count the hub's signs into `signs` while the returned value lives.
+pub(crate) fn listen(signs: Arc<watch::Sender<Signs>>) -> hub::reach::Listening {
+    hub::reach::listen(move |sign| {
+        signs.send_modify(|s| match sign {
+            hub::reach::Sign::NoAnswer => s.no_answer += 1,
+            hub::reach::Sign::Answered => s.answered += 1,
+        });
+    })
+}
+
+/// Ask whether the gateway answers each time the window is asked to, and
+/// on the hub's signs: while it answers, when a call gets no answer; while
+/// it is down, after a while, when the network changes, or when the
+/// space's event stream is back.
+pub(crate) async fn follow(mut ui: Ui, mut kicks: watch::Receiver<u64>, mut signs: watch::Receiver<Signs>) {
     let mut tries = 0;
     loop {
         if ui.reach.peek().trouble().is_some() {
-            wait_while_down(&mut kicks, backoff(tries)).await;
-        } else if kicks.changed().await.is_err() {
-            return;
+            wait_while_down(&mut kicks, &mut signs, backoff(tries)).await;
+        } else {
+            let seen = *signs.borrow_and_update();
+            let asked = async {
+                use futures_util::future::{Either, select};
+                loop {
+                    let (kicked, open) = match select(std::pin::pin!(kicks.changed()), std::pin::pin!(signs.changed())).await {
+                        Either::Left((r, _)) => (true, r.is_ok()),
+                        Either::Right((r, _)) => (false, r.is_ok()),
+                    };
+                    if !open {
+                        return false;
+                    }
+                    if kicked || signs.borrow_and_update().no_answer != seen.no_answer {
+                        return true;
+                    }
+                }
+            };
+            if !asked.await {
+                return;
+            }
         }
         kicks.borrow_and_update();
+        signs.borrow_and_update();
         let Some(live) = ui.live().filter(Live::paired) else {
             tries = 0;
             ui.reach.set(Reach::Up);
@@ -144,15 +184,17 @@ pub(crate) async fn follow(mut ui: Ui, mut kicks: watch::Receiver<u64>) {
     }
 }
 
-/// Wait `wait`, or less: until the window is asked to check, or this
-/// device's network changes.
-async fn wait_while_down(kicks: &mut watch::Receiver<u64>, wait: Duration) {
+/// Wait `wait`, or less: until the window is asked to check, this device's
+/// network changes, or the space's event stream is back. Calls that get no
+/// answer meanwhile are no news.
+async fn wait_while_down(kicks: &mut watch::Receiver<u64>, signs: &mut watch::Receiver<Signs>, wait: Duration) {
     let here = hub::reach::here().await;
+    let answered = signs.borrow().answered;
     let mut waited = Duration::ZERO;
     while waited < wait {
         hub::pause(LOOK).await;
         waited += LOOK;
-        if kicks.has_changed().unwrap_or(true) || hub::reach::here().await != here {
+        if kicks.has_changed().unwrap_or(true) || signs.borrow().answered != answered || hub::reach::here().await != here {
             return;
         }
     }
@@ -315,6 +357,32 @@ impl Ui {
     }
 }
 
+impl Ui {
+    /// Whether what only the gateway can do waits: it can't be used, for
+    /// more than its agent.
+    pub(crate) fn gateway_down(&self) -> bool {
+        self.reach.read().trouble().is_some_and(|t| *t != Trouble::AgentDown)
+    }
+}
+
+/// In place of what only the gateway can do or show (a space's
+/// connections, a new space, a topic's Telegram groups), while it can't be
+/// used: that it waits, and why. Nothing while it answers. `what` says what
+/// waits: "This space's connections show".
+#[component]
+pub(crate) fn NeedsGateway(what: String, #[props(default)] id: Option<String>) -> Element {
+    let ui = use_context::<Ui>();
+    if !ui.gateway_down() {
+        return rsx! {};
+    }
+    rsx! {
+        div { id: id.unwrap_or_else(|| "osom-needs-gateway".into()), class: "flex flex-col gap-3 p-3 border border-dashed border-line-strong rounded-lg",
+            div { class: "text-muted text-small", "{what} once the gateway answers." }
+            ReachCard { id: "osom-reach-needs" }
+        }
+    }
+}
+
 /// Why the gateway can't be used, what waits for it, and what to do: Try
 /// now, and the fix when Osom can take it. Nothing while it answers.
 #[component]
@@ -416,6 +484,51 @@ mod tests {
         render(&mut doc);
         assert!(text(&doc, "osom-status-trigger").contains("Back online"));
         assert!(!has(&doc, "osom-reach"), "nothing left to explain");
+    }
+
+    #[test]
+    fn a_spaces_connections_wait_for_the_gateway_and_are_read_again_once_it_answers() {
+        use std::sync::atomic::AtomicUsize;
+        let (up, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let server = {
+            let (up, asked) = (up.clone(), asked.clone());
+            serve(move |_, target, _| match target {
+                _ if !up.load(Ordering::Relaxed) => ("502 Bad Gateway", ""),
+                "/_osom/health" => ("200 OK", "ok"),
+                t if t.starts_with("/api/spaces/family/connections") => {
+                    asked.fetch_add(1, Ordering::Relaxed);
+                    ("500 Internal Server Error", r#"{"error":"not today"}"#)
+                }
+                t if t.starts_with("/api/spaces") => ("200 OK", r#"[{"id":"family","title":"Family","agent":"family","enabled":true}]"#),
+                _ => ("200 OK", "{}"),
+            })
+        };
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        failed_call(&mut doc, &server.url, "error sending request");
+        settle(&mut doc, Duration::from_secs(10), |doc| reach(doc).trouble().is_some());
+        // The dialog reads the list of spaces as it opens: the gateway
+        // being down, from this device's cache, which has none for it.
+        let family = vec![hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() }];
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.spaces.set(family.clone());
+            ui.spaces_modal.set(true);
+        });
+        render(&mut doc);
+        settle(&mut doc, Duration::from_secs(10), |doc| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.peek().is_empty()));
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(family));
+        render(&mut doc);
+        tap(&mut doc, "space-edit-family");
+        let waits = text(&doc, "space-needs-gateway");
+        assert!(waits.contains("This space's Telegram and Google settings show once the gateway answers."), "{waits}");
+        assert!(waits.contains("osom-server isn't running on 127.0.0.1"), "{waits}");
+
+        up.store(true, Ordering::Relaxed);
+        tap(&mut doc, "osom-reach-retry");
+        settle(&mut doc, Duration::from_secs(10), |doc| reach(doc) == Reach::Up && asked.load(Ordering::Relaxed) > 0);
+        render(&mut doc);
+        assert!(asked.load(Ordering::Relaxed) > 0, "the connections are read again");
+        assert!(!has(&doc, "space-needs-gateway"));
     }
 
     #[test]

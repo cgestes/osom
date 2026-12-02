@@ -50,7 +50,7 @@ use pages::*;
 use router::{HistoryButtons, PhoneTab, Route, Router, Way};
 use spaces_ui::*;
 use status_menu::*;
-use reach::{Reach, ReachCard};
+use reach::{NeedsGateway, Reach, ReachCard};
 use today::*;
 use topic::*;
 use margin_ui as ui;
@@ -736,6 +736,12 @@ pub fn Shell(start: Start) -> Element {
     let (request, refreshes) = use_hook(|| watch::channel(Reloads::default()));
     let (status_tx, statuses) = use_hook(|| watch::channel(hub::Status::default()));
     let (reach_tx, reach_kicks) = use_hook(|| watch::channel(0u64));
+    let (signs_tx, signs) = use_hook(|| {
+        let (tx, rx) = watch::channel(reach::Signs::default());
+        (Arc::new(tx), rx)
+    });
+    // The hub's signs of the gateway, while the window lives.
+    use_hook(|| std::rc::Rc::new(reach::listen(signs_tx.clone())));
     let saved = use_hook(SavedPaths::default);
     let changed = request.clone();
     let mut syncing = use_signal(|| None::<hub::SyncHandle>);
@@ -842,7 +848,7 @@ pub fn Shell(start: Start) -> Element {
     });
     use_future(move || ui.load_workspaces(refreshes.clone(), saved.clone()));
     use_future(move || ui.follow_sync(statuses.clone()));
-    use_future(move || reach::follow(ui, reach_kicks.clone()));
+    use_future(move || reach::follow(ui, reach_kicks.clone(), signs.clone()));
     // A link opens when its space is shown and read; it may switch spaces.
     use_effect(move || {
         let _ = (ui.link.read(), ui.live.read(), ui.spaces.read(), ui.ws.read());

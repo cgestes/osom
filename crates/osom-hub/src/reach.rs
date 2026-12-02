@@ -2,9 +2,53 @@
 //! does osom-server answer, does ZeroClaw behind it, does it still accept
 //! this device. When nothing answers, it looks from the device out: has it
 //! a network, is Tailscale on here, is the gateway's machine on the tailnet.
-use crate::{Reply, http_client, request_within};
+//!
+//! The hub's calls tell who [`listen`]s of the signs they see: a call that
+//! got no answer, the space's event stream lost or back. The app checks on
+//! them rather than wait for its own next call to fail.
+use crate::{Reply, http_client, send_within};
 use reqwest::Method;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+/// A sign of the gateway's connection, as the hub's calls see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    /// A call got no answer, or the space's event stream was lost.
+    NoAnswer,
+    /// The space's event stream is back.
+    Answered,
+}
+
+type Listener = Box<dyn Fn(Sign) + Send>;
+
+/// Who hears of the signs, by number.
+static LISTENERS: Mutex<Vec<(u64, Listener)>> = Mutex::new(Vec::new());
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Hear of each sign until the returned [`Listening`] drops.
+pub fn listen(listener: impl Fn(Sign) + Send + 'static) -> Listening {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).push((id, Box::new(listener)));
+    Listening(id)
+}
+
+/// A listener of the signs; dropping it stops it.
+pub struct Listening(u64);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// Tell the listeners of `sign`.
+pub(crate) fn sign(sign: Sign) {
+    for (_, listener) in LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        listener(sign);
+    }
+}
 
 /// What stands between this device and its gateway, nearest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,9 +83,10 @@ const WAIT: Duration = Duration::from_secs(4);
 pub async fn check(base: &str, token: Option<&str>) -> Option<Trouble> {
     let http = http_client();
     let base = base.trim_end_matches('/');
+    // Its own calls give no sign: a check that fails would ask for another.
     let ask = |url: String, token: Option<&str>| {
         let auth = token.map(|t| ("Authorization".to_string(), format!("Bearer {t}"))).into_iter().collect();
-        request_within(&http, Method::GET, url, auth, None, Some(WAIT))
+        send_within(&http, Method::GET, url, auth, None, Some(WAIT))
     };
     // osom-server's own answer is at the site's root, also for a browser
     // that reaches the gateway at `/_zeroclaw`.
@@ -284,6 +329,24 @@ mod tests {
         });
         assert_eq!(check_now(&format!("{base}/_zeroclaw"), None), None);
         assert_eq!(server.join().unwrap(), ["/_osom/health", "/_zeroclaw/health"]);
+    }
+
+    #[test]
+    fn a_call_that_gets_no_answer_is_a_sign() {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let listening = listen({
+            let seen = seen.clone();
+            move |sign| seen.lock().unwrap().push(sign)
+        });
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let zc = crate::ZeroClaw::new(&format!("http://127.0.0.1:{port}"), Some("tok".into()));
+        assert!(crate::block_on(zc.spaces()).is_err());
+        assert!(seen.lock().unwrap().contains(&Sign::NoAnswer));
+        // Once it stops listening, it hears no more.
+        drop(listening);
+        let heard = seen.lock().unwrap().len();
+        assert!(crate::block_on(zc.spaces()).is_err());
+        assert_eq!(seen.lock().unwrap().len(), heard);
     }
 
     #[test]

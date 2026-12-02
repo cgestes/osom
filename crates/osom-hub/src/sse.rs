@@ -88,6 +88,9 @@ fn subscribe_with_read_timeout(
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let mut backoff = Duration::from_secs(1);
+        // The stream was lost, and is not back yet: its return is a sign
+        // the gateway answers again (`reach`).
+        let mut lost = false;
         while !flag.load(Ordering::Relaxed) {
             let connected = crate::ws::block_on(async {
                 let Ok(mut resp) = client
@@ -102,6 +105,9 @@ fn subscribe_with_read_timeout(
                 if !resp.status().is_success() {
                     return false;
                 }
+                if std::mem::take(&mut lost) {
+                    crate::reach::sign(crate::reach::Sign::Answered);
+                }
                 let mut parser = Parser::default();
                 // Ends when the stream ends, fails, or stays silent too long.
                 while !flag.load(Ordering::Relaxed) {
@@ -114,6 +120,10 @@ fn subscribe_with_read_timeout(
             });
             if connected {
                 backoff = Duration::from_secs(1);
+            }
+            if !lost && !flag.load(Ordering::Relaxed) {
+                lost = true;
+                crate::reach::sign(crate::reach::Sign::NoAnswer);
             }
             sleep_cancelable(backoff, &flag);
             backoff = (backoff * 2).min(Duration::from_secs(30));

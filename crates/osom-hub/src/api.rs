@@ -91,6 +91,12 @@ pub struct SpaceApi {
     http: reqwest::Client,
 }
 
+/// A call that got no answer: why, and a sign of it (`reach`).
+fn no_answer(e: reqwest::Error) -> String {
+    crate::reach::sign(crate::reach::Sign::NoAnswer);
+    e.to_string()
+}
+
 fn client() -> reqwest::Client {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -142,7 +148,7 @@ impl SpaceApi {
         let query = since.map(|s| format!("?since={}", encode(s))).unwrap_or_default();
         let (http, url, bearer) = (self.http.clone(), self.url(&format!("/changes{query}")), self.bearer()?);
         ws::io(async move {
-            let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(|e| e.to_string())?;
+            let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(no_answer)?;
             let status = resp.status().as_u16();
             let body = resp.text().await.map_err(|e| e.to_string())?;
             if !(200..300).contains(&status) {
@@ -162,7 +168,7 @@ impl SpaceApi {
         let url = self.url(&format!("/file?path={}{at}&missing=ok", encode(path)));
         let (http, bearer) = (self.http.clone(), self.bearer()?);
         ws::io(async move {
-            let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(|e| e.to_string())?;
+            let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(no_answer)?;
             let status = resp.status().as_u16();
             let commit = resp.headers().get("x-commit").and_then(|v| v.to_str().ok()).map(str::to_string);
             // Only a 204 or a 404 naming its commit means "no such file": any
@@ -192,7 +198,7 @@ impl SpaceApi {
                 .body(body.to_string())
                 .send()
                 .await
-                .map_err(|e| SendError::Retry(e.to_string()))?;
+                .map_err(|e| SendError::Retry(no_answer(e)))?;
             let status = resp.status().as_u16();
             let text = resp.text().await.map_err(|e| SendError::Retry(e.to_string()))?;
             match status {
@@ -209,7 +215,7 @@ impl SpaceApi {
     pub async fn get_tree(&self) -> Result<Tree> {
         let (http, url, bearer) = (self.http.clone(), self.url("/tree"), self.bearer()?);
         ws::io(async move {
-            let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(|e| e.to_string())?;
+            let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(no_answer)?;
             let status = resp.status().as_u16();
             let body = resp.text().await.map_err(|e| e.to_string())?;
             if !(200..300).contains(&status) {

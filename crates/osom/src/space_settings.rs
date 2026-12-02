@@ -281,9 +281,12 @@ pub(super) fn SpaceSettings(
     let id = use_hook(|| space.id.clone());
     let resource_id = id.clone();
     let enabled = space.enabled;
+    // The connections are read again once the gateway answers again.
+    let down = use_memo(move || ui.gateway_down());
     let mut status = use_resource(move || {
         let live = ui.live();
         let id = resource_id.clone();
+        let _ = down();
         async move {
             if !enabled {
                 return Err("Restore this space to manage its connections.".into());
@@ -410,10 +413,12 @@ pub(super) fn SpaceSettings(
             },
         }
         div { class: SPACE_DIALOG_BODY,
-            if let Some((text, tone)) = notice() {
+            if let Some((text, tone)) = notice().filter(|_| !down()) {
                 Banner { text, tone }
             }
-            if space.enabled { match data {
+            if space.enabled && down() {
+                NeedsGateway { id: "space-needs-gateway", what: "This space's Telegram and Google settings show" }
+            } else if space.enabled { match data {
                 None => rsx! {
                     div { role: "status", class: PAGE_META, "Loading connections…" }
                 },

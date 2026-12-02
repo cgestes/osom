@@ -212,7 +212,7 @@ pub(super) fn LinkTelegramDialog(id: String, title: String, links: Vec<TelegramL
         }
     });
     let empty = choices.is_empty();
-    let unnamed = unnamed().map(|e| format!("Group names unavailable: {e}"));
+    let unnamed = unnamed().map(|e| if ui.gateway_down() { "Group names show once the gateway answers.".to_string() } else { format!("Group names unavailable: {e}") });
     rsx! {
         Dialog {
             id: "link-telegram-dialog",

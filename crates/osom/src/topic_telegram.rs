@@ -320,6 +320,7 @@ fn TelegramChatRow(
     ontest: EventHandler<String>,
     onunlink: EventHandler<String>,
 ) -> Element {
+    let ui = use_context::<Ui>();
     let chat = link.chat_id.clone();
     let url = model::group_link(&chat, None);
     rsx! {
@@ -373,9 +374,10 @@ fn TelegramChatRow(
                 Some(Ok(bot)) => rsx! {
                     div { id: "topic-telegram-tested-{chat}", role: "status", class: "mt-1 text-ok text-small/[1.45]", "Sent by {bot}. Look for it in Telegram." }
                 },
-                Some(Err(why)) => rsx! {
-                    div { id: "topic-telegram-tested-{chat}", role: "alert", class: "mt-1 text-alert text-small/[1.45]", "{why}" }
-                },
+                Some(Err(why)) => {
+                    let why = if ui.gateway_down() { "Not sent: the gateway can't be reached.".into() } else { why };
+                    rsx! { div { id: "topic-telegram-tested-{chat}", role: "alert", class: "mt-1 text-alert text-small/[1.45]", "{why}" } }
+                }
                 None => rsx! {},
             }
         }

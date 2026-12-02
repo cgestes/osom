@@ -296,6 +296,9 @@ pub(super) fn NewSpace(
 
     let draft = fields.get();
     let paired = gateway.read().as_ref().is_some_and(Live::paired);
+    // The gateway creates the space: while it can't be used, the last step
+    // says why instead of failing.
+    let down = try_use_context::<Ui>().is_some_and(|ui| ui.gateway_down());
     let current = step();
     let steps = Step::all(draft.import);
     let at = steps.iter().position(|s| *s == current).unwrap_or(0);
@@ -559,7 +562,9 @@ pub(super) fn NewSpace(
                         note: if draft.import { "Cloned by the gateway. A large repository takes a few minutes." } else { "With a README to start from." } }
                     Fact { name: "Agents", value: format!("@{} · @{}", draft.agent(), draft.review()) }
                 }
-                if let Some(message) = error() {
+                if paired && down {
+                    NeedsGateway { id: "new-space-needs-gateway", what: format!("{name} can be {}", if draft.import { "imported" } else { "created" }) }
+                } else if let Some(message) = error() {
                     Banner { id: "new-space-error", text: message, tone: Tone::Alert }
                 }
             },
@@ -571,7 +576,7 @@ pub(super) fn NewSpace(
                         (false, true) => "Import space",
                         (false, false) => "Create space",
                     },
-                    icon: Icon::Plus, variant: Variant::Primary, disabled: busy() || !paired || problem.is_some(),
+                    icon: Icon::Plus, variant: Variant::Primary, disabled: busy() || !paired || down || problem.is_some(),
                     onclick: move |_| create.call(()) }
             },
         ),
