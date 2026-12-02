@@ -254,16 +254,9 @@ impl LayoutPassState<'_> {
         // and laid out whole again.
         if inline_layout.ellipsis {
             inline_layout.ellipsis = false;
-            inline_layout.content_widths = None;
-            let doc = &mut *self.doc;
-            crate::layout::construct::build_inline_layout_into(
-                &doc.nodes,
-                &mut doc.layout_ctx,
-                &mut doc.font_ctx.lock().unwrap(),
-                &mut inline_layout,
-                scale,
-                node_id,
-            );
+            let mut cache = inline_layout.ellipsis_cache.take().expect("a cut text keeps its whole one");
+            cache.swap(&mut inline_layout);
+            inline_layout.ellipsis_cache = Some(cache);
         }
 
         let style = self.nodes[node_id].layout_style();
@@ -1194,7 +1187,8 @@ impl crate::BaseDocument {
     /// when the inline context `node_id` asks for an ellipsis at its end and its line overflows
     /// `limit` (in scaled pixels), lay out the start of its text that fits with "…" after it.
     /// Only for one left-to-right line in one style: a root whose children are all text, with no
-    /// pseudo-element or list marker. The next layout of the node builds its text whole again.
+    /// pseudo-element or list marker. The whole text waits in `ellipsis_cache` for the next layout
+    /// of the node, and the cut one for the next cut to the same box.
     fn ellipsize(&mut self, node_id: NodeId, inline_layout: &mut crate::node::TextLayout, limit: f32, width: f32) {
         use style::values::computed::Overflow as StyloOverflow;
         use style::values::specified::text::TextOverflowSide;
@@ -1217,20 +1211,34 @@ impl crate::BaseDocument {
         if !plain || layout.is_rtl() || layout.len() != 1 || layout.width() <= limit + 0.5 {
             return;
         }
+        // Cut to this box before: show that cut again.
+        if let Some(mut cache) = inline_layout.ellipsis_cache.take_if(|c| c.limit == limit) {
+            cache.swap(inline_layout);
+            inline_layout.layout.break_all_lines(Some(width));
+            inline_layout.ellipsis_cache = Some(cache);
+            inline_layout.ellipsis = true;
+            return;
+        }
         let scale = self.viewport.scale();
         let mut font_ctx = self.font_ctx.lock().unwrap();
-        let mut ellipsis = parley::Layout::new();
-        crate::layout::construct::build_plain_text_into(
-            &self.nodes,
-            &mut self.layout_ctx,
-            &mut font_ctx,
-            &mut ellipsis,
-            scale,
-            node_id,
-            "…",
-        );
-        ellipsis.break_all_lines(None);
-        let room = limit - ellipsis.width();
+        let ellipsis_width = match &inline_layout.ellipsis_cache {
+            Some(cache) => cache.ellipsis_width,
+            None => {
+                let mut ellipsis = parley::Layout::new();
+                crate::layout::construct::build_plain_text_into(
+                    &self.nodes,
+                    &mut self.layout_ctx,
+                    &mut font_ctx,
+                    &mut ellipsis,
+                    scale,
+                    node_id,
+                    "…",
+                );
+                ellipsis.break_all_lines(None);
+                ellipsis.width()
+            }
+        };
+        let room = limit - ellipsis_width;
         // The longest start of the text, whole clusters, that leaves room for the ellipsis.
         let (mut x, mut cut) = (0.0, 0);
         if let Some(line) = layout.lines().next() {
@@ -1245,18 +1253,20 @@ impl crate::BaseDocument {
             }
         }
         let text = format!("{}…", inline_layout.text[..cut].trim_end());
+        let mut cut_layout = inline_layout.ellipsis_cache.take().map(|c| c.layout).unwrap_or_default();
         crate::layout::construct::build_plain_text_into(
             &self.nodes,
             &mut self.layout_ctx,
             &mut font_ctx,
-            &mut inline_layout.layout,
+            &mut cut_layout,
             scale,
             node_id,
             &text,
         );
-        inline_layout.layout.break_all_lines(Some(width));
-        inline_layout.text = text;
-        inline_layout.content_widths = None;
+        cut_layout.break_all_lines(Some(width));
+        let mut cache = Box::new(crate::node::EllipsisCache { text, layout: cut_layout, content_widths: None, limit, ellipsis_width });
+        cache.swap(inline_layout);
+        inline_layout.ellipsis_cache = Some(cache);
         inline_layout.ellipsis = true;
     }
 }

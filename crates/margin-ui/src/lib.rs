@@ -167,10 +167,12 @@ mod blitz_patch_tests {
         fn app() -> Element {
             let width = use_signal(|| 120);
             use_context_provider(|| width);
+            let words = use_signal(|| "Ask the agent about anything in the space".to_string());
+            use_context_provider(|| words);
             rsx! {
                 div { id: "box", style: "width: {width}px",
                     span { id: "cut", style: "display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap",
-                        "Ask the agent about anything in the space"
+                        "{words}"
                     }
                     span { id: "clip", style: "display: block; overflow: hidden; white-space: nowrap", "Ask the agent about anything in the space" }
                 }
@@ -190,9 +192,30 @@ mod blitz_patch_tests {
         assert!(width <= 120.0, "{width}");
         assert!(!text.contains(" …"), "no space before the ellipsis: {text}");
         assert_eq!(shown(&doc, "clip").0, "Ask the agent about anything in the space", "only with text-overflow: ellipsis");
-        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<i32>>().set(400));
-        doc.poll(None);
-        doc.inner.borrow_mut().resolve(0.0);
+        let set = |doc: &mut DioxusDocument, width: Option<i32>, words: Option<&str>| {
+            doc.vdom.in_scope(ScopeId::APP, || {
+                if let Some(width) = width {
+                    consume_context::<Signal<i32>>().set(width);
+                }
+                if let Some(words) = words {
+                    consume_context::<Signal<String>>().set(words.to_string());
+                }
+            });
+            doc.poll(None);
+            doc.inner.borrow_mut().resolve(0.0);
+        };
+        set(&mut doc, Some(400), None);
         assert_eq!(shown(&doc, "cut").0, "Ask the agent about anything in the space", "whole again in a wider box");
+        set(&mut doc, Some(120), None);
+        assert_eq!(shown(&doc, "cut").0, text, "the same cut in the same box");
+        set(&mut doc, Some(200), None);
+        let wider = shown(&doc, "cut").0;
+        assert!(wider.ends_with('…') && wider.len() > text.len(), "a longer cut in a wider box: {wider}");
+        // The text changes while it is cut: the new one is cut, not the old one.
+        set(&mut doc, None, Some("Check the tyres before the long drive north"));
+        let (changed, width) = shown(&doc, "cut");
+        assert!(changed.starts_with("Check the") && changed.ends_with('…') && width <= 200.0, "{changed}");
+        set(&mut doc, Some(600), None);
+        assert_eq!(shown(&doc, "cut").0, "Check the tyres before the long drive north");
     }
 }

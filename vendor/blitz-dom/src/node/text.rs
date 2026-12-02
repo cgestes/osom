@@ -34,8 +34,36 @@ pub struct TextLayout {
     /// Set by each `RunMode::PerformLayout` run of inline layout.
     pub span_cb_flags: stylo_taffy::StyleFlags,
     /// OSOM PATCH (`text-overflow: ellipsis`): `layout` holds the text cut to its box with an
-    /// ellipsis, not the whole text. The next layout of the node builds it whole first.
+    /// ellipsis, not the whole text, which is in `ellipsis_cache`. The next layout of the node
+    /// swaps the whole text back first.
     pub ellipsis: bool,
+    /// OSOM PATCH (`text-overflow: ellipsis`): once a text has been cut, the other of its two
+    /// layouts, whole or cut, so that laying it out again swaps them instead of shaping the text.
+    /// Building the text from the DOM again (`build_inline_layout_into`) drops it.
+    pub ellipsis_cache: Option<Box<EllipsisCache>>,
+}
+
+/// OSOM PATCH (`text-overflow: ellipsis`): the layout of a text cut to its box that is not shown
+/// (the cut one while the text is whole, the whole one while it is cut), with what it costs to
+/// make again.
+#[derive(Clone)]
+pub struct EllipsisCache {
+    pub text: String,
+    pub layout: parley::layout::Layout<TextBrush>,
+    pub content_widths: Option<ContentWidths>,
+    /// The box the cut text fits, in scaled pixels.
+    pub limit: f32,
+    /// The width of "…" in the text's style, in scaled pixels.
+    pub ellipsis_width: f32,
+}
+
+impl EllipsisCache {
+    /// Show the layout this holds in `text`, and hold the one it showed.
+    pub fn swap(&mut self, text: &mut TextLayout) {
+        std::mem::swap(&mut self.text, &mut text.text);
+        std::mem::swap(&mut self.layout, &mut text.layout);
+        std::mem::swap(&mut self.content_widths, &mut text.content_widths);
+    }
 }
 
 impl TextLayout {

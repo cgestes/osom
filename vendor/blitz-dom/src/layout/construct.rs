@@ -1153,6 +1153,9 @@ pub(crate) fn build_inline_layout_into(
     }
 
     text_layout.text = builder.build_into(&mut text_layout.layout);
+    // OSOM PATCH (`text-overflow: ellipsis`): the text is whole, and any cut of it is stale.
+    text_layout.ellipsis = false;
+    text_layout.ellipsis_cache = None;
     return;
 
     fn build_inline_layout_recursive(
