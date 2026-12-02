@@ -394,15 +394,32 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
     }
 }
 
+/// What the chat shows of the window, memoized once for it, so a reply
+/// streaming in re-renders only what follows it.
+#[derive(Clone, Copy)]
+pub(super) struct ChatView {
+    /// The topic's name and its context line; none for the general chat.
+    pub brief: Memo<Option<(String, String)>>,
+    pub session: Memo<String>,
+    /// Whether a reply is on its way, not each chunk of it.
+    pub busy: Memo<bool>,
+}
+
+/// The window's `ChatView`, for every chat in it (the shell, once).
+pub(super) fn use_chat_view(ui: Ui) {
+    let brief = use_memo(move || ui.topic_brief());
+    let session = use_memo(move || ui.session());
+    let busy = use_memo(move || ui.pending.read().is_some());
+    use_context_provider(|| ChatView { brief, session, busy });
+}
+
 /// The window's chat panel, beside the page: its header, then the
 /// conversation (`ChatBody`).
 #[component]
 pub(super) fn ChatPanel() -> Element {
     let ui = use_context::<Ui>();
-    let brief = use_memo(move || ui.topic_brief());
-    let session = use_memo(move || ui.session());
+    let ChatView { brief, session, busy } = use_context();
     let has_topic = use_memo(move || ui.current_topic_title().is_some());
-    let busy = use_memo(move || ui.pending.read().is_some());
     let name = brief().map_or_else(|| "General".to_string(), |(name, _)| name);
     let width_px = (ui.chat_width)().round() as i32;
     rsx! {
@@ -429,10 +446,8 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     let mut copied_idx = use_signal(|| None::<usize>);
     let mut expanded_tools = use_signal(|| None::<usize>);
 
-    let brief = use_memo(move || ui.topic_brief());
-    let session = use_memo(move || ui.session());
     // Memoized so streaming chunks only re-render `PendingReply` and the scroll effect.
-    let busy = use_memo(move || ui.pending.read().is_some());
+    let ChatView { brief, session, busy } = use_context();
 
     let (name, context) = brief().unwrap_or_else(|| ("General".into(), "General · all topics".into()));
     let agent = ui.agent_name();

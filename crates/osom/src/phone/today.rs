@@ -32,9 +32,7 @@ pub(super) fn TodayScreen() -> Element {
                 ListSection { title: "Key dates", action_label: "Planning",
                     onaction: move |_| ui.open(Pane::Doc(model::PLANNING_PAGE.into())),
                     for entry in d.key_dates.iter() {
-                        div { class: "ui-list-row flex px-4 [&>.ui-list-body]:pl-0",
-                            div { class: "ui-list-body flex-auto min-w-0 py-2.5 border-0 border-t border-solid border-transparent text-heading", MarkdownView { text: entry.markdown.clone(), compact: true } }
-                        }
+                        ListRow { title: "", div { class: "text-heading", MarkdownView { text: entry.markdown.clone(), compact: true } } }
                     }
                 }
             }
@@ -76,7 +74,3 @@ pub(super) fn TodayScreen() -> Element {
     }
 }
 
-/// `n` and the word for it: `1 reminder`, `3 reminders`.
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}

@@ -567,7 +567,7 @@ fn CurrentGatewayCard(
     // On a phone: the gateway as a row, then a row for each thing to do.
     if (use_context::<Ui>().phone)() {
         let status = if !configured { "Not set" } else if paired { "Paired" } else { "Not paired" };
-        let detail = if paired && spaces > 0 { format!("{url_text} · {spaces} space{}", if spaces == 1 { "" } else { "s" }) } else { url_text };
+        let detail = if paired && spaces > 0 { format!("{url_text} · {}", plural(spaces, "space", "spaces")) } else { url_text };
         let footer = match &verify {
             VerifyState::Ok(info) => info.latency_ms.map_or_else(|| format!("Reachable · {}", info.name), |ms| format!("Reachable · {} ({ms} ms)", info.name)),
             _ => String::new(),
@@ -636,7 +636,7 @@ fn CurrentGatewayCard(
                         div { id: "osom-gateway-url-line", class: url_class, "{url_text}" }
                         if paired && spaces > 0 {
                             div { id: "osom-connection-spaces", class: "mt-0.5 text-small text-muted",
-                                if spaces == 1 { "1 space" } else { "{spaces} spaces" }
+                                {plural(spaces, "space", "spaces")}
                             }
                         }
                     }
@@ -834,6 +834,22 @@ fn InlinePairingCard(
     }
 }
 
+/// What the Tailscale section says while it can't search: a browser
+/// searches the tailnet through its paired gateway.
+const PAIR_TO_SEARCH: &str = "Pair this browser above to discover other Osom gateways on your tailnet.";
+
+/// What the Tailscale section says when a search found no gateway, saying
+/// where it looked.
+fn no_gateway_found() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "No other Osom gateways answered on this tailnet."
+    } else if cfg!(target_os = "ios") {
+        "No Osom gateway answered at the known Tailscale addresses. Checks osom in MagicDNS, cached tailnet peers, and Mac install hosts."
+    } else {
+        "No Osom gateway answered on this tailnet."
+    }
+}
+
 #[component]
 fn TailscaleSection(
     scan_state: ScanState,
@@ -856,8 +872,8 @@ fn TailscaleSection(
     // On a phone: the gateways as rows, Rescan in the section's header.
     if (use_context::<Ui>().phone)() {
         let empty = match &scan_state {
-            _ if !searches_tailnet => Some("Pair this browser above to discover other Osom gateways on your tailnet.".to_string()),
-            ScanState::Done(d) if tailnet_empty && listed.is_empty() => Some(d.message.clone().unwrap_or_else(|| "No Osom gateway answered on this tailnet.".into())),
+            _ if !searches_tailnet => Some(PAIR_TO_SEARCH.to_string()),
+            ScanState::Done(d) if tailnet_empty => Some(d.message.clone().unwrap_or_else(|| no_gateway_found().into())),
             _ if tailnet_searching && listed.is_empty() => Some("Scanning Tailscale peers and services…".into()),
             ScanState::Idle if listed.is_empty() => Some("Rescan to look for Osom gateways on your tailnet.".into()),
             _ => None,
@@ -902,9 +918,7 @@ fn TailscaleSection(
             }
 
             if !searches_tailnet {
-                div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-muted text-small",
-                    "Pair this browser above to discover other Osom gateways on your tailnet."
-                }
+                div { class: "p-3 border border-solid border-line rounded-lg bg-surface text-muted text-small", "{PAIR_TO_SEARCH}" }
             } else {
                 if let ScanState::Done(ref d) = scan_state {
                     if let Some(ref msg) = d.message
@@ -915,15 +929,7 @@ fn TailscaleSection(
                             tone: if cfg!(target_arch = "wasm32") { Tone::Neutral } else { Tone::Warn },
                         }
                     } else if tailnet_empty {
-                        div { class: "p-3 border border-dashed border-line-strong rounded-lg text-faint text-small",
-                            if cfg!(target_arch = "wasm32") {
-                                "No other Osom gateways answered on this tailnet."
-                            } else if cfg!(target_os = "ios") {
-                                "No Osom gateway answered at the known Tailscale addresses. Checks osom in MagicDNS, cached tailnet peers, and Mac install hosts."
-                            } else {
-                                "No Osom gateway answered on this tailnet."
-                            }
-                        }
+                        div { class: "p-3 border border-dashed border-line-strong rounded-lg text-faint text-small", "{no_gateway_found()}" }
                     }
                 }
 

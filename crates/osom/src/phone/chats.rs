@@ -116,7 +116,7 @@ pub(super) fn ChatScreen(session: String) -> Element {
     let ui = use_context::<Ui>();
     let title = chat_title(&ui, &session);
     // Whether a reply is on its way, not each chunk of it.
-    let busy = use_memo(move || ui.pending.read().is_some());
+    let busy = use_context::<crate::chat::ChatView>().busy;
     let agent = ui.agent_name();
     let subtitle = if busy() { format!("{} is answering…", if agent.is_empty() { "The agent" } else { &agent }) } else { agent };
     rsx! {

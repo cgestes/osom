@@ -223,24 +223,35 @@ pub(super) fn ThreadItem(thread: ThreadRow, topic_title: Option<String>) -> Elem
 pub(super) fn Discussions(topic: TopicView) -> Element {
     let ui = use_context::<Ui>();
     let filter = (ui.filter)();
-    let set = move |f: Option<Source>| {
-        let mut sig = ui.filter;
-        sig.set(f);
-    };
     let mut rows = topic.threads.iter().filter(|t| filter.is_none_or(|f| t.source == f)).peekable();
     let empty = rows.peek().is_none();
     rsx! {
-        div { class: "flex flex-wrap gap-1.5 mb-3",
-            Chip { label: "All", selected: filter.is_none(), onclick: move |_| set(None) }
-            for s in topic.sources() {
-                Chip { label: s.name(), icon: Icon::for_channel(channel(s)), selected: filter == Some(s), onclick: move |_| set(Some(s)) }
-            }
-        }
+        SourceChips { sources: topic.sources(), class: "flex flex-wrap gap-1.5 mb-3" }
         Card {
             Rows {
                 for th in rows { ThreadItem { key: "{th.key}", thread: th.clone(), topic_title: None } }
             }
             if empty { div { class: EMPTY_SMALL, "Nothing from this source yet." } }
+        }
+    }
+}
+
+/// The chips that choose whose discussions a topic shows (`Ui::filter`):
+/// All, then each source it has.
+#[component]
+pub(super) fn SourceChips(sources: Vec<Source>, class: &'static str) -> Element {
+    let ui = use_context::<Ui>();
+    let filter = (ui.filter)();
+    let set = move |f: Option<Source>| {
+        let mut sig = ui.filter;
+        sig.set(f);
+    };
+    rsx! {
+        div { class,
+            Chip { label: "All", selected: filter.is_none(), onclick: move |_| set(None) }
+            for s in sources {
+                Chip { label: s.name(), icon: Icon::for_channel(channel(s)), selected: filter == Some(s), onclick: move |_| set(Some(s)) }
+            }
         }
     }
 }

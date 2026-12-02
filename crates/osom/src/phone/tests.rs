@@ -98,29 +98,19 @@ fn sample() -> Workspace {
 
 /// The window as an iPhone shows it, on the sample space.
 fn phone(size: (u32, u32), scale: f32) -> DioxusDocument {
-    use blitz_traits::shell::Viewport;
-    use dioxus_native::DocumentConfig;
-    let dom = VirtualDom::new_with_props(Shell, ShellProps { start: Start::new(None, None, None) });
-    let mut doc = DioxusDocument::new(dom, DocumentConfig {
-        font_ctx: Some(margin_ui::typefaces::fonts()),
-        viewport: Some(Viewport { window_size: size, hidpi_scale: scale, ..Default::default() }),
-        ..Default::default()
-    });
-    doc.initial_build();
+    let ws = sample();
+    let car = ws.find("car").map(|t| t.chat.clone()).unwrap_or_default();
+    let turns = HashMap::from([
+        (model::session_key(model::GENERAL_CHAT), ws.general_chat.clone()),
+        (model::session_key(&model::chat_session("car")), car),
+    ]);
+    let mut doc = crate::test_support::window_scaled(Start::new(None, None, None), size, scale);
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
-        ui.live.set(None);
-        ui.error.set(None);
-        let ws = sample();
-        let car = ws.find("car").map(|t| t.chat.clone()).unwrap_or_default();
-        ui.turns.set(HashMap::from([
-            (model::session_key(model::GENERAL_CHAT), ws.general_chat.clone()),
-            (model::session_key(&model::chat_session("car")), car),
-        ]));
-        ui.ws.set(Some(ws));
+        ui.turns.set(turns);
         ui.phone.set(true);
     });
-    render(&mut doc);
+    crate::test_support::show(&mut doc, ws);
     render(&mut doc);
     doc
 }

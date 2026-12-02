@@ -8,11 +8,12 @@ use margin_ui::{ActionTile, AskBar};
 /// How many of each kind a topic's screen shows before See all.
 const FIRST: usize = 3;
 
+/// The topic `id` (read from the window's space, not copied into props).
 #[component]
-pub(super) fn TopicScreen(topic: TopicView) -> Element {
+pub(super) fn TopicScreen(id: String) -> Element {
     let ui = use_context::<Ui>();
-    let t = topic;
-    let today = ui.ws.read().as_ref().map(|w| w.today.clone()).unwrap_or_default();
+    let ws = ui.ws.read();
+    let Some((t, today)) = ws.as_ref().and_then(|w| Some((w.find(&id)?, w.today.clone()))) else { return rsx! {} };
     let open_q: Vec<QuestionRow> = t.questions.iter().filter(|q| q.open).cloned().collect();
     let see_all = move |tab: Tab| move |_| ui.set_tab(tab);
     let (id, note_id) = (t.id.clone(), t.id.clone());
@@ -90,13 +91,13 @@ pub(super) fn TopicScreen(topic: TopicView) -> Element {
 /// One of a topic's sections on a screen of its own: every discussion,
 /// reminder, note, question, doc, list or snippet.
 #[component]
-pub(super) fn SectionScreen(topic: TopicView, tab: Tab) -> Element {
+pub(super) fn SectionScreen(id: String, tab: Tab) -> Element {
     let ui = use_context::<Ui>();
-    let t = topic;
-    let today = ui.ws.read().as_ref().map(|w| w.today.clone()).unwrap_or_default();
+    let ws = ui.ws.read();
+    let Some((t, today)) = ws.as_ref().and_then(|w| Some((w.find(&id)?, w.today.clone()))) else { return rsx! {} };
     let body = match tab {
         Tab::Overview => rsx! {},
-        Tab::Discussions => rsx! { PhoneDiscussions { topic: t.clone() } },
+        Tab::Discussions => rsx! { PhoneDiscussions { threads: t.threads.clone() } },
         Tab::Calendar => rsx! {
             ListSection {
                 for (i, a) in t.agenda.iter().enumerate() { AgendaItem { key: "{i}", today: today.clone(), agenda: a.clone() } }
@@ -168,21 +169,12 @@ fn ChecklistSection(topic: String, list: Checklist, index: usize, procedure: boo
 
 /// Every discussion of a topic, filtered by where it happened.
 #[component]
-fn PhoneDiscussions(topic: TopicView) -> Element {
+fn PhoneDiscussions(threads: Vec<ThreadRow>) -> Element {
     let ui = use_context::<Ui>();
     let filter = (ui.filter)();
-    let set = move |f: Option<Source>| {
-        let mut sig = ui.filter;
-        sig.set(f);
-    };
-    let rows: Vec<&ThreadRow> = topic.threads.iter().filter(|t| filter.is_none_or(|f| t.source == f)).collect();
+    let rows: Vec<&ThreadRow> = threads.iter().filter(|t| filter.is_none_or(|f| t.source == f)).collect();
     rsx! {
-        div { class: "flex gap-2 px-4 pt-3 overflow-x-auto",
-            Chip { label: "All", selected: filter.is_none(), onclick: move |_| set(None) }
-            for s in topic.sources() {
-                Chip { label: s.name(), icon: Icon::for_channel(channel(s)), selected: filter == Some(s), onclick: move |_| set(Some(s)) }
-            }
-        }
+        crate::topic::SourceChips { sources: sources_of(&threads), class: "flex gap-2 px-4 pt-3 overflow-x-auto" }
         ListSection {
             if rows.is_empty() { ListRow { title: "Nothing from this source yet." } }
             for th in rows { ThreadRowItem { key: "{th.key}", thread: th.clone() } }

@@ -505,6 +505,18 @@ impl Ui {
     }
 
     /// The current topic's title and chat context (or `None` when pinned to General).
+    /// A place's name: Today, the Inbox's title, a topic's.
+    fn place_title(&self, place: &Place) -> String {
+        let ws = self.ws.read();
+        match place {
+            Place::Today => "Today".into(),
+            Place::Topics => "Topics".into(),
+            Place::Chats => "Chats".into(),
+            Place::Inbox => ws.as_ref().map(|w| w.inbox_title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Inbox".into()),
+            Place::Topic(id) => ws.as_ref().and_then(|w| w.find(id)).map_or_else(|| id.clone(), |t| t.title.clone()),
+        }
+    }
+
     fn topic_brief(&self) -> Option<(String, String)> {
         if (self.chat_scope)() == ChatScope::General {
             return None;
@@ -782,6 +794,7 @@ pub fn Shell(start: Start) -> Element {
         app_link: use_signal(|| start.link.as_ref().filter(|_| cfg!(target_arch = "wasm32")).map(Link::app_url)),
     };
     use_context_provider(|| ui);
+    chat::use_chat_view(ui);
     router::use_forget_gone_topics(ui);
     router::use_phone_tabs(ui);
     router::use_browser_back(ui);
@@ -1010,25 +1023,7 @@ fn Titlebar() -> Element {
     let chat_open = (ui.chat_open)();
     let integrated = margin_runtime::integrated_titlebar();
     let space_title = ui.active_space_title();
-    let place_title = match (ui.place)() {
-        Place::Today => "Today".to_string(),
-        Place::Inbox => ui
-            .ws
-            .read()
-            .as_ref()
-            .map(|w| w.inbox_title.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Inbox".into()),
-        Place::Topic(id) => ui
-            .ws
-            .read()
-            .as_ref()
-            .and_then(|w| w.find(&id))
-            .map(|t| t.title.clone())
-            .unwrap_or(id),
-        Place::Topics => "Topics".into(),
-        Place::Chats => "Chats".into(),
-    };
+    let place_title = ui.place_title(&(ui.place)());
     let doc_crumb = match (ui.pane)() {
         Pane::Doc(path) => Some(model::basename(path.split('#').next().unwrap_or_default()).to_string()),
         Pane::Thread(_, title) => Some(title),
@@ -1349,21 +1344,24 @@ fn Center() -> Element {
         }
         return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
     }
-    match ((ui.pane)(), (ui.place)()) {
-        // Under a topic, they open below its header (see `TopicPage`).
-        (Pane::Doc(path), Place::Today | Place::Inbox | Place::Topics | Place::Chats) => rsx! { DocPane { key: "{path}", path } },
-        (Pane::Thread(key, title), Place::Today | Place::Inbox | Place::Topics | Place::Chats) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
-        (Pane::Chat(session), Place::Today | Place::Inbox | Place::Topics | Place::Chats) => {
+    let place = (ui.place)();
+    // Under a topic, its panes open below its header (see `TopicPage`).
+    if let Place::Topic(id) = place {
+        return match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
+            Some(t) => rsx! { TopicPage { topic: t } },
+            None => rsx! { div { class: EMPTY, "This topic is no longer in the space." } },
+        };
+    }
+    match (ui.pane)() {
+        Pane::Doc(path) => rsx! { DocPane { key: "{path}", path } },
+        Pane::Thread(key, title) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
+        Pane::Chat(session) => {
             let key = model::session_key(&session);
             rsx! { TranscriptPane { key: "{key}", session_key: key, title: "Chat" } }
         }
         // The phone's lists: the sidebar shows them on a Mac.
-        (_, Place::Today | Place::Topics | Place::Chats) => rsx! { Today {} },
-        (_, Place::Inbox) => rsx! { Inbox {} },
-        (_, Place::Topic(id)) => match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
-            Some(t) => rsx! { TopicPage { topic: t } },
-            None => rsx! { div { class: EMPTY, "This topic is no longer in the space." } },
-        },
+        _ if place == Place::Inbox => rsx! { Inbox {} },
+        _ => rsx! { Today {} },
     }
 }
 

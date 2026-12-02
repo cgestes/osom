@@ -11,10 +11,15 @@ use std::thread::JoinHandle;
 
 /// The app's window, `size` big in its own fonts, opening at `start`.
 pub(crate) fn window(start: Start, size: (u32, u32)) -> DioxusDocument {
+    window_scaled(start, size, 1.0)
+}
+
+/// The window on a screen of `scale` pixels to the point (an iPhone's 2).
+pub(crate) fn window_scaled(start: Start, size: (u32, u32), scale: f32) -> DioxusDocument {
     let dom = VirtualDom::new_with_props(Shell, ShellProps { start });
     let config = DocumentConfig {
         font_ctx: Some(margin_ui::typefaces::fonts()),
-        viewport: Some(Viewport { window_size: size, ..Default::default() }),
+        viewport: Some(Viewport { window_size: size, hidpi_scale: scale, ..Default::default() }),
         ..Default::default()
     };
     let mut doc = DioxusDocument::new(dom, config);
@@ -25,14 +30,19 @@ pub(crate) fn window(start: Start, size: (u32, u32)) -> DioxusDocument {
 /// The window at `start` showing `ws`, with no gateway behind it.
 pub(crate) fn window_showing(start: Start, size: (u32, u32), ws: Workspace) -> DioxusDocument {
     let mut doc = window(start, size);
+    show(&mut doc, ws);
+    doc
+}
+
+/// The window shows `ws`, with no gateway behind it.
+pub(crate) fn show(doc: &mut DioxusDocument, ws: Workspace) {
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
         ui.live.set(None);
         ui.error.set(None);
         ui.ws.set(Some(ws));
     });
-    render(&mut doc);
-    doc
+    render(doc);
 }
 
 /// A key pressed with `modifiers`, `code` being where it is on the keyboard,

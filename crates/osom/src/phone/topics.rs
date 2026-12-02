@@ -65,7 +65,7 @@ pub(super) fn topic_item(ui: Ui, t: &TopicView) -> Element {
     let subs = t.descendant_count();
     let subtitle = [
         Some(if t.next.is_empty() { t.subtitle.clone() } else { t.next.clone() }).filter(|s| !s.is_empty()),
-        (subs > 0).then(|| format!("{subs} sub-topic{}", if subs == 1 { "" } else { "s" })),
+        (subs > 0).then(|| plural(subs, "sub-topic", "sub-topics")),
     ]
     .into_iter()
     .flatten()

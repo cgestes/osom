@@ -8,10 +8,8 @@ pub(super) fn SettingsSheet() -> Element {
     let ui = use_context::<Ui>();
     let sheets = use_context::<Sheets>();
     let live = ui.live();
-    let sync = ui.sync.read().clone();
     let paired = live.as_ref().is_some_and(Live::paired);
-    let has_space = live.as_ref().is_some_and(|l| l.space.is_some() && !l.endpoints.space.is_empty());
-    let view = ConnectionView::build(live.is_some(), has_space, paired, &sync);
+    let view = ConnectionView::of(&ui, live.as_ref());
     let space = Some(ui.active_space_title()).filter(|t| !t.is_empty()).unwrap_or_else(|| "No space".into());
     let agent = live.as_ref().map(|l| l.endpoints.agent.clone()).filter(|a| !a.is_empty());
     let host = live.as_ref().map(|l| gateway_display_host(&l.endpoints.zeroclaw));

@@ -71,10 +71,10 @@ pub(super) fn PhoneShell() -> Element {
         (Pane::Tab, Place::Topics) => rsx! { topics::TopicsScreen {} },
         (Pane::Tab, Place::Inbox) => rsx! { topics::InboxScreen {} },
         (Pane::Tab, Place::Chats) => rsx! { chats::ChatsScreen {} },
-        (Pane::Tab, Place::Topic(id)) => match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
-            Some(t) if tab == Tab::Overview => rsx! { topic::TopicScreen { key: "{t.id}", topic: t } },
-            Some(t) => rsx! { topic::SectionScreen { key: "{t.id}-{tab:?}", topic: t, tab } },
-            None => rsx! {
+        (Pane::Tab, Place::Topic(id)) => match ui.ws.read().as_ref().is_some_and(|w| w.find(&id).is_some()) {
+            true if tab == Tab::Overview => rsx! { topic::TopicScreen { key: "{id}", id } },
+            true => rsx! { topic::SectionScreen { key: "{id}-{tab:?}", id, tab } },
+            false => rsx! {
                 Screen { bar: rsx! { Bar { back: true } },
                     div { class: "px-4 pt-4", div { class: EMPTY, "This topic is no longer in the space." } }
                 }
@@ -379,23 +379,14 @@ fn back_label(ui: Ui) -> Option<String> {
 
 /// A step's title, as a back button or a bar names it.
 fn route_title(ui: &Ui, route: &Route) -> String {
-    let ws = ui.ws.read();
     match (&route.pane, &route.place) {
-        (Pane::Doc(path), _) => {
-            drop(ws);
-            page_title(ui, path)
-        }
+        (Pane::Doc(path), _) => page_title(ui, path),
         (Pane::Thread(_, title), _) => title.clone(),
         (Pane::NewNote(..), _) => "New note".into(),
         (Pane::Chat(session), _) => chat_title(ui, session),
-        (Pane::Tab, Place::Today) => "Today".into(),
-        (Pane::Tab, Place::Topics) => "Topics".into(),
-        (Pane::Tab, Place::Chats) => "Chats".into(),
-        (Pane::Tab, Place::Inbox) => ws.as_ref().map(|w| w.inbox_title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Inbox".into()),
-        (Pane::Tab, Place::Topic(id)) => match route.tab {
-            Tab::Overview => ws.as_ref().and_then(|w| w.find(id)).map_or_else(|| id.clone(), |t| t.title.clone()),
-            tab => tab.label().into(),
-        },
+        // A topic's other tabs are named by the tab.
+        (Pane::Tab, Place::Topic(_)) if route.tab != Tab::Overview => route.tab.label().into(),
+        (Pane::Tab, place) => ui.place_title(place),
     }
 }
 

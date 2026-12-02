@@ -24,19 +24,17 @@ pub fn NavBar(
     #[props(default)] leading: Option<Element>,
     #[props(default)] actions: Option<Element>,
 ) -> Element {
-    let back_id = id.as_ref().map(|id| format!("{id}-back"));
+    let back = match (back_label, onback) {
+        (Some(label), Some(onback)) => Some(rsx! {
+            BarButton { id: id.as_ref().map(|id| format!("{id}-back")), label: "Back to {label}", icon: Icon::ChevronLeft, onclick: onback }
+        }),
+        _ => None,
+    };
     rsx! {
         header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between gap-2 h-14 px-3",
-            if let Some(leading) = leading {
-                div { class: "relative z-[1] flex items-center gap-2", {leading} }
-            } else if let (Some(label), Some(onback)) = (back_label.clone(), onback) {
-                button { id: back_id, aria_label: "Back to {label}", title: "{label}",
-                    class: "glass relative z-[1] flex-none flex items-center justify-center w-11 h-11 m-0 p-0 rounded-full text-ink cursor-pointer active:opacity-60 [&>svg]:w-[22px] [&>svg]:h-[22px]",
-                    onclick: move |_| onback.call(()),
-                    {Icon::ChevronLeft.svg("")}
-                }
-            } else {
-                span {}
+            match leading.or(back) {
+                Some(leading) => rsx! { div { class: "relative z-[1] flex items-center gap-2", {leading} } },
+                None => rsx! { span {} },
             }
             if !title.is_empty() {
                 div { class: "absolute left-24 right-24 top-0 h-14 flex flex-col items-center justify-center pointer-events-none",
@@ -222,7 +220,8 @@ pub fn ListSection(
 /// time, a count, a value) and, when it opens something (`onclick`), a
 /// chevron. `dot` marks it unread; `checked` ticks it, the one chosen in a
 /// list of choices; `accessory` is a control at its end (a switch);
-/// `children` go under the text (buttons that answer it). `tone` colours an
+/// `children` go under the text (buttons that answer it), or are the row
+/// alone with an empty `title` (a line of Markdown). `tone` colours an
 /// action row's title (`Accent`, `Alert`).
 #[component]
 pub fn ListRow(
@@ -252,10 +251,13 @@ pub fn ListRow(
         }
         div { class: "ui-list-body flex-auto min-w-0 flex items-center gap-2 min-h-11 py-2.5 pr-4 border-0 border-t border-solid border-transparent",
             div { class: "flex-auto min-w-0 flex flex-col",
-                div { class: "flex items-baseline gap-2 min-w-0",
-                    span { class: "flex-auto min-w-0 {one_line} text-phone/[1.3] {title_tone}", "{title}" }
-                    if dot { span { class: "flex-none self-center w-[9px] h-[9px] rounded-full bg-accent", aria_label: "unread" } }
-                    if !trailing.is_empty() { span { class: "flex-none text-heading text-faint whitespace-nowrap", "{trailing}" } }
+                // A row of `children` alone (a line of Markdown) has no title line.
+                if !title.is_empty() || dot || !trailing.is_empty() {
+                    div { class: "flex items-baseline gap-2 min-w-0",
+                        span { class: "flex-auto min-w-0 {one_line} text-phone/[1.3] {title_tone}", "{title}" }
+                        if dot { span { class: "flex-none self-center w-[9px] h-[9px] rounded-full bg-accent", aria_label: "unread" } }
+                        if !trailing.is_empty() { span { class: "flex-none text-heading text-faint whitespace-nowrap", "{trailing}" } }
+                    }
                 }
                 if !subtitle.is_empty() {
                     span { class: "{one_line} mt-0.5 text-heading/[1.35] text-muted", "{subtitle}" }

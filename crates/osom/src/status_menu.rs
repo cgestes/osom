@@ -16,6 +16,14 @@ pub(super) struct ConnectionView {
 }
 
 impl ConnectionView {
+    /// The window's connection to `live`, as the status menu and a phone's
+    /// Settings show it.
+    pub(super) fn of(ui: &Ui, live: Option<&Live>) -> Self {
+        let paired = live.is_some_and(Live::paired);
+        let has_space = live.is_some_and(|l| l.space.is_some() && !l.endpoints.space.is_empty());
+        Self::build(live.is_some(), has_space, paired, &ui.sync.read())
+    }
+
     pub(super) fn build(configured: bool, has_space: bool, paired: bool, sync: &hub::Status) -> Self {
         if !configured {
             return Self {
@@ -62,12 +70,8 @@ pub(super) fn StatusMenu() -> Element {
     let mut ui = use_context::<Ui>();
     let open = (ui.status_menu_open)();
     let live = ui.live();
-    let sync = ui.sync.read().clone();
     let paired = live.as_ref().is_some_and(Live::paired);
-    let has_space = live
-        .as_ref()
-        .is_some_and(|l| l.space.is_some() && !l.endpoints.space.is_empty());
-    let view = ConnectionView::build(live.is_some(), has_space, paired, &sync);
+    let view = ConnectionView::of(&ui, live.as_ref());
 
     let close = use_callback(move |()| {
         ui.status_menu_open.set(false);

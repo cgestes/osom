@@ -179,13 +179,7 @@ impl TopicView {
 
     /// Sources that have discussions here, in order of first appearance.
     pub fn sources(&self) -> Vec<Source> {
-        let mut out = Vec::new();
-        for t in &self.threads {
-            if !out.contains(&t.source) {
-                out.push(t.source);
-            }
-        }
-        out
+        sources_of(&self.threads)
     }
 
     /// Whether a search for `query` (lowercase) finds it: in its title, the
@@ -321,4 +315,20 @@ impl Workspace {
         walk(&self.topics, 0, is_folded, &mut out);
         out
     }
+}
+
+/// `n` and the word for it: `1 reminder`, `3 reminders`.
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The sources of `threads`, in order of first appearance.
+pub(crate) fn sources_of(threads: &[ThreadRow]) -> Vec<Source> {
+    let mut out = Vec::new();
+    for t in threads {
+        if !out.contains(&t.source) {
+            out.push(t.source);
+        }
+    }
+    out
 }
