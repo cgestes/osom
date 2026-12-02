@@ -177,7 +177,7 @@ fn PhoneDiscussions(topic: TopicView) -> Element {
     };
     let rows: Vec<&ThreadRow> = topic.threads.iter().filter(|t| filter.is_none_or(|f| t.source == f)).collect();
     rsx! {
-        div { class: "flex gap-2 px-4 pt-3 overflow-x-auto [&_.ui-chip]:h-8 [&_.ui-chip]:px-3.5 [&_.ui-chip]:text-heading",
+        div { class: "flex gap-2 px-4 pt-3 overflow-x-auto",
             Chip { label: "All", selected: filter.is_none(), onclick: move |_| set(None) }
             for s in topic.sources() {
                 Chip { label: s.name(), icon: Icon::for_channel(channel(s)), selected: filter == Some(s), onclick: move |_| set(Some(s)) }

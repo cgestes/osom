@@ -38,7 +38,7 @@ pub(super) fn SettingsSheet() -> Element {
                     onclick: then(Ui::refresh_all) }
             }
             ListSection {
-                div { class: "py-2 pl-2 pr-3 [&_.ui-segment]:h-8 [&_.ui-segment]:px-3 [&_.ui-segment]:!text-body [&>div>span]:text-phone [&>div>span]:text-ink", appearance::ThemeSwitch {} }
+                div { class: "py-2 pl-2 pr-3 [&>div>span]:text-phone [&>div>span]:text-ink", appearance::ThemeSwitch {} }
             }
         }
     }

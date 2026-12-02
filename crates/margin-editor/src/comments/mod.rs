@@ -965,7 +965,7 @@ pub fn CommentsPane(writing: Writing) -> Element {
                     actions: rsx! { BarButton { id: "close-comments", label: "Close comments", text: "Done", primary: true, onclick: move |_| writing.discussion.open.set(false) } } }
             }
             div { class: "flex flex-col gap-2 pt-2.5 px-3 pb-2 border-0 border-b border-solid border-line bg-page [&_.ui-segment]:flex-1",
-                class: if writing.phone { "px-4 [&_.ui-segment]:h-8 [&_.ui-segment]:!text-body" },
+                class: if writing.phone { "px-4" },
                 if !writing.phone {
                     div { class: "flex items-center gap-1.5",
                         span { class: "text-ink type-control", "Comments" }

@@ -136,7 +136,7 @@ pub(super) fn NewTopicDialog() -> Element {
                     div { class: "mx-4 mt-3", Banner { text, tone: Tone::Alert } }
                 }
                 margin_ui::ListSection { footer: saved_as,
-                    div { class: "flex items-center min-h-11 px-4 text-phone [&_input]:text-phone [&_.ui-field-ph]:text-phone",
+                    div { class: "flex items-center min-h-11 px-4 text-phone",
                         TextField { id: "new-topic-title", value: title, placeholder: "Name", onenter: on_create, onescape: close }
                     }
                 }
@@ -144,7 +144,7 @@ pub(super) fn NewTopicDialog() -> Element {
                     margin_ui::ListRow { id: "new-topic-parent", title: "Inside", trailing: parent_label, onclick: move |_| parent_open.set(true) }
                 }
                 margin_ui::ListSection { title: "About",
-                    div { class: "px-4 py-3 text-phone [&_textarea]:text-phone [&_textarea]:min-h-20 [&_.ui-field-ph]:text-phone",
+                    div { class: "px-4 py-3 text-phone [&_textarea]:min-h-20",
                         TextField { value: about, multiline: true, placeholder: "The first lines of its README (optional)", onescape: close }
                     }
                 }

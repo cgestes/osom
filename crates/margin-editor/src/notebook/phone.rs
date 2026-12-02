@@ -53,4 +53,4 @@ pub(super) const BOTTOM: &str = "float-bottom z-[6] px-3 pt-5 pb-2";
 
 /// The tools, a glass capsule: the view, a table, undo and redo, the
 /// comments. Its buttons are a finger's size.
-pub(super) const TOOLS: &str = "glass flex items-center justify-between gap-1 h-[52px] px-1.5 rounded-full [&_.ui-btn.icon]:w-10 [&_.ui-btn.icon]:h-10 [&_.ui-btn.icon]:rounded-full [&_.tool-icon]:w-5 [&_.tool-icon]:h-5 [&_.tool-icon_svg]:w-5 [&_.tool-icon_svg]:h-5 [&_.ui-segment]:h-8 [&_.ui-segment]:px-2.5 [&_.ui-segment]:!text-body [&_.ui-segment]:rounded-full [&_[role=group]]:rounded-full";
+pub(super) const TOOLS: &str = "glass flex items-center justify-between gap-1 h-[52px] px-1.5 rounded-full [&_.ui-btn.icon]:w-10 [&_.ui-btn.icon]:h-10 [&_.ui-btn.icon]:rounded-full [&_.tool-icon]:w-5 [&_.tool-icon]:h-5 [&_.tool-icon_svg]:w-5 [&_.tool-icon_svg]:h-5 [&_.ui-segment]:rounded-full [&_[role=group]]:rounded-full";

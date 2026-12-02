@@ -28,7 +28,7 @@ pub(super) fn TopicsScreen() -> Element {
                     {settings_button(ui)}
                 } } },
             LargeTitle { id: "phone-space", title, onclick: move |_| sheets.open(PhoneSheet::Spaces) }
-            div { class: "flex items-center gap-1.5 h-9 mx-4 mt-1.5 px-2.5 rounded-[10px] bg-surface text-faint text-phone [&_input]:text-phone [&_.ui-field-ph]:text-phone",
+            div { class: "flex items-center gap-1.5 h-9 mx-4 mt-1.5 px-2.5 rounded-[10px] bg-surface text-faint text-phone",
                 {ui::icon(Icon::Search)}
                 TextField { id: "phone-topic-search", value: query, placeholder: "Search topics" }
             }
