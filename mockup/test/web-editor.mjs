@@ -292,12 +292,17 @@ try {
   assert.deepEqual(await runs(page), settled, "styled runs sit where the loaded fonts put them");
   await page.close();
 
-  // Phone, touch: taps place the caret and toggle checkboxes.
+  // Phone, touch: the notebook lays itself out as a phone's, its bar on top
+  // and its tools at the bottom; taps place the caret and toggle checkboxes.
   page = await open({ width: 393, height: 560 }, { mobile: true });
+  assert.ok(await page.$("#doc-bar"), "a phone's bar");
+  const tools = await box(page, "#mode-bar");
+  assert.ok(tools.y > 560 - 80, `the tools at the bottom: ${tools.y}`);
+  // The text is 16 px on a phone: 36 px in is past its fourth character.
   await page.touchscreen.tap(...middle(await box(page, "[id^=checkbox-]")));
   await settle(page);
   body = await box(page, "#note-body");
-  await page.touchscreen.tap(body.x + 30, body.y + 12);
+  await page.touchscreen.tap(body.x + 36, body.y + 12);
   await settle(page);
   assert.equal(await active(page), "note-body@4", "a tap after a checkbox lands where it was made");
   assert.equal((await markdown(page)).split("\n")[2], "Recorder packed [x]. Rain cover ready [x].");
@@ -317,7 +322,7 @@ try {
   const notes = await markdown(page);
   await write(page, "# Walk\n\n" + "Listen at the lock gate before dawn and again at dusk ".repeat(3).trim());
   body = await box(page, "#note-body");
-  await page.touchscreen.tap(body.x + 30, body.y + 12);
+  await page.touchscreen.tap(body.x + 36, body.y + 12);
   await settle(page);
   await page.touchscreen.tap(body.x + body.width - 3, body.y + 12);
   await settle(page);
@@ -326,11 +331,12 @@ try {
   const tapped = (await markdown(page)).split("\n")[2];
   const x = tapped.indexOf("X");
   assert.ok(x > 0 && tapped[x - 1] !== " ", `the caret ended the first line: ${tapped}`);
-  await write(page, notes);
-
-  // A finger that scrolls the page over the text leaves the caret where it was.
+  // A finger that scrolls the page over the text leaves the caret where it was
+  // (a note longer than the screen, which the phone's bars leave room for).
+  await write(page, notes + "\n\n" + "Listen again at the weir.\n\n".repeat(12));
+  await page.evaluate(() => document.getElementById("note-scroll").scrollTo(0, 0));
   body = await box(page, "#note-body");
-  await page.touchscreen.tap(body.x + 30, body.y + 12);
+  await page.touchscreen.tap(body.x + 36, body.y + 12);
   await settle(page);
   const touch = await page.context().newCDPSession(page);
   const finger = (type, y) => touch.send("Input.dispatchTouchEvent", {
@@ -340,7 +346,7 @@ try {
   for (let step = 1; step <= 8; step++) await finger("touchMove", body.y + 12 - step * 12);
   await finger("touchEnd");
   await settle(page);
-  assert.ok(await page.evaluate(() => scrollY) > 0, "the drag scrolled the page");
+  assert.ok(await page.evaluate(() => document.getElementById("note-scroll").scrollTop) > 0, "the drag scrolled the page under the bars");
   assert.equal(await active(page), "note-body@4", "scrolling over the text does not move the caret");
   await page.close();
 

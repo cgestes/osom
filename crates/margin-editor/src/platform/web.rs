@@ -1067,15 +1067,6 @@ pub fn click_follows_release(_release: &PointerData) -> bool {
     true
 }
 
-/// The width at which the comments pane stops sitting beside the note and
-/// covers it (`comments.css`).
-const PHONE_WIDTH: f64 = 720.0;
-
-/// Whether the window is as narrow as a phone's screen.
-pub fn phone_sized() -> bool {
-    window().inner_width().ok().and_then(|w| w.as_f64()).is_some_and(|w| w <= PHONE_WIDTH)
-}
-
 /// Whether shortcuts use ⌘: the page is open on a Mac, an iPhone or an iPad.
 pub fn apple_keys() -> bool {
     window().navigator().platform().is_ok_and(|p| p.starts_with("Mac") || p.starts_with("iP"))

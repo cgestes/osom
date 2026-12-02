@@ -75,11 +75,6 @@ pub fn click_follows_release(release: &PointerData) -> bool {
     release.pointer_type() != "touch"
 }
 
-/// Whether the window is as narrow as a phone's screen.
-pub fn phone_sized() -> bool {
-    cfg!(target_os = "ios")
-}
-
 /// Whether shortcuts use ⌘: an Apple keyboard.
 pub fn apple_keys() -> bool {
     cfg!(target_vendor = "apple")

@@ -235,10 +235,12 @@ pub struct Host {
     /// Opens a page of the note's store (a link's target, `car/log.md`) in
     /// the app. Without it, a link's card can't open pages.
     pub open_page: Option<Callback<String>>,
-    /// The app is laid out for a phone: the notebook draws a phone's bar
-    /// (the way back, the title, Save), keeps its tools in a bar at the
-    /// bottom, in reach of a thumb and above the keyboard, scrolls the page
-    /// between the two, and leaves out the status bar.
+    /// Lay the notebook out for a phone whatever the window: a phone's bar
+    /// (the way back, the title, Save), its tools in a bar at the bottom, in
+    /// reach of a thumb and above the keyboard, the page scrolling between
+    /// the two, and no status bar. The notebook does so by itself on an
+    /// iPhone and in a window too narrow for more (`margin_runtime::form`);
+    /// a host that lays itself out (Osom's window, a test) says so here.
     pub phone: bool,
 }
 
@@ -264,6 +266,9 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
     let NotebookOptions { view: initial_view, inspect: inspect_at_start, comments: start_comments, host, store, read_only, anchor, caret } =
         options;
     let Host { title: host_title, menu: host_menu, bar, open_page, phone } = host;
+    // An iPhone, or a window too narrow for more, is laid out as a phone's.
+    let phone_window = margin_runtime::form::use_phone();
+    let phone = phone || phone_window();
     let (initial_pane, initial_mode) = match initial_view {
         View::Rich => (Pane::Fields, projection::EditMode::Rich),
         View::Live => (Pane::Fields, projection::EditMode::Markdown),
@@ -297,8 +302,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
         }
     });
     // On a phone the pane would cover the note, so it waits for the comments button.
-    let mut comments_open =
-        use_signal(move || seed_comments && initial_pane == Pane::Fields && !crate::platform::phone_sized());
+    let mut comments_open = use_signal(move || seed_comments && initial_pane == Pane::Fields && !phone);
     let active_comment = use_signal(move || {
         if seed_comments {
             comments.peek().iter().find(|t| !t.file.resolved).map(|t| t.id)

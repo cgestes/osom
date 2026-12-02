@@ -346,7 +346,6 @@ fn PrivateEditor(room: String) -> Element {
         && session.threads.iter().any(|thread| !thread.file.resolved);
     // The notes menu's open state, when the desktop shows one.
     let menu = try_consume_context::<Menu>().map(|Menu(open)| open);
-    let phone = margin_runtime::form::use_phone();
     let store = use_hook(|| margin_editor::Store::new(VaultStore { session }));
     // The vault's own threads come from the store; `Sample` only opens the
     // discussion pane on them.
@@ -354,7 +353,7 @@ fn PrivateEditor(room: String) -> Element {
         "",
         margin_editor::NotebookOptions {
             comments: if show_discussion { margin_editor::Comments::Sample } else { margin_editor::Comments::Empty },
-            host: margin_editor::Host { title: Some("Margin · Personal vault".to_owned()), menu, phone: phone(), ..Default::default() },
+            host: margin_editor::Host { title: Some("Margin · Personal vault".to_owned()), menu, ..Default::default() },
             store: Some(store),
             ..Default::default()
         },

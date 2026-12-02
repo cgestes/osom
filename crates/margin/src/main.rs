@@ -8,7 +8,7 @@ mod personal;
 mod tests;
 
 use margin_ui::prelude::*;
-use margin_editor::{Comments, Host, INPUT_CHECK, InMemory, MarkdownView, NoteStore, NotebookOptions, SAMPLE, Store, notebook_view};
+use margin_editor::{Comments, INPUT_CHECK, InMemory, MarkdownView, NoteStore, NotebookOptions, SAMPLE, Store, notebook_view};
 use margin_note::{file::NoteFile, note::Note};
 use margin_ui::gallery::{GRID, Gallery, section};
 use margin_ui::{Card, CardTitle, Icon};
@@ -53,23 +53,16 @@ fn gallery() -> Element {
     }
 }
 
-/// The sample note's options: sample comment threads unless inspecting,
-/// and a phone's layout on a phone.
-fn sample_options(inspect: bool, phone: bool) -> NotebookOptions {
-    NotebookOptions {
-        inspect,
-        comments: if inspect { Comments::Empty } else { Comments::Sample },
-        host: Host { phone, ..Default::default() },
-        ..Default::default()
-    }
+/// The sample note's options: sample comment threads unless inspecting.
+fn sample_options(inspect: bool) -> NotebookOptions {
+    NotebookOptions { inspect, comments: if inspect { Comments::Empty } else { Comments::Sample }, ..Default::default() }
 }
 
 /// The sample in memory: the status bar says it is not saved.
 #[component]
 fn SampleEditor(inspect: bool) -> Element {
-    let phone = margin_runtime::form::use_phone();
     let store = use_hook(|| Store::new(InMemory { status: personal::UNSAVED.to_owned() }));
-    notebook_view(SAMPLE, NotebookOptions { store: Some(store), ..sample_options(inspect, phone()) })
+    notebook_view(SAMPLE, NotebookOptions { store: Some(store), ..sample_options(inspect) })
 }
 
 /// A standalone Loro file as the notebook's store: every change to the note
@@ -100,7 +93,6 @@ impl NoteStore for SyncFileStore {
 
 #[component]
 fn SyncFileEditor(path: std::path::PathBuf, inspect: bool) -> Element {
-    let phone = margin_runtime::form::use_phone();
     let loaded = use_hook(|| {
         let file = NoteFile::open(&path, SAMPLE).map_err(|e| e.to_string())?;
         Ok::<_, String>(Store::new(SyncFileStore { file }))
@@ -109,5 +101,5 @@ fn SyncFileEditor(path: std::path::PathBuf, inspect: bool) -> Element {
         Ok(store) => store,
         Err(error) => return rsx! { p { role: "alert", "Couldn’t open the sync file. {error}" } },
     };
-    notebook_view(SAMPLE, NotebookOptions { store: Some(store), ..sample_options(inspect, phone()) })
+    notebook_view(SAMPLE, NotebookOptions { store: Some(store), ..sample_options(inspect) })
 }

@@ -6,7 +6,7 @@ The editor and every read-only view use the same table stylesheet. A light heade
 
 ## One editor, two renderers
 
-Blitz draws the editor on the desktop and on iPhone, and Dioxus Web runs the same code in a browser ([margin-web](../margin-web/README.md)). An app laid out for a phone says so (`Host::phone`, as Osom does): the editor then puts a phone's bar on top (back, title, **Save**) and its tools at the bottom, above the keyboard. [Phone layout](src/notebook/phone.rs) Live and Rich editing, Source, tables, checkboxes, the slash menu, comments and Loro undo are the same code on both. Only `src/platform/` differs. Natively it re-exports Blitz's document and Parley's text layouts. In a browser it answers the same calls from the DOM, and measures text with a hidden mirror of each field. [Platform layer](src/platform/mod.rs) · [Browser side](src/platform/web.rs)
+Blitz draws the editor on the desktop and on iPhone, and Dioxus Web runs the same code in a browser ([margin-web](../margin-web/README.md)). On an iPhone, and in a window 820 px wide or narrower (an iPad's Split View, a phone's browser), the editor lays itself out for a phone: a phone's bar on top (back, title, **Save**) and its tools at the bottom, above the keyboard. An app that lays itself out says so with `Host::phone`, as Osom does. [Phone layout](src/notebook/phone.rs) Live and Rich editing, Source, tables, checkboxes, the slash menu, comments and Loro undo are the same code on both. Only `src/platform/` differs. Natively it re-exports Blitz's document and Parley's text layouts. In a browser it answers the same calls from the DOM, and measures text with a hidden mirror of each field. [Platform layer](src/platform/mod.rs) · [Browser side](src/platform/web.rs)
 
 ## Try the editor
 
