@@ -35,6 +35,16 @@ fn gateway(ui: Ui) -> Result<Arc<ZeroClaw>, String> {
     ui.live().map(|l| l.zc).ok_or_else(|| "Osom isn't connected to the gateway.".into())
 }
 
+/// `read`, after which, when it failed, the window asks whether the agent
+/// can be reached: ZeroClaw down answers through osom-server, as an error.
+async fn asking<T>(ui: Ui, read: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    let result = read.await;
+    if result.is_err() {
+        ui.suspect();
+    }
+    result
+}
+
 /// What a read shows: `reading` until it is done, its error, else `shown`.
 fn read_or<T>(read: Option<&Result<T, String>>, reading: &str, shown: impl FnOnce(&T) -> Element) -> Element {
     match read {
@@ -73,21 +83,24 @@ pub(super) fn SpaceDashboard() -> Element {
     let ui = use_context::<Ui>();
     let mut focus = use_signal(|| Focus::Overview);
     let reload = use_signal(|| 0_u32);
+    // Everything here comes from ZeroClaw: while it can't be reached, the
+    // dashboard says why, and reads again once it answers.
+    let down = use_memo(move || ui.agent_down());
     // Read when the dashboard opens and on Refresh, and kept while a job or
     // a run is open, so Back shows them at once.
     let jobs = use_resource(move || {
         let zc = gateway(ui);
         let live = ui.live();
-        let _ = reload();
-        async move {
+        let _ = (reload(), down());
+        asking(ui, async move {
             let e = live.map(|l| l.endpoints).unwrap_or_default();
             Ok::<_, String>(model::space_jobs(zc?.cron_jobs().await?, &e.space, &[&e.agent, &e.comment_agent]))
-        }
+        })
     });
     let sessions = use_resource(move || {
         let zc = gateway(ui);
-        let _ = reload();
-        async move { zc?.sessions().await }
+        let _ = (reload(), down());
+        asking(ui, async move { zc?.sessions().await })
     });
     // The open job's runs, read once for it.
     let job = use_memo(move || match &*focus.read() {
@@ -97,16 +110,20 @@ pub(super) fn SpaceDashboard() -> Element {
     let runs = use_resource(move || {
         let zc = gateway(ui);
         let job = job();
-        async move {
+        let _ = down();
+        asking(ui, async move {
             match job {
                 Some(id) => zc?.cron_runs(&id, RUNS).await,
                 None => Ok(Vec::new()),
             }
-        }
+        })
     });
     let Some(live) = ui.live() else {
         return rsx! { div { class: EMPTY, "The dashboard reads the agent's jobs and log from the gateway. Connect to it first." } };
     };
+    if down() {
+        return rsx! { NeedsGateway { id: "dashboard-needs-gateway", what: "The agent's jobs, runs and conversations show", agent: true } };
+    }
     match focus() {
         Focus::Overview => overview(ui, &live.endpoints, jobs, sessions, focus, reload),
         Focus::Job(job) => rsx! {
@@ -384,13 +401,13 @@ fn RunPage(job: CronJob, run: CronRun, focus: Signal<Focus>) -> Element {
     let (id, read) = (job.id.clone(), run.clone());
     let steps = use_resource(move || {
         let (zc, job, run) = (gateway(ui), id.clone(), read.clone());
-        async move {
+        asking(ui, async move {
             if shell {
                 return Ok((Vec::new(), true, true));
             }
             let page = zc?.run_log(&job, &run, RUN_ENTRIES).await?;
             Ok::<_, String>((model::logged_turns(&page.events), page.at_end, page.persistence_enabled))
-        }
+        })
     });
     let facts = vec![
         ("Status", run.status.clone()),
@@ -433,17 +450,22 @@ fn RunPage(job: CronJob, run: CronRun, focus: Signal<Focus>) -> Element {
 #[component]
 pub(super) fn ConversationSteps(session_key: String) -> Element {
     let ui = use_context::<Ui>();
+    let down = use_memo(move || ui.agent_down());
     let data = use_resource(move || {
         let (zc, key) = (gateway(ui), session_key.clone());
-        async move {
+        let _ = down();
+        asking(ui, async move {
             let zc = zc?;
             let (messages, page) = futures_util::future::try_join(zc.messages(&key), zc.session_log(&key, CONVERSATION_ENTRIES)).await?;
             let lines = model::transcript(&messages);
             let turns = model::logged_turns(&page.events);
             let (wrote, left) = model::match_turns(&lines, &turns);
             Ok::<_, String>((lines, turns, wrote, left, page.at_end, page.persistence_enabled))
-        }
+        })
     });
+    if down() {
+        return rsx! { div { class: DETAIL, NeedsGateway { id: "dashboard-needs-gateway", what: "The conversation and its steps show", agent: true } } };
+    }
     rsx! {
         div { id: "dashboard-conversation", class: DETAIL,
             {read_or(data.read().as_ref(), "Reading the conversation and ZeroClaw's log…", |(lines, turns, wrote, left, at_end, saved)| rsx! {
@@ -575,6 +597,10 @@ mod tests {
     fn gateway() -> Server {
         serve(|method, target, _| {
             let body = match (method, target) {
+                // It answers the window's checks as a gateway does.
+                ("GET", "/_osom/health") => "ok",
+                ("GET", "/health") => "{}",
+                ("GET", "/api/spaces") => "[]",
                 ("GET", "/api/cron") => JOBS,
                 ("GET", "/api/cron/r-home/runs?limit=50") => RUNS,
                 ("GET", "/api/cron/backup/runs?limit=50") => SHELL_RUNS,
@@ -597,6 +623,10 @@ mod tests {
         let mut doc = window(Start::new(Some("dashboard"), None, None), (1320, 900));
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
+            // The window booted from this machine's setup: its sync would
+            // tell of another space.
+            ui.start_sync.call(None);
+            ui.sync.set(hub::Status::default());
             ui.error.set(None);
             ui.live.set(Some(Live {
                 endpoints: Endpoints { comment_agent: "scribe_family".into(), ..Endpoints::new("home", url, "family") },
@@ -607,6 +637,12 @@ mod tests {
         // The window reads the space when it opens: with no copy of it here,
         // it shows none. Let it, before showing the workspace below.
         render(&mut doc);
+        show_space(&mut doc);
+        doc
+    }
+
+    /// The window shows the space `home`, with its topic and reminders.
+    fn show_space(doc: &mut dioxus_native::DioxusDocument) {
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
             ui.ws.set(Some(Workspace {
@@ -622,14 +658,51 @@ mod tests {
                 ..Default::default()
             }));
         });
-        render(&mut doc);
-        doc
+        render(doc);
     }
 
     fn wait_for(doc: &mut dioxus_native::DioxusDocument, id: &str, needle: &str) {
         settle(doc, Duration::from_secs(10), |doc| doc.inner.borrow().get_element_by_id(id).is_some() && text(doc, id).contains(needle));
         render(doc);
         assert!(text(doc, id).contains(needle), "{id}: {}", text(doc, id));
+    }
+
+    #[test]
+    fn the_dashboard_waits_for_the_agent_and_reads_again_once_it_answers() {
+        use margin_editor::testing::has;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // osom-server answers; ZeroClaw behind it does while `up`.
+        let up = Arc::new(AtomicBool::new(false));
+        let gateway = {
+            let up = up.clone();
+            serve(move |_, target, _| {
+                let body = match target {
+                    "/_osom/health" => "ok",
+                    _ if !up.load(Ordering::Relaxed) => return ("502 Bad Gateway", "ZeroClaw is not answering".to_string()),
+                    "/health" => "{}",
+                    "/api/spaces" => "[]",
+                    "/api/cron" => JOBS,
+                    "/api/sessions" => SESSIONS,
+                    _ => return ("404 Not Found", format!(r#"{{"error":"no {target}"}}"#)),
+                };
+                ("200 OK", body.to_string())
+            })
+        };
+        let mut doc = dashboard(&gateway.url);
+        wait_for(&mut doc, "dashboard-needs-gateway", "once the agent answers");
+        let waits = text(&doc, "dashboard-needs-gateway");
+        assert!(waits.contains("The agent isn't answering") && !waits.contains("502"), "{waits}");
+
+        up.store(true, Ordering::Relaxed);
+        tap(&mut doc, "osom-reach-retry");
+        let back = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().reach.peek().trouble().is_none());
+        settle(&mut doc, Duration::from_secs(10), back);
+        assert!(back(&doc), "the agent answers again");
+        // Back, the window reads the space again: with no copy here, none.
+        settle(&mut doc, Duration::from_secs(5), |doc| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().ws.peek().is_none()));
+        show_space(&mut doc);
+        wait_for(&mut doc, "dashboard-jobs", "day brief");
+        assert!(!has(&doc, "dashboard-needs-gateway"));
     }
 
     #[test]

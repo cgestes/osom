@@ -366,21 +366,29 @@ impl Ui {
     pub(crate) fn gateway_down(&self) -> bool {
         self.reach.read().trouble().is_some_and(|t| *t != Trouble::AgentDown)
     }
+
+    /// Whether what needs the agent itself (ZeroClaw) waits: the gateway
+    /// can't be used, or only its agent can't.
+    pub(crate) fn agent_down(&self) -> bool {
+        self.reach.read().trouble().is_some()
+    }
 }
 
 /// In place of what only the gateway can do or show (a space's
 /// connections, a new space, a topic's Telegram groups), while it can't be
 /// used: that it waits, and why. Nothing while it answers. `what` says what
-/// waits: "This space's connections show".
+/// waits: "This space's connections show". With `agent`, what needs ZeroClaw
+/// itself (the dashboard) waits for it too.
 #[component]
-pub(crate) fn NeedsGateway(what: String, #[props(default)] id: Option<String>) -> Element {
+pub(crate) fn NeedsGateway(what: String, #[props(default)] id: Option<String>, #[props(default)] agent: bool) -> Element {
     let ui = use_context::<Ui>();
-    if !ui.gateway_down() {
+    if !(if agent { ui.agent_down() } else { ui.gateway_down() }) {
         return rsx! {};
     }
+    let whom = if ui.reach.read().trouble() == Some(&Trouble::AgentDown) { "the agent" } else { "the gateway" };
     rsx! {
         div { id: id.unwrap_or_else(|| "osom-needs-gateway".into()), class: "flex flex-col gap-3 p-3 border border-dashed border-line-strong rounded-lg",
-            div { class: "text-muted text-small", "{what} once the gateway answers." }
+            div { class: "text-muted text-small", "{what} once {whom} answers." }
             ReachCard { id: "osom-reach-needs" }
         }
     }
