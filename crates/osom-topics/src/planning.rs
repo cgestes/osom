@@ -17,6 +17,8 @@ pub struct Reminder {
     pub deliver_to: String,
     pub source: String,
     pub notes: String,
+    /// The page it is written on (`car/reminders.md`), when read from one.
+    pub page: String,
 }
 
 impl Reminder {
@@ -82,6 +84,7 @@ pub fn reminders_in(path: &str, md: &str) -> Vec<Reminder> {
         if blank(&r.source) {
             r.source = path.to_string();
         }
+        r.page = path.to_string();
     }
     out
 }
@@ -115,6 +118,7 @@ pub fn reminders(md: &str) -> Vec<Reminder> {
             deliver_to: t.get(r, "Deliver to"),
             source: t.get(r, "Source file"),
             notes: t.get(r, "Notes"),
+            page: String::new(),
         })
         .filter(|r| !r.id.is_empty())
         .collect()

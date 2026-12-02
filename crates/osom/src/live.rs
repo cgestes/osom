@@ -728,7 +728,25 @@ fn live_workspace(d: &SpaceData, chats: &Chats, live: &Live, now: i64) -> Worksp
         telegram: model::telegram_dm(&chats.sessions, &live.alias()),
         telegram_groups: telegram_groups(d, chats, &live.alias(), now),
         reminder_choices: cx.destinations.choices(),
+        reminders: open_reminders(&cx),
     }
+}
+
+/// Every open reminder of the space, with the topic it belongs to.
+fn open_reminders(cx: &Cx) -> Vec<OpenReminder> {
+    let d = cx.data;
+    d.reminders
+        .iter()
+        .zip(&cx.owners)
+        .filter(|(r, _)| r.open())
+        .map(|(r, owner)| OpenReminder {
+            id: r.id.clone(),
+            title: r.what.clone(),
+            page: r.page.clone(),
+            topic: owner.and_then(|id| model::find(&d.topics, id)).map(|t| t.title.clone()),
+            deliver_to: cx.delivery(r),
+        })
+        .collect()
 }
 
 /// The Telegram chats the channel map routes to `topic`, each once.

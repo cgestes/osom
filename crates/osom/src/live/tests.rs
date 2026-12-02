@@ -322,3 +322,27 @@ fn the_calendar_says_which_chat_each_reminder_goes_to() {
     assert_eq!(labels, ["Telegram DM", "Telegram DM · Sam", "Telegram · Car"]);
     assert_eq!(picker("house").automatic, "Telegram DM · Sam");
 }
+
+#[test]
+fn every_open_reminder_is_listed_with_its_page_even_one_no_topic_owns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let space = Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+    let rows = "| ID | What | Deadline | Status |\n|---|---|---|---|\n";
+    let data = osom_hub::block_on(async {
+        for (path, text) in [
+            ("car/README.md", "# Car\n".to_string()),
+            ("car/reminders.md", format!("{rows}| car-tyres | Tyres | 2031-05-01 | pending |\n| car-old | Old | 2020-01-01 | done |\n")),
+            ("reminders.md", format!("{rows}| tax | Tax return | 2031-05-31 | pending |\n")),
+        ] {
+            space.write(path, &text, None).await.unwrap();
+        }
+        load_space(&space, &Snapshot::default()).await.unwrap()
+    });
+    let chats = Chats::default();
+    let listed: Vec<(String, String, Option<String>)> = open_reminders(&Cx::new(&data, &chats, 0)).into_iter().map(|r| (r.page, r.id, r.topic)).collect();
+    assert_eq!(
+        listed,
+        [("car/reminders.md".into(), "car-tyres".into(), Some("Car".into())), ("reminders.md".into(), "tax".into(), None)],
+        "a closed one is left out; one in the space-wide page belongs to no topic"
+    );
+}

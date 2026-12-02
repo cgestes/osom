@@ -1662,3 +1662,12 @@ fn a_space_named_in_another_case_keeps_the_steps() {
     });
     render(&mut doc);
 }
+
+#[test]
+fn a_topic_named_like_a_place_opens_with_the_topic_prefix() {
+    assert_eq!(Start::new(Some("dashboard"), None, None).place, Place::Dashboard);
+    assert_eq!(Start::new(Some("topic:dashboard"), None, None).place, Place::Topic("dashboard".into()));
+    assert_eq!(Start::new(Some("topic:topics"), None, None).place, Place::Topic("topics".into()));
+    assert_eq!(Start::new(Some("topic:today"), None, None).place, Place::Topic("today".into()));
+    assert_eq!(Start::new(Some("car"), None, None).place, Place::Topic("car".into()));
+}

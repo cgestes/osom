@@ -153,7 +153,8 @@ impl Start {
             Some("chats") => (Place::Chats, false),
             Some("dashboard") => (Place::Dashboard, false),
             Some("spaces") => (Place::Today, true),
-            Some(id) => (Place::Topic(id.into()), false),
+            // `topic:dashboard` opens a topic named like a place.
+            Some(id) => (Place::Topic(id.strip_prefix("topic:").unwrap_or(id).into()), false),
             None => (Place::Today, false),
         };
         Self {

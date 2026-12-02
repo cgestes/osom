@@ -43,6 +43,40 @@ pub fn pinged_rows_text(root: &str, rows: &BTreeMap<String, Vec<String>>) -> Str
     rows.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// How a reminder job's prompt says where the space is in the agent's
+/// workspace: `in your space, `space/``, or `the workspace` when it is the
+/// workspace itself. `job_rows` reads it back.
+pub fn space_root_text(root: &str) -> String {
+    format!("in your space, `{}`", if root.is_empty() { "the workspace" } else { root })
+}
+
+/// The space's folder a prompt names (`space_root_text`).
+fn space_root(prompt: &str) -> Option<&str> {
+    const SAID: &str = "in your space, `";
+    let rest = &prompt[prompt.find(SAID)? + SAID.len()..];
+    let root = &rest[..rest.find('`')?];
+    Some(if root == "the workspace" { "" } else { root })
+}
+
+/// The rows of the space a reminder job pings, each as its page in the space
+/// (one of `pages`) and its id. The job names a page in the agent's
+/// workspace (`space/car/reminders.md`): the space's folder its prompt names
+/// (`space_root_text`), then the page. Paths match in any case; a page the
+/// space hasn't is left out.
+pub fn job_rows(job: &CronJob, pages: &[&str]) -> Vec<(String, String)> {
+    let root = space_root(job.script().1).unwrap_or_default().to_lowercase();
+    let page_of = |named: &str| {
+        let named = named.to_lowercase();
+        let page = named.strip_prefix(&root)?;
+        pages.iter().find(|p| p.to_lowercase() == page).map(|p| p.to_string())
+    };
+    pinged_rows(job.script().1)
+        .into_iter()
+        .filter_map(|(named, ids)| Some((page_of(&named)?, ids)))
+        .flat_map(|(page, ids)| ids.into_iter().map(move |id| (page.clone(), id)))
+        .collect()
+}
+
 /// The rows a reminder job pings, read from its prompt (`pinged_rows_text`):
 /// each page in the agent's workspace, with the ids of its rows.
 pub fn pinged_rows(prompt: &str) -> Vec<(String, Vec<String>)> {
@@ -203,12 +237,13 @@ impl CronJob {
 
 /// The jobs of a space: those of its agents (`agents`), except the reminder
 /// jobs of the other spaces they serve, and the reminder jobs named after
-/// it. Space ids match in any case. Those that run next come first, and
-/// paused ones last.
+/// it. Space ids match in any case. A job no agent claims (`agent_alias`
+/// empty) is no space's. Those that run next come first, and paused ones
+/// last.
 pub fn space_jobs(mut jobs: Vec<CronJob>, space: &str, agents: &[&str]) -> Vec<CronJob> {
     jobs.retain(|j| match j.kind() {
         JobKind::Reminders { space: of, .. } => of.eq_ignore_ascii_case(space),
-        _ => agents.contains(&j.agent_alias.as_str()),
+        _ => !j.agent_alias.is_empty() && agents.contains(&j.agent_alias.as_str()),
     });
     jobs.sort_by(|a, b| (!a.enabled, &a.next_run).cmp(&(!b.enabled, &b.next_run)));
     jobs
@@ -329,6 +364,8 @@ pub struct ToolStep {
     pub output: Option<String>,
     pub error: Option<String>,
     pub ms: Option<u64>,
+    /// The model's step it was called in; its result comes in the same one.
+    iteration: u64,
 }
 
 /// A turn of the agent as its log tells it.
@@ -351,11 +388,14 @@ impl LoggedTurn {
     }
 }
 
-/// The turns in a set of log entries, oldest first. Entries outside any turn
-/// are left out.
+/// The turns in a page of log entries, newest first as `GET /api/logs`
+/// gives them, oldest first. Entries outside any turn are left out.
 pub fn logged_turns(entries: &[LogEntry]) -> Vec<LoggedTurn> {
-    let mut entries: Vec<&LogEntry> = entries.iter().filter(|e| e.turn().is_some()).collect();
-    entries.sort_by(|a, b| (&a.timestamp, &a.id).cmp(&(&b.timestamp, &b.id)));
+    // The log lists its entries newest first in the order it wrote them.
+    // Times go to the millisecond and ids are random, so entries of the same
+    // millisecond keep that order: reversed, then sorted by time alone.
+    let mut entries: Vec<&LogEntry> = entries.iter().rev().filter(|e| e.turn().is_some()).collect();
+    entries.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
     let mut turns: Vec<LoggedTurn> = Vec::new();
     for e in entries {
         let id = e.turn().unwrap_or_default();
@@ -393,23 +433,38 @@ fn add(turn: &mut LoggedTurn, e: &LogEntry) {
         "tool_call_start" => turn.steps.push(Step::Tool(ToolStep {
             name: e.text("tool").unwrap_or_default(),
             arguments: indented(&e.text("arguments").unwrap_or_default()),
+            iteration: e.number("iteration"),
             ..Default::default()
         })),
         "tool_call_result" => {
-            let name = e.text("tool").unwrap_or_default();
+            let (name, iteration) = (e.text("tool").unwrap_or_default(), e.number("iteration"));
+            let ms = e.zeroclaw.get("duration_ms").and_then(Value::as_u64);
+            // A call that didn't run (denied, cancelled by a hook, repeated
+            // or a duplicate) has no start: its result holds its arguments,
+            // and why it didn't run.
+            if let Some(arguments) = e.text("arguments") {
+                let (output, error) = match e.text("result") {
+                    Some(why) => (None, Some(why)),
+                    None => (e.text("output"), e.text("error_reason")),
+                };
+                let output = output.or_else(|| error.is_none().then(String::new));
+                turn.steps.push(Step::Tool(ToolStep { name, arguments: indented(&arguments), output, error, ms, iteration }));
+                return;
+            }
             let waiting = turn.steps.iter_mut().find_map(|s| match s {
-                Step::Tool(t) if t.name == name && t.output.is_none() && t.error.is_none() => Some(t),
+                Step::Tool(t) if t.name == name && t.iteration == iteration && t.output.is_none() && t.error.is_none() => Some(t),
                 _ => None,
             });
             let (output, error) = (e.text("output"), e.text("error_reason"));
-            let ms = e.zeroclaw.get("duration_ms").and_then(Value::as_u64);
+            // An answer, even an empty one: the call is no longer waiting.
+            let output = output.or_else(|| error.is_none().then(String::new));
             match waiting {
                 Some(t) => {
                     t.output = output;
                     t.error = error;
                     t.ms = ms;
                 }
-                None => turn.steps.push(Step::Tool(ToolStep { name, output, error, ms, ..Default::default() })),
+                None => turn.steps.push(Step::Tool(ToolStep { name, output, error, ms, iteration, ..Default::default() })),
             }
         }
         "turn_final_response" => turn.answer = e.text("text").map(|t| t.trim().into()),
@@ -433,20 +488,24 @@ fn indented(raw: &str) -> String {
 /// turns no line shows (a `NO_REPLY`, or a turn the saved conversation no
 /// longer holds), oldest first.
 pub fn match_turns(lines: &[Turn], turns: &[LoggedTurn]) -> (Vec<Option<usize>>, Vec<usize>) {
-    // The turns are in order: each line looks past the last one matched.
-    let mut next = 0;
-    let wrote: Vec<Option<usize>> = lines
+    // The log holds the latest turns only: match from the newest line and
+    // turn back, each line among the turns older than the last one matched,
+    // so an old line can't take the turn of a newer one with the same text.
+    let mut before = turns.len();
+    let mut wrote: Vec<Option<usize>> = lines
         .iter()
+        .rev()
         .map(|line| {
             if line.from_user {
                 return None;
             }
             let said = line.text.trim();
-            let found = (next..turns.len()).find(|&i| turns[i].answer.as_deref() == Some(said))?;
-            next = found + 1;
+            let found = (0..before).rev().find(|&i| turns[i].answer.as_deref() == Some(said))?;
+            before = found;
             Some(found)
         })
         .collect();
+    wrote.reverse();
     let mut shown = vec![false; turns.len()];
     wrote.iter().flatten().for_each(|&i| shown[i] = true);
     let left = (0..turns.len()).filter(|&i| !shown[i]).collect();
@@ -465,7 +524,7 @@ mod tests {
     fn reminders(space: &str, agent: &str) -> String {
         format!(
             r#"{{"id":"r-{space}","name":"osom-reminders {space} -1001","expression":"35 10 * * *","schedule":{{"kind":"cron","expr":"35 10 * * *","tz":"Europe/Paris"}},
-            "job_type":"agent","command":"","prompt":"You are {agent}…\n   - `space/car/reminders.md`: `wof`, `tyres`\n   - `space/reminders.md`: `tax`","agent_alias":"{agent}","enabled":true,
+            "job_type":"agent","command":"","prompt":"You are {agent}… in your space, `space/`.\n   - `space/car/reminders.md`: `wof`, `tyres`\n   - `space/reminders.md`: `tax`","agent_alias":"{agent}","enabled":true,
             "delivery":{{"mode":"announce","channel":"telegram.home","to":"-1001","best_effort":true}},"source":"imperative",
             "next_run":"2026-12-03T09:35:00Z","last_run":"2026-12-02T09:35:00Z","last_status":"ok","last_output":"NO_REPLY"}}"#
         )
@@ -552,6 +611,7 @@ mod tests {
                     output: Some("1: # Personal\n[3 lines total]".into()),
                     error: None,
                     ms: Some(14),
+                    iteration: 0,
                 }),
             ]
         );
@@ -581,6 +641,83 @@ mod tests {
         assert_eq!((second.output.as_deref(), second.error.as_deref()), (None, None));
         assert_eq!(t.steps[2], Step::Problem("Provider retry".into()));
         assert_eq!(t.answer, None);
+    }
+
+    /// A log entry of turn `t`, as `GET /api/logs` gives it, at `at` seconds past 10:00.
+    fn logged(id: &str, at: &str, severity: &str, message: &str, attributes: &str) -> LogEntry {
+        serde_json::from_str(&format!(
+            r#"{{"id":"{id}","@timestamp":"2026-12-02T10:00:{at}Z","severity_text":"{severity}","message":"{message}","zeroclaw":{{}},"attributes":{attributes}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn entries_of_the_same_millisecond_keep_the_order_the_log_wrote_them_in() {
+        // Two reads in one batch: both starts, then both results, all in one
+        // millisecond. The log lists them newest first; their ids are random.
+        let page = [
+            logged("1f", "01.000", "INFO", "tool_call_result", r#"{"tool":"file_read","iteration":1,"output":"B","trace_id":"t"}"#),
+            logged("a7", "01.000", "INFO", "tool_call_result", r#"{"tool":"file_read","iteration":1,"output":"A","trace_id":"t"}"#),
+            logged("03", "01.000", "INFO", "tool_call_start", r#"{"tool":"file_read","iteration":1,"arguments":"b.md","trace_id":"t"}"#),
+            logged("e2", "01.000", "INFO", "tool_call_start", r#"{"tool":"file_read","iteration":1,"arguments":"a.md","trace_id":"t"}"#),
+            logged("9c", "01.000", "INFO", "llm_response", r#"{"raw_response":"Reading both.","parsed_tool_calls":2,"trace_id":"t"}"#),
+        ];
+        let turns = logged_turns(&page);
+        let steps: Vec<String> = turns[0]
+            .steps
+            .iter()
+            .map(|s| match s {
+                Step::Said(text) => text.clone(),
+                Step::Tool(t) => format!("{} → {}", t.arguments, t.output.as_deref().unwrap_or("none")),
+                Step::Problem(p) => p.clone(),
+            })
+            .collect();
+        assert_eq!(steps, ["Reading both.", "a.md → A", "b.md → B"]);
+    }
+
+    #[test]
+    fn a_call_that_did_not_run_shows_its_arguments_and_why_and_waits_for_nothing() {
+        // Oldest first: a denied shell call, then one that ran.
+        let page = [
+            logged("1", "03", "INFO", "tool_call_result", r#"{"tool":"shell","iteration":2,"output":"clean","error_reason":null,"trace_id":"t"}"#),
+            logged("2", "02", "INFO", "tool_call_start", r#"{"tool":"shell","iteration":2,"arguments":"git status","trace_id":"t"}"#),
+            logged("3", "01", "WARN", "tool_call_result", r#"{"tool":"shell","iteration":1,"arguments":"git push","result":"Denied by user.","trace_id":"t"}"#),
+        ];
+        let turns = logged_turns(&page);
+        let tools: Vec<(&str, Option<&str>, Option<&str>)> = turns[0]
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Tool(t) => Some((t.arguments.as_str(), t.output.as_deref(), t.error.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tools, [("git push", None, Some("Denied by user.")), ("git status", Some("clean"), None)]);
+    }
+
+    #[test]
+    fn an_answer_older_than_the_log_doesnt_take_the_turn_of_a_newer_one() {
+        let line = |from_user: bool, text: &str| Turn { from_user, text: text.into(), ..Default::default() };
+        let lines = [line(true, "Book it"), line(false, "Done."), line(true, "And the other?"), line(false, "Done.")];
+        let turns = [LoggedTurn { answer: Some("Done.".into()), ..Default::default() }];
+        assert_eq!(match_turns(&lines, &turns).0, [None, None, None, Some(0)], "only the latest turns are logged");
+    }
+
+    #[test]
+    fn a_job_no_agent_claims_is_no_spaces() {
+        let jobs = vec![job(r#"{"id":"old","name":"leftover","job_type":"agent","agent_alias":""}"#)];
+        assert!(space_jobs(jobs, "home", &["", "scribe"]).is_empty());
+    }
+
+    #[test]
+    fn a_reminder_jobs_rows_are_found_by_page_and_id() {
+        let mut j = job(&reminders("home", "family"));
+        let rows = BTreeMap::from([("car/reminders.md".to_string(), vec!["insurance".to_string()]), ("gone/reminders.md".to_string(), vec!["old".to_string()])]);
+        j.prompt = Some(format!("1. Reminders live {}.\n{}", space_root_text("space/"), pinged_rows_text("space/", &rows)));
+        let pages = ["reminders.md", "Car/reminders.md", "house/reminders.md"];
+        assert_eq!(job_rows(&j, &pages), [("Car/reminders.md".to_string(), "insurance".to_string())], "in any case; a page the space hasn't is left out");
+        j.prompt = Some(format!("1. Reminders live {}.\n{}", space_root_text(""), pinged_rows_text("", &rows)));
+        assert_eq!(job_rows(&j, &pages), [("Car/reminders.md".to_string(), "insurance".to_string())], "a space that is the agent's workspace");
     }
 
     #[test]

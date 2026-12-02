@@ -116,7 +116,6 @@ pub(crate) fn plan(space: &SpaceFacts, readme: &str, pages: &[(String, String)],
 
 /// What the agent is asked each day for one chat.
 fn prompt(space: &SpaceFacts, label: &str, dm: bool, rows: &BTreeMap<String, Vec<String>>, tz: &str) -> String {
-    let root = if space.root.is_empty() { "the workspace" } else { space.root.as_str() };
     let (to, answer, everyone) = if dm {
         ("in this private chat", "sent to the person", "")
     } else {
@@ -124,7 +123,7 @@ fn prompt(space: &SpaceFacts, label: &str, dm: bool, rows: &BTreeMap<String, Vec
     };
     let lines = [
         format!("You are {}, sending today's reminders of the {} space {to} ({label}).", space.agent, space.title),
-        format!("1. Reminders live in each topic's `reminders.md` (\"Active items\" table) in your space, `{root}`. The osom-space skill (\"Reminders\") has the rules; follow it. Today's date is in your context ({tz})."),
+        format!("1. Reminders live in each topic's `reminders.md` (\"Active items\" table) {}. The osom-space skill (\"Reminders\") has the rules; follow it. Today's date is in your context ({tz}).", model::space_root_text(&space.root)),
         "2. Handle these rows only. Osom sends every other row to its own chat:".into(),
         model::pinged_rows_text(&space.root, rows),
         "3. An item is DUE if Status is `pending` or `booked` AND `Next ping` <= today. Ignore `done` and `cancelled`.".into(),
@@ -663,6 +662,8 @@ mod tests {
         assert_eq!(trips.schedule, format!("{} 10 * * *", minute(&trips.to)));
         assert!(trips.prompt.contains("   - `space/trips/antalya/reminders.md`: `trip-visa`"), "{}", trips.prompt);
         assert!(!trips.prompt.contains("trip-old"));
+        let job = model::CronJob { prompt: Some(trips.prompt.clone()), ..Default::default() };
+        assert_eq!(model::job_rows(&job, &["trips/antalya/reminders.md"]), [("trips/antalya/reminders.md".to_string(), "trip-visa".to_string())], "as the dashboard reads them");
         assert!(trips.prompt.contains("You are tka, sending today's reminders of the Family space in this group (Telegram trips topic)."));
         assert!(jobs[1].prompt.contains("in this private chat (Telegram DM)") && !jobs[1].prompt.contains("Anyone in the group"), "{}", jobs[1].prompt);
 

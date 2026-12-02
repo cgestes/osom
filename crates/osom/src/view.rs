@@ -242,6 +242,21 @@ pub struct Workspace {
     pub telegram_groups: Vec<TelegramGroupRow>,
     /// The chats a topic's reminders can be sent to.
     pub reminder_choices: Vec<osom_topics::ChatChoice>,
+    /// Every open reminder of the space, a topic's or not, in page order.
+    pub reminders: Vec<OpenReminder>,
+}
+
+/// An open reminder of the space, as the Dashboard checks which job sends it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenReminder {
+    pub id: String,
+    pub title: String,
+    /// The page it is written on: `car/reminders.md`.
+    pub page: String,
+    /// The title of the topic it belongs to, when one does.
+    pub topic: Option<String>,
+    /// The chat its pings go to, as its Calendar says it.
+    pub deliver_to: String,
 }
 
 /// A Telegram chat routed to a topic: a row of the channel map.

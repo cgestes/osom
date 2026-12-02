@@ -185,7 +185,7 @@ fn overview(
 fn conversations<'a>(all: &'a [Session], agents: &[&str]) -> Vec<&'a Session> {
     let mut out: Vec<&Session> = all
         .iter()
-        .filter(|s| s.message_count > 0 && s.agent_alias.as_deref().is_some_and(|a| agents.contains(&a)))
+        .filter(|s| s.message_count > 0 && s.agent_alias.as_deref().is_some_and(|a| !a.is_empty() && agents.contains(&a)))
         .collect();
     out.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
     out.truncate(CONVERSATIONS);
@@ -202,8 +202,9 @@ fn job_row(job: &CronJob, onclick: EventHandler<()>) -> Element {
     rsx! {
         Row { title: job.title(), snippet: Some(job.when()).filter(|w| !w.is_empty()), leading: rsx! { {ui::icon(glyph)} },
             sub: rsx! {
-                SubItem { text: format!("next {}", next_run(job)), icon: Icon::Clock }
-                SubItem { text: format!("last {}", last_run(job)), icon: if job.failed() { Icon::AlertTriangle } else { Icon::Check } }
+                SubItem { text: if job.enabled { format!("next {}", next_run(job)) } else { next_run(job) }, icon: Icon::Clock }
+                SubItem { text: if job.last_run.is_some() { format!("last {}", last_run(job)) } else { "never ran".into() },
+                    icon: if job.failed() { Icon::AlertTriangle } else { Icon::Check } }
                 SubItem { text: job.posts_to(), icon: Icon::Send }
             },
             trailing: (!job.agent_alias.is_empty()).then(|| format!("@{}", job.agent_alias)),
@@ -239,27 +240,27 @@ fn conversation_title(ws: Option<&Workspace>, s: &Session) -> String {
     filed.or_else(group).or_else(named).unwrap_or_else(|| s.label())
 }
 
-/// Which job sends each open reminder of the space: osom-server's jobs list
-/// the rows they ping in their prompts.
+/// Which job sends each open reminder of the space, a topic's or not:
+/// osom-server's jobs list the rows they ping in their prompts, by page and
+/// id (`model::job_rows`). A paused job sends none.
 fn reminders(ui: Ui, jobs: &[CronJob], mut focus: Signal<Focus>) -> Element {
     let ws = ui.ws.read();
-    let open: Vec<(Agenda, String)> = ws
-        .as_ref()
-        .map(|w| w.all().flat_map(|t| t.agenda.iter().filter(|a| a.primary).map(move |a| (a.clone(), t.title.clone()))).collect())
-        .unwrap_or_default();
-    let chats: Vec<(&CronJob, String, Vec<String>)> = jobs
+    let open: &[OpenReminder] = ws.as_ref().map_or(&[], |w| &w.reminders);
+    let pages: Vec<&str> = open.iter().map(|r| r.page.as_str()).collect::<BTreeSet<_>>().into_iter().collect();
+    let chats: Vec<(&CronJob, String, Vec<(String, String)>)> = jobs
         .iter()
         .filter_map(|j| match j.kind() {
-            JobKind::Reminders { chat, .. } => {
-                let ids = model::pinged_rows(j.script().1).into_iter().flat_map(|(_, ids)| ids).collect();
-                Some((j, chat_label(ws.as_ref(), &chat), ids))
-            }
+            JobKind::Reminders { chat, .. } => Some((j, chat_label(ws.as_ref(), &chat), model::job_rows(j, &pages))),
             _ => None,
         })
         .collect();
-    let sent: BTreeSet<&str> = chats.iter().flat_map(|(_, _, ids)| ids.iter().map(String::as_str)).collect();
-    let unsent: Vec<&(Agenda, String)> = open.iter().filter(|(a, _)| !sent.contains(a.tag.as_str())).collect();
-    let title_of = |id: &str| open.iter().find(|(a, _)| a.tag == id).map_or_else(|| id.to_string(), |(a, _)| a.title.clone());
+    let sent: BTreeSet<(&str, &str)> = chats
+        .iter()
+        .filter(|(job, _, _)| job.enabled)
+        .flat_map(|(_, _, rows)| rows.iter().map(|(page, id)| (page.as_str(), id.as_str())))
+        .collect();
+    let unsent: Vec<&OpenReminder> = open.iter().filter(|r| !sent.contains(&(r.page.as_str(), r.id.as_str()))).collect();
+    let title_of = |(page, id): &(String, String)| open.iter().find(|r| &r.page == page && &r.id == id).map_or_else(|| id.clone(), |r| r.title.clone());
     rsx! {
         Card { id: "dashboard-reminders",
             CardTitle { text: "Reminders", icon: Icon::Calendar, note: format!("{} of {} open sent by a job", open.len() - unsent.len(), open.len()) }
@@ -270,16 +271,16 @@ fn reminders(ui: Ui, jobs: &[CronJob], mut focus: Signal<Focus>) -> Element {
                 }
             }
             Rows {
-                for (i, (job, label, ids)) in chats.iter().enumerate() {
+                for (i, (job, label, rows)) in chats.iter().enumerate() {
                     div { key: "{job.id}", id: "dashboard-reminder-job-{i}",
                         Row { title: label.clone(),
-                            snippet: ids.iter().map(|id| title_of(id)).collect::<Vec<_>>().join(" · "),
+                            snippet: rows.iter().map(title_of).collect::<Vec<_>>().join(" · "),
                             leading: rsx! { {ui::icon(Icon::Send)} },
                             sub: rsx! {
-                                SubItem { text: job.when(), icon: Icon::Clock }
-                                SubItem { text: format!("{} rows", ids.len()) }
+                                if !job.when().is_empty() { SubItem { text: job.when(), icon: Icon::Clock } }
+                                SubItem { text: if rows.len() == 1 { "1 row".to_string() } else { format!("{} rows", rows.len()) } }
                                 if job.failed() { SubItem { text: "last run failed", icon: Icon::AlertTriangle } }
-                                if !job.enabled { SubItem { text: "paused" } }
+                                if !job.enabled { SubItem { text: "paused: sends none", icon: Icon::AlertTriangle } }
                             },
                             onclick: { let job = (*job).clone(); move |_| focus.set(Focus::Job(job.clone())) } }
                     }
@@ -288,12 +289,12 @@ fn reminders(ui: Ui, jobs: &[CronJob], mut focus: Signal<Focus>) -> Element {
             if !unsent.is_empty() {
                 div { class: "mt-3 mb-1 text-faint type-label uppercase", "Not sent by any job" }
                 Rows {
-                    for (a, topic) in unsent {
-                        Row { key: "{a.tag}", title: a.title.clone(),
+                    for r in unsent {
+                        Row { key: "{r.page}#{r.id}", title: r.title.clone(),
                             sub: rsx! {
-                                SubItem { text: topic.clone(), icon: Icon::Folder }
-                                SubItem { text: a.deliver_to.clone(), icon: Icon::Send }
-                                SubItem { text: a.tag.clone() }
+                                SubItem { text: r.topic.clone().unwrap_or_else(|| "no topic".into()), icon: Icon::Folder }
+                                SubItem { text: r.deliver_to.clone(), icon: Icon::Send }
+                                SubItem { text: format!("{} · {}", r.page, r.id) }
                             } }
                     }
                 }
@@ -378,10 +379,15 @@ fn run_row(run: &CronRun, onclick: EventHandler<()>) -> Element {
 #[component]
 fn RunPage(job: CronJob, run: CronRun, focus: Signal<Focus>) -> Element {
     let ui = use_context::<Ui>();
+    // A shell command runs no agent turn, so the log has no steps for it.
+    let shell = job.kind() == JobKind::Shell;
     let (id, read) = (job.id.clone(), run.clone());
     let steps = use_resource(move || {
         let (zc, job, run) = (gateway(ui), id.clone(), read.clone());
         async move {
+            if shell {
+                return Ok((Vec::new(), true, true));
+            }
             let page = zc?.run_log(&job, &run, RUN_ENTRIES).await?;
             Ok::<_, String>((model::logged_turns(&page.events), page.at_end, page.persistence_enabled))
         }
@@ -407,10 +413,14 @@ fn RunPage(job: CronJob, run: CronRun, focus: Signal<Focus>) -> Element {
             }
             Card { id: "dashboard-steps",
                 CardTitle { text: "Steps", icon: Icon::Spark, note: "from ZeroClaw's log" }
-                {read_or(steps.read().as_ref(), "Reading ZeroClaw's log…", |(turns, at_end, saved)| rsx! {
-                    {log_notes(turns.is_empty(), *at_end, *saved)}
-                    for turn in turns { div { key: "{turn.id}", {turn_steps(turn, true)} } }
-                })}
+                if shell {
+                    div { class: EMPTY_SMALL, "A shell command runs no agent turn: its output is all there is." }
+                } else {
+                    {read_or(steps.read().as_ref(), "Reading ZeroClaw's log…", |(turns, at_end, saved)| rsx! {
+                        {log_notes(turns.is_empty(), *at_end, *saved)}
+                        for turn in turns { div { key: "{turn.id}", {turn_steps(turn, true)} } }
+                    })}
+                }
             }
         }
     }
@@ -522,12 +532,16 @@ mod tests {
 
     const JOBS: &str = r##"{"jobs":[
         {"id":"r-home","name":"osom-reminders home -1001","expression":"35 10 * * *","schedule":{"kind":"cron","expr":"35 10 * * *","tz":"Europe/Paris"},
-         "job_type":"agent","command":"","prompt":"You are family, sending today's reminders.\n   - `space/car/reminders.md`: `wof`, `tyres`","agent_alias":"family","enabled":true,
+         "job_type":"agent","command":"","prompt":"You are family, sending today's reminders in your space, `space/`.\n   - `space/car/reminders.md`: `wof`, `tyres`","agent_alias":"family","enabled":true,
          "delivery":{"mode":"announce","channel":"telegram.home","to":"-1001"},"source":"imperative","allowed_tools":["file_read","file_edit"],
          "next_run":"2026-12-03T09:35:00Z","last_run":"2026-12-02T09:35:00Z","last_status":"ok","last_output":"WOF is due Friday 🚗"},
         {"id":"brief","name":"day brief","job_type":"agent","prompt":"Write the day's brief.","agent_alias":"family","enabled":true,"next_run":"2026-12-03T06:00:00Z","delivery":{"mode":"none"}},
-        {"id":"theirs","name":"ced's backup","job_type":"shell","command":"backup.sh","agent_alias":"ced","enabled":true}
+        {"id":"theirs","name":"ced's backup","job_type":"shell","command":"backup.sh","agent_alias":"ced","enabled":true},
+        {"id":"r-dm","name":"osom-reminders home 42","job_type":"agent","prompt":"in your space, `space/`.\n   - `space/car/reminders.md`: `insurance`","agent_alias":"family","enabled":false,"delivery":{"mode":"announce","channel":"telegram.home","to":"42"}},
+        {"id":"backup","name":"nightly backup","job_type":"shell","command":"backup.sh","agent_alias":"family","enabled":true,"next_run":"2026-12-04T01:00:00Z"}
     ]}"##;
+
+    const SHELL_RUNS: &str = r##"{"runs":[{"id":3,"started_at":"2026-12-02T01:00:00Z","finished_at":"2026-12-02T01:00:02Z","duration_ms":2000,"status":"ok","output":"backed up 12 files","delivery":"not_required"}]}"##;
 
     const RUNS: &str = r##"{"runs":[{"id":7,"job_id":"r-home","started_at":"2026-12-02T09:35:00.100000+00:00","finished_at":"2026-12-02T09:35:04.500000+00:00",
         "duration_ms":4400,"status":"ok","output":"WOF is due Friday 🚗","delivery":"delivered"}]}"##;
@@ -563,6 +577,7 @@ mod tests {
             let body = match (method, target) {
                 ("GET", "/api/cron") => JOBS,
                 ("GET", "/api/cron/r-home/runs?limit=50") => RUNS,
+                ("GET", "/api/cron/backup/runs?limit=50") => SHELL_RUNS,
                 ("GET", "/api/sessions") => SESSIONS,
                 ("GET", "/api/sessions/gw_margin-general/messages") => MESSAGES,
                 ("GET", t) if t.starts_with("/api/logs?") && t.contains("&cron_job_id=r-home&since_ts=") => RUN_LOG,
@@ -573,8 +588,8 @@ mod tests {
         })
     }
 
-    fn agenda(title: &str, tag: &str, deliver_to: &str) -> Agenda {
-        Agenda { title: title.into(), tag: tag.into(), deliver_to: deliver_to.into(), primary: true, ..Default::default() }
+    fn open(id: &str, title: &str, page: &str, topic: Option<&str>) -> OpenReminder {
+        OpenReminder { id: id.into(), title: title.into(), page: page.into(), topic: topic.map(String::from), deliver_to: "Telegram · Car".into() }
     }
 
     /// The window on the dashboard of the space `home`, whose agent is `family`.
@@ -595,12 +610,14 @@ mod tests {
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
             ui.ws.set(Some(Workspace {
-                topics: vec![TopicView {
-                    id: "car".into(),
-                    title: "Car".into(),
-                    agenda: vec![agenda("WOF", "wof", "Telegram · Car"), agenda("Tyres", "tyres", "Telegram · Car"), agenda("Insurance", "insurance", "Telegram DM")],
-                    ..Default::default()
-                }],
+                topics: vec![TopicView { id: "car".into(), title: "Car".into(), ..Default::default() }],
+                reminders: vec![
+                    open("wof", "WOF", "car/reminders.md", Some("Car")),
+                    open("tyres", "Tyres", "car/reminders.md", Some("Car")),
+                    open("insurance", "Insurance", "car/reminders.md", Some("Car")),
+                    // The space-wide page of an older space: no topic's.
+                    open("tax", "Tax return", "reminders.md", None),
+                ],
                 reminder_choices: vec![model::ChatChoice { label: "Telegram · Car".into(), chat: "-1001".into() }],
                 ..Default::default()
             }));
@@ -624,11 +641,13 @@ mod tests {
         wait_for(&mut doc, "dashboard-jobs", "day brief");
         let jobs = text(&doc, "dashboard-jobs");
         assert!(jobs.contains("osom-reminders home -1001") && jobs.contains("35 10 * * * · Europe/Paris"), "{jobs}");
-        assert!(!jobs.contains("backup"), "{jobs}");
+        assert!(!jobs.contains("ced's backup"), "another agent's job: {jobs}");
         // Which job sends each reminder, and which no job sends.
         let reminders = text(&doc, "dashboard-reminders");
-        assert!(reminders.contains("2 of 3 open sent by a job") && reminders.contains("Telegram · Car") && reminders.contains("WOF · Tyres"), "{reminders}");
-        assert!(reminders.contains("Not sent by any job") && reminders.contains("Insurance"), "{reminders}");
+        assert!(reminders.contains("2 of 4 open sent by a job") && reminders.contains("Telegram · Car") && reminders.contains("WOF · Tyres"), "{reminders}");
+        let unsent = &reminders[reminders.find("Not sent by any job").expect(&reminders)..];
+        assert!(unsent.contains("Insurance"), "a paused job sends none: {unsent}");
+        assert!(unsent.contains("Tax return") && unsent.contains("no topic"), "nor any job the reminder no topic owns: {unsent}");
         wait_for(&mut doc, "dashboard-conversations", "Osom · General");
         assert!(!text(&doc, "dashboard-conversations").contains("gw_x"), "another agent's conversation");
 
@@ -643,11 +662,21 @@ mod tests {
         assert!(steps.contains("Reading the reminders.") && steps.contains("space/car/reminders.md") && steps.contains("| wof | WOF |"), "{steps}");
         assert!(steps.contains("9 ms") && steps.contains("900 in · 20 out tokens"), "{steps}");
 
-        // Back to the job, then the dashboard; a conversation, as a transcript
-        // pane with what each answer took.
+        // Back to the job, then the dashboard. A shell job's run has no steps
+        // to read.
         tap(&mut doc, "pane-back");
         wait_for(&mut doc, "dashboard-runs", "delivered");
         tap(&mut doc, "pane-back");
+        wait_for(&mut doc, "dashboard-job-2", "nightly backup");
+        tap(&mut doc, "dashboard-job-2");
+        wait_for(&mut doc, "dashboard-runs", "backed up 12 files");
+        tap(&mut doc, "dashboard-run-0");
+        wait_for(&mut doc, "dashboard-steps", "A shell command runs no agent turn");
+        tap(&mut doc, "pane-back");
+        wait_for(&mut doc, "dashboard-runs", "backed up");
+        tap(&mut doc, "pane-back");
+
+        // A conversation, as a transcript pane with what each answer took.
         wait_for(&mut doc, "dashboard-conversations", "Osom · General");
         tap(&mut doc, "dashboard-conversation-0");
         wait_for(&mut doc, "dashboard-unshown", "NO_REPLY");
