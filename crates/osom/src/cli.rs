@@ -108,7 +108,7 @@ pub struct TopicsArgs {
     #[arg(long, conflicts_with_all = ["open", "tab", "doc"])]
     pub print: bool,
 
-    /// Place to open: `today`, `inbox`, `topics` or `chats` (a phone's lists), or a topic id (e.g. `house`).
+    /// Place to open: `today`, `inbox`, `topics` or `chats` (a phone's lists), `dashboard`, or a topic id (e.g. `house`).
     #[arg(long, value_name = "PLACE")]
     pub open: Option<String>,
 

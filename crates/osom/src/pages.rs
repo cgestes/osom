@@ -9,6 +9,7 @@ pub(super) fn back_label(ui: &Ui) -> &'static str {
         (Place::Inbox, _) => "Inbox",
         (Place::Topics, _) => "Topics",
         (Place::Chats, _) => "Chats",
+        (Place::Dashboard, _) => "Dashboard",
         (Place::Topic(_), Tab::Overview) => "Overview",
         (Place::Topic(_), Tab::Discussions) => "Discussions",
         (Place::Topic(_), Tab::Lists) => "Lists",

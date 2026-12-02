@@ -181,7 +181,7 @@ impl PhoneTab {
     /// The tab a step belongs to.
     pub(crate) fn of(route: &Route) -> Self {
         match route.place {
-            Place::Today => Self::Today,
+            Place::Today | Place::Dashboard => Self::Today,
             Place::Chats => Self::Chat,
             Place::Topics | Place::Inbox | Place::Topic(_) => Self::Topics,
         }
@@ -394,7 +394,7 @@ pub(crate) fn use_forget_gone_topics(ui: Ui) {
         let Some(ws) = ws.as_ref() else { return };
         let keep = |r: &Route| match &r.place {
             Place::Topic(id) => ws.find(id).is_some(),
-            Place::Today | Place::Inbox | Place::Topics | Place::Chats => true,
+            Place::Today | Place::Inbox | Place::Topics | Place::Chats | Place::Dashboard => true,
         };
         let mut history = ui.router.history;
         // Most reloads lose no topic: look before copying the steps.

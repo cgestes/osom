@@ -246,6 +246,15 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                         Message { author: "scribe", ai: true, pending: true, body: "The rest of the bullet gives", style: MessageStyle::Thread }
                         Message { author: "agent", ai: true, body: "A transcript turn on its own card.", at: "2026-11-24 14:56".to_string(), style: MessageStyle::Card }
                     }
+                    div { class: "flex flex-col gap-3 p-3 border border-solid border-line rounded-lg bg-surface",
+                        ToolCall { name: "file_read", arguments: "{{\n  \"path\": \"house/systems.md\"\n}}", ms: Some(14),
+                            output: Some("1: # Systems\n2: Boiler set to 60 °C".to_string()) }
+                        ToolCall { name: "shell", arguments: "git push", ms: Some(1250), output: Some(String::new()),
+                            error: Some("Command not allowed: git".to_string()) }
+                        ToolCall { name: "web_search", arguments: "{{\n  \"query\": \"WOF renewal NZ\"\n}}",
+                            output: Some((1..=12).map(|i| format!("{i}. result")).collect::<Vec<_>>().join("\n")) }
+                        ToolCall { name: "file_edit", arguments: "{{\n  \"path\": \"car/reminders.md\"\n}}" }
+                    }
                 }
             })}
             {section("Phone", rsx! {

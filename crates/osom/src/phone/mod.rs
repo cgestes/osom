@@ -76,6 +76,12 @@ pub(super) fn PhoneShell() -> Element {
         (Pane::Tab, Place::Topics) => rsx! { topics::TopicsScreen {} },
         (Pane::Tab, Place::Inbox) => rsx! { topics::InboxScreen {} },
         (Pane::Tab, Place::Chats) => rsx! { chats::ChatsScreen {} },
+        // A Mac's and a browser's: a browser as narrow as a phone shows it too.
+        (Pane::Tab, Place::Dashboard) => rsx! {
+            Screen { bar: rsx! { Bar { title: "Dashboard", back: true } },
+                div { class: "px-4 pt-2", SpaceDashboard { key: "{Ui::active_space_key(ui.live().as_ref())}" } }
+            }
+        },
         (Pane::Tab, Place::Topic(id)) => match ui.ws.read().as_ref().is_some_and(|w| w.find(&id).is_some()) {
             true if tab == Tab::Overview => rsx! { topic::TopicScreen { key: "{id}", id } },
             true => rsx! { topic::SectionScreen { key: "{id}-{tab:?}", id, tab } },

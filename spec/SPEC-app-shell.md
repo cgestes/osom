@@ -20,6 +20,7 @@ The Cargo workspace already cleanly separates `crates/osom`, `crates/osom-hub`, 
 6. **Collapsible Chat pane (`⌘L`):** The right pane hosts the persistent in-app chat for the active space (`osom-space-<space>`) or active topic (`osom-topic-<space>-<topic>`), with streaming chunks, tool badges, inline Approve/Deny, Stop, and offline queued messages.
 7. **Keyboard navigation (`⌘O`, `⌘⇧F`, `⌘L`, `⌘[`, `⌘]`):** `⌘O` opens a fast quick switcher for spaces, topics, and docs; `⌘⇧F` searches full-text across the active space's local replica and cached transcripts; `⌘L` focuses or toggles the Chat pane; `⌘[` / `⌘]` go back and forward through the window's steps, native only, and not from a page being edited or behind a dialog (never colliding with editor shortcuts `⌘B`, `⌘I`, `⌘K`, `⌘1–6`, `⌘⇧M`).
 8. **Clear sync status & inline Connect/Pair onboarding:** The sidebar footer shows live space sync state (`Synced`, `Syncing…`, `Offline · N pending`, plus pending offline chat messages), gateway pairing status, and a manual Refresh/Sync button. When `~/.config/osom/` is not yet configured or paired, `osom` opens an inline **Connect & Pair** screen (gateway URL + one-time paircode).
+9. **Space dashboard (for whoever develops Osom, Mac and web only):** **Dashboard** in the sidebar shows what the active space's agent is set to do and what it did, from ZeroClaw: its scheduled jobs and their last 50 runs, which job sends each open reminder, its latest conversations, and every step of a run or an answer (what the model wrote, each tool call with its arguments and output, tokens), read from ZeroClaw's log (`osom_topics::activity`, `crates/osom/src/space_dashboard.rs`).
 
 ## Tech Stack
 
@@ -73,6 +74,7 @@ crates/osom/                       → Main `osom` desktop app crate:
   src/tests.rs                     → The window rendered headless: what each part shows and does
   src/live.rs                      → Multi-space backend adapter (replicas, SSE sync, cached transcripts/calendar)
   src/new_space.rs                 → New-space wizard (steps, validation, creation, connections, summary)
+  src/space_dashboard.rs           → The space's Dashboard: its agent's jobs, runs, reminders' jobs, conversations and logged steps (Mac and web)
   src/today.rs                     → Active-space Today view (reminders, cached calendar events, recent discussions, shopping rollup)
   src/topic.rs                     → Topic header, facet tabs, Inbox triage, conflict-merge banner
   src/pages.rs                     → Embedded `margin-editor` host + space-scoped `scribe` comments

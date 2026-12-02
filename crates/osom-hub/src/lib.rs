@@ -5,7 +5,7 @@
 //!   client of `/api/spaces`. Both are [`Space`];
 //! - the ZeroClaw agent: sessions over REST, turns over `/ws/chat`.
 pub use margin_core::agent::{AgentChat, Ask, Canned, ChatEvent, ChatFuture};
-use osom_topics::{Message, Session};
+use osom_topics::{CronJob, CronRun, LogPage, Message, Session};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -672,6 +672,16 @@ struct MessageList {
     messages: Vec<Message>,
 }
 
+#[derive(Deserialize)]
+struct JobList {
+    jobs: Vec<CronJob>,
+}
+
+#[derive(Deserialize)]
+struct RunList {
+    runs: Vec<CronRun>,
+}
+
 /// The ZeroClaw gateway, authenticated with a paired device token.
 #[derive(Clone)]
 pub struct ZeroClaw {
@@ -869,6 +879,30 @@ impl ZeroClaw {
         Ok(serde_json::from_str::<MessageList>(&r.body)
             .map_err(|e| format!("messages: {e}"))?
             .messages)
+    }
+
+    /// Every agent's scheduled jobs (`GET /api/cron`).
+    pub async fn cron_jobs(&self) -> Result<Vec<CronJob>> {
+        Ok(self.get::<JobList>("/api/cron").await?.jobs)
+    }
+
+    /// A job's last `limit` runs, newest first (`GET /api/cron/{id}/runs`).
+    /// ZeroClaw keeps 50.
+    pub async fn cron_runs(&self, job: &str, limit: usize) -> Result<Vec<CronRun>> {
+        Ok(self.get::<RunList>(&format!("/api/cron/{}/runs?limit={limit}", encode(job))).await?.runs)
+    }
+
+    /// The newest `limit` entries of ZeroClaw's log about one conversation
+    /// or job (`about`: `("session_key", "gw_margin-general")`,
+    /// `("cron_job_id", id)`), within `window` (`since_ts`, `until_ts`) when
+    /// given (`GET /api/logs`). ZeroClaw's own entries are left out.
+    pub async fn log(&self, about: (&str, &str), window: Option<(&str, &str)>, limit: usize) -> Result<LogPage> {
+        let (key, value) = about;
+        let mut path = format!("/api/logs?hide_internal=true&limit={limit}&{}={}", encode(key), encode(value));
+        if let Some((since, until)) = window {
+            path.push_str(&format!("&since_ts={}&until_ts={}", encode(since), encode(until)));
+        }
+        self.get(&path).await
     }
 
     pub async fn delete_session(&self, key: &str) -> Result<()> {

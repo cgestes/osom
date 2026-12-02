@@ -32,16 +32,12 @@ use super::*;
 use crate::config::{RemindersConfig, ResolvedSpace, ServerConfig, SpaceConfig, Workspaces};
 use crate::zeroclaw::read_token;
 use osom_integrations::{TelegramChannel, sending_bot};
-use osom_topics::{self as model, Destinations, Session, bot_talked_in, private_chat_with};
+use osom_topics::{self as model, Destinations, REMINDER_SWEEPS, Session, bot_talked_in, private_chat_with, reminder_job, reminder_job_name};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path as FsPath, PathBuf};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
-/// How the jobs Osom keeps are called: `osom-reminders <space> <chat id>`.
-const PREFIX: &str = "osom-reminders ";
-/// The hand-written sweeps the jobs replace.
-const LEGACY: &str = "reminder-sweeper";
 /// What a job's agent may use: read and edit the reminders pages.
 const TOOLS: [&str; 3] = ["file_read", "file_edit", "glob_search"];
 /// How often every space's jobs are checked.
@@ -109,7 +105,7 @@ pub(crate) fn plan(space: &SpaceFacts, readme: &str, pages: &[(String, String)],
     let jobs = chats
         .into_iter()
         .map(|(chat, (label, rows))| Planned {
-            name: format!("{PREFIX}{} {chat}", space.id),
+            name: reminder_job_name(space.id, &chat),
             schedule: format!("{} {} * * *", minute(&chat), at.hour.min(23)),
             prompt: prompt(space, &label, model::is_dm(&chat), &rows, &at.timezone),
             to: chat,
@@ -256,7 +252,7 @@ fn declared(job: &Value) -> bool {
 
 /// The space a job Osom made is for: `osom-reminders <space> <chat>`.
 fn job_space(job: &Value) -> Option<&str> {
-    name(job).strip_prefix(PREFIX)?.split_once(' ').map(|(space, _)| space)
+    reminder_job(name(job)).map(|(space, _)| space)
 }
 
 /// `/api/cron/<job's id>`.
@@ -437,7 +433,7 @@ pub(crate) async fn keep_space(state: &AppState, token: &Token, id: &str) -> Api
 async fn keep_agent(state: &AppState, token: &Token, gw: &Gateway, agent: &str, spaces: &[Option<&Done>], bot: Option<&TelegramChannel>) -> ApiResult<Done> {
     let mut done = Done::default();
     let replaced = spaces.iter().all(|d| d.is_some_and(|d| d.waiting == 0)) && spaces.iter().flatten().any(|d| d.jobs > 0);
-    let sweeps: Vec<&Value> = agent_jobs(gw, agent).filter(|j| name(j).starts_with(LEGACY) && j["enabled"] != false).collect();
+    let sweeps: Vec<&Value> = agent_jobs(gw, agent).filter(|j| name(j).starts_with(REMINDER_SWEEPS) && j["enabled"] != false).collect();
     if replaced {
         for job in &sweeps {
             if declared(job) {
@@ -676,6 +672,9 @@ mod tests {
         assert!(!trips.prompt.contains("trip-old"));
         assert!(trips.prompt.contains("You are tka, sending today's reminders of the Family space in this group (Telegram trips topic)."));
         assert!(jobs[1].prompt.contains("in this private chat (Telegram DM)") && !jobs[1].prompt.contains("Anyone in the group"), "{}", jobs[1].prompt);
+
+        // The app's dashboard reads which rows a job pings from its prompt.
+        assert_eq!(model::pinged_rows(&trips.prompt), [("space/trips/antalya/reminders.md".to_string(), vec!["trip-visa".to_string()])]);
 
         let unknown = plan(&facts(), readme, &pages, None, &at);
         assert_eq!((unknown.jobs.len(), unknown.waiting), (1, 1), "no one known for the DM yet: its row waits, and says so");

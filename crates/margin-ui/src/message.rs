@@ -1,6 +1,8 @@
-//! One turn of a conversation: the topic chat, a transcript, a comment thread.
+//! One turn of a conversation: the topic chat, a transcript, a comment
+//! thread; and a tool an agent called during one.
 use super::{Avatar, Icon};
 use crate::prelude::*;
+use crate::{Badge, Disclosure, Tone};
 
 /// Where a message is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,6 +143,60 @@ pub fn Message(
             }
             {text}
             {children}
+        }
+    }
+}
+
+/// A tool's arguments or output: mono text that wraps, in a scrolling panel.
+const TOOL_TEXT: &str = "m-0 py-1.5 px-2 max-h-72 overflow-auto border border-solid border-line rounded-sm bg-surface text-ink font-mono text-mono/[1.5] font-normal whitespace-pre-wrap [overflow-wrap:anywhere]";
+
+/// An output longer than this many lines starts folded.
+const FOLDED_LINES: usize = 8;
+
+/// One tool an agent called during a turn: its name, how long it took, its
+/// arguments, and what it gave back or why it failed. `output` is `None`
+/// when no result came back. A long output starts folded, under a
+/// `Disclosure` that says how many lines it has.
+#[component]
+pub fn ToolCall(
+    name: String,
+    #[props(default)] arguments: String,
+    #[props(default)] output: Option<String>,
+    #[props(default)] error: Option<String>,
+    #[props(default)] ms: Option<u64>,
+    #[props(default)] id: Option<String>,
+) -> Element {
+    let lines = output.as_deref().map_or(0, |o| o.lines().count());
+    let mut open = use_signal(|| lines <= FOLDED_LINES);
+    let took = ms.map(|ms| if ms >= 1000 { format!("{:.1} s", ms as f64 / 1000.0) } else { format!("{ms} ms") });
+    let mark = match (&error, &output) {
+        (Some(_), _) => Some(("failed", Tone::Alert)),
+        (None, None) => Some(("no result", Tone::Warn)),
+        _ => None,
+    };
+    rsx! {
+        div { id, class: "ui-tool-call flex flex-col gap-1.5 min-w-0 py-2 px-2.5 border border-solid border-line rounded-md bg-wash",
+            div { class: "flex items-center gap-2 min-w-0 text-muted",
+                {Icon::Code.draw()}
+                span { class: "min-w-0 overflow-hidden text-ink font-mono text-mono font-semibold whitespace-nowrap text-ellipsis", "{name}" }
+                if let Some(took) = took { span { class: "text-faint type-mono-ui", "{took}" } }
+                span { class: "flex-auto" }
+                if let Some((text, tone)) = mark { Badge { text, tone } }
+            }
+            if !arguments.trim().is_empty() { pre { class: TOOL_TEXT, "{arguments}" } }
+            if let Some(e) = error.filter(|e| !e.trim().is_empty()) {
+                div { class: "text-alert text-small break-words", "{e}" }
+            }
+            match output {
+                Some(o) if o.trim().is_empty() => rsx! { div { class: "text-faint text-small", "No output." } },
+                Some(o) => rsx! {
+                    if lines > FOLDED_LINES {
+                        Disclosure { label: "Output", hint: format!("{lines} lines"), expanded: open(), ontoggle: move |_| open.toggle() }
+                    }
+                    if open() { pre { class: TOOL_TEXT, "{o}" } }
+                },
+                None => rsx! {},
+            }
         }
     }
 }

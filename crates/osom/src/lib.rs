@@ -6,7 +6,8 @@
 //! its state and the sidebar are here; `router` has where the window is and
 //! its back and forward, `today` has Today and the Inbox, `topic`
 //! a topic's page, `topic_notes` its notes, `pages` a document or transcript
-//! in its own pane, and `chat` the agent's chat and pairing.
+//! in its own pane, `chat` the agent's chat and pairing, and
+//! `space_dashboard` what the space's agent is set to do and did.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,6 +29,7 @@ mod pages;
 mod remembered;
 mod router;
 mod spaces_ui;
+mod space_dashboard;
 mod space_settings;
 mod status_menu;
 mod today;
@@ -49,6 +51,7 @@ use topic_notes::*;
 use pages::*;
 use router::{HistoryButtons, PhoneTab, Route, Router, Way};
 use spaces_ui::*;
+use space_dashboard::*;
 use status_menu::*;
 use reach::{NeedsGateway, Reach, ReachCard};
 use today::*;
@@ -57,7 +60,7 @@ use margin_ui as ui;
 use margin_ui::{
     self, Badge, Banner, Button, Card, CardTitle, CheckItem, CheckOption, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
     Field, Message, MessageStyle, NavItem, QrCode, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
-    Tone, Variant,
+    Tone, ToolCall, Variant,
 };
 use margin_runtime::worker::{ApprovalReply, batch, turn_with_approval};
 use margin_editor::{Comments, Host, HostAction, HostBar, MarkdownView, NotebookOptions, View};
@@ -148,6 +151,7 @@ impl Start {
             Some("inbox") => (Place::Inbox, false),
             Some("topics") => (Place::Topics, false),
             Some("chats") => (Place::Chats, false),
+            Some("dashboard") => (Place::Dashboard, false),
             Some("spaces") => (Place::Today, true),
             Some(id) => (Place::Topic(id.into()), false),
             None => (Place::Today, false),
@@ -179,6 +183,8 @@ impl Start {
 enum Place {
     Today,
     Inbox,
+    /// What the space's agent is set to do and did (`space_dashboard`).
+    Dashboard,
     Topic(String),
     /// The phone's list of topics (on the Mac, the sidebar).
     Topics,
@@ -523,6 +529,7 @@ impl Ui {
         let ws = self.ws.read();
         match place {
             Place::Today => "Today".into(),
+            Place::Dashboard => "Dashboard".into(),
             Place::Topics => "Topics".into(),
             Place::Chats => "Chats".into(),
             Place::Inbox => ws.as_ref().map(|w| w.inbox_title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Inbox".into()),
@@ -1302,6 +1309,11 @@ fn Sidebar() -> Element {
                 leading: ui::icon(Icon::Calendar), onclick: move |_| ui.go(Place::Today) }
             NavItem { label: ws.as_ref().map(|w| w.inbox_title.clone()).unwrap_or_default(), selected: place == Place::Inbox,
                 count: (inbox_left, Tone::Alert), leading: ui::icon(Icon::Inbox), onclick: move |_| ui.go(Place::Inbox) }
+            // For whoever develops Osom: a Mac and a browser have it, an iPhone doesn't.
+            if cfg!(not(target_os = "ios")) {
+                NavItem { label: "Dashboard", id: "nav-dashboard", selected: place == Place::Dashboard,
+                    leading: ui::icon(Icon::Bug), onclick: move |_| ui.go(Place::Dashboard) }
+            }
             div { class: "flex items-center justify-between mt-2 mb-0.5 ml-2",
                 span { class: "text-faint type-label uppercase", "Topics" }
                 Button {
@@ -1384,6 +1396,10 @@ fn Center() -> Element {
         return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
     }
     let place = (ui.place)();
+    // A new space opens its own dashboard.
+    if place == Place::Dashboard {
+        return rsx! { SpaceDashboard { key: "{Ui::active_space_key(ui.live().as_ref())}" } };
+    }
     // Under a topic, its panes open below its header (see `TopicPage`).
     if let Place::Topic(id) = place {
         return match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
