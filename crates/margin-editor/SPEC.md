@@ -138,7 +138,7 @@ preserves concurrent edits and a recovery window.
   - `Tab` / `Shift+Tab` indents/outdents; `Backspace` at label start outdents then strips the list prefix.
   - `⌘Enter` / `Ctrl+Enter` toggles the checkbox on the current line (or prepends `- [ ] `).
 - **Checkboxes:**
-  - Crisp `15×15px` square togglebox (`CHECKBOX_SLOT_MONO = "  "` in monospace Live mode; `CHECKBOX_SLOT_RICH = "\u{2003}"` in proportional Rich mode), with native `cursor: pointer` on hover.
+  - Crisp `15×15px` square togglebox over `CHECKBOX_SLOT_MONO` (`"\u{2002}\u{2002}"`: two en spaces, a square's width in Live's monospace and in Rich's sans alike), with native `cursor: pointer` on hover.
   - Task list items (`- [ ] ...`, `- [x] ...`) keep their list bullet marker (`•`) visible just like ordinary bullet lists — `- ` is never hidden or collapsed.
   - Structured toggles write the Loro `markdown.checked` attribute so concurrent peer toggles converge cleanly.
   - Whole-field replacement (Select All + type) cleans up leading/trailing hidden syntax.

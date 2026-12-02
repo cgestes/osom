@@ -36,6 +36,10 @@ pub(super) fn PhoneBar(writing: Writing, bar: Option<HostBar>, menu: Option<Sign
     }
 }
 
+/// What the notebook has to say (a read-only page refusing a key, an edit
+/// that failed), floating over the page just above the tools.
+pub(super) const MESSAGE: &str = "glass m-0 mb-2 mx-1 px-4 py-2.5 rounded-2xl text-alert text-body";
+
 /// Where the bar floats: over the page's top, the page fading out under it.
 pub(super) const TOP: &str = "float-top z-[6]";
 

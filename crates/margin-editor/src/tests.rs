@@ -3764,3 +3764,20 @@ fn the_host_supplies_its_menu_button_and_its_pane_bar() {
     }
     assert!(!has(&open(VirtualDom::new(in_place)), "doc-back"));
 }
+
+/// On a phone the page scrolls under floating bars: what the notebook has to
+/// say (a read-only page refusing a key) shows above its tools, not under a bar.
+#[test]
+fn on_a_phone_the_notebooks_message_floats_above_its_tools() {
+    let mut doc = open(VirtualDom::new(|| {
+        notebook_view("# Log\n\nTyres.", NotebookOptions { read_only: true, host: Host { phone: true, ..Default::default() }, ..Default::default() })
+    }));
+    click(&mut doc, "note-body");
+    commit_text(&mut doc, "x");
+    render(&mut doc);
+    assert_eq!(text(&doc, "note-message"), crate::notebook::READ_ONLY);
+    let [_, top, _, height] = bounds(&doc, "note-message");
+    let [_, bar_top, _, bar_height] = bounds(&doc, "doc-bar");
+    let [_, tools_top, _, _] = bounds(&doc, "mode-bar");
+    assert!(top >= bar_top + bar_height && top + height <= tools_top, "between the bars: {top}..{} over {tools_top}", top + height);
+}
