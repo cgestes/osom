@@ -230,6 +230,9 @@ impl Writing {
             };
             if let Some(path) = named {
                 self.name_page(path).await;
+                if state.try_peek().is_err() {
+                    return;
+                }
             }
             // Anchors describe the saved text: refresh them only if nothing
             // changed while the save was on its way.

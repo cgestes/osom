@@ -3457,6 +3457,113 @@ fn closing_a_page_during_its_save_keeps_the_save_and_what_followed() {
     assert_eq!(seen.lock().unwrap().clone().flatten().as_deref(), Some("# Log\n\nTyres. Front left. Rear too."), "read after both saves");
 }
 
+/// `ServerPages`, whose first read or write of a comment file (`op`) waits
+/// for the test, saying when it has started.
+struct GatedComments {
+    pages: ServerPages,
+    op: &'static str,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    gate: std::sync::Arc<std::sync::Mutex<Option<futures_channel::oneshot::Receiver<()>>>>,
+}
+
+impl GatedComments {
+    fn wait(&self, op: &str, path: &str) -> Option<futures_channel::oneshot::Receiver<()>> {
+        if op != self.op || !path.starts_with("_margin/") {
+            return None;
+        }
+        let gate = self.gate.lock().unwrap().take();
+        if gate.is_some() {
+            self.started.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        gate
+    }
+}
+
+impl PageFiles for GatedComments {
+    fn read(&self, path: String) -> margin_core::files::FileFuture<Result<Option<margin_core::files::Versioned>, String>> {
+        let gate = self.wait("read", &path);
+        let pages = self.pages.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            pages.read(path).await
+        })
+    }
+
+    fn write(&self, path: String, text: String, etag: Option<String>) -> margin_core::files::FileFuture<Result<Option<String>, margin_core::files::WriteError>> {
+        let gate = self.wait("write", &path);
+        let pages = self.pages.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            pages.write(path, text, etag).await
+        })
+    }
+}
+
+/// A new page with its comments answered by `agent`, in a component of its
+/// own that the test closes.
+#[component]
+fn NewPageWithAgent(store: Store, agent: CommentAgent) -> Element {
+    notebook_view("# ", NotebookOptions { store: Some(store), view: View::Rich, caret: Some(2), comments: Comments::Agent(agent), ..Default::default() })
+}
+
+/// A new page commented on, saved, then closed while its comment file is
+/// read (`op` "read") or written ("write") after that first save: the
+/// notebook is gone, and what follows the read or write lands quietly.
+fn close_a_new_page_during_its_comment_file(op: &'static str) -> ServerPages {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    let pages = ServerPages::default();
+    let (open_gate, gate) = futures_channel::oneshot::channel();
+    let started = Arc::new(AtomicBool::new(false));
+    let files = GatedComments { pages: pages.clone(), op, started: started.clone(), gate: Arc::new(Mutex::new(Some(gate))) };
+    let naming: Naming = Arc::new(|_text: String| -> margin_core::files::FileFuture<Result<String, margin_core::files::WriteError>> {
+        Box::pin(async { Ok("car/notes/tyres.md".to_string()) })
+    });
+    let agent = CommentAgent {
+        alias: "Claude".into(),
+        chat: Arc::new(margin_core::agent::Canned { reply: Box::new(|_: &margin_core::agent::Ask| "Noted.".into()), pause: None }),
+    };
+    let source = PageSource::new_page(Arc::new(files), naming);
+    let mut doc = open(VirtualDom::new_with_props(
+        |props: PageWithAgentProps| {
+            let shown = use_context_provider(|| Signal::new(true));
+            rsx! { if shown() { NewPageWithAgent { store: props.store, agent: props.agent } } }
+        },
+        PageWithAgentProps { store: Store::new(OnServer(source)), agent },
+    ));
+    commit_text(&mut doc, "Tyres");
+    press(&mut doc, Key::Named(NamedKey::Enter), false);
+    commit_text(&mut doc, "Front left is low.");
+    comment_on(&mut doc, "Front left is low.", "Which garage?");
+    settle(&mut doc, std::time::Duration::from_secs(2), |doc| text(doc, "comments-pane").contains("Noted."));
+    click(&mut doc, "save-page");
+    settle(&mut doc, std::time::Duration::from_secs(2), |_| started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(started.load(std::sync::atomic::Ordering::SeqCst), "the comment file's {op} has started");
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<bool>>().set(false));
+    render(&mut doc);
+    assert!(!has(&doc, "note-body"), "the page is closed");
+    open_gate.send(()).unwrap();
+    settle(&mut doc, std::time::Duration::from_millis(500), |_| false);
+    pages
+}
+
+#[test]
+fn closing_a_new_page_while_its_comment_file_is_read_is_quiet() {
+    let pages = close_a_new_page_during_its_comment_file("read");
+    assert!(pages.0.lock().unwrap().contains_key("car/notes/tyres.md"));
+}
+
+#[test]
+fn closing_a_new_page_while_its_comment_file_is_written_keeps_the_file() {
+    let pages = close_a_new_page_during_its_comment_file("write");
+    let file = margin_core::comments::sidecar_path("car/notes/tyres.md");
+    let saved = pages.0.lock().unwrap().get(&file).map(|t| margin_core::comments::Sidecar::parse(t).unwrap());
+    assert_eq!(saved.map(|f| f.threads.len()), Some(1));
+}
+
 /// `ServerPages`, and each file read or written through it, in order.
 struct Logged(ServerPages, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 

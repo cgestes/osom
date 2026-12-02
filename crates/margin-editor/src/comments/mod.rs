@@ -716,8 +716,10 @@ impl Writing {
         let etag = state.peek().etag.clone();
         spawn(async move {
             let result = write_comment_file(&page.files, &page.path, &ours, etag).await;
+            // A save of a page's first write runs on after the notebook
+            // (`save_page`): once it has closed, the file is written all the same.
             let again = {
-                let mut f = state.write();
+                let Ok(mut f) = state.try_write() else { return };
                 f.saving = false;
                 match result {
                     Ok(etag) => {
@@ -742,7 +744,12 @@ impl Writing {
             return;
         };
         let mut state = self.discussion.file;
-        match page.files.read(file::sidecar_path(&page.path)).await {
+        let read = page.files.read(file::sidecar_path(&page.path)).await;
+        // The notebook closed while it was read: nothing to show it in.
+        if state.try_peek().is_err() {
+            return;
+        }
+        match read {
             Ok(Some(found)) => match file::Sidecar::parse(&found.text) {
                 Ok(saved) => {
                     self.load_comment_file(saved);
