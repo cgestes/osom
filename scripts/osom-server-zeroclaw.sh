@@ -47,7 +47,7 @@ PULL=0
 
 # The whole ZeroClaw build: it runs with --no-default-features, so this list
 # is all it gets. It holds what the server's config uses (Telegram, Slack,
-# Google Workspace, web search, the WASM plugins); a channel or tool added to
+# Google Workspace, web search, the WASM plugins, Landlock); a channel or tool added to
 # the config needs its line uncommented here first. `(default)` marks
 # ZeroClaw's defaults we leave out. `./install.sh --list-features` in the
 # checkout lists every feature.
@@ -127,8 +127,9 @@ FEATURES=(
   # plugins-wasm-runtime-only
 
   # ── Platform / security ────────────────────────────────────
-  # sandbox-landlock
-  # sandbox-bubblewrap
+  sandbox-landlock        # the agents' shell and git commands (sandbox_backend = "landlock"); without
+                          # it ZeroClaw runs them unsandboxed, with only a warning in its log
+  # sandbox-bubblewrap      mounts no workspace: an agent's commands can't reach its files
   # webauthn
   # hardware
   # peripheral-rpi

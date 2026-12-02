@@ -33,6 +33,24 @@ The fork's `main` is upstream `master` plus these commits, rebased when upstream
 
 `main` also holds our ZeroClaw plugins in `plugins/` (`slack-home`, the Slack App Home tab). `scripts/osom-server-zeroclaw.sh` builds a checkout of `main` with our features (its `FEATURES` list), builds and installs those plugins, and runs it under `osom-server`. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
 
+## Sandboxing the agents
+
+ZeroClaw wraps the commands an agent starts (its shell, git and coding-CLI tools) in the sandbox its risk profile names, built from that agent's workspace and `allowed_roots`. We use Landlock: `sandbox-landlock` in the build's `FEATURES`, and `sandbox_backend = "landlock"` in each space agent's profile (`balanced` for `ced`, `family` for `tka`):
+
+```sh
+zeroclaw config set risk_profiles.balanced.sandbox_backend landlock
+zeroclaw config set risk_profiles.family.sandbox_backend landlock
+zeroclaw security status --agent ced   # Sandbox: requested landlock, active landlock
+```
+
+What a command reaches: its workspace and `allowed_roots` (read and write), the system's programs and libraries (`/usr`, `/bin`, `/lib`), `/tmp`, and the files DNS and TLS need. Not the rest of the home folder: ZeroClaw's `config.toml` and `.secret_key`, which open every bot's token, another agent's workspace and memory, `~/.ssh`, `~/.gitconfig`, `~/.cargo` and `~/.local`, so `pip --user`, `npm`'s cache and tools installed there fail. The network stays open. A root that doesn't exist is skipped.
+
+What to know:
+- **It fails open.** A build without `sandbox-landlock`, or a kernel without Landlock (`landlock` missing from `/sys/kernel/security/lsm`), leaves ZeroClaw running the commands unsandboxed, with a warning in its log. `zeroclaw security status` then says `active none`: check it after each build.
+- **Bubblewrap doesn't fit.** ZeroClaw's bubblewrap backend mounts no workspace, so an agent's commands can't reach its files.
+- **`level = "full"` turns `workspace_only` off**, whatever the profile says (`zeroclaw-config/src/policy.rs`, `from_profiles`). The file tools stay out of the other agents' folders only because `/home` is in `forbidden_paths`: keep it there.
+- **The sandbox covers commands only.** File tools, memory, channels, cron, MCP servers and the `gws` program run in ZeroClaw's process, or are started outside the sandbox, and rely on ZeroClaw's own checks. Only a ZeroClaw per space, each as its own Unix user, would put those behind the operating system too.
+
 ## Why not WASM plugins
 
 ZeroClaw's plugins are WASI components on wasmtime ([plugins](https://docs.zeroclaw.com/master/en/plugins/index.html), `wit/v0`, still experimental). Today a plugin is a tool, a channel or a memory backend, or a Markdown skill bundle. It gets no filesystem, it opens no listener, and its only HTTP way in is a channel's message webhook at `/plugin/{path}`.
