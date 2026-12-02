@@ -211,16 +211,8 @@ fn truncate_excerpt(text: &str, max_chars: usize) -> Option<String> {
 }
 
 pub fn extract_markdown_summary(md: &str) -> (Option<String>, Option<String>) {
-    let mut lines = md.lines().peekable();
-    // Skip optional YAML frontmatter.
-    if lines.peek().is_some_and(|l| l.trim() == "---") {
-        lines.next();
-        for l in lines.by_ref() {
-            if l.trim() == "---" || l.trim() == "..." {
-                break;
-            }
-        }
-    }
+    // Past any front matter.
+    let lines = md[crate::document::front_end(md)..].lines();
     let mut title = None;
     let mut body_parts = Vec::new();
     let mut body_len = 0usize;

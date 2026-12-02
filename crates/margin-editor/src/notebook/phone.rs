@@ -37,7 +37,7 @@ pub(super) fn PhoneBar(writing: Writing, bar: Option<HostBar>, menu: Option<Sign
 }
 
 /// Where the bar floats: over the page's top, the page fading out under it.
-pub(super) const TOP: &str = "absolute top-0 inset-x-0 z-[6] pb-4 edge-fade-top pointer-events-none [&>*]:pointer-events-auto";
+pub(super) const TOP: &str = "float-top z-[6]";
 
 /// The page, scrolling under both bars: its padding is what they cover, so
 /// its first and last lines clear them, and typing keeps the caret between
@@ -45,7 +45,7 @@ pub(super) const TOP: &str = "absolute top-0 inset-x-0 z-[6] pb-4 edge-fade-top 
 pub(super) const SCROLL: &str = "absolute inset-0 overflow-y-auto flex flex-col pt-14 pb-24";
 
 /// Where the tools float: over the page's bottom, above the keyboard.
-pub(super) const BOTTOM: &str = "absolute bottom-0 inset-x-0 z-[6] px-3 pt-5 pb-2 edge-fade-bottom pointer-events-none [&>*]:pointer-events-auto";
+pub(super) const BOTTOM: &str = "float-bottom z-[6] px-3 pt-5 pb-2";
 
 /// The tools, a glass capsule: the view, a table, undo and redo, the
 /// comments. Its buttons are a finger's size.

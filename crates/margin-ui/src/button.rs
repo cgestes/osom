@@ -178,7 +178,7 @@ pub fn Disclosure(
     rsx! {
         Button { id, label: label.clone(), text: label, icon: Icon::ChevronDown, hint, controls,
             variant: Variant::Ghost, expanded: Some(expanded),
-            class: "w-full justify-start max-sm:min-h-11 [&[aria-expanded=false]_.tool-icon]:-rotate-90 [&_.ui-btn-hint]:font-sans",
+            class: "w-full justify-start phone:min-h-11 [&[aria-expanded=false]_.tool-icon]:-rotate-90 [&_.ui-btn-hint]:font-sans",
             onclick: move |_| ontoggle.call(()) }
     }
 }

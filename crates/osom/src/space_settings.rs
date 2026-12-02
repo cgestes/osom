@@ -94,7 +94,7 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
         div { id: "space-google-choices", class: "flex flex-col gap-3",
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Search and read" }
-                div { class: "grid grid-cols-2 max-sm:grid-cols-1 gap-x-4",
+                div { class: "grid grid-cols-2 phone:grid-cols-1 gap-x-4",
                     for service in GoogleService::ALL {
                         CheckOption {
                             key: "{service.label()}",

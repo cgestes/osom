@@ -83,7 +83,7 @@ pub(super) fn SpaceSwitcher() -> Element {
     }
 }
 
-pub(super) const SPACE_DIALOG_BODY: &str = "min-h-0 flex-auto overflow-y-auto flex flex-col gap-4 p-3 sm:p-5 max-sm:[&_.ui-btn]:min-h-10";
+pub(super) const SPACE_DIALOG_BODY: &str = "min-h-0 flex-auto overflow-y-auto flex flex-col gap-4 p-3 sm:p-5 phone:[&_.ui-btn]:min-h-10";
 
 /// The title of each page of the Spaces dialog (the list, a space's
 /// settings, the new-space wizard, the Telegram bot guide): what the dialog

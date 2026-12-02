@@ -5,7 +5,7 @@
 //! full screen. Swiping from the screen's left edge goes back. The Mac's
 //! panes are `lib.rs`'s; both draw the same `Workspace`.
 use super::*;
-use margin_ui::{BarButton, LargeTitle, ListRow, ListSection, NavBar, TabBar, TabBarItem};
+use margin_ui::{BarButton, LargeTitle, ListRow, ListSection, NavBar, Sheet, TabBar, TabBarItem};
 
 mod chats;
 mod note;
@@ -47,11 +47,10 @@ pub(super) fn PhoneShell() -> Element {
         _ if !loaded && ui.live().is_none() && !cfg!(target_arch = "wasm32") => rsx! { Screen { bar: rsx! { Bar { scroll_title: "Connect" } }, Center {} } },
         _ if !loaded => rsx! { Screen { bar: rsx! { Bar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-2", Center {} } } },
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
-        (Pane::Doc(path), _) => rsx! { PageScreen { DocPane { key: "{path}", path } } },
-        (Pane::NewNote(topic, n), _) => rsx! { PageScreen { NewNotePane { key: "{n}", topic } } },
-        (Pane::Thread(key, title), _) => rsx! {
-            div { class: "flex flex-col flex-auto min-h-0 bg-page", TranscriptPane { key: "{key}", session_key: key, title } }
-        },
+        // A page draws its own bars (`page_bar`), a transcript its `PaneBar`.
+        (Pane::Doc(path), _) => rsx! { div { class: FULL_SCREEN, DocPane { key: "{path}", path } } },
+        (Pane::NewNote(topic, n), _) => rsx! { div { class: FULL_SCREEN, NewNotePane { key: "{n}", topic } } },
+        (Pane::Thread(key, title), _) => rsx! { div { class: FULL_SCREEN, TranscriptPane { key: "{key}", session_key: key, title } } },
         (Pane::Tab, Place::Today) => rsx! { today::TodayScreen {} },
         (Pane::Tab, Place::Topics) => rsx! { topics::TopicsScreen {} },
         (Pane::Tab, Place::Inbox) => rsx! { topics::InboxScreen {} },
@@ -60,7 +59,7 @@ pub(super) fn PhoneShell() -> Element {
             Some(t) if tab == Tab::Overview => rsx! { topic::TopicScreen { key: "{t.id}", topic: t } },
             Some(t) => rsx! { topic::SectionScreen { key: "{t.id}-{tab:?}", topic: t, tab } },
             None => rsx! {
-                Screen { bar: rsx! { Bar { back_label: back_label(ui), onback: move |_| ui.back() } },
+                Screen { bar: rsx! { Bar { back: true } },
                     div { class: "px-4 pt-4", div { class: EMPTY, "This topic is no longer in the space." } }
                 }
             },
@@ -95,7 +94,7 @@ pub(super) fn PhoneShell() -> Element {
             }
             // The tabs float over the bottom of the screen, the page fading out under them.
             if !full {
-                div { class: "absolute bottom-0 inset-x-0 z-[3] px-5 pt-5 pb-2 edge-fade-bottom pointer-events-none [&>nav]:pointer-events-auto",
+                div { class: "float-bottom z-[3] px-5 pt-5 pb-2",
                     PhoneTabs {}
                 }
             }
@@ -117,7 +116,7 @@ pub(super) fn PhoneShell() -> Element {
 fn PhoneTabs() -> Element {
     let ui = use_context::<Ui>();
     let shown = ui.phone_tab();
-    let to_file = unfiled(&ui).len();
+    let to_file = ui.unfiled_count();
     let items = PhoneTab::ALL
         .into_iter()
         .map(|t| {
@@ -144,21 +143,20 @@ fn tabs_shown(ui: &Ui) -> bool {
 }
 
 /// A screen's bar: `NavBar`, taking the screen's `scroll_title` once its
-/// large title has scrolled under it.
+/// large title has scrolled under it. With `back`, its way back returns to
+/// the step before, named after it.
 #[component]
 fn Bar(
     #[props(default)] title: String,
     #[props(default)] scroll_title: String,
-    #[props(default)] back_label: Option<String>,
-    #[props(default)] onback: Option<EventHandler<()>>,
+    #[props(default)] back: bool,
     #[props(default)] actions: Option<Element>,
 ) -> Element {
+    let ui = use_context::<Ui>();
     let scrolled = try_use_context::<Scrolled>().is_some_and(|s| (s.0)());
     let title = if scrolled && title.is_empty() { scroll_title } else { title };
-    match onback {
-        Some(onback) => rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions } },
-        None => rsx! { NavBar { id: "phone-nav", title, actions } },
-    }
+    let (back_label, onback) = if back { (back_label(ui), Some(EventHandler::new(move |()| ui.back()))) } else { (None, None) };
+    rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions } }
 }
 
 /// A screen: what it shows, scrolling under its bar, which floats over its
@@ -178,10 +176,17 @@ fn Screen(
     use_context_provider(|| Scrolled(scrolled));
     // How far down the screen is, read by the pull; drawing does not follow it.
     let mut top = use_signal(|| 0.0_f64);
-    // Where a pull started, and how far it has come.
-    let mut pull = use_signal(|| None::<(f64, f64)>);
+    // Where a pull started, read by the handlers only, so a tap or a scroll
+    // draws nothing; and how far it has come, which the shelf shows.
+    let mut start = use_signal(|| None::<f64>);
+    let mut pulled = use_signal(|| 0.0_f64);
     let refreshing = use_signal(|| false);
-    let drawn = pull().map_or(0.0, |(_, d)| d);
+    let drawn = pulled();
+    let mut draw = move |d: f64| {
+        if *pulled.peek() != d {
+            pulled.set(d);
+        }
+    };
     let shelf = if refreshing() { 40.0 } else { (drawn * 0.5).min(56.0) };
     // Room at the bottom for what floats there: the tab bar, the footer, both.
     let tabs = tabs_shown(&ui);
@@ -202,23 +207,24 @@ fn Screen(
                 },
                 onpointerdown: move |e| {
                     if refresh && *top.peek() <= 0.5 && !*refreshing.peek() {
-                        pull.set(Some((e.client_coordinates().y, 0.0)));
+                        start.set(Some(e.client_coordinates().y));
                     }
                 },
                 onpointermove: move |e| {
-                    let start = (*pull.peek()).map(|(y, _)| y);
-                    if let Some(y) = start {
-                        pull.set(Some((y, (e.client_coordinates().y - y).max(0.0))));
+                    if let Some(y) = *start.peek() {
+                        draw((e.client_coordinates().y - y).max(0.0));
                     }
                 },
                 onpointerup: move |_| {
-                    if let Some((_, d)) = pull.take()
-                        && d >= PULL
-                    {
+                    if start.take().is_some() && *pulled.peek() >= PULL {
                         refresh_now(ui, refreshing);
                     }
+                    draw(0.0);
                 },
-                onpointercancel: move |_| pull.set(None),
+                onpointercancel: move |_| {
+                    start.set(None);
+                    draw(0.0);
+                },
                 if shelf > 0.0 {
                     div { id: "phone-pull", class: "flex items-end justify-center pb-2 overflow-hidden text-small text-faint", style: "height: {shelf}px;",
                         if refreshing() { "Refreshing…" } else if drawn >= PULL { "Release to refresh" } else { "Pull to refresh" }
@@ -229,10 +235,10 @@ fn Screen(
                 }
                 {children}
             }
-            div { class: "absolute top-0 inset-x-0 z-[2] pb-4 edge-fade-top pointer-events-none [&>*]:pointer-events-auto", {bar} }
+            div { class: "float-top z-[2]", {bar} }
             if let Some(footer) = footer {
-                div { class: "absolute inset-x-0 z-[4] px-4 pointer-events-none [&>*]:pointer-events-auto",
-                    class: if tabs { "bottom-[78px]" } else { "bottom-0 pt-6 pb-3 edge-fade-bottom" },
+                // Above the tabs, whose own fade it sits in; without them, over its own.
+                div { class: if tabs { "absolute inset-x-0 bottom-[78px] z-[4] px-4 pointer-events-none [&>*]:pointer-events-auto" } else { "float-bottom z-[4] px-4 pt-6 pb-3" },
                     {footer}
                 }
             }
@@ -252,21 +258,20 @@ fn refresh_now(ui: Ui, mut refreshing: Signal<bool>) {
     });
 }
 
-/// A page or a new note, full screen. The editor draws a phone's bar
-/// (`page_bar`) and its tools at the bottom, and scrolls the page between.
-#[component]
-fn PageScreen(children: Element) -> Element {
-    rsx! {
-        div { class: "flex flex-col flex-auto min-h-0 bg-page", {children} }
-    }
-}
+/// A page, a new note or a transcript, on a page's paper.
+const FULL_SCREEN: &str = "flex flex-col flex-auto min-h-0 bg-page";
 
 /// The bar the editor draws over a page on a phone: the way back, named
 /// after the step before (or the place the page is over, when it opened
 /// first), and the page's title.
 pub(super) fn page_bar(ui: Ui, title: String, onback: EventHandler<()>) -> HostBar {
-    let label = back_label(ui).unwrap_or_else(|| route_title(&ui, &Route { pane: Pane::Tab, ..ui.route() }));
-    HostBar { back: Some(HostAction { label, icon: Icon::Back, onclick: onback }), crumb: title, actions: Vec::new() }
+    HostBar { back: Some(HostAction { label: back_to(ui), icon: Icon::Back, onclick: onback }), crumb: title, actions: Vec::new() }
+}
+
+/// What the way back from a page or a transcript names: the step before,
+/// or, when it opened first, the place it is over.
+fn back_to(ui: Ui) -> String {
+    back_label(ui).unwrap_or_else(|| route_title(&ui, &Route { pane: Pane::Tab, ..ui.route() }))
 }
 
 /// Back from a page: to the step before, or to the place it is over when
@@ -300,11 +305,7 @@ pub(super) fn page_title(ui: &Ui, path: &str) -> String {
 #[component]
 pub(super) fn PaneBar(title: String, #[props(default)] subtitle: String, #[props(default)] actions: Option<Element>) -> Element {
     let ui = use_context::<Ui>();
-    let label = back_label(ui).unwrap_or_else(|| route_title(&ui, &Route { pane: Pane::Tab, ..ui.route() }));
-    rsx! {
-        NavBar { id: "phone-nav", title, subtitle, actions, back_label: label,
-            onback: move |_| if ui.can_go_back() { ui.back() } else { ui.close_pane() } }
-    }
+    rsx! { NavBar { id: "phone-nav", title, subtitle, actions, back_label: back_to(ui), onback: move |_| leave_page(ui) } }
 }
 
 /// The round button that opens Settings, marked with the space's initial.
@@ -336,7 +337,7 @@ fn route_title(ui: &Ui, route: &Route) -> String {
         (Pane::Tab, Place::Inbox) => ws.as_ref().map(|w| w.inbox_title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Inbox".into()),
         (Pane::Tab, Place::Topic(id)) => match route.tab {
             Tab::Overview => ws.as_ref().and_then(|w| w.find(id)).map_or_else(|| id.clone(), |t| t.title.clone()),
-            tab => tab_label(tab).into(),
+            tab => tab.label().into(),
         },
     }
 }
@@ -353,31 +354,10 @@ fn chat_title(ui: &Ui, session: &str) -> String {
         .unwrap_or_else(|| "Chat".into())
 }
 
-fn tab_label(tab: Tab) -> &'static str {
-    match tab {
-        Tab::Overview => "Overview",
-        Tab::Discussions => "Discussions",
-        Tab::Calendar => "Calendar",
-        Tab::Questions => "Questions",
-        Tab::Docs => "Docs",
-        Tab::Procedures => "Procedures",
-        Tab::Lists => "Lists",
-        Tab::Code => "Code",
-        Tab::Notes => "Notes",
-    }
-}
-
-/// The Inbox's chats not filed yet.
-fn unfiled(ui: &Ui) -> Vec<InboxItem> {
-    let filed = ui.filed.read();
-    ui.ws.read().as_ref().map_or_else(Vec::new, |w| w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).cloned().collect())
-}
-
-/// File the Inbox's chat `key` under topic `to` (`none`: not a topic).
+/// File the Inbox's chat `key` under topic `to`, with a tap you feel.
 fn file(ui: Ui, key: &str, to: &str) {
     margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Tap);
-    let mut filed = ui.filed;
-    filed.write().insert(key.to_string(), to.to_string());
+    ui.file(key, to);
 }
 
 /// A chat waiting to be filed: what was said, where, and the answers: the
@@ -404,7 +384,7 @@ fn ToFileRow(item: InboxItem, #[props(default)] guesses: usize) -> Element {
                 }
                 if !suggested.is_empty() {
                     Button { id: format!("phone-not-topic-{key}"), label: "Not a topic", variant: Variant::Touch,
-                        onclick: { let key = key.clone(); move |_| file(ui, &key, "none") } }
+                        onclick: { let key = key.clone(); move |_| file(ui, &key, NOT_A_TOPIC) } }
                 }
                 Button { label: "Read", variant: Variant::Touch,
                     onclick: { let (key, place) = (item.key.clone(), item.place.clone()); move |_| ui.open(Pane::Thread(key.clone(), place.clone())) } }
@@ -437,10 +417,8 @@ fn AgendaItem(agenda: Agenda, today: String, #[props(default)] topic: Option<Top
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-    match topic {
-        Some(t) => rsx! { ListRow { title: a.title.clone(), leading: date_box(&a.sort, &today), subtitle, onclick: move |_| ui.go(Place::Topic(t.id.clone())) } },
-        None => rsx! { ListRow { title: a.title.clone(), leading: date_box(&a.sort, &today), subtitle } },
-    }
+    let onclick = topic.map(|t| EventHandler::new(move |()| ui.go(Place::Topic(t.id.clone()))));
+    rsx! { ListRow { title: a.title.clone(), leading: date_box(&a.sort, &today), subtitle, onclick } }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -759,8 +759,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
                         }
                         {comments_button}
                         if !read_only {
-                            // A phone has no F8, and no room for a developer's display.
-                            ui::Button { id: "toggle-debug", variant: ui::Variant::Icon, class: "max-sm:hidden", label: "Debug display", tip: "Toggle debug display (F8)", icon: Icon::Bug, selected: inspecting() && !source(), onclick: move |_| toggle_debug() }
+                            ui::Button { id: "toggle-debug", variant: ui::Variant::Icon, label: "Debug display", tip: "Toggle debug display (F8)", icon: Icon::Bug, selected: inspecting() && !source(), onclick: move |_| toggle_debug() }
                             page::PageBar { writing }
                         }
                         if let Some(h) = bar.as_ref() {
@@ -883,7 +882,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
         style { "{ui::CSS}" }
         style { "{CSS}" }
         crate::platform::Head {}
-        main { class: "notebook flex flex-col {notebook_min_h}", class: if embedded { "embedded" }, class: if phone { "phone" }, class: if is_rich { "rich-mode" }, class: if read_only { "read-only" }, class: if inspecting() && !source() { "inspecting" }, class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
+        main { class: "notebook flex flex-col {notebook_min_h}", class: if embedded { "embedded" }, class: if phone { "phone" }, "data-form": phone.then_some("phone"), class: if is_rich { "rich-mode" }, class: if read_only { "read-only" }, class: if inspecting() && !source() { "inspecting" }, class: if writing.handles.drag.read().is_some_and(|d| d.dragging) { "dragging-block" },
             onpointerdown: move |event| { writing.clear_goal(); writing.dismiss_menu_at(event.client_coordinates().x,event.client_coordinates().y); },
             onpointermove: move |e| writing.pointer_move(e),
             onpointerup: move |_| writing.end_drag(),

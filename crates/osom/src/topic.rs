@@ -4,18 +4,19 @@ use super::*;
 pub(super) fn tabs(t: &TopicView) -> Vec<(Tab, &'static str, usize)> {
     let open_q = t.questions.iter().filter(|q| q.open).count();
     [
-        (Tab::Overview, "Overview", 0),
-        (Tab::Notes, "Notes", t.notes.len()),
-        (Tab::Discussions, "Discussions", t.threads.len()),
-        (Tab::Calendar, "Calendar", t.agenda.len()),
-        (Tab::Questions, "Questions", open_q),
-        (Tab::Docs, "Docs", t.docs.len()),
-        (Tab::Procedures, "Procedures", t.procedures.len()),
-        (Tab::Lists, "Lists", t.lists.len()),
-        (Tab::Code, "Code", t.code.len()),
+        (Tab::Overview, 0),
+        (Tab::Notes, t.notes.len()),
+        (Tab::Discussions, t.threads.len()),
+        (Tab::Calendar, t.agenda.len()),
+        (Tab::Questions, open_q),
+        (Tab::Docs, t.docs.len()),
+        (Tab::Procedures, t.procedures.len()),
+        (Tab::Lists, t.lists.len()),
+        (Tab::Code, t.code.len()),
     ]
     .into_iter()
-    .filter(|(k, _, n)| *k == Tab::Overview || *n > 0 || (*k == Tab::Questions && !t.questions.is_empty()))
+    .filter(|(k, n)| *k == Tab::Overview || *n > 0 || (*k == Tab::Questions && !t.questions.is_empty()))
+    .map(|(k, n)| (k, k.label(), n))
     .collect()
 }
 

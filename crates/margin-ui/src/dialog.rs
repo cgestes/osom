@@ -7,9 +7,9 @@ use crate::prelude::*;
 /// click outside the panel call `onclose` (`onescape`, when given, takes
 /// Escape), which decides whether the dialog may close. The window's ⌘ and
 /// Ctrl shortcuts don't reach past it: they would act behind it. `sizing` bounds the
-/// panel; `inset` is the room left around it. On a phone-width window the
-/// panel fills the screen as a sheet and its buttons grow to 44 px touch
-/// targets. The panel lays out its own children: `Dialog` gives it a header,
+/// panel; `inset` is the room left around it. On a phone (`phone:`: a
+/// narrow window, or an app laid out for one) the panel fills the screen as
+/// a sheet and its buttons grow to 44 px touch targets. The panel lays out its own children: `Dialog` gives it a header,
 /// a body and a footer.
 #[component]
 pub fn DialogFrame(
@@ -26,7 +26,7 @@ pub fn DialogFrame(
     rsx! {
         div {
             id: "{id}-backdrop",
-            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center {inset} max-sm:p-0 bg-scrim",
+            class: "fixed top-0 right-0 bottom-0 left-0 z-[50] flex items-center justify-center {inset} phone:p-0 bg-scrim",
             onclick: move |_| onclose.call(()),
             onkeydown: move |e| {
                 if e.key() == Key::Named(NamedKey::Escape) {
@@ -42,7 +42,7 @@ pub fn DialogFrame(
                 aria_modal: "true",
                 aria_label: "{label}", aria_labelledby: labelledby,
                 tabindex: "-1",
-                class: "w-full {sizing} flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden outline-none max-sm:max-w-none max-sm:max-h-none max-sm:h-full max-sm:rounded-none max-sm:border-0 max-sm:[&_button]:min-h-11",
+                class: "w-full {sizing} flex flex-col border border-solid border-line rounded-lg bg-page shadow-menu overflow-hidden outline-none phone:max-w-none phone:max-h-none phone:h-full phone:rounded-none phone:border-0 phone:[&_button]:min-h-11",
                 onmounted: move |e| focus_mounted(&e),
                 onclick: move |e| e.stop_propagation(),
                 {children}
@@ -59,7 +59,7 @@ pub fn DialogFrame(
 /// for the panel's `aria-labelledby`. With `focus` the title takes the
 /// focus when it mounts, after the panel took it, so Escape reaches the
 /// handlers around it; key the header to focus each new step's title. On a
-/// phone-width window it is a sheet's bar: the title centred at the phone's
+/// phone (`phone:`) it is a sheet's bar: the title centred at the phone's
 /// size, the meta line small under it, the crumb left out.
 #[component]
 pub fn DialogHeader(
@@ -72,14 +72,14 @@ pub fn DialogHeader(
     #[props(default)] children: Element,
 ) -> Element {
     rsx! {
-        header { class: "flex-none flex flex-col gap-3 px-4 sm:px-5 py-4 max-sm:gap-2 max-sm:px-2 max-sm:pt-1 max-sm:pb-2.5 border-0 border-b border-solid border-line bg-surface max-sm:bg-page",
-            div { class: "relative flex items-start justify-between gap-3 max-sm:items-center max-sm:justify-center max-sm:min-h-11",
-                div { class: "min-w-0 max-sm:w-full max-sm:text-center",
+        header { class: "flex-none flex flex-col gap-3 px-4 sm:px-5 py-4 phone:gap-2 phone:px-2 phone:pt-1 phone:pb-2.5 border-0 border-b border-solid border-line bg-surface phone:bg-page",
+            div { class: "relative flex items-start justify-between gap-3 phone:items-center phone:justify-center phone:min-h-11",
+                div { class: "min-w-0 phone:w-full phone:text-center",
                     if !crumb.is_empty() {
-                        div { class: "mb-1 text-faint type-hint truncate max-sm:hidden", title: "{crumb}", "{crumb}" }
+                        div { class: "mb-1 text-faint type-hint truncate phone:hidden", title: "{crumb}", "{crumb}" }
                     }
                     h1 { id: title_id, tabindex: focus.then_some("-1"),
-                        class: "m-0 text-ink type-title break-words focus:outline-none max-sm:min-h-11 max-sm:flex max-sm:items-center max-sm:justify-center max-sm:px-20 max-sm:text-phone max-sm:font-semibold",
+                        class: "m-0 text-ink type-title break-words focus:outline-none phone:min-h-11 phone:flex phone:items-center phone:justify-center phone:px-20 phone:text-phone phone:font-semibold",
                         onmounted: move |e| {
                             if focus {
                                 spawn(async move {
@@ -90,11 +90,11 @@ pub fn DialogHeader(
                         "{title}"
                     }
                     if !meta.is_empty() {
-                        p { class: "m-0 mt-1 text-muted type-ui max-sm:mt-0 max-sm:px-3 max-sm:text-small", "{meta}" }
+                        p { class: "m-0 mt-1 text-muted type-ui phone:mt-0 phone:px-3 phone:text-small", "{meta}" }
                     }
                 }
                 if let Some(action) = action {
-                    div { class: "flex-none flex items-center gap-1 max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:h-11", {action} }
+                    div { class: "flex-none flex items-center gap-1 phone:absolute phone:right-0 phone:top-0 phone:h-11", {action} }
                 }
             }
             {children}

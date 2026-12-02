@@ -176,52 +176,20 @@ mod imp {
 mod imp {
     use super::Theme;
     use margin_ui::prelude::*;
-    use wasm_bindgen::{JsCast, closure::Closure};
+    use wasm_bindgen::JsCast;
 
     const DARK_QUERY: &str = "(prefers-color-scheme: dark)";
     const LIGHT_THEME_COLOR: &str = "#f3f2ef";
     const DARK_THEME_COLOR: &str = "#141412";
 
-    fn dark_media_query() -> Option<web_sys::MediaQueryList> {
-        web_sys::window()?.match_media(DARK_QUERY).ok().flatten()
-    }
-
     pub fn system_theme() -> Theme {
-        Theme::from_dark(dark_media_query().is_some_and(|mql| mql.matches()))
+        Theme::from_dark(crate::media::matches(DARK_QUERY))
     }
 
     pub fn notify_system_theme(_theme: Theme) {}
 
-    struct MediaListener {
-        mql: web_sys::MediaQueryList,
-        callback: Closure<dyn FnMut(web_sys::MediaQueryListEvent)>,
-    }
-
-    impl Drop for MediaListener {
-        fn drop(&mut self) {
-            let _ = self
-                .mql
-                .remove_event_listener_with_callback("change", self.callback.as_ref().unchecked_ref());
-        }
-    }
-
     pub fn use_system_theme() -> Signal<Theme> {
-        let mut theme = use_signal(system_theme);
-        let _listener = use_hook(move || {
-            let mql = dark_media_query()?;
-            let callback = Closure::<dyn FnMut(web_sys::MediaQueryListEvent)>::new(
-                move |event: web_sys::MediaQueryListEvent| {
-                    let next = Theme::from_dark(event.matches());
-                    if *theme.peek() != next {
-                        theme.set(next);
-                    }
-                },
-            );
-            mql.add_event_listener_with_callback("change", callback.as_ref().unchecked_ref())
-                .ok()?;
-            Some(std::rc::Rc::new(MediaListener { mql, callback }))
-        });
-        theme
+        crate::media::use_media_query(DARK_QUERY.to_string(), Theme::from_dark)
     }
 
     pub fn apply(_preference: Option<Theme>, resolved: Theme) {

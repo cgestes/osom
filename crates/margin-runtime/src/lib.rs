@@ -23,6 +23,8 @@ mod ios_keyboard;
 pub mod restart;
 pub mod back;
 pub mod form;
+#[cfg(target_arch = "wasm32")]
+mod media;
 pub mod haptic;
 pub mod opened;
 pub mod theme;

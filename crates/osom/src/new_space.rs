@@ -518,7 +518,7 @@ pub(super) fn NewSpace(
                 div { class: "flex flex-col",
                     Disclosure { id: "new-space-own-ids", label: "Choose the id and agents yourself", expanded: own_ids(),
                         controls: "new-space-ids", ontoggle: move |_| own_ids.toggle() }
-                    div { id: "new-space-ids", class: if own_ids() { "pt-2 grid grid-cols-3 max-sm:grid-cols-1 gap-3" },
+                    div { id: "new-space-ids", class: if own_ids() { "pt-2 grid grid-cols-3 phone:grid-cols-1 gap-3" },
                         if own_ids() {
                             for (field, label, value, placeholder) in [
                                 ("new-space-id", "Space ID", custom_id, draft.id()),

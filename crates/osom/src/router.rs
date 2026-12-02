@@ -378,12 +378,19 @@ pub(crate) fn use_forget_gone_topics(ui: Ui) {
     use_effect(move || {
         let ws = ui.ws.read();
         let Some(ws) = ws.as_ref() else { return };
-        let mut history = ui.router.history;
-        let mut next = history.peek().clone();
-        if next.retain(|r| match &r.place {
+        let keep = |r: &Route| match &r.place {
             Place::Topic(id) => ws.find(id).is_some(),
             Place::Today | Place::Inbox | Place::Topics | Place::Chats => true,
-        }) {
+        };
+        let mut history = ui.router.history;
+        // Most reloads lose no topic: look before copying the steps.
+        let gone = {
+            let h = history.peek();
+            !h.back.iter().chain(h.forward.iter()).all(keep)
+        };
+        if gone {
+            let mut next = history.peek().clone();
+            next.retain(keep);
             history.set(next);
         }
     });

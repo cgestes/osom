@@ -188,6 +188,12 @@ impl TopicView {
         out
     }
 
+    /// Whether a search for `query` (lowercase) finds it: in its title, the
+    /// line under it or its id.
+    pub fn matches(&self, query: &str) -> bool {
+        [&self.title, &self.subtitle, &self.id].iter().any(|s| s.to_lowercase().contains(query))
+    }
+
     /// Number of nested sub-topics under this topic at any depth.
     pub fn descendant_count(&self) -> usize {
         self.children.iter().map(|c| 1 + c.descendant_count()).sum()

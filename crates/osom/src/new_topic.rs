@@ -91,6 +91,72 @@ pub(super) fn NewTopicDialog() -> Element {
         }
     });
 
+    let parent_label = parent
+        .read()
+        .as_deref()
+        .and_then(|p| folders.iter().find(|(id, _)| id == p).map(|(_, t)| t.clone()))
+        .unwrap_or_else(|| "Top level".into());
+    let hint = group_hint(paired, ui.telegram_dm().as_ref());
+    let mut toggle_telegram = move || {
+        if dm.is_some() {
+            telegram.set(!telegram());
+        }
+    };
+
+    // On a phone, a sheet: Cancel and Create in its bar, the fields as rows.
+    // Inside pushes the list of topics to pick from, within the sheet.
+    if (ui.phone)() && parent_open() {
+        let here = parent.read().clone().unwrap_or_default();
+        let choices = std::iter::once((String::new(), "Top level".to_string())).chain(folders.iter().cloned());
+        return rsx! {
+            margin_ui::Sheet { id: "new-topic-dialog", label: "New topic", title: "Inside", onclose: close,
+                back_label: "New Topic", onback: move |_| parent_open.set(false),
+                margin_ui::ListSection { id: "new-topic-parents",
+                    for (value, label) in choices {
+                        margin_ui::ListRow { key: "{value}", id: format!("new-topic-parent-{}", if value.is_empty() { "top" } else { value.as_str() }),
+                            title: label, subtitle: if value.is_empty() { String::new() } else { format!("{value}/") }, chevron: false,
+                            checked: value == here,
+                            onclick: move |_| {
+                                parent.set((!value.is_empty()).then(|| value.clone()));
+                                parent_open.set(false);
+                            } }
+                    }
+                }
+            }
+        };
+    }
+    if (ui.phone)() {
+        let saved_as = id.as_ref().map(|id| format!("Saved as {id}/README.md")).unwrap_or_default();
+        return rsx! {
+            margin_ui::Sheet { id: "new-topic-dialog", label: "New topic", title: "New Topic", onclose: close,
+                leading: rsx! { margin_ui::BarButton { id: "new-topic-cancel", label: "Cancel", text: "Cancel", disabled: busy(), onclick: move |_| close(()) } },
+                actions: rsx! { margin_ui::BarButton { id: "new-topic-create", label: "Create topic", text: if busy() { "Creating…" } else { "Create" },
+                    primary: true, disabled: !can_create, onclick: move |_| on_create.call(()) } },
+                if let Some(text) = notice.read().clone() {
+                    div { class: "mx-4 mt-3", Banner { text, tone: Tone::Alert } }
+                }
+                margin_ui::ListSection { footer: saved_as,
+                    div { class: "flex items-center min-h-11 px-4 text-phone [&_input]:text-phone [&_.ui-field-ph]:text-phone",
+                        TextField { id: "new-topic-title", value: title, placeholder: "Name", onenter: on_create, onescape: close }
+                    }
+                }
+                margin_ui::ListSection {
+                    margin_ui::ListRow { id: "new-topic-parent", title: "Inside", trailing: parent_label, onclick: move |_| parent_open.set(true) }
+                }
+                margin_ui::ListSection { title: "About",
+                    div { class: "px-4 py-3 text-phone [&_textarea]:text-phone [&_textarea]:min-h-20 [&_.ui-field-ph]:text-phone",
+                        TextField { value: about, multiline: true, placeholder: "The first lines of its README (optional)", onescape: close }
+                    }
+                }
+                margin_ui::ListSection { footer: hint,
+                    margin_ui::ListRow { id: "new-topic-telegram", title: "Telegram group", chevron: false,
+                        leading: rsx! { margin_ui::Checkbox { checked: with_telegram } }, onclick: move |_| toggle_telegram() }
+                }
+            }
+        };
+    }
+
+    // On a Mac, Inside is a picker searching the topics.
     let top = ComboboxItem { value: String::new(), label: "Top level".into(), hint: None, keywords: Vec::new(), id: None };
     let parent_items: Vec<ComboboxItem> = std::iter::once(top)
         .chain(folders.iter().map(|(id, title)| ComboboxItem {
@@ -101,11 +167,6 @@ pub(super) fn NewTopicDialog() -> Element {
             id: None,
         }))
         .collect();
-    let parent_label = parent
-        .read()
-        .as_deref()
-        .and_then(|p| folders.iter().find(|(id, _)| id == p).map(|(_, t)| t.clone()))
-        .unwrap_or_else(|| "Top level".into());
     let picker = rsx! {
         Combobox {
             label: "Parent topic",
@@ -122,71 +183,6 @@ pub(super) fn NewTopicDialog() -> Element {
             trigger_id: "new-topic-parent",
         }
     };
-    let hint = group_hint(paired, ui.telegram_dm().as_ref());
-    let mut toggle_telegram = move || {
-        if dm.is_some() {
-            telegram.set(!telegram());
-        }
-    };
-
-    // On a phone, a sheet: Cancel and Create in its bar, the fields as rows.
-    // Inside pushes the list of topics to pick from, within the sheet.
-    if (ui.phone)() && parent_open() {
-        let here = parent.read().clone().unwrap_or_default();
-        let choices = std::iter::once((String::new(), "Top level".to_string())).chain(folders.iter().cloned());
-        return rsx! {
-            DialogFrame { id: "new-topic-dialog", label: "New topic", onclose: close,
-                margin_ui::NavBar { id: "new-topic-inside", title: "Inside", back_label: "New Topic", onback: move |_| parent_open.set(false) }
-                div { class: "flex-auto min-h-0 overflow-y-auto pb-10 bg-rail",
-                    margin_ui::ListSection { id: "new-topic-parents",
-                        for (value, label) in choices {
-                            margin_ui::ListRow { key: "{value}", id: format!("new-topic-parent-{}", if value.is_empty() { "top" } else { value.as_str() }),
-                                title: label, subtitle: if value.is_empty() { String::new() } else { format!("{value}/") }, chevron: false,
-                                accessory: (value == here).then(|| rsx! { span { class: "flex text-accent [&>svg]:w-5 [&>svg]:h-5", {Icon::Check.svg("")} } }),
-                                onclick: move |_| {
-                                    parent.set((!value.is_empty()).then(|| value.clone()));
-                                    parent_open.set(false);
-                                } }
-                        }
-                    }
-                }
-            }
-        };
-    }
-    if (ui.phone)() {
-        let saved_as = id.as_ref().map(|id| format!("Saved as {id}/README.md")).unwrap_or_default();
-        return rsx! {
-            DialogFrame { id: "new-topic-dialog", label: "New topic", onclose: close,
-                margin_ui::NavBar { title: "New Topic",
-                    leading: rsx! { margin_ui::BarButton { id: "new-topic-cancel", label: "Cancel", text: "Cancel", disabled: busy(), onclick: move |_| close(()) } },
-                    actions: rsx! { margin_ui::BarButton { id: "new-topic-create", label: "Create topic", text: if busy() { "Creating…" } else { "Create" },
-                        primary: true, disabled: !can_create, onclick: move |_| on_create.call(()) } } }
-                div { class: "flex-auto min-h-0 overflow-y-auto pb-10 bg-rail",
-                    if let Some(text) = notice.read().clone() {
-                        div { class: "mx-4 mt-3", Banner { text, tone: Tone::Alert } }
-                    }
-                    margin_ui::ListSection { footer: saved_as,
-                        div { class: "flex items-center min-h-11 px-4 text-phone [&_input]:text-phone [&_.ui-field-ph]:text-phone",
-                            TextField { id: "new-topic-title", value: title, placeholder: "Name", onenter: on_create, onescape: close }
-                        }
-                    }
-                    margin_ui::ListSection {
-                        margin_ui::ListRow { id: "new-topic-parent", title: "Inside", trailing: parent_label, onclick: move |_| parent_open.set(true) }
-                    }
-                    margin_ui::ListSection { title: "About",
-                        div { class: "px-4 py-3 text-phone [&_textarea]:text-phone [&_textarea]:min-h-20 [&_.ui-field-ph]:text-phone",
-                            TextField { value: about, multiline: true, placeholder: "The first lines of its README (optional)", onescape: close }
-                        }
-                    }
-                    margin_ui::ListSection { footer: hint,
-                        margin_ui::ListRow { id: "new-topic-telegram", title: "Telegram group", chevron: false,
-                            leading: rsx! { margin_ui::Checkbox { checked: with_telegram } }, onclick: move |_| toggle_telegram() }
-                    }
-                }
-            }
-        };
-    }
-
     rsx! {
         Dialog {
             id: "new-topic-dialog",

@@ -55,7 +55,9 @@ pub(super) struct TodayData {
     pub(super) topics: usize,
 }
 
-pub(super) fn today_data(w: &Workspace) -> TodayData {
+/// Every discussion in the space once, newest first, with the name of a
+/// topic it is filed under.
+pub(super) fn all_threads(w: &Workspace) -> Vec<(ThreadRow, String)> {
     let mut threads: Vec<(ThreadRow, String)> = w
         .all()
         .flat_map(|t| t.threads.iter().map(move |x| (x.clone(), t.title.clone())))
@@ -63,6 +65,11 @@ pub(super) fn today_data(w: &Workspace) -> TodayData {
     threads.sort_by(|a, b| b.0.sort.cmp(&a.0.sort));
     let mut seen = std::collections::HashSet::new();
     threads.retain(|x| seen.insert(x.0.key.clone()));
+    threads
+}
+
+pub(super) fn today_data(w: &Workspace) -> TodayData {
+    let mut threads = all_threads(w);
     let unread = threads.iter().any(|x| x.0.unread);
     if unread {
         threads.retain(|x| x.0.unread);
@@ -162,10 +169,7 @@ pub(super) fn Inbox() -> Element {
     let filed = ui.filed.read();
     let file = move |key: &str, to: &str| {
         let (key, to) = (key.to_string(), to.to_string());
-        move |_| {
-            let mut f = ui.filed;
-            f.write().insert(key.clone(), to.clone());
-        }
+        move |_| ui.file(&key, &to)
     };
     rsx! {
         div { class: CRUMB, " " }
@@ -180,7 +184,7 @@ pub(super) fn Inbox() -> Element {
                         leading: rsx! { ChannelGlyph { channel: channel(item.source) } },
                         sub: rsx! { SubItem { text: format!("{} · {}", item.source.name(), item.place) } },
                         if let Some(to) = filed.get(&item.key) {
-                            div { class: "mt-2 text-accent text-small", if to == "none" { "Dismissed — not a topic." } else { "Filed to {w.find(to).map(|t| t.title.clone()).unwrap_or_default()} ✓" } }
+                            div { class: "mt-2 text-accent text-small", if to == NOT_A_TOPIC { "Dismissed — not a topic." } else { "Filed to {w.find(to).map(|t| t.title.clone()).unwrap_or_default()} ✓" } }
                         } else if !item.suggestions.is_empty() {
                             div { class: "flex flex-wrap gap-1.5 mt-2",
                                 for (k, (id, score)) in item.suggestions.iter().enumerate() {
@@ -189,7 +193,7 @@ pub(super) fn Inbox() -> Element {
                                             variant: if k == 0 { Variant::Primary } else { Variant::Default }, onclick: file(&item.key, id) }
                                     }
                                 }
-                                Button { label: "Not a topic", variant: Variant::Ghost, onclick: file(&item.key, "none") }
+                                Button { label: "Not a topic", variant: Variant::Ghost, onclick: file(&item.key, NOT_A_TOPIC) }
                             }
                         } else {
                             div { class: "flex flex-wrap gap-1.5 mt-2",

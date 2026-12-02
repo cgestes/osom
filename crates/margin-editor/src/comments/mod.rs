@@ -621,15 +621,31 @@ impl Writing {
     /// The comment file as it should be on the server: anchors and proposal
     /// states of the last saved page, finished messages only.
     pub(super) fn comment_file_now(&self, page: &str) -> file::Sidecar {
+        self.comment_file(page, false)
+    }
+
+    /// The comment file of `page` with its finished messages and its deleted
+    /// threads. As `saved` the page is being written now: each thread is
+    /// anchored in the text as it stands and its proposals keep their states;
+    /// otherwise anchors and states are those of the last save.
+    fn comment_file(&self, page: &str, saved: bool) -> file::Sidecar {
+        let md = self.contents.peek();
+        let note = self.note.peek();
         let mut out = file::Sidecar::new(page);
         for t in self.discussion.threads.peek().iter() {
             let mut thread = t.file.clone();
             thread
                 .messages
                 .retain(|m| t.pending.as_ref() != Some(&m.id) && !t.failed.contains(&m.id));
-            for m in &mut thread.messages {
-                if let Some(p) = &mut m.proposal {
-                    p.state = t.saved.get(&m.id).copied().unwrap_or_default();
+            if saved {
+                if let Some(r) = thread_range(&note, &md, t) {
+                    thread.anchor = file::Anchor::capture(&md, r);
+                }
+            } else {
+                for m in &mut thread.messages {
+                    if let Some(p) = &mut m.proposal {
+                        p.state = t.saved.get(&m.id).copied().unwrap_or_default();
+                    }
                 }
             }
             out.threads.push(thread);
@@ -644,26 +660,16 @@ impl Writing {
     /// `None` when there is nothing to write: the file was not read yet, a
     /// save of it is under way, or there are no threads and no file.
     pub(crate) fn comment_file_at_leave(&self) -> Option<(file::Sidecar, Option<String>)> {
-        let f = self.discussion.file.peek();
-        if !f.loaded || f.saving {
+        let (loaded, saving, etag) = {
+            let f = self.discussion.file.peek();
+            (f.loaded, f.saving, f.etag.clone())
+        };
+        if !loaded || saving {
             return None;
         }
         let page = self.page.peek().clone().filter(PageSource::named)?;
-        let md = self.contents.peek();
-        let note = self.note.peek();
-        let mut out = file::Sidecar::new(&page.path);
-        for t in self.discussion.threads.peek().iter() {
-            let mut thread = t.file.clone();
-            if let Some(r) = thread_range(&note, &md, t) {
-                thread.anchor = file::Anchor::capture(&md, r);
-            }
-            thread
-                .messages
-                .retain(|m| t.pending.as_ref() != Some(&m.id) && !t.failed.contains(&m.id));
-            out.threads.push(thread);
-        }
-        out.threads.extend(f.tombstones.iter().cloned());
-        (!out.threads.is_empty() || f.etag.is_some()).then(|| (out, f.etag.clone()))
+        let out = self.comment_file(&page.path, true);
+        (!out.threads.is_empty() || etag.is_some()).then_some((out, etag))
     }
 
     /// The page was saved: anchors and proposal states now describe it.

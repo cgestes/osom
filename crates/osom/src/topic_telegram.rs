@@ -170,7 +170,7 @@ pub(super) fn TopicTelegram(
                 tip: telegram_tip(links.len(), requested),
                 variant: Variant::Ghost,
                 // A phone-width window shows the glyph and the count.
-                class: "max-sm:[&_.tool-caption]:hidden max-sm:[&_.ui-btn-hint]:pl-0",
+                class: "phone:[&_.tool-caption]:hidden phone:[&_.ui-btn-hint]:pl-0",
                 selected: Some(open()),
                 expanded: Some(open()),
                 controls: "topic-telegram-menu",

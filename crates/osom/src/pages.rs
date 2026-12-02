@@ -94,8 +94,25 @@ pub(super) fn source_editor(ui: &Ui, key: &str, text: String, source: Option<Pag
     rsx! { PageEditor { key: "{key}", text, source, options } }
 }
 
+/// The way back from a page's pane: on a phone, to the step before
+/// (`phone::leave_page`); on a Mac, closing the pane.
+pub(super) fn use_leave_pane(ui: Ui) -> Callback<()> {
+    use_callback(move |_| if (ui.phone)() { phone::leave_page(ui) } else { ui.close_pane() })
+}
+
+/// The app's part of a page's bar. On a phone, the editor draws a phone's
+/// bar: the way back named after the step before, and `title` (read only
+/// there). On a Mac: back to the place the pane is over, then `crumb`.
+pub(super) fn page_host(ui: &Ui, onback: Callback<()>, title: impl FnOnce() -> String, crumb: String) -> HostBar {
+    if (ui.phone)() {
+        phone::page_bar(*ui, title(), onback)
+    } else {
+        HostBar { back: Some(HostAction { label: back_label(ui).into(), icon: Icon::Back, onclick: onback }), crumb, actions: Vec::new() }
+    }
+}
+
 /// Where a page's editor fills a phone's screen, between its bars.
-pub(super) const PHONE_DOC: &str = "flex flex-col flex-auto min-h-0 bg-page [&_.notebook]:flex-auto";
+pub(super) const PHONE_DOC: &str = "flex flex-col flex-auto min-h-0 [&_.notebook]:flex-auto";
 
 /// Where a page's editor sits below the topic's header.
 pub(super) const DOC_PANE: &str = "min-h-[400px] bg-page [&_.notebook]:min-h-0 [&_#comments-pane]:top-0 [&_#comments-pane]:max-h-[calc(100vh-120px)]";
@@ -113,17 +130,13 @@ pub(super) fn DocPane(path: String) -> Element {
     let open_page = use_open_page(ui);
     let back_to = back_label(&ui);
     let phone = (ui.phone)();
-    let onback = use_callback(move |_| if (ui.phone)() { phone::leave_page(ui) } else { ui.close_pane() });
-    // On a phone, the editor draws a phone's bar: the way back, the page's title.
-    let host = if phone {
-        phone::page_bar(ui, phone::page_title(&ui, &path), onback)
-    } else {
-        HostBar {
-            back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }),
-            crumb: model::basename(&path).into(),
-            actions: Vec::new(),
-        }
-    };
+    let onback = use_leave_pane(ui);
+    // The bar reads the space and the steps for its names; the pane follows
+    // the bar, not each reload of the space.
+    let host = use_memo({
+        let path = path.clone();
+        move || page_host(&ui, onback, || phone::page_title(&ui, &path), model::basename(&path).into())
+    })();
     match opened() {
         None if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "py-6 text-center text-faint text-heading", "Opening the page…" } },
         Some(Err(e)) if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "m-4", Banner { text: e, tone: Tone::Alert } } },

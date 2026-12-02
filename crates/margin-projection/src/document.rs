@@ -9,8 +9,9 @@ pub enum BodyStart {
 
 /// A note's YAML front matter: the block from its opening `---` line to its
 /// closing `---` (or `...`) line, that line's newline included. It opens the
-/// note, and holds at least one `key:` line, so a note opening on a rule and
-/// some prose is not mistaken for one. `None` for a note without one.
+/// note, holds at least one property (`front_matter_entry`), and only lines
+/// YAML could hold, so a note opening on a rule and some prose is not
+/// mistaken for one, and is not read to its end. `None` for a note without.
 pub fn front_matter(md: &str) -> Option<Range<usize>> {
     let mut lines = md.split_inclusive('\n');
     if lines.next()?.trim_end() != "---" {
@@ -24,9 +25,23 @@ pub fn front_matter(md: &str) -> Option<Range<usize>> {
         if text == "---" || text == "..." {
             return keyed.then_some(0..end);
         }
-        keyed |= !line.starts_with([' ', '\t', '-', '#']) && text.contains(':');
+        let entry = front_matter_entry(text).is_some();
+        if !entry && !text.is_empty() && !text.starts_with([' ', '\t', '-', '#']) {
+            return None;
+        }
+        keyed |= entry;
     }
     None
+}
+
+/// A line of front matter naming a property: `key: value`, its key and value
+/// trimmed. An indented line (a nested value), a list item or a comment
+/// names none.
+pub fn front_matter_entry(line: &str) -> Option<(&str, &str)> {
+    if line.starts_with([' ', '\t', '-', '#']) {
+        return None;
+    }
+    line.split_once(':').map(|(key, value)| (key.trim(), value.trim()))
 }
 
 /// Where the note proper starts: past its front matter and the blank lines
@@ -248,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_rule_opening_a_note_is_not_front_matter() {
-        for md in ["---\nJust prose.\n---\nMore.\n", "---\nno: end\n", "# Title\n---\nkey: v\n---\n", "--- \n\n"] {
+        for md in ["---\nJust prose.\n---\nMore.\n", "---\nkey: v\nJust prose.\n---\n", "---\nno: end\n", "# Title\n---\nkey: v\n---\n", "--- \n\n"] {
             assert_eq!(front_matter(md), None, "{md:?}");
             assert_eq!(Sections::read(md).front, 0, "{md:?}");
         }

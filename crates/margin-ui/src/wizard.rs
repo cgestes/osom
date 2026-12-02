@@ -52,7 +52,7 @@ pub fn Steps(label: String, items: Vec<StepItem>) -> Element {
                             aria_label: "{step.label}: {state}",
                             title: "{step.label}",
                             span { class: "block h-1 rounded-full {bar}" }
-                            span { class: "max-sm:hidden flex items-center gap-1 min-w-0 type-hint whitespace-nowrap overflow-hidden {text}",
+                            span { class: "phone:hidden flex items-center gap-1 min-w-0 type-hint whitespace-nowrap overflow-hidden {text}",
                                 if step.state == StepState::Done { {Icon::Check.svg("flex-none w-3 h-3")} }
                                 span { class: "min-w-0 overflow-hidden text-ellipsis", "{step.label}" }
                             }

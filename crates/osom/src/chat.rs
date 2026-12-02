@@ -627,7 +627,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
             if paired {
                 // On a phone the quick prompts and the composer float over the
                 // conversation's bottom, the page fading out under them.
-                div { class: if phone { "absolute bottom-0 inset-x-0 z-[2] pt-6 edge-fade-bottom pointer-events-none [&>*]:pointer-events-auto" } else { "contents" },
+                div { class: if phone { "float-bottom z-[2] pt-6" } else { "contents" },
                     div { class: prompts_cls,
                         for q in actions.iter().copied() { Chip { label: q, onclick: move |_| send(ui, q.to_string()) } }
                     }

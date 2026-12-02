@@ -649,7 +649,7 @@ fn note_rows(t: &Topic, d: &SpaceData, today: &str) -> Vec<NoteRow> {
 }
 
 /// The first line of some Markdown as plain text, at most `n` characters.
-fn first_line(md: &str, n: usize) -> String {
+pub(super) fn first_line(md: &str, n: usize) -> String {
     let line = md
         .lines()
         .map(str::trim)

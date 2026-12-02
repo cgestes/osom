@@ -183,7 +183,7 @@ pub fn NavItem(
                         variant: Variant::Bare,
                         expanded: Some(is_expanded),
                         stop: true,
-                        class: "ui-nav-toggle flex items-center justify-center flex-none w-6 h-6 max-sm:w-9 max-sm:h-9 mr-1 p-0 border-0 rounded-sm bg-transparent text-faint cursor-pointer select-none hover:text-accent-deep focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 {toggle_hover}",
+                        class: "ui-nav-toggle flex items-center justify-center flex-none w-6 h-6 phone:w-9 phone:h-9 mr-1 p-0 border-0 rounded-sm bg-transparent text-faint cursor-pointer select-none hover:text-accent-deep focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 {toggle_hover}",
                         onclick: move |_| if let Some(f) = ontoggle { f.call(()) },
                     }
                 }

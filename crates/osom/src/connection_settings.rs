@@ -239,11 +239,10 @@ pub(super) fn ConnectionOnboarding() -> Element {
     rsx! {
         div {
             id: "osom-connection-onboarding",
-            // On a phone, the screen itself rather than a card on it.
-            class: "w-full max-w-[480px] mx-auto my-6 border border-solid border-line rounded-lg bg-surface p-5 shadow-pop max-sm:my-0 max-sm:p-0 max-sm:border-0 max-sm:rounded-none max-sm:shadow-none max-sm:bg-transparent",
+            class: "w-full max-w-[480px] mx-auto my-6 border border-solid border-line rounded-lg bg-surface p-5 shadow-pop",
             div { class: "mb-4",
                 div { class: CRUMB, "Osom · First-time setup" }
-                h1 { class: "m-0 text-ink type-title max-sm:text-phone-title max-sm:font-bold max-sm:tracking-[-0.02em]", "Connect to a gateway" }
+                h1 { class: "m-0 text-ink type-title", "Connect to a gateway" }
                 div { class: PAGE_META,
                     "Pick an Osom gateway on your tailnet or enter its URL, then pair this device. Spaces and agents load automatically from the server."
                 }
@@ -1101,20 +1100,21 @@ fn PhoneGatewayRow(gw: DiscoveredGateway, is_active: bool, onselect: EventHandle
     let detail = [Some(address), gw.os.clone(), gw.latency_ms.map(|ms| format!("{ms} ms"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let state = if is_active { "In use" } else if gw.paired { "Paired" } else if cfg!(target_arch = "wasm32") { "" } else { "Needs pairing" };
     let dot = rsx! { span { class: "inline-block w-2 h-2 rounded-full", class: if gw.paired { "bg-ok" } else { "bg-line-strong" } } };
-    if is_active {
-        return rsx! { margin_ui::ListRow { title: gw.name.clone(), subtitle: detail, trailing: state, leading: dot } };
-    }
-    rsx! {
-        margin_ui::ListRow { title: gw.name.clone(), subtitle: detail, trailing: state, leading: dot,
-            onclick: move |_| {
-                #[cfg(target_arch = "wasm32")]
-                if gw.kind != GatewayKind::Site {
-                    let _ = hub::navigate_to_url(&url);
-                    return;
-                }
-                onselect.call(url.clone())
-            } }
-    }
+    // The gateway in use opens nothing. In a browser, another gateway's own
+    // site opens in its place.
+    #[cfg(target_arch = "wasm32")]
+    let kind = gw.kind;
+    let onclick = (!is_active).then(|| {
+        EventHandler::new(move |()| {
+            #[cfg(target_arch = "wasm32")]
+            if kind != GatewayKind::Site {
+                let _ = hub::navigate_to_url(&url);
+                return;
+            }
+            onselect.call(url.clone())
+        })
+    });
+    rsx! { margin_ui::ListRow { title: gw.name.clone(), subtitle: detail, trailing: state, leading: dot, onclick } }
 }
 
 #[component]

@@ -154,6 +154,19 @@
   }
 }
 
+/* A phone's layout: a window narrower than `sm`, or one the app lays out
+   for a phone (`data-form="phone"` on its root: Osom on an iPhone, or on an
+   iPad or in a browser 820 px wide or narrower; the editor on a phone). The
+   one meaning of "phone" for margin-ui's own looks (`phone:p-0`). */
+@custom-variant phone {
+  @media (width < 40rem) {
+    @slot;
+  }
+  &:where([data-form="phone"] *) {
+    @slot;
+  }
+}
+
 /* A phone's floating chrome (tab bar, bar buttons, the ask bar, a
    composer): a translucent pane over the page, blurred where the renderer
    draws `backdrop-filter` (Skia on iOS, a browser; Vello on the Mac shows
@@ -165,15 +178,33 @@
   box-shadow: var(--shadow-glass);
 }
 
-/* The page fading out under a phone's floating bars, so the controls over
-   it stay legible: from the top and from the bottom, each into the page
-   colour iOS paints behind the status bar and the home indicator.
-   `--screen` is the screen's own background. */
-@utility edge-fade-top {
+/* Where a phone's floating bars sit: over the top or the bottom of what
+   scrolls under them, the page fading out beneath so the controls stay
+   legible (into the page colour iOS paints behind the status bar and the
+   home indicator; `--screen` is the screen's own background), a press on
+   the fade passing through to the page and one on a bar reaching it. */
+@utility float-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding-bottom: 16px;
+  pointer-events: none;
   background: linear-gradient(to bottom, var(--page) 0%, var(--screen, var(--page)) 45%, transparent 100%);
+  & > * {
+    pointer-events: auto;
+  }
 }
-@utility edge-fade-bottom {
+@utility float-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
   background: linear-gradient(to top, var(--page) 0%, var(--screen, var(--page)) 40%, transparent 100%);
+  & > * {
+    pointer-events: auto;
+  }
 }
 
 /* Margin's semantic typography roles (matching theme.css tokens). */

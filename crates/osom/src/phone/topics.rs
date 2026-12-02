@@ -12,13 +12,13 @@ pub(super) fn TopicsScreen() -> Element {
     let ws = ui.ws.read();
     let Some(w) = ws.as_ref() else { return rsx! {} };
     let title = Some(ui.active_space_title()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Topics".into());
-    let to_file = unfiled(&ui).len();
+    let to_file = ui.unfiled_count();
     let people = w.find("people");
     let topics: Vec<&TopicView> = w.topics.iter().filter(|t| t.id != "people").collect();
     let found: Vec<&TopicView> = if q.is_empty() {
         Vec::new()
     } else {
-        w.all().filter(|t| [&t.title, &t.subtitle, &t.id].iter().any(|s| s.to_lowercase().contains(&q))).collect()
+        w.all().filter(|t| t.matches(&q)).collect()
     };
     rsx! {
         Screen { id: "phone-topics", refresh: true,
@@ -35,7 +35,7 @@ pub(super) fn TopicsScreen() -> Element {
             if !q.is_empty() {
                 ListSection { title: "Results",
                     if found.is_empty() { ListRow { title: "No topic matches." } }
-                    for t in found { TopicItem { key: "{t.id}", topic: t.clone() } }
+                    for t in found { {topic_item(ui, t)} }
                 }
             } else {
                 ListSection {
@@ -45,11 +45,11 @@ pub(super) fn TopicsScreen() -> Element {
                 }
                 ListSection { id: "phone-topic-list", title: "Topics",
                     if topics.is_empty() { ListRow { title: "No topics yet: + makes one." } }
-                    for t in topics { TopicItem { key: "{t.id}", topic: t.clone() } }
+                    for t in topics { {topic_item(ui, t)} }
                 }
                 if let Some(people) = people.filter(|p| !p.children.is_empty()) {
                     ListSection { title: people.title.clone(),
-                        for t in people.children.iter() { TopicItem { key: "{t.id}", topic: t.clone() } }
+                        for t in people.children.iter() { {topic_item(ui, t)} }
                     }
                 }
             }
@@ -58,11 +58,9 @@ pub(super) fn TopicsScreen() -> Element {
 }
 
 /// A topic as a row: its tile, its title, what is next for it, and whether
-/// something in it is unread.
-#[component]
-pub(super) fn TopicItem(topic: TopicView) -> Element {
-    let ui = use_context::<Ui>();
-    let t = topic;
+/// something in it is unread. Drawn from the topic in place: a row needs a
+/// few of its fields, not a copy of it and all it holds.
+pub(super) fn topic_item(ui: Ui, t: &TopicView) -> Element {
     let id = t.id.clone();
     let subs = t.descendant_count();
     let subtitle = [
@@ -74,7 +72,7 @@ pub(super) fn TopicItem(topic: TopicView) -> Element {
     .collect::<Vec<_>>()
     .join(" · ");
     rsx! {
-        ListRow { id: topic_dom_id("phone-topic", &t.id), title: t.title.clone(), subtitle, dot: t.unread || t.has_unread_descendant(),
+        ListRow { key: "{t.id}", id: topic_dom_id("phone-topic", &t.id), title: t.title.clone(), subtitle, dot: t.unread || t.has_unread_descendant(),
             leading: rsx! { Tile { icon: t.icon, hue: t.hue } },
             onclick: move |_| ui.go(Place::Topic(id.clone())) }
     }
@@ -86,13 +84,13 @@ pub(super) fn InboxScreen() -> Element {
     let ui = use_context::<Ui>();
     let ws = ui.ws.read();
     let Some(w) = ws.as_ref() else { return rsx! {} };
-    let waiting = unfiled(&ui);
+    let waiting = ui.unfiled(usize::MAX);
     let filed: Vec<(InboxItem, String)> = {
         let done = ui.filed.read();
         w.inbox.iter().filter_map(|i| done.get(&i.key).map(|to| (i.clone(), to.clone()))).collect()
     };
     rsx! {
-        Screen { id: "phone-inbox-screen", refresh: true, bar: rsx! { Bar { scroll_title: w.inbox_title.clone(), back_label: back_label(ui), onback: move |_| ui.back() } },
+        Screen { id: "phone-inbox-screen", refresh: true, bar: rsx! { Bar { scroll_title: w.inbox_title.clone(), back: true } },
             LargeTitle { title: w.inbox_title.clone() }
             p { class: "m-0 px-5 text-heading text-muted", "{w.inbox_note}" }
             ListSection { title: "To file",
@@ -103,7 +101,7 @@ pub(super) fn InboxScreen() -> Element {
                 ListSection { title: "Filed",
                     for (item, to) in filed {
                         ListRow { key: "{item.key}", title: item.text.clone(),
-                            subtitle: if to == "none" { "Not a topic".to_string() } else { format!("Filed in {}", w.find(&to).map(|t| t.title.clone()).unwrap_or(to)) },
+                            subtitle: if to == NOT_A_TOPIC { "Not a topic".to_string() } else { format!("Filed in {}", w.find(&to).map(|t| t.title.clone()).unwrap_or(to)) },
                             leading: rsx! { ChannelGlyph { channel: channel(item.source) } } }
                     }
                 }

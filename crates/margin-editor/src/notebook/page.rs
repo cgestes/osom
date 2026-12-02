@@ -8,11 +8,6 @@ use super::Writing;
 use crate::ui::{Button, Variant};
 use crate::prelude::*;
 use margin_core::files::FileFuture;
-// A task of the app's, not the notebook's: it outlives the notebook.
-#[cfg(target_arch = "wasm32")]
-use dioxus::dioxus_vdom::spawn_forever;
-#[cfg(not(target_arch = "wasm32"))]
-use dioxus_native::prelude::dioxus_vdom::spawn_forever;
 pub use margin_core::files::{PageFiles, WriteError};
 use std::sync::Arc;
 

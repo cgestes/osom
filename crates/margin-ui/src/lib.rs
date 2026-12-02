@@ -17,6 +17,12 @@ pub mod prelude {
     pub use dioxus::prelude::*;
     #[cfg(not(target_arch = "wasm32"))]
     pub use dioxus_native::prelude::*;
+    /// A task of the app's rather than the component's: it outlives the
+    /// component that started it (a save as a page closes).
+    #[cfg(target_arch = "wasm32")]
+    pub use dioxus::dioxus_vdom::spawn_forever;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use dioxus_native::prelude::dioxus_vdom::spawn_forever;
 }
 
 mod anchor;
@@ -47,7 +53,7 @@ pub use field::{CheckItem, CheckOption, Checkbox, Composer, Field, TextField};
 pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle};
-pub use touch::{ActionTile, AskBar, BarButton, LargeTitle, ListRow, ListSection, NavBar, TabBar, TabBarItem};
+pub use touch::{ActionTile, AskBar, BarButton, LargeTitle, ListRow, ListSection, NavBar, Sheet, TabBar, TabBarItem};
 pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, read_native_clipboard, scroll_to_bottom};
 pub use wizard::{Choice, StepItem, StepState, Steps, Wizard};
 

@@ -24,7 +24,7 @@ pub(super) fn TopicScreen(topic: TopicView) -> Element {
     rsx! {
         Screen { id: "phone-topic",
             refresh: true,
-            bar: rsx! { Bar { scroll_title: t.title.clone(), back_label: back_label(ui), onback: move |_| ui.back() } },
+            bar: rsx! { Bar { scroll_title: t.title.clone(), back: true } },
             footer: rsx! { AskBar { id: "phone-ask", label: format!("Ask about {}…", t.title), onclick: move |_| ui.open(Pane::Chat(session.clone())) } },
             div { class: "flex items-center gap-3.5 px-5 pt-1 pb-4",
                 Tile { icon: t.icon, hue: t.hue, size: TileSize::Large }
@@ -44,7 +44,7 @@ pub(super) fn TopicScreen(topic: TopicView) -> Element {
             }
             if !t.children.is_empty() {
                 ListSection { title: "Sub-topics",
-                    for c in t.children.iter() { topics::TopicItem { key: "{c.id}", topic: c.clone() } }
+                    for c in t.children.iter() { {topics::topic_item(ui, c)} }
                 }
             }
             ListSection { id: "phone-topic-agenda", title: "Next up", action_label: "See all", onaction: see_all(Tab::Calendar),
@@ -142,7 +142,7 @@ pub(super) fn SectionScreen(topic: TopicView, tab: Tab) -> Element {
     rsx! {
         Screen { id: "phone-section",
             refresh: true,
-            bar: rsx! { Bar { title: tab_label(tab), back_label: back_label(ui), onback: move |_| ui.back() } },
+            bar: rsx! { Bar { title: tab.label(), back: true } },
             {body}
         }
     }
@@ -161,10 +161,9 @@ fn ChecklistSection(topic: String, list: Checklist, index: usize, procedure: boo
                 onclick: { let (topic, path) = (topic.clone(), l.path.clone()); move |_| toggle(ui, &topic, procedure, index, j, path.clone()) } }
         }
     };
-    match l.path.clone() {
-        Some(p) => rsx! { ListSection { title: l.title.clone(), footer: l.meta.clone(), action_label: "Edit", onaction: move |_| ui.open(Pane::Doc(p.clone())), {items} } },
-        None => rsx! { ListSection { title: l.title.clone(), footer: l.meta.clone(), {items} } },
-    }
+    // Edit opens the page that holds it, when it has one.
+    let onaction = l.path.clone().map(|p| EventHandler::new(move |()| ui.open(Pane::Doc(p.clone()))));
+    rsx! { ListSection { title: l.title.clone(), footer: l.meta.clone(), action_label: "Edit", onaction, {items} } }
 }
 
 /// Every discussion of a topic, filtered by where it happened.
@@ -213,10 +212,8 @@ fn QuestionItem(question: QuestionRow) -> Element {
 fn DocItem(doc: DocRow) -> Element {
     let ui = use_context::<Ui>();
     let leading = rsx! { Badge { text: doc.kind.clone(), tone: kind_tone(&doc.kind) } };
-    match doc.path.clone() {
-        Some(p) => rsx! { ListRow { title: doc.name.clone(), subtitle: doc.meta.clone(), leading, onclick: move |_| ui.open(Pane::Doc(p.clone())) } },
-        None => rsx! { ListRow { title: doc.name.clone(), subtitle: doc.meta.clone(), leading } },
-    }
+    let onclick = doc.path.clone().map(|p| EventHandler::new(move |()| ui.open(Pane::Doc(p.clone()))));
+    rsx! { ListRow { title: doc.name.clone(), subtitle: doc.meta.clone(), leading, onclick } }
 }
 
 /// How far a list is: `2 of 5 done`.

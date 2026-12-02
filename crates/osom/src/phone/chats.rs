@@ -34,13 +34,11 @@ fn last_said(lines: &[ChatLine], today: &str) -> (String, String, String) {
         Some(day) => day_divider_label(day, today),
         None => String::new(),
     };
-    let line = last.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-    let line = line.replace("**", "").replace('`', "").trim_start_matches(['-', '*', '#', ' ']).to_string();
-    (line, when, at)
+    // A row shows one line; it ends in … where it is cut.
+    (crate::live::first_line(&last.text, 160), when, at)
 }
 
 fn conversations(w: &Workspace, today: &str) -> Vec<Conversation> {
-    let mut seen = std::collections::HashSet::new();
     let mut all: Vec<Conversation> = w
         .all()
         .filter(|t| !t.chat.is_empty())
@@ -49,18 +47,14 @@ fn conversations(w: &Workspace, today: &str) -> Vec<Conversation> {
             Conversation { title: t.title.clone(), subtitle, when, sort, unread: false, open: Open::Topic { id: t.id.clone(), icon: t.icon, hue: t.hue } }
         })
         .collect();
-    for t in w.all() {
-        for th in t.threads.iter().filter(|th| seen.insert(th.key.clone())) {
-            all.push(Conversation {
-                title: th.title.clone(),
-                subtitle: format!("{} · {}", t.title, th.snippet),
-                when: th.when.clone(),
-                sort: th.sort.replacen('T', " ", 1),
-                unread: th.unread,
-                open: Open::Thread { key: th.key.clone(), source: th.source },
-            });
-        }
-    }
+    all.extend(crate::today::all_threads(w).into_iter().map(|(th, topic)| Conversation {
+        subtitle: format!("{topic} · {}", th.snippet),
+        sort: th.sort.replacen('T', " ", 1),
+        unread: th.unread,
+        open: Open::Thread { key: th.key.clone(), source: th.source },
+        title: th.title,
+        when: th.when,
+    }));
     all.sort_by(|a, b| b.sort.cmp(&a.sort));
     all
 }
@@ -107,7 +101,7 @@ fn ConversationRow(conversation: Conversation) -> Element {
             (rsx! { ChannelGlyph { channel: channel(source) } }, EventHandler::new(move |()| ui.open(Pane::Thread(key.clone(), title.clone()))))
         }
     };
-    rsx! { ListRow { title: c.title, subtitle: c.subtitle, trailing: c.when, dot: c.unread, leading, onclick: move |_| open.call(()) } }
+    rsx! { ListRow { title: c.title, subtitle: c.subtitle, trailing: c.when, dot: c.unread, leading, onclick: open } }
 }
 
 /// A conversation with the agent: who it is with in the bar, the turns, and
@@ -116,15 +110,16 @@ fn ConversationRow(conversation: Conversation) -> Element {
 pub(super) fn ChatScreen(session: String) -> Element {
     let ui = use_context::<Ui>();
     let title = chat_title(&ui, &session);
-    let busy = ui.pending.read().is_some();
+    // Whether a reply is on its way, not each chunk of it.
+    let busy = use_memo(move || ui.pending.read().is_some());
     let agent = ui.agent_name();
-    let subtitle = if busy { format!("{} is answering…", if agent.is_empty() { "The agent" } else { &agent }) } else { agent };
+    let subtitle = if busy() { format!("{} is answering…", if agent.is_empty() { "The agent" } else { &agent }) } else { agent };
     rsx! {
         // The bar floats over the conversation, which scrolls under it; the
         // composer floats over its bottom (`ChatBody`).
         div { id: "phone-chat", class: "relative flex flex-col flex-auto min-h-0 bg-page [--screen:var(--page)]",
             div { class: "relative flex flex-col flex-auto min-h-0 [&_.ui-msg]:text-phone", ChatBody { phone: true } }
-            div { class: "absolute top-0 inset-x-0 z-[3] pb-4 edge-fade-top pointer-events-none [&>*]:pointer-events-auto",
+            div { class: "float-top z-[3]",
                 NavBar { id: "phone-nav", title, subtitle, back_label: back_label(ui), onback: move |_| ui.back() }
             }
         }

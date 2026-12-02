@@ -3,19 +3,21 @@
 //! holds it (`document::front_end`); Source edits it.
 use crate::prelude::*;
 use crate::ui::{self, Icon, icon};
+use margin_projection::document;
 
 /// `text` is the front matter, its `---` lines included. `onedit` opens it
 /// in Source; a read-only note has none.
 #[component]
 pub(super) fn FrontMatter(text: String, onedit: Option<EventHandler<()>>) -> Element {
     let mut open = use_signal(|| false);
-    let lines: Vec<&str> = text.lines().skip(1).filter(|l| !matches!(l.trim_end(), "---" | "...")).collect();
-    let keys: Vec<&str> = lines
-        .iter()
-        .filter(|l| !l.starts_with([' ', '\t', '-', '#']))
-        .filter_map(|l| l.split_once(':').map(|(key, _)| key.trim()))
+    // Each line, and the property it names if it names one.
+    let lines: Vec<(&str, Option<(&str, &str)>)> = text
+        .lines()
+        .skip(1)
+        .filter(|l| !matches!(l.trim_end(), "---" | "..."))
+        .map(|l| (l, document::front_matter_entry(l)))
         .collect();
-    let keys = keys.join(" · ");
+    let keys = lines.iter().filter_map(|(_, entry)| entry.map(|(key, _)| key)).collect::<Vec<_>>().join(" · ");
     rsx! {
         div { id: "front-matter", class: "mb-3",
             button { id: "front-matter-toggle", r#type: "button",
@@ -29,9 +31,9 @@ pub(super) fn FrontMatter(text: String, onedit: Option<EventHandler<()>>) -> Ele
             }
             if open() {
                 div { id: "front-matter-lines", class: "flex flex-col gap-0.5 mt-1 py-2 px-3 border border-solid border-line rounded-md bg-rail font-mono text-small text-muted [.notebook.phone_&]:text-body [.notebook.phone_&_.ui-btn]:!text-body",
-                    for (i, line) in lines.iter().enumerate() {
-                        match line.split_once(':').filter(|_| !line.starts_with([' ', '\t', '-', '#'])) {
-                            Some((key, value)) => rsx! { div { key: "{i}", class: "whitespace-pre-wrap [overflow-wrap:anywhere]", span { class: "text-faint", "{key}:" } span { class: "text-ink", "{value}" } } },
+                    for (i, (line, entry)) in lines.iter().enumerate() {
+                        match entry {
+                            Some((key, value)) => rsx! { div { key: "{i}", class: "whitespace-pre-wrap [overflow-wrap:anywhere]", span { class: "text-faint", "{key}: " } span { class: "text-ink", "{value}" } } },
                             None => rsx! { div { key: "{i}", class: "whitespace-pre-wrap [overflow-wrap:anywhere]", "{line}" } },
                         }
                     }

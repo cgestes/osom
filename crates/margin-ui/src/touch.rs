@@ -13,7 +13,7 @@ use crate::prelude::*;
 /// a `subtitle` under it, such as who answers a chat) is centred; leave it
 /// empty under a `LargeTitle` until that has scrolled away. `actions` sit
 /// at its end (Done, Create). A screen lays it over its content with a
-/// fade under it (`edge-fade-top`); a sheet puts it on top of its own.
+/// fade under it (`float-top`); a sheet puts it on top of its own.
 #[component]
 pub fn NavBar(
     #[props(default)] title: String,
@@ -47,6 +47,32 @@ pub fn NavBar(
                 }
             }
             div { class: "relative z-[1] flex items-center gap-2", {actions} }
+        }
+    }
+}
+
+/// A phone's sheet: a task over the screen that fills it, its `NavBar` on
+/// top (`leading`: Cancel, or `back_label` and `onback`; the `title`;
+/// `actions`: Done, Create) and what it holds scrolling under it on the
+/// grouped background. It is a `DialogFrame`: it takes the focus, Escape
+/// calls `onclose`, and the window's shortcuts stop at it. The bar is
+/// `{id}-bar`, its back button `{id}-bar-back`.
+#[component]
+pub fn Sheet(
+    id: &'static str,
+    label: String,
+    title: String,
+    onclose: EventHandler<()>,
+    #[props(default)] leading: Option<Element>,
+    #[props(default)] back_label: Option<String>,
+    #[props(default)] onback: Option<EventHandler<()>>,
+    #[props(default)] actions: Option<Element>,
+    children: Element,
+) -> Element {
+    rsx! {
+        DialogFrame { id, label, onclose, inset: "p-0", sizing: "h-full max-w-none max-h-none !rounded-none !border-0",
+            NavBar { id: format!("{id}-bar"), title, leading, back_label, onback, actions }
+            div { class: "flex-auto min-h-0 overflow-y-auto pb-10 bg-rail", {children} }
         }
     }
 }
@@ -128,7 +154,7 @@ pub struct TabBarItem {
 /// The tabs of a phone, a glass capsule floating over the bottom of the
 /// screen: an icon over a label, the selected one in the accent on a lens.
 /// The shell lays it over the content with a fade under it
-/// (`edge-fade-bottom`); like the other bars it stacks over the page, so a
+/// (`float-bottom`); like the other bars it stacks over the page, so a
 /// press on it never reaches a row out of view.
 #[component]
 pub fn TabBar(label: String, items: Vec<TabBarItem>, onselect: EventHandler<usize>) -> Element {
@@ -194,9 +220,10 @@ pub fn ListSection(
 /// One row of a `ListSection`: an optional `leading` mark (a tile, a date, a
 /// source), the title, a `subtitle` line under it, a `trailing` word (a
 /// time, a count, a value) and, when it opens something (`onclick`), a
-/// chevron. `dot` marks it unread; `accessory` is a control at its end (a
-/// switch, a checkmark); `children` go under the text (buttons that answer
-/// it). `tone` colours an action row's title (`Accent`, `Alert`).
+/// chevron. `dot` marks it unread; `checked` ticks it, the one chosen in a
+/// list of choices; `accessory` is a control at its end (a switch);
+/// `children` go under the text (buttons that answer it). `tone` colours an
+/// action row's title (`Accent`, `Alert`).
 #[component]
 pub fn ListRow(
     title: String,
@@ -206,6 +233,7 @@ pub fn ListRow(
     #[props(default)] wrap: bool,
     #[props(default)] trailing: String,
     #[props(default)] dot: bool,
+    #[props(default)] checked: bool,
     #[props(default)] accessory: Option<Element>,
     #[props(default)] tone: Tone,
     #[props(default = true)] chevron: bool,
@@ -234,6 +262,7 @@ pub fn ListRow(
                 }
                 {children}
             }
+            if checked { span { class: "flex-none flex text-accent [&>svg]:w-5 [&>svg]:h-5", aria_label: "chosen", {Icon::Check.svg("")} } }
             if let Some(accessory) = accessory { div { class: "flex-none flex items-center", {accessory} } }
             if onclick.is_some() && chevron {
                 span { class: "flex-none flex text-line-strong [&>svg]:w-4 [&>svg]:h-4", {Icon::ChevronRight.svg("")} }

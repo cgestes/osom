@@ -33,6 +33,7 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
     let url = use_signal(|| "https://osom.tailnet.ts.net".to_string());
     let about = use_signal(String::new);
     let mut dialog_open = use_signal(|| false);
+    let mut sheet_open = use_signal(|| false);
     let token = use_signal(|| "123456:ABC-secret".to_string());
     let mut details_open = use_signal(|| false);
     let mut house_open = use_signal(|| true);
@@ -287,6 +288,7 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                             ] }
                     }
                     div { class: "flex flex-col gap-3 w-[390px] max-w-full p-4 border border-solid border-line rounded-[24px] bg-page",
+                        Button { label: "Open a sheet", onclick: move |_| sheet_open.set(true) }
                         NavBar { title: "Mazda", subtitle: "personal", back_label: "Chats".to_string(), onback: move |_| {} }
                         Message { author: "you", body: "What did the garage quote?", at: "08:10".to_string(), style: MessageStyle::Phone }
                         Message { author: "luc", ai: true, body: "$420 for the 60,000 km service. You said to wait until January.", at: "08:10".to_string(), style: MessageStyle::Phone }
@@ -294,6 +296,15 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                     }
                 }
             })}
+            if sheet_open() {
+                Sheet { id: "gallery-sheet", label: "Spaces", title: "Spaces", onclose: move |_| sheet_open.set(false),
+                    actions: rsx! { BarButton { label: "Done", text: "Done", primary: true, onclick: move |_| sheet_open.set(false) } },
+                    ListSection { footer: "Each space has its own topics, agent and chats.",
+                        ListRow { title: "Family", subtitle: "@family", chevron: false, onclick: move |_| {} }
+                        ListRow { title: "Personal", subtitle: "@personal", chevron: false, checked: true, onclick: move |_| {} }
+                    }
+                }
+            }
             {section("Dialogs", rsx! {
                 div { class: ROW,
                     Button { label: "Open a dialog", onclick: move |_| dialog_open.set(true) }

@@ -404,7 +404,7 @@ fn a_new_topics_place_is_picked_from_a_list_inside_the_sheet() {
     assert!(text(&doc, "new-topic-parent").contains("Mazda"));
     assert!(text(&doc, "new-topic-dialog").contains("Saved as car/tyres/README.md"));
     tap(&mut doc, "new-topic-parent");
-    tap(&mut doc, "new-topic-inside-back");
+    tap(&mut doc, "new-topic-dialog-bar-back");
     assert!(has(&doc, "new-topic-title"), "back keeps the choice");
     assert!(text(&doc, "new-topic-parent").contains("Mazda"));
 }

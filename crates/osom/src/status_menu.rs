@@ -159,9 +159,7 @@ pub(super) fn StatusMenu() -> Element {
                 icon: Icon::Refresh,
                 disabled: live.is_none(),
                 onclick: move |_| {
-                    ui.refresh.call(());
-                    ui.refresh_spaces();
-                    ui.refresh_agent_model();
+                    ui.refresh_all();
                     close.call(());
                 },
             }

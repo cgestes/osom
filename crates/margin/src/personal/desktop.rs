@@ -3,7 +3,7 @@
 use margin_editor::notebook_view;
 use anyhow::{Result, ensure};
 use margin_ui::prelude::*;
-use margin_ui::{Icon, Tone};
+use margin_ui::Tone;
 use futures_util::StreamExt;
 use loro::LoroDoc;
 use margin_note::note::Note;
@@ -218,29 +218,26 @@ fn Home() -> Element {
     // what can be done, and Done.
     let phone_menu = (menu() && phone()).then(|| {
         rsx! {
-            div { class: "fixed inset-0 z-[16] flex flex-col bg-rail", role: "dialog", aria_label: "Personal notes",
-                margin_ui::NavBar { id: "vault-notes", title: "Notes",
-                    actions: rsx! { margin_ui::BarButton { id: "vault-notes-done", label: "Done", text: "Done", primary: true, onclick: move |_| menu.set(false) } } }
-                div { class: "flex-auto min-h-0 overflow-y-auto pb-10",
-                    match notes {
-                        Ok(ref rows) => rsx! {
-                            margin_ui::ListSection {
-                                for (id, title, shared) in rows {
-                                    margin_ui::ListRow { key: "{id}", id: "vault-room-{id}", title: title.clone(),
-                                        subtitle: if *shared { "Paired devices" } else { "Device only" }, chevron: false,
-                                        accessory: (*id == selected).then(|| rsx! { span { class: "flex text-accent [&>svg]:w-5 [&>svg]:h-5", {Icon::Check.svg("")} } }),
-                                        onclick: { let id = id.clone(); move |_| pick(Ok(id.clone())) } }
-                                }
+            margin_ui::Sheet { id: "vault-notes", label: "Personal notes", title: "Notes", onclose: move |_| menu.set(false),
+                actions: rsx! { margin_ui::BarButton { id: "vault-notes-done", label: "Done", text: "Done", primary: true, onclick: move |_| menu.set(false) } },
+                match notes {
+                    Ok(ref rows) => rsx! {
+                        margin_ui::ListSection {
+                            for (id, title, shared) in rows {
+                                margin_ui::ListRow { key: "{id}", id: "vault-room-{id}", title: title.clone(),
+                                    subtitle: if *shared { "Paired devices" } else { "Device only" }, chevron: false,
+                                    checked: *id == selected,
+                                    onclick: { let id = id.clone(); move |_| pick(Ok(id.clone())) } }
                             }
-                        },
-                        Err(ref error) => rsx! { p { class: "mx-5 text-alert", role: "alert", "{error}" } }
-                    }
-                    margin_ui::ListSection {
-                        margin_ui::ListRow { id: "vault-new", title: "New private note", tone: Tone::Accent, chevron: false, onclick: move |_| pick(v.new_note("", false)) }
-                        margin_ui::ListRow { id: "vault-publish", title: "Sync a copy of current text", tone: Tone::Accent, chevron: false, onclick: move |_| pick(v.publish(&room.peek())) }
-                    }
-                    if !error.read().is_empty() { p { class: "mx-5 text-alert", role: "alert", "{error}" } }
+                        }
+                    },
+                    Err(ref error) => rsx! { p { class: "mx-5 text-alert", role: "alert", "{error}" } }
                 }
+                margin_ui::ListSection {
+                    margin_ui::ListRow { id: "vault-new", title: "New private note", tone: Tone::Accent, chevron: false, onclick: move |_| pick(v.new_note("", false)) }
+                    margin_ui::ListRow { id: "vault-publish", title: "Sync a copy of current text", tone: Tone::Accent, chevron: false, onclick: move |_| pick(v.publish(&room.peek())) }
+                }
+                if !error.read().is_empty() { p { class: "mx-5 text-alert", role: "alert", "{error}" } }
             }
         }
     });

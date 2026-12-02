@@ -113,6 +113,13 @@ impl Ui {
         self.connection_modal.set(false);
     }
 
+    /// Refresh now: the space, the list of spaces, and the agent's model.
+    pub(crate) fn refresh_all(self) {
+        self.refresh.call(());
+        self.refresh_spaces();
+        self.refresh_agent_model();
+    }
+
     /// Refresh the list of spaces from ZeroClaw (falling back to the local cache)
     /// and reconcile the active space when the server answers authoritatively.
     pub(crate) fn refresh_spaces(mut self) {

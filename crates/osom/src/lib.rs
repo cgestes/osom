@@ -199,6 +199,21 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Its name on screen: a topic's tab, a phone's section.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Discussions => "Discussions",
+            Self::Calendar => "Calendar",
+            Self::Questions => "Questions",
+            Self::Docs => "Docs",
+            Self::Procedures => "Procedures",
+            Self::Lists => "Lists",
+            Self::Code => "Code",
+            Self::Notes => "Notes",
+        }
+    }
+
     /// What `parse` reads back.
     pub fn name(self) -> &'static str {
         match self {
@@ -379,7 +394,28 @@ struct Ui {
     queued_ask: Signal<Option<QueuedAsk>>,
 }
 
+/// What the Inbox files a chat under when it is not about a topic.
+const NOT_A_TOPIC: &str = "none";
+
 impl Ui {
+    /// How many of the Inbox's chats wait to be filed.
+    fn unfiled_count(&self) -> usize {
+        let filed = self.filed.read();
+        self.ws.read().as_ref().map_or(0, |w| w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).count())
+    }
+
+    /// The first `n` of the Inbox's chats waiting to be filed.
+    fn unfiled(&self, n: usize) -> Vec<InboxItem> {
+        let filed = self.filed.read();
+        self.ws.read().as_ref().map_or_else(Vec::new, |w| w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).take(n).cloned().collect())
+    }
+
+    /// File the Inbox's chat `key` under topic `to`, or `NOT_A_TOPIC`.
+    fn file(self, key: &str, to: &str) {
+        let mut filed = self.filed;
+        filed.write().insert(key.to_string(), to.to_string());
+    }
+
     fn save_layout(&self) {
         #[cfg(not(test))]
         {
@@ -848,6 +884,8 @@ pub fn Shell(start: Start) -> Element {
         div {
             id: "osom-shell",
             "data-theme": resolved_theme.as_str(),
+            // margin-ui's `phone:` looks follow the layout, not only the width.
+            "data-form": if (ui.phone)() { "phone" } else { "window" },
             class: "show-{shown} flex flex-col w-full h-screen overflow-hidden font-sans text-body/[1.45] font-normal text-ink bg-page",
             class: if left_closed { "left-closed" },
             class: if chat_closed { "chat-closed" },
@@ -1180,10 +1218,7 @@ fn Sidebar() -> Element {
     let place = (ui.place)();
     let width_px = (ui.left_width)().round() as i32;
     let hint_chars = (((width_px - 80).max(80)) / 6) as usize;
-    let inbox_left = ws.as_ref().map_or(0, |w| {
-        let filed = ui.filed.read();
-        w.inbox.iter().filter(|i| !filed.contains_key(&i.key)).count()
-    });
+    let inbox_left = ui.unfiled_count();
     let row = |t: &TopicView, depth: usize, expanded: Option<bool>| {
         let id = t.id.clone();
         let toggle_target = t.id.clone();
@@ -1249,7 +1284,7 @@ fn Sidebar() -> Element {
                             {row(item.topic, item.depth, item.expanded)}
                         }
                     } else {
-                        for t in w.all().filter(|t| [&t.title, &t.subtitle, &t.id].iter().any(|s| s.to_lowercase().contains(&q))) {
+                        for t in w.all().filter(|t| t.matches(&q)) {
                             {row(t, 0, None)}
                         }
                     }

@@ -69,20 +69,6 @@ pub fn Message(
             }
         }
     };
-    let wrap_cls = match (style, ai) {
-        (MessageStyle::Bubble, false) => "self-end max-w-[88%] py-2 px-[11px] rounded-[12px_12px_3px_12px] bg-pale",
-        (MessageStyle::Bubble, true) => "max-w-[96%]",
-        (MessageStyle::Card, false) => "ml-12 py-2.5 px-[14px] border border-solid border-line rounded-lg bg-pale",
-        (MessageStyle::Card, true) => "py-2.5 px-[14px] border border-solid border-line rounded-lg bg-surface",
-        (MessageStyle::Thread, _) => "[&_.ui-md]:text-[12px]",
-        (MessageStyle::Phone, _) => "max-w-full",
-    };
-    let author_cls = match (style, ai) {
-        (MessageStyle::Thread, _) => "text-ink font-sans text-[11px] leading-none font-semibold tracking-normal normal-case",
-        (MessageStyle::Card, false) => "text-accent-deep font-sans text-[10.5px] font-semibold tracking-[0.06em] uppercase",
-        _ => "text-accent font-sans text-[10.5px] font-semibold tracking-[0.06em] uppercase",
-    };
-    let initial = author.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     if phone {
         let line = [at, tools].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let (wrap, bubble) = if ai {
@@ -103,6 +89,20 @@ pub fn Message(
             }
         };
     }
+    let wrap_cls = match (style, ai) {
+        (MessageStyle::Bubble, false) => "self-end max-w-[88%] py-2 px-[11px] rounded-[12px_12px_3px_12px] bg-pale",
+        (MessageStyle::Bubble, true) => "max-w-[96%]",
+        (MessageStyle::Card, false) => "ml-12 py-2.5 px-[14px] border border-solid border-line rounded-lg bg-pale",
+        (MessageStyle::Card, true) => "py-2.5 px-[14px] border border-solid border-line rounded-lg bg-surface",
+        (MessageStyle::Thread, _) => "[&_.ui-md]:text-[12px]",
+        (MessageStyle::Phone, _) => unreachable!("a phone's turn returned above"),
+    };
+    let author_cls = match (style, ai) {
+        (MessageStyle::Thread, _) => "text-ink font-sans text-[11px] leading-none font-semibold tracking-normal normal-case",
+        (MessageStyle::Card, false) => "text-accent-deep font-sans text-[10.5px] font-semibold tracking-[0.06em] uppercase",
+        _ => "text-accent font-sans text-[10.5px] font-semibold tracking-[0.06em] uppercase",
+    };
+    let initial = author.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     if style == MessageStyle::Bubble && !ai {
         return rsx! {
             div { class: "group self-end flex flex-col items-end gap-1 max-w-[88%] min-w-0 text-[13px]",

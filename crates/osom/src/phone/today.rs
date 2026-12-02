@@ -8,11 +8,12 @@ pub(super) fn TodayScreen() -> Element {
     let data = use_memo(move || ui.ws.read().as_ref().map(today_data));
     let mut note = use_context::<Sheets>().note;
     let Some(d) = data() else { return rsx! {} };
-    let to_file = unfiled(&ui);
+    let waiting = ui.unfiled_count();
+    let to_file = ui.unfiled(3);
     let summary = [
         (!d.reminders_unavailable).then(|| plural(d.agenda.len(), "reminder", "reminders")),
         Some(plural(d.threads.len(), if d.unread { "new discussion" } else { "recent discussion" }, if d.unread { "new discussions" } else { "recent discussions" })),
-        (!to_file.is_empty()).then(|| format!("{} to file", to_file.len())),
+        (waiting > 0).then(|| format!("{waiting} to file")),
     ]
     .into_iter()
     .flatten()
@@ -50,7 +51,7 @@ pub(super) fn TodayScreen() -> Element {
             if !to_file.is_empty() {
                 ListSection { id: "phone-to-file", title: "To file", action_label: "Inbox", action_id: "phone-open-inbox",
                     onaction: move |_| ui.go(Place::Inbox),
-                    for item in to_file.into_iter().take(3) {
+                    for item in to_file {
                         ToFileRow { key: "{item.key}", item }
                     }
                 }

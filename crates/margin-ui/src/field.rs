@@ -81,7 +81,7 @@ pub fn Field(
     #[props(default)] onescape: Option<EventHandler<()>>,
 ) -> Element {
     let font = if mono || secret { "font-mono text-body" } else { "type-ui" };
-    let size = if multiline && !secret { "min-h-[52px] py-1.5" } else { "h-8 max-sm:h-11 items-center" };
+    let size = if multiline && !secret { "min-h-[52px] py-1.5" } else { "h-8 phone:h-11 items-center" };
     rsx! {
         div { class: "flex {size} px-2.5 min-w-0 overflow-hidden border border-solid border-line-strong rounded-md bg-surface focus-within:border-accent {font} {class}",
             if secret {
@@ -301,7 +301,7 @@ pub fn CheckOption(
     rsx! {
         button {
             id, disabled,
-            class: "flex items-start justify-start gap-2.5 w-full h-auto min-h-8 max-sm:min-h-11 m-0 py-1.5 px-0 border-0 rounded-none bg-transparent text-ink text-left cursor-pointer disabled:cursor-default disabled:opacity-60 [&_.ui-check]:mt-0.5 [&:hover_.marker-face]:border-accent",
+            class: "flex items-start justify-start gap-2.5 w-full h-auto min-h-8 phone:min-h-11 m-0 py-1.5 px-0 border-0 rounded-none bg-transparent text-ink text-left cursor-pointer disabled:cursor-default disabled:opacity-60 [&_.ui-check]:mt-0.5 [&:hover_.marker-face]:border-accent",
             role: "checkbox",
             aria_checked: if checked { "true" } else { "false" },
             onclick: move |_| onclick.call(()),

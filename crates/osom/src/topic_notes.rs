@@ -145,18 +145,12 @@ pub(super) fn NewNotePane(topic: String) -> Element {
         let draft = NoteDraft::new(space.clone(), &topic);
         Some(PageSource::new_page(Arc::new(space) as Arc<dyn PageFiles>, Arc::new(move |text: String| draft.name(text))))
     });
-    let back_to = back_label(&ui);
     let phone = (ui.phone)();
-    let onback = use_callback(move |_| if (ui.phone)() { phone::leave_page(ui) } else { ui.close_pane() });
+    let onback = use_leave_pane(ui);
     let Some(source) = source else {
         return rsx! { Banner { text: "There is no space to write the note in.", tone: Tone::Alert } };
     };
-    // On a phone, the editor draws a phone's bar: the way back, New note.
-    let bar = if phone {
-        phone::page_bar(ui, "New note".into(), onback)
-    } else {
-        HostBar { back: Some(HostAction { label: back_to.into(), icon: Icon::Back, onclick: onback }), crumb: "New note".into(), actions: Vec::new() }
-    };
+    let bar = page_host(&ui, onback, || "New note".into(), "New note".into());
     let options = NotebookOptions { caret: Some(NEW_NOTE_CARET), ..Default::default() };
     rsx! {
         div { id: "new-note", class: if phone { PHONE_DOC } else { DOC_PANE }, onkeydown: router::keep_history_keys,

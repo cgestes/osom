@@ -1205,13 +1205,16 @@ impl crate::BaseDocument {
         let wanted = matches!(style.clone_text_overflow().second, TextOverflowSide::Ellipsis)
             && !matches!(style.clone_overflow_x(), StyloOverflow::Visible);
         drop(style);
+        if !wanted {
+            return;
+        }
         let plain = node.before().is_none()
             && node.after().is_none()
             && node.element_data().is_some_and(|e| e.list_item_data.is_none())
             && !node.children.is_empty()
             && node.children.iter().all(|c| matches!(self.nodes[*c].data, crate::NodeData::Text(_)));
         let layout = &inline_layout.layout;
-        if !wanted || !plain || layout.is_rtl() || layout.len() != 1 || layout.width() <= limit + 0.5 {
+        if !plain || layout.is_rtl() || layout.len() != 1 || layout.width() <= limit + 0.5 {
             return;
         }
         let scale = self.viewport.scale();
