@@ -773,7 +773,7 @@ mod tests {
                 ),
                 ("GET", "/api/spaces/family/connections") => (
                     "200 OK",
-                    r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null}"#,
+                    r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null,"google_services":["drive","gmail","docs","sheets","calendar"]}"#,
                 ),
                 _ => ("404 Not Found", r#"{"error":"not here"}"#),
             }

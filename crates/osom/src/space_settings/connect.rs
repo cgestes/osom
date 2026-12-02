@@ -89,7 +89,7 @@ pub(crate) fn ConnectGoogle(
                     || (data.google_setup == Some(GoogleSetup::NeedsWebClient) && !client_json.read().trim().is_empty()));
             let setup = data.google_setup;
             rsx! {
-                GoogleChoices { access, disabled: busy() }
+                GoogleChoices { access, services: data.known_google_services(), disabled: busy() }
                 if !data.google_available && !flow_matches {
                     GoogleClientSetup { setup: data.google_setup, access: chosen, client_json,
                         callback: gateway().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
@@ -143,8 +143,52 @@ pub(crate) fn ConnectGoogle(
     };
     rsx! {
         div { id: "new-space-google", class: "flex flex-col gap-3",
-            if let Some(message) = notice() { Banner { text: message, tone: Tone::Alert } }
             {content}
+            // Under the buttons that failed, where the person is looking.
+            if let Some(message) = notice() { Banner { id: "new-space-google-error", text: message, tone: Tone::Alert } }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::test_support::serve;
+    use margin_editor::testing::{has, open, render, settle};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[component]
+    fn Host(url: String) -> Element {
+        let gateway = use_signal(|| {
+            Some(Live {
+                endpoints: hub::Endpoints::new("", &url, ""),
+                space: None,
+                zc: Arc::new(hub::ZeroClaw::new(&url, Some("test-token".into()))),
+            })
+        });
+        let busy = use_signal(|| false);
+        let space = SpaceInfo { id: "family".into(), agent: "family".into(), enabled: true, ..Default::default() };
+        rsx! { ConnectGoogle { gateway, space, busy, onconnected: |_| {}, onescape: |_| {} } }
+    }
+
+    /// The services the Google step offers when the gateway's connections
+    /// end with `services` (more JSON fields, or none).
+    fn offered(services: &'static str) -> Vec<GoogleService> {
+        let gateway = serve(move |_, _, _| {
+            ("200 OK", format!(r#"{{"telegram":[],"choices":{{}},"google_available":true,"google":null,"sign_in":null{services}}}"#))
+        });
+        let mut doc = open(VirtualDom::new_with_props(Host, HostProps { url: gateway.url.clone() }));
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-choices"));
+        render(&mut doc);
+        GoogleService::ALL.into_iter().filter(|s| has(&doc, &format!("space-read-{s:?}"))).collect()
+    }
+
+    /// A gateway refuses access to a service it doesn't know (HTTP 422), so
+    /// one from before Calendar is never asked for it.
+    #[test]
+    fn the_google_step_offers_only_the_services_the_gateway_knows() {
+        assert_eq!(offered(""), GoogleService::UNLISTED, "a gateway that doesn't list them");
+        assert_eq!(offered(r#","google_services":["drive","gmail","docs","sheets","calendar"]"#), GoogleService::ALL);
     }
 }

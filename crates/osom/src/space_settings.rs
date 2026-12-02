@@ -86,16 +86,18 @@ pub(super) fn summary(a: GoogleAccess) -> String {
 
 /// A space's Google access as checkboxes: what the agent may search and
 /// read, then, off unless ticked, what it may change. Changing a service
-/// includes reading it; Gmail stays read-only.
+/// includes reading it; Gmail stays read-only. Only `services` are offered:
+/// the ones the gateway knows (`Connections::known_google_services`), as it
+/// refuses any other.
 #[component]
-pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] disabled: bool) -> Element {
+pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, services: Vec<GoogleService>, #[props(default)] disabled: bool) -> Element {
     let current = access();
     rsx! {
         div { id: "space-google-choices", class: "flex flex-col gap-3",
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Search and read" }
                 div { class: "grid grid-cols-2 phone:grid-cols-1 gap-x-4",
-                    for service in GoogleService::ALL {
+                    for service in services.clone() {
                         CheckOption {
                             key: "{service.label()}",
                             id: format!("space-read-{service:?}"),
@@ -112,7 +114,7 @@ pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, #[props(default)] 
             }
             fieldset { class: "m-0 p-0 border-0 min-w-0",
                 legend { class: "p-0 mb-1 text-faint type-label uppercase", "Make changes" }
-                for (service, (label, hint)) in GoogleService::ALL.into_iter().filter_map(|s| Some((s, s.change()?))) {
+                for (service, (label, hint)) in services.iter().filter_map(|&s| Some((s, s.change()?))) {
                     CheckOption {
                         key: "{label}",
                         id: format!("space-write-{service:?}"),
@@ -412,10 +414,15 @@ pub(super) fn SpaceSettings(
                 }
             },
         }
-        div { class: SPACE_DIALOG_BODY,
-            if let Some((text, tone)) = notice().filter(|_| !down()) {
-                Banner { text, tone }
+        // Pinned under the header, so what an action at the bottom says stays in view.
+        if let Some((text, tone)) = notice().filter(|_| !down()) {
+            div { id: "space-settings-notice", class: "shrink-0 px-3 pt-3 sm:px-5 sm:pt-4",
+                Banner { text, tone,
+                    actions: rsx! { Button { id: "space-settings-notice-dismiss", label: "Dismiss", text: "Dismiss", variant: Variant::Ghost,
+                        onclick: move |_| notice.set(None) } } }
             }
+        }
+        div { id: "space-settings-body", class: SPACE_DIALOG_BODY,
             if space.enabled && down() {
                 NeedsGateway { id: "space-needs-gateway", what: "This space's Telegram and Google settings show" }
             } else if space.enabled { match data {
@@ -493,7 +500,7 @@ pub(super) fn SpaceSettings(
                             div { Button { label: "Connect another Google account", text: "Connect another Google account", onclick: move |_| add_google_account.set(true) } }
                         }
                         if data.gateway_gmail.is_none() || data.google_available || data.google.is_some() || data.google_detached || data.sign_in.is_some() || add_google_account() {
-                            GoogleChoices { access, disabled: busy() }
+                            GoogleChoices { access, services: data.known_google_services(), disabled: busy() }
                             if !data.google_available && !data.sign_in.as_ref().is_some_and(|flow| sign_in_for(flow, access())) {
                                 GoogleClientSetup { setup: data.google_setup, access: access(), client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
                                     busy: busy(), onretry: move |_| status.restart(), onescape: move |_| onback.call(None) }
@@ -556,6 +563,7 @@ pub(super) fn SpaceSettings(
                             }
                             div { class: "flex flex-wrap items-center gap-2",
                                 Button {
+                                    id: "space-google-start",
                                     label:
                                     if data.google.is_some() {
                                         "Change Google access"
@@ -602,6 +610,53 @@ mod tests {
         }));
         render(&mut doc);
         assert!(text(&doc, "pending-google").contains("Check sign-in"));
+    }
+
+    /// What an action says shows above the settings, which scroll: a
+    /// sign-in started at the bottom of a long page fails in view.
+    #[test]
+    fn what_an_action_says_stays_in_view_above_the_settings_that_scroll() {
+        use crate::test_support::{serve, window_showing};
+        use margin_editor::testing::{has, render, settle, tap, text};
+        use std::time::Duration;
+        let server = serve(|_, target, _| match target {
+            "/_osom/health" => ("200 OK", "ok"),
+            t if t.starts_with("/api/spaces/family/connections/google/start") => ("422 Unprocessable Entity", "Failed to deserialize the JSON body"),
+            t if t.starts_with("/api/spaces/family/connections") => {
+                ("200 OK", r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null}"#)
+            }
+            t if t.starts_with("/api/spaces") => ("200 OK", r#"[{"id":"family","title":"Family","agent":"family","enabled":true}]"#),
+            _ => ("200 OK", "{}"),
+        });
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        let family = vec![SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() }];
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            // The window booted from this machine's setup: stop its sync.
+            ui.start_sync.call(None);
+            ui.sync.set(hub::Status::default());
+            let zc = Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into())));
+            ui.live.set(Some(Live { endpoints: Endpoints::new("", &server.url, ""), space: None, zc }));
+            ui.spaces.set(family.clone());
+            ui.spaces_modal.set(true);
+        });
+        render(&mut doc);
+        // The dialog reads the list of spaces as it opens, from this device's
+        // cache, which has none for this gateway: give it the space again.
+        settle(&mut doc, Duration::from_secs(10), |doc| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.peek().is_empty()));
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(family));
+        render(&mut doc);
+        tap(&mut doc, "space-edit-family");
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-choices"));
+        tap(&mut doc, "space-read-Drive");
+        tap(&mut doc, "space-google-start");
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-settings-notice"));
+        render(&mut doc);
+        assert!(text(&doc, "space-settings-notice").contains("Failed to deserialize"), "{}", text(&doc, "space-settings-notice"));
+        let inside = |id: &str| doc.inner.borrow().query_selector(&format!("#space-settings-body #{id}")).unwrap().is_some();
+        assert!(inside("space-google-choices") && !inside("space-settings-notice"), "the notice is pinned, out of what scrolls");
+        tap(&mut doc, "space-settings-notice-dismiss");
+        assert!(!has(&doc, "space-settings-notice"));
     }
 }
 

@@ -22,7 +22,7 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use osom_integrations::{Connections, GoogleSetup};
+use osom_integrations::{Connections, GoogleService, GoogleSetup};
 use serde_json::{Value, json};
 
 use crate::AppState;
@@ -448,6 +448,7 @@ async fn status(
         google: saved.filter(|g| g.agent == agent).map(|g| g.account),
         gateway_gmail,
         sign_in: google::pending(&state.integrations, &id, &agent, &token),
+        google_services: GoogleService::ALL.iter().map(|s| s.key().to_owned()).collect(),
     }))
 }
 

@@ -63,6 +63,21 @@ impl GoogleService {
     /// In the order the apps list them.
     pub const ALL: [Self; 5] = [Self::Drive, Self::Gmail, Self::Docs, Self::Sheets, Self::Calendar];
 
+    /// The services a gateway takes when it doesn't list the ones it knows:
+    /// those from before gateways did.
+    pub const UNLISTED: [Self; 4] = [Self::Drive, Self::Gmail, Self::Docs, Self::Sheets];
+
+    /// Its name in [`GoogleAccess`], which a gateway must know to take it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Drive => "drive",
+            Self::Gmail => "gmail",
+            Self::Docs => "docs",
+            Self::Sheets => "sheets",
+            Self::Calendar => "calendar",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Drive => "Google Drive",
@@ -854,6 +869,22 @@ pub struct Connections {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway_gmail: Option<GatewayGmail>,
     pub sign_in: Option<GoogleSignIn>,
+    /// The Google services the gateway knows, by [`GoogleService::key`]:
+    /// names, so an app ignores one it doesn't know. Empty from a gateway
+    /// too old to list them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub google_services: Vec<String>,
+}
+
+impl Connections {
+    /// The Google services the apps may offer: the ones the gateway knows,
+    /// as it refuses access to any other.
+    pub fn known_google_services(&self) -> Vec<GoogleService> {
+        if self.google_services.is_empty() {
+            return GoogleService::UNLISTED.to_vec();
+        }
+        GoogleService::ALL.into_iter().filter(|s| self.google_services.iter().any(|k| k == s.key())).collect()
+    }
 }
 
 #[cfg(test)]
@@ -1060,6 +1091,20 @@ mod tests {
         let calendar = GoogleAccess { calendar: Access::Read, ..before };
         assert_eq!(serde_json::to_value(calendar).unwrap()["calendar"], "read");
         assert!(serde_json::from_str::<GoogleAccess>(r#"{"photos":"read"}"#).is_err(), "an unknown service is refused");
+    }
+
+    #[test]
+    fn the_apps_offer_only_the_google_services_the_gateway_knows() {
+        for service in GoogleService::ALL {
+            let mut access = GoogleAccess::default();
+            service.set(&mut access, Access::Read);
+            assert!(serde_json::to_value(access).unwrap().get(service.key()).is_some(), "{service:?} is `{}` in GoogleAccess", service.key());
+        }
+        let older: Connections = serde_json::from_str(r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null}"#).unwrap();
+        assert_eq!(older.known_google_services(), GoogleService::UNLISTED, "a gateway that doesn't list them knows the first four");
+        let newer: Connections =
+            serde_json::from_str(r#"{"telegram":[],"choices":{},"google_available":true,"google":null,"sign_in":null,"google_services":["sheets","photos","calendar","drive"]}"#).unwrap();
+        assert_eq!(newer.known_google_services(), [GoogleService::Drive, GoogleService::Sheets, GoogleService::Calendar], "in the apps' order, without one this app doesn't know");
     }
 
     #[test]
