@@ -93,6 +93,7 @@ path = "."
   - Every space has its own git repository root, its own `files_dir` subfolder, and its own isolated agent(s) (including any read-only review agent for that space).
   - No agent in Space A may read, list, search, or write files, `files_dir`, or memory belonging to Space B.
   - Even when two spaces mention the same person (e.g., a family member in both `family` and `personal`), their files and agent memories remain completely separate.
+  - No agent in Space A may list, read or write Space B's conversations, or send, react, poll, create rooms or schedule announcements through Space B's bots (`[agents.<alias>].channels`). ZeroClaw enforces it: an agent's channel tools hold only its own channels, its session tools see only the sessions recorded as its own or held on its channels, and a cron job announces only through its own agent's channels, checked when the job is written and again as it goes out.
 - **One committer under one lock:** Every git mutation acquires an in-process mutex plus `flock(<git-dir>/zeroclaw-spaces.lock)`. No external autosync cron or `pull --rebase` races the working tree.
 
 ### 2. Git vs. Local User-Files Split
@@ -184,11 +185,12 @@ pub trait Remote: Send + Sync {
   - Run `git pull --rebase` or `git push --force` on any space repository.
   - Commit bearer tokens, Keychain secrets, or personal data from `~/src/osom/z-osom-tka` into this repository.
   - Allow any agent to read or write another space's git repo, `files_dir`, or memory in V1.
+  - Let an agent read or write another agent's conversations, or speak through another agent's bot.
 
 ## Success Criteria
 
 1. **Multi-space discovery & offline boot:** With two spaces (`personal`, `family`) declared on ZeroClaw, the client lists both via `GET /api/spaces`, syncs independent local replicas under `~/.config/osom/spaces-v2/` (one folder per gateway URL), and reopens both offline with zero network calls.
-2. **Strict zero cross-space isolation verified by test:** An agent bound to `family` attempting to read a git file, `files_dir` file, or memory from `personal` is denied — and `personal`'s agent attempting to read `family` is likewise denied.
+2. **Strict zero cross-space isolation verified by test:** An agent bound to `family` attempting to read a git file, `files_dir` file, or memory from `personal` is denied — and `personal`'s agent attempting to read `family` is likewise denied. The same holds for conversations and bots: `family`'s agent can't list, read or write `personal`'s sessions, its channel tools don't hold `personal`'s bots, and its cron jobs can't announce through them (tests in the fork: `sessions.rs`, `orchestrator/mod.rs`, `cron/scheduler.rs`, `schema.rs`).
 3. **Zero-loss merge + conflict handoff verified by test:** Automated tests pass for all merge cases (one-sided edit, non-overlapping 3-way merge, overlapping conflict returning addressable commit SHAs for client-agent rebase, JSON conflict copy + `Sidecar::merge`, edit-beats-delete, simultaneous creation), retry idempotency (`change_id`), and unseen working-tree edit recovery.
 4. **Per-space user-files folder verified by test:** Dropping a file into `<files-root>/family/` makes it readable by `family`'s agent and inaccessible to `personal`'s agent, without entering git history.
 5. **Live SSE catch-up:** A commit on the server emits an SSE `commit` event on `/api/spaces/{s}/events`, and a connected client updates its local replica automatically without clobbering any path with a pending outbox entry.
