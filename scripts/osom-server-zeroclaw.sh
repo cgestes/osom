@@ -18,10 +18,8 @@
 #   scripts/osom-server-zeroclaw.sh --build-only       # build and install, don't run
 #
 # --pull runs `git pull --rebase` in this Osom checkout and in the ZeroClaw
-# checkout, then restarts the script from the pulled version. It takes back the
-# connection patches an earlier build left uncommitted in ZeroClaw first; the
-# build applies them again if they are still needed. Other uncommitted changes
-# in either checkout stop the pull.
+# checkout, then restarts the script from the pulled version. Uncommitted
+# changes in either checkout stop the pull.
 #
 # --build-only is for a service manager: it prints the two binaries for the
 # unit to run (osom-server, with ZEROCLAW_BIN set to the ZeroClaw).
@@ -29,8 +27,7 @@
 # ZeroClaw is a release build of a checkout of the fork's main:
 # --zeroclaw-src, else $ZEROCLAW_SRC, else ~/src/osom/zeroclaw. Set
 # ZEROCLAW_SRC in your shell profile on a machine whose checkout is
-# elsewhere. The build applies the two bundled connection patches to that checkout
-# when needed. --zeroclaw-bin (or $ZEROCLAW_BIN) uses an already patched binary.
+# elsewhere. --zeroclaw-bin (or $ZEROCLAW_BIN) uses a binary built from it.
 #
 # Our ZeroClaw plugins, in the checkout's plugins/ (slack-home), are built
 # for wasm32-wasip2 and installed, or updated with their settings kept.
@@ -47,8 +44,6 @@ BIN="${ZEROCLAW_BIN:-}"
 WEB=0
 BUILD_ONLY=0
 PULL=0
-# Osom's fixes to older ZeroClaw revisions, applied to the checkout when needed.
-PATCHES=("$ROOT"/scripts/patches/zeroclaw-{config-array-test,telegram-bot-id}.patch)
 
 # Built on top of ZeroClaw's crate defaults: agent-runtime, default-channels
 # (acp-server, webhook, email, telegram, discord, filesystem), acp-bridge,
@@ -169,15 +164,6 @@ target_dir() {
 if [[ "$PULL" -eq 1 ]]; then
   SRC="${ZEROCLAW_SRC/#\~/$HOME}"
   if [[ -e "$SRC/.git" ]]; then
-    # A patch that reverses on the files but not on the index is one an
-    # earlier build applied: take it back, before the Osom pull can change
-    # the patch, so the checkout is clean to pull.
-    for patch in "${PATCHES[@]}"; do
-      if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null &&
-        ! git -C "$SRC" apply --reverse --check --cached "$patch" 2>/dev/null; then
-        git -C "$SRC" apply --reverse "$patch"
-      fi
-    done
     echo "Pulling $SRC ..."
     git -C "$SRC" pull --rebase
   fi
@@ -227,23 +213,6 @@ if [[ -z "$BIN" ]]; then
     echo "or --zeroclaw-bin to use a zeroclaw binary." >&2
     exit 1
   }
-  # Older fork revisions need these API fixes. Apply only clean patches and
-  # recognize fixes already present, including an earlier build from this checkout.
-  patches=()
-  for patch in "${PATCHES[@]}"; do
-    if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null; then
-      continue
-    fi
-    patches+=("$patch")
-  done
-  if (( ${#patches[@]} )); then
-    git -C "$SRC" apply --check "${patches[@]}" || {
-      echo "Check the Osom connection patches against this ZeroClaw revision before building." >&2
-      exit 1
-    }
-    echo "Applying the Osom connection patches to $SRC"
-    git -C "$SRC" apply "${patches[@]}"
-  fi
   echo "Building ZeroClaw in $SRC (release; $(IFS=,; echo "${FEATURES[*]}")) ..."
   (cd "$SRC" && cargo build --locked --release --bin zeroclaw \
     --features "$(IFS=,; echo "${FEATURES[*]}")")
