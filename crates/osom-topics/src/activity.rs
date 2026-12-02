@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 /// How the reminder jobs osom-server keeps are called:
 /// `osom-reminders <space> <chat id>`.
-pub const REMINDER_JOBS: &str = "osom-reminders ";
+const REMINDER_JOBS: &str = "osom-reminders ";
 
 /// What the agent's own reminder sweeps are called, before osom-server's
 /// jobs replaced them.
@@ -31,9 +31,20 @@ pub fn reminder_job(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix(REMINDER_JOBS)?.split_once(' ')
 }
 
-/// The rows a reminder job pings, read from the list osom-server writes in
-/// its prompt (`   - `space/car/reminders.md`: `wof`, `tyres``): each page
-/// in the agent's workspace, with the ids of its rows.
+/// The rows a reminder job pings, as osom-server lists them in its prompt:
+/// a line for each page (`root` and its path in the space) with the ids of
+/// its rows (`   - `space/car/reminders.md`: `wof`, `tyres``).
+/// `pinged_rows` reads them back.
+pub fn pinged_rows_text(root: &str, rows: &BTreeMap<String, Vec<String>>) -> String {
+    let line = |(page, ids): (&String, &Vec<String>)| {
+        let ids: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
+        format!("   - `{root}{page}`: {}", ids.join(", "))
+    };
+    rows.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The rows a reminder job pings, read from its prompt (`pinged_rows_text`):
+/// each page in the agent's workspace, with the ids of its rows.
 pub fn pinged_rows(prompt: &str) -> Vec<(String, Vec<String>)> {
     prompt
         .lines()
@@ -86,8 +97,6 @@ pub struct CronJob {
     pub last_run: Option<String>,
     #[serde(default)]
     pub last_status: Option<String>,
-    #[serde(default)]
-    pub last_output: Option<String>,
 }
 
 fn yes() -> bool {
@@ -125,11 +134,13 @@ impl CronJob {
     /// Its name, else the first line of what it runs.
     pub fn title(&self) -> String {
         let named = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
-        let first = || {
-            let what = self.prompt.as_deref().unwrap_or(&self.command);
-            what.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(&self.id).to_string()
-        };
+        let first = || self.script().1.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(&self.id).to_string();
         named.map_or_else(first, String::from)
+    }
+
+    /// What it runs: `("Prompt", what the agent is asked)` or `("Command", a shell command)`.
+    pub fn script(&self) -> (&'static str, &str) {
+        if self.job_type == "shell" { ("Command", &self.command) } else { ("Prompt", self.prompt.as_deref().unwrap_or_default()) }
     }
 
     pub fn kind(&self) -> JobKind {
@@ -194,24 +205,19 @@ impl CronJob {
 /// jobs of the other spaces they serve, and the reminder jobs named after
 /// it. Space ids match in any case. Those that run next come first, and
 /// paused ones last.
-pub fn space_jobs<'a>(jobs: &'a [CronJob], space: &str, agents: &[&str]) -> Vec<&'a CronJob> {
-    let mut out: Vec<&CronJob> = jobs
-        .iter()
-        .filter(|j| match j.kind() {
-            JobKind::Reminders { space: of, .. } => of.eq_ignore_ascii_case(space),
-            _ => agents.contains(&j.agent_alias.as_str()),
-        })
-        .collect();
-    out.sort_by(|a, b| (!a.enabled, &a.next_run).cmp(&(!b.enabled, &b.next_run)));
-    out
+pub fn space_jobs(mut jobs: Vec<CronJob>, space: &str, agents: &[&str]) -> Vec<CronJob> {
+    jobs.retain(|j| match j.kind() {
+        JobKind::Reminders { space: of, .. } => of.eq_ignore_ascii_case(space),
+        _ => agents.contains(&j.agent_alias.as_str()),
+    });
+    jobs.sort_by(|a, b| (!a.enabled, &a.next_run).cmp(&(!b.enabled, &b.next_run)));
+    jobs
 }
 
 /// One run of a job (`GET /api/cron/{id}/runs`).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct CronRun {
     pub id: i64,
-    #[serde(default)]
-    pub job_id: String,
     pub started_at: String,
     pub finished_at: String,
     #[serde(default)]
@@ -290,10 +296,6 @@ impl LogEntry {
         self.attributes["trace_id"].as_str().or(self.trace_id.as_deref()).filter(|t| !t.is_empty())
     }
 
-    fn attribution(&self, key: &str) -> Option<String> {
-        self.zeroclaw.get(key).and_then(Value::as_str).map(String::from)
-    }
-
     fn text(&self, key: &str) -> Option<String> {
         match &self.attributes[key] {
             Value::String(s) => Some(s.clone()),
@@ -333,13 +335,8 @@ pub struct ToolStep {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LoggedTurn {
     pub id: String,
-    /// Its first and last entries' times.
+    /// Its first entry's time.
     pub started: String,
-    pub finished: String,
-    /// The conversation it answered (`gw_margin-general`, `telegram_…`).
-    pub session: Option<String>,
-    /// The job it ran for.
-    pub job: Option<String>,
     pub model: Option<String>,
     pub steps: Vec<Step>,
     /// Its final answer (`NO_REPLY` when it said nothing).
@@ -362,18 +359,15 @@ pub fn logged_turns(entries: &[LogEntry]) -> Vec<LoggedTurn> {
     let mut turns: Vec<LoggedTurn> = Vec::new();
     for e in entries {
         let id = e.turn().unwrap_or_default();
-        let at = match turns.iter().position(|t| t.id == id) {
+        // Turns rarely overlap: an entry is most often the last turn's.
+        let at = match turns.last().filter(|t| t.id == id).map(|_| turns.len() - 1).or_else(|| turns.iter().position(|t| t.id == id)) {
             Some(at) => at,
             None => {
                 turns.push(LoggedTurn { id: id.into(), started: e.timestamp.clone(), ..Default::default() });
                 turns.len() - 1
             }
         };
-        let turn = &mut turns[at];
-        turn.finished = e.timestamp.clone();
-        turn.session = turn.session.take().or_else(|| e.attribution("session_key"));
-        turn.job = turn.job.take().or_else(|| e.attribution("cron_job_id"));
-        add(turn, e);
+        add(&mut turns[at], e);
     }
     turns
 }
@@ -386,12 +380,14 @@ fn add(turn: &mut LoggedTurn, e: &LogEntry) {
             turn.output_tokens += e.number("output_tokens");
             turn.model = turn.model.take().or_else(|| e.text("model"));
             let text = e.text("raw_response").unwrap_or_default();
-            let calls = e.number("parsed_tool_calls") + e.number("native_tool_calls");
-            if calls > 0 && !text.trim().is_empty() {
-                turn.steps.push(Step::Said(text.trim().into()));
-            } else if calls == 0 && !text.trim().is_empty() {
-                // The final answer, unless `turn_final_response` says it.
-                turn.answer.get_or_insert_with(|| text.trim().into());
+            let text = text.trim();
+            if !text.is_empty() {
+                if e.number("parsed_tool_calls") + e.number("native_tool_calls") > 0 {
+                    turn.steps.push(Step::Said(text.into()));
+                } else {
+                    // The final answer, unless `turn_final_response` says it.
+                    turn.answer.get_or_insert_with(|| text.into());
+                }
             }
         }
         "tool_call_start" => turn.steps.push(Step::Tool(ToolStep {
@@ -432,23 +428,12 @@ fn indented(raw: &str) -> String {
         .unwrap_or_else(|| raw.into())
 }
 
-/// The turns of `run`, of the turns logged for its job.
-pub fn run_turns<'a>(turns: &'a [LoggedTurn], run: &CronRun) -> Vec<&'a LoggedTurn> {
-    let (Some(start), Some(end)) = (dates::parse_time(&run.started_at), dates::parse_time(&run.finished_at)) else {
-        return Vec::new();
-    };
-    turns
-        .iter()
-        .filter(|t| dates::parse_time(&t.started).is_some_and(|at| at >= start - 1 && at <= end + 1))
-        .collect()
-}
-
 /// A saved conversation and the turns logged for it: for each of its lines,
 /// the turn that wrote it (an answer whose text the turn gave), and the
 /// turns no line shows (a `NO_REPLY`, or a turn the saved conversation no
 /// longer holds), oldest first.
 pub fn match_turns(lines: &[Turn], turns: &[LoggedTurn]) -> (Vec<Option<usize>>, Vec<usize>) {
-    let mut used = vec![false; turns.len()];
+    // The turns are in order: each line looks past the last one matched.
     let mut next = 0;
     let wrote: Vec<Option<usize>> = lines
         .iter()
@@ -457,14 +442,14 @@ pub fn match_turns(lines: &[Turn], turns: &[LoggedTurn]) -> (Vec<Option<usize>>,
                 return None;
             }
             let said = line.text.trim();
-            // The turns are in order: look from the last one matched.
-            let found = (next..turns.len()).find(|&i| !used[i] && turns[i].answer.as_deref().is_some_and(|a| a.trim() == said))?;
-            used[found] = true;
+            let found = (next..turns.len()).find(|&i| turns[i].answer.as_deref() == Some(said))?;
             next = found + 1;
             Some(found)
         })
         .collect();
-    let left = (0..turns.len()).filter(|&i| !used[i]).collect();
+    let mut shown = vec![false; turns.len()];
+    wrote.iter().flatten().for_each(|&i| shown[i] = true);
+    let left = (0..turns.len()).filter(|&i| !shown[i]).collect();
     (wrote, left)
 }
 
@@ -495,10 +480,9 @@ mod tests {
             job(r#"{"id":"sweep","name":"reminder-sweeper-car","job_type":"agent","agent_alias":"family","enabled":false,"next_run":"2026-12-03T08:00:00Z"}"#),
             job(r#"{"id":"other","name":"backup","job_type":"shell","command":"backup.sh","agent_alias":"ced","enabled":true}"#),
         ];
-        let ids: Vec<&str> = space_jobs(&jobs, "home", &["family", "scribe_family"]).iter().map(|j| j.id.as_str()).collect();
-        assert_eq!(ids, ["brief", "r-home", "sweep"], "next to run first, paused last");
-        let ids: Vec<&str> = space_jobs(&jobs, "garden", &[]).iter().map(|j| j.id.as_str()).collect();
-        assert_eq!(ids, ["r-Garden"], "a space's id matches in any case");
+        let ids = |space: &str, agents: &[&str]| space_jobs(jobs.clone(), space, agents).into_iter().map(|j| j.id).collect::<Vec<_>>();
+        assert_eq!(ids("home", &["family", "scribe_family"]), ["brief", "r-home", "sweep"], "next to run first, paused last");
+        assert_eq!(ids("garden", &[]), ["r-Garden"], "a space's id matches in any case");
     }
 
     #[test]
@@ -512,6 +496,7 @@ mod tests {
 
         let once = job(r#"{"id":"x","name":null,"prompt":"\n  Call the garage\nthen report","schedule":{"kind":"at","at":"2026-12-24T09:00:00Z"},"delivery":{"mode":"none"},"last_status":"error","source":"declarative"}"#);
         assert_eq!(once.title(), "Call the garage", "an unnamed job is its prompt's first line");
+        assert_eq!(job(r#"{"id":"s","job_type":"shell","command":"ls -la"}"#).script(), ("Command", "ls -la"));
         assert_eq!(once.when(), "once at 2026-12-24T09:00:00Z");
         assert_eq!(once.posts_to(), "kept, not posted");
         assert!(once.failed() && once.declared());
@@ -524,6 +509,9 @@ mod tests {
     fn a_reminder_job_names_its_space_and_chat_and_lists_the_rows_it_pings() {
         assert_eq!(reminder_job(&reminder_job_name("home", "-1001")), Some(("home", "-1001")));
         assert_eq!(reminder_job("day brief"), None);
+        let rows = BTreeMap::from([("car/reminders.md".to_string(), vec!["wof".to_string(), "tyres".to_string()]), ("reminders.md".to_string(), vec!["tax".to_string()])]);
+        let text = pinged_rows_text("space/", &rows);
+        assert_eq!(text, "   - `space/car/reminders.md`: `wof`, `tyres`\n   - `space/reminders.md`: `tax`");
         let prompt = job(&reminders("home", "family")).prompt.unwrap();
         assert_eq!(
             pinged_rows(&prompt),
@@ -553,8 +541,7 @@ mod tests {
         let turns = logged_turns(&page.events);
         assert_eq!(turns.len(), 1, "an entry outside any turn is left out");
         let t = &turns[0];
-        assert_eq!((t.id.as_str(), t.session.as_deref(), t.job.as_deref()), ("t1", Some("gw_probe"), None));
-        assert_eq!((t.started.as_str(), t.finished.as_str()), ("2026-12-02T00:05:44.855Z", "2026-12-02T00:05:47.086Z"));
+        assert_eq!((t.id.as_str(), t.started.as_str()), ("t1", "2026-12-02T00:05:44.855Z"));
         assert_eq!(
             t.steps,
             vec![
@@ -588,7 +575,6 @@ mod tests {
             entry("4", "WARN", "Provider retry", r#"{"trace_id":"t"}"#),
         ]);
         let t = &turns[0];
-        assert_eq!(t.job.as_deref(), Some("j1"));
         let Step::Tool(first) = &t.steps[0] else { panic!("{:?}", t.steps) };
         assert_eq!((first.arguments.as_str(), first.error.as_deref()), ("ls -la", Some("denied")), "a result goes to the first call waiting for it");
         let Step::Tool(second) = &t.steps[1] else { panic!("{:?}", t.steps) };
@@ -598,15 +584,11 @@ mod tests {
     }
 
     #[test]
-    fn a_runs_turns_are_those_logged_while_it_ran() {
-        let turn = |id: &str, started: &str| LoggedTurn { id: id.into(), started: started.into(), ..Default::default() };
-        let turns = [turn("before", "2026-12-02T00:06:09.900Z"), turn("in", "2026-12-02T00:06:12.230Z"), turn("after", "2026-12-02T00:06:20.000Z")];
+    fn a_runs_log_lies_between_its_start_and_end() {
         let run: CronRun = serde_json::from_str(
             r##"{"id":1,"job_id":"j","started_at":"2026-12-02T00:06:12.217174+00:00","finished_at":"2026-12-02T00:06:13.919647+00:00","duration_ms":1702,"status":"ok","output":"# Personal","delivery":"not_required"}"##,
         )
         .unwrap();
-        let ids: Vec<&str> = run_turns(&turns, &run).iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["in"]);
         assert!(run.ok());
         assert_eq!(
             run.log_window(),

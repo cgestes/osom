@@ -117,13 +117,6 @@ pub(crate) fn plan(space: &SpaceFacts, readme: &str, pages: &[(String, String)],
 /// What the agent is asked each day for one chat.
 fn prompt(space: &SpaceFacts, label: &str, dm: bool, rows: &BTreeMap<String, Vec<String>>, tz: &str) -> String {
     let root = if space.root.is_empty() { "the workspace" } else { space.root.as_str() };
-    let list: Vec<String> = rows
-        .iter()
-        .map(|(path, ids)| {
-            let ids: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
-            format!("   - `{}{path}`: {}", space.root, ids.join(", "))
-        })
-        .collect();
     let (to, answer, everyone) = if dm {
         ("in this private chat", "sent to the person", "")
     } else {
@@ -133,7 +126,7 @@ fn prompt(space: &SpaceFacts, label: &str, dm: bool, rows: &BTreeMap<String, Vec
         format!("You are {}, sending today's reminders of the {} space {to} ({label}).", space.agent, space.title),
         format!("1. Reminders live in each topic's `reminders.md` (\"Active items\" table) in your space, `{root}`. The osom-space skill (\"Reminders\") has the rules; follow it. Today's date is in your context ({tz})."),
         "2. Handle these rows only. Osom sends every other row to its own chat:".into(),
-        list.join("\n"),
+        model::pinged_rows_text(&space.root, rows),
         "3. An item is DUE if Status is `pending` or `booked` AND `Next ping` <= today. Ignore `done` and `cancelled`.".into(),
         format!("4. If NOTHING is due: your ENTIRE final output must be the single token `NO_REPLY`. No explanation, no reasoning, no text before or after it (anything else gets {answer}). Do not edit any file."),
         format!("5. If items are due, write ONE short, warm Telegram message covering all of them. For each: what it is, the deadline, time left (flag clearly if overdue). For `booked` items, remind about the appointment tomorrow. For `pending` items, end with a gentle question: is it done or booked, and when should I ping again?{everyone} Max 1-2 emojis. Never mention tools, files, crons or your own reasoning."),
@@ -672,9 +665,6 @@ mod tests {
         assert!(!trips.prompt.contains("trip-old"));
         assert!(trips.prompt.contains("You are tka, sending today's reminders of the Family space in this group (Telegram trips topic)."));
         assert!(jobs[1].prompt.contains("in this private chat (Telegram DM)") && !jobs[1].prompt.contains("Anyone in the group"), "{}", jobs[1].prompt);
-
-        // The app's dashboard reads which rows a job pings from its prompt.
-        assert_eq!(model::pinged_rows(&trips.prompt), [("space/trips/antalya/reminders.md".to_string(), vec!["trip-visa".to_string()])]);
 
         let unknown = plan(&facts(), readme, &pages, None, &at);
         assert_eq!((unknown.jobs.len(), unknown.waiting), (1, 1), "no one known for the DM yet: its row waits, and says so");

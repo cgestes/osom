@@ -6,20 +6,20 @@ use std::pin::pin;
 /// Current local timestamp as (`YYYY-MM-DD HH:MM`, Unix seconds).
 fn now_local_stamp() -> (String, i64) {
     let now = dates::now();
-    (dates::local_datetime(now, hub::local_tz_offset_secs(now)), now)
+    (hub::local_datetime(now), now)
 }
 
 /// Today's local ISO date (`YYYY-MM-DD`).
 pub(super) fn local_today() -> String {
     let now = dates::now();
-    dates::local_datetime(now, hub::local_tz_offset_secs(now))[..10].to_string()
+    hub::local_datetime(now)[..10].to_string()
 }
 
 /// Format a turn's timestamp in the device's local timezone when Unix seconds
 /// are known, falling back to the raw `YYYY-MM-DD HH:MM` string.
 pub(super) fn display_at(turn: &ChatLine) -> String {
     match turn.timestamp {
-        Some(unix) => dates::local_datetime(unix, hub::local_tz_offset_secs(unix)),
+        Some(unix) => hub::local_datetime(unix),
         None => turn.at.clone(),
     }
 }

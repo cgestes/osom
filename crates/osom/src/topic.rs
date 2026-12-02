@@ -94,7 +94,7 @@ pub(super) fn TopicPage(topic: TopicView) -> Element {
             Tab::Lists => rsx! { div { class: TWO_COL, for (i, l) in t.lists.iter().enumerate() { ChecklistCard { list: l.clone(), topic: t.id.clone(), index: i, procedure: false } } } },
             Tab::Code => rsx! {
                 for s in t.code.iter() {
-                    Card { CardTitle { text: s.file.clone(), icon: Icon::Code } pre { class: "m-0 py-3 px-3.5 overflow-x-auto border border-solid border-line rounded-md bg-wash text-ink font-mono text-small/[1.55] font-normal whitespace-pre", "{s.code}" } }
+                    Card { CardTitle { text: s.file.clone(), icon: Icon::Code } CodeBlock { text: s.code.clone(), nowrap: true } }
                 }
             },
         },

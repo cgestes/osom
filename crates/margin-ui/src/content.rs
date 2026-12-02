@@ -243,6 +243,39 @@ pub fn Tile(icon: Icon, hue: Hue, #[props(default)] size: TileSize) -> Element {
     }
 }
 
+/// Text shown as it is, in mono: code, a prompt, a command, a tool's
+/// arguments or output. Long lines wrap, unless `nowrap` (code keeps its
+/// lines and scrolls sideways). `compact` is the smaller panel nested in
+/// another surface (a `ToolCall`), which scrolls past a few hundred pixels.
+#[component]
+pub fn CodeBlock(text: String, #[props(default)] id: Option<String>, #[props(default)] nowrap: bool, #[props(default)] compact: bool) -> Element {
+    let size = if compact {
+        "py-1.5 px-2 max-h-72 overflow-auto rounded-sm bg-surface text-mono/[1.5]"
+    } else {
+        "py-3 px-3.5 overflow-x-auto rounded-md bg-wash text-small/[1.55]"
+    };
+    let lines = if nowrap { "whitespace-pre" } else { "whitespace-pre-wrap [overflow-wrap:anywhere]" };
+    rsx! {
+        pre { id, class: "m-0 border border-solid border-line text-ink font-mono font-normal {size} {lines}", "{text}" }
+    }
+}
+
+/// Facts about one thing, a label and its value on each line: a job's
+/// schedule, a run's status.
+#[component]
+pub fn Facts(rows: Vec<(&'static str, String)>, #[props(default)] id: Option<String>) -> Element {
+    rsx! {
+        div { id, class: "flex flex-col gap-1.5",
+            for (label, value) in rows {
+                div { key: "{label}", class: "flex items-baseline gap-3 min-w-0",
+                    span { class: "flex-none w-20 text-faint type-label uppercase", "{label}" }
+                    span { class: "flex-auto min-w-0 text-ink text-body break-words", "{value}" }
+                }
+            }
+        }
+    }
+}
+
 /// A short label: a count, a kind (`PDF`), an id (`Q1`).
 #[component]
 pub fn Badge(text: String, #[props(default)] tone: Tone) -> Element {

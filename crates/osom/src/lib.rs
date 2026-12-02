@@ -37,7 +37,7 @@ mod topic;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_support;
 use margin_editor::CommentAgent;
-use crate::live::{Chats, Live, Snapshot, load, load_saved, new_topic_view, sync_warning};
+use crate::live::{Chats, Live, Snapshot, first_line, load, load_saved, new_topic_view, sync_warning};
 use crate::view::*;
 pub use link::Link;
 use link::OpenInApp;
@@ -59,7 +59,7 @@ use topic::*;
 use margin_ui as ui;
 use margin_ui::{
     self, Badge, Banner, Button, Card, CardTitle, CheckItem, CheckOption, Chip, Combobox, ComboboxItem, Composer, DateBox, Dialog, DialogFrame, Disclosure,
-    Field, Message, MessageStyle, NavItem, QrCode, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
+    CodeBlock, Facts, Field, Message, MessageStyle, NavItem, QrCode, Row, Rows, ChannelGlyph, Segment, Segmented, SubItem, TabItem, Tabs, Tag, TextField, Tile, TileSize,
     Tone, ToolCall, Variant,
 };
 use margin_runtime::worker::{ApprovalReply, batch, turn_with_approval};
@@ -1396,10 +1396,6 @@ fn Center() -> Element {
         return rsx! { div { class: EMPTY, if ui.error.read().is_some() { "Nothing to show yet." } else { "Loading the space…" } } };
     }
     let place = (ui.place)();
-    // A new space opens its own dashboard.
-    if place == Place::Dashboard {
-        return rsx! { SpaceDashboard { key: "{Ui::active_space_key(ui.live().as_ref())}" } };
-    }
     // Under a topic, its panes open below its header (see `TopicPage`).
     if let Place::Topic(id) = place {
         return match ui.ws.read().as_ref().and_then(|w| w.find(&id)).cloned() {
@@ -1409,13 +1405,16 @@ fn Center() -> Element {
     }
     match (ui.pane)() {
         Pane::Doc(path) => rsx! { DocPane { key: "{path}", path } },
-        Pane::Thread(key, title) => rsx! { TranscriptPane { key: "{key}", session_key: key, title } },
+        // On the Dashboard, a conversation shows each answer's steps.
+        Pane::Thread(key, title) => rsx! { TranscriptPane { key: "{key}", session_key: key, title, steps: place == Place::Dashboard } },
         Pane::Chat(session) => {
             let key = model::session_key(&session);
             rsx! { TranscriptPane { key: "{key}", session_key: key, title: "Chat" } }
         }
         // The phone's lists: the sidebar shows them on a Mac.
         _ if place == Place::Inbox => rsx! { Inbox {} },
+        // A new space opens its own dashboard.
+        _ if place == Place::Dashboard => rsx! { SpaceDashboard { key: "{Ui::active_space_key(ui.live().as_ref())}" } },
         _ => rsx! { Today {} },
     }
 }

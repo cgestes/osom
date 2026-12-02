@@ -138,6 +138,22 @@ fn telegram_chat(parts: &[&str]) -> Origin {
 }
 
 impl Session {
+    /// What kind of conversation it is: `Telegram group`, `Slack DM`,
+    /// `Margin chat · car`; a dashboard chat or an unknown one by its name.
+    pub fn label(&self) -> String {
+        match self.origin() {
+            Origin::Topic(slug) => format!("Margin chat · {slug}"),
+            Origin::General => "General chat".into(),
+            Origin::Comment(_) => "Comment thread".into(),
+            Origin::Telegram { chat, .. } if chat.starts_with('-') => "Telegram group".into(),
+            Origin::Telegram { .. } => "Telegram DM".into(),
+            Origin::Slack { channel, .. } if channel.starts_with('D') => "Slack DM".into(),
+            Origin::Slack { .. } => "Slack".into(),
+            Origin::Gateway => self.name.clone().unwrap_or_else(|| "Dashboard chat".into()),
+            Origin::Other => self.name.clone().unwrap_or_else(|| self.key().into()),
+        }
+    }
+
     pub fn key(&self) -> &str {
         if self.session_key.is_empty() {
             &self.session_id
@@ -223,16 +239,7 @@ pub fn unfiled(topics: &[Topic], routes: &[Route], sessions: &[Session]) -> Vec<
         .filter(|s| s.message_count > 0 && !filing.iter().any(|r| r.matches(s.key())))
         .filter_map(|s| {
             let origin = s.origin();
-            let label = match &origin {
-                _ if origin.margin() => return None,
-                Origin::Telegram { chat, .. } if chat.starts_with('-') => "Telegram group".into(),
-                Origin::Telegram { .. } => "Telegram DM".into(),
-                Origin::Slack { channel, .. } if channel.starts_with('D') => "Slack DM".into(),
-                Origin::Slack { .. } => "Slack".into(),
-                Origin::Gateway => s.name.clone().unwrap_or_else(|| "Dashboard chat".into()),
-                _ => s.name.clone().unwrap_or_else(|| s.key().into()),
-            };
-            Some(Thread::new(s, origin, label))
+            (!origin.margin()).then(|| Thread::new(s, origin, s.label()))
         })
         .collect();
     by_activity(&mut out);

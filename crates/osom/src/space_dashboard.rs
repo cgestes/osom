@@ -3,17 +3,19 @@
 //! each reminder, the agent's recent conversations, and every step of a
 //! turn, tool calls included, read from ZeroClaw's log
 //! (`osom_topics::activity`). It reads the gateway when it opens and on
-//! Refresh. A Mac and a browser have it in the sidebar; an iPhone doesn't.
+//! Refresh. A conversation opens as a transcript pane (`TranscriptPane`)
+//! that shows each answer's steps (`ConversationSteps`). A Mac and a
+//! browser have it in the sidebar; an iPhone doesn't.
 use super::*;
+use hub::ZeroClaw;
 use osom_topics::{CronJob, CronRun, JobKind, LoggedTurn, Session, Step};
 
-/// What the dashboard shows: its overview, or one job, run or conversation.
+/// What the dashboard shows: its overview, or one job or run.
 #[derive(Clone, Debug, PartialEq)]
 enum Focus {
     Overview,
     Job(CronJob),
     Run(CronJob, CronRun),
-    Conversation { key: String, title: String },
 }
 
 /// The runs of a job it lists; ZeroClaw keeps 50.
@@ -25,89 +27,118 @@ const RUN_ENTRIES: usize = 500;
 /// The log entries a conversation's steps are read from: its latest hundred
 /// turns or so.
 const CONVERSATION_ENTRIES: usize = 1500;
-/// A prompt, a command or an output: mono text that wraps.
-const TEXT_BLOCK: &str = "m-0 py-3 px-3.5 overflow-x-auto border border-solid border-line rounded-md bg-wash text-ink font-mono text-small/[1.55] font-normal whitespace-pre-wrap [overflow-wrap:anywhere]";
+/// The width of a job, a run or a conversation.
+const DETAIL: &str = "flex flex-col gap-3.5 max-w-[860px] pt-3.5";
 
-/// The space the window shows, and the agents whose work it is.
-#[derive(Clone, Debug, PartialEq)]
-struct Whose {
-    space: String,
-    title: String,
-    agent: String,
-    reviewer: String,
+/// The gateway, read where a resource subscribes to the window's.
+fn gateway(ui: Ui) -> Result<Arc<ZeroClaw>, String> {
+    ui.live().map(|l| l.zc).ok_or_else(|| "Osom isn't connected to the gateway.".into())
 }
 
-impl Whose {
-    fn of(ui: &Ui, live: &Live) -> Self {
-        let e = &live.endpoints;
-        Self { space: e.space.clone(), title: ui.active_space_title(), agent: e.agent.clone(), reviewer: e.comment_agent.clone() }
+/// What a read shows: `reading` until it is done, its error, else `shown`.
+fn read_or<T>(read: Option<&Result<T, String>>, reading: &str, shown: impl FnOnce(&T) -> Element) -> Element {
+    match read {
+        None => rsx! { div { class: EMPTY_SMALL, "{reading}" } },
+        Some(Err(e)) => rsx! { Banner { text: e.clone(), tone: Tone::Alert } },
+        Some(Ok(value)) => shown(value),
     }
-
-    fn agents(&self) -> [&str; 2] {
-        [&self.agent, &self.reviewer]
-    }
-}
-
-fn not_connected() -> String {
-    "Osom isn't connected to the gateway.".into()
 }
 
 /// `2026-12-02 11:35` in this device's time zone; the text as it is when
 /// it isn't a time.
 fn local(rfc3339: &str) -> String {
-    match dates::parse_time(rfc3339) {
-        Some(t) => dates::local_datetime(t, hub::local_tz_offset_secs(t)),
-        None => rfc3339.to_string(),
+    dates::parse_time(rfc3339).map_or_else(|| rfc3339.to_string(), hub::local_datetime)
+}
+
+/// When a job runs next: a time, `paused` or `not scheduled`.
+fn next_run(job: &CronJob) -> String {
+    match (job.enabled, job.next_run.as_deref()) {
+        (false, _) => "paused".into(),
+        (true, Some(at)) => local(at),
+        (true, None) => "not scheduled".into(),
     }
 }
 
-fn took(ms: u64) -> String {
-    if ms >= 1000 { format!("{:.1} s", ms as f64 / 1000.0) } else { format!("{ms} ms") }
-}
-
-fn first_line(text: &str) -> String {
-    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()
+/// When a job last ran and how: `2026-12-02 10:35 · ok`, or `never`.
+fn last_run(job: &CronJob) -> String {
+    match (job.last_run.as_deref(), job.last_status.as_deref()) {
+        (Some(at), Some(status)) => format!("{} · {status}", local(at)),
+        (Some(at), None) => local(at),
+        _ => "never".into(),
+    }
 }
 
 #[component]
 pub(super) fn SpaceDashboard() -> Element {
     let ui = use_context::<Ui>();
-    let focus = use_signal(|| Focus::Overview);
+    let mut focus = use_signal(|| Focus::Overview);
+    let reload = use_signal(|| 0_u32);
+    // Read when the dashboard opens and on Refresh, and kept while a job or
+    // a run is open, so Back shows them at once.
+    let jobs = use_resource(move || {
+        let zc = gateway(ui);
+        let live = ui.live();
+        let _ = reload();
+        async move {
+            let e = live.map(|l| l.endpoints).unwrap_or_default();
+            Ok::<_, String>(model::space_jobs(zc?.cron_jobs().await?, &e.space, &[&e.agent, &e.comment_agent]))
+        }
+    });
+    let sessions = use_resource(move || {
+        let zc = gateway(ui);
+        let _ = reload();
+        async move { zc?.sessions().await }
+    });
+    // The open job's runs, read once for it.
+    let job = use_memo(move || match &*focus.read() {
+        Focus::Job(job) | Focus::Run(job, _) => Some(job.id.clone()),
+        Focus::Overview => None,
+    });
+    let runs = use_resource(move || {
+        let zc = gateway(ui);
+        let job = job();
+        async move {
+            match job {
+                Some(id) => zc?.cron_runs(&id, RUNS).await,
+                None => Ok(Vec::new()),
+            }
+        }
+    });
     let Some(live) = ui.live() else {
         return rsx! { div { class: EMPTY, "The dashboard reads the agent's jobs and log from the gateway. Connect to it first." } };
     };
-    let whose = Whose::of(&ui, &live);
     match focus() {
-        Focus::Overview => rsx! { Overview { whose, focus } },
-        Focus::Job(job) => rsx! { JobPage { key: "{job.id}", job, focus } },
+        Focus::Overview => overview(ui, &live.endpoints, jobs, sessions, focus, reload),
+        Focus::Job(job) => rsx! {
+            PaneBar { back: "Dashboard", onback: move |_| focus.set(Focus::Overview), title: job.title(), detail: job.id.clone() }
+            {job_page(&job, runs, focus)}
+        },
         Focus::Run(job, run) => rsx! { RunPage { key: "{job.id}/{run.id}", job, run, focus } },
-        Focus::Conversation { key, title } => rsx! { ConversationPage { key: "{key}", session: key, title, focus } },
     }
 }
 
 // ── Overview ────────────────────────────────────────────────────────────────
 
-#[component]
-fn Overview(whose: Whose, focus: Signal<Focus>) -> Element {
-    let ui = use_context::<Ui>();
-    let mut reload = use_signal(|| 0_u32);
-    let jobs = use_resource(move || {
-        let live = ui.live();
-        let _ = reload();
-        async move { live.ok_or_else(not_connected)?.zc.cron_jobs().await }
-    });
-    let sessions = use_resource(move || {
-        let live = ui.live();
-        let _ = reload();
-        async move { live.ok_or_else(not_connected)?.zc.sessions().await }
-    });
-    let mine: Option<Result<Vec<CronJob>, String>> = jobs.read().as_ref().map(|r| match r {
-        Ok(all) => Ok(model::space_jobs(all, &whose.space, &whose.agents()).into_iter().cloned().collect()),
-        Err(e) => Err(e.clone()),
-    });
-    let agent = whose.agent.clone();
+fn overview(
+    ui: Ui,
+    endpoints: &Endpoints,
+    jobs: Resource<Result<Vec<CronJob>, String>>,
+    sessions: Resource<Result<Vec<Session>, String>>,
+    mut focus: Signal<Focus>,
+    mut reload: Signal<u32>,
+) -> Element {
+    let agent = &endpoints.agent;
+    let read = jobs.read();
+    let read = read.as_ref();
+    let open_job = move |i: usize| {
+        EventHandler::new(move |_| {
+            if let Some(Ok(all)) = &*jobs.read() {
+                focus.set(Focus::Job(all[i].clone()));
+            }
+        })
+    };
     rsx! {
-        div { class: CRUMB, "{whose.title}" }
+        div { class: CRUMB, "{ui.active_space_title()}" }
         div { class: "flex items-center gap-3.5", div { class: "flex-auto min-w-0",
             h1 { class: PAGE_H1, "Dashboard" }
             div { class: PAGE_META, "What @{agent} is set to do and what it did, as ZeroClaw reports it." }
@@ -118,44 +149,32 @@ fn Overview(whose: Whose, focus: Signal<Focus>) -> Element {
         div { class: "flex flex-row items-start gap-3.5 mt-4 max-[1080px]:flex-col max-[1080px]:items-stretch",
             div { class: "flex flex-col gap-3.5 min-w-0 flex-[1.25_1_0]",
                 Card { id: "dashboard-jobs",
-                    CardTitle { text: "Scheduled jobs", icon: Icon::Clock, note: mine.as_ref().and_then(|m| m.as_ref().ok()).map(|m| m.len().to_string()) }
-                    match mine.as_ref() {
-                        None => rsx! { div { class: EMPTY_SMALL, "Reading the jobs…" } },
-                        Some(Err(e)) => rsx! { Banner { text: e.clone(), tone: Tone::Alert } },
-                        Some(Ok(jobs)) if jobs.is_empty() => rsx! { div { class: EMPTY_SMALL, "No job runs for @{agent}." } },
-                        Some(Ok(jobs)) => rsx! {
-                            Rows {
-                                for (i, job) in jobs.iter().enumerate() {
-                                    div { key: "{job.id}", id: "dashboard-job-{i}",
-                                        JobRow { job: job.clone(), onclick: { let job = job.clone(); move |_| focus.set(Focus::Job(job.clone())) } }
-                                    }
-                                }
+                    CardTitle { text: "Scheduled jobs", icon: Icon::Clock, note: read.and_then(|j| j.as_ref().ok()).map(|j| j.len().to_string()) }
+                    {read_or(read, "Reading the jobs…", |jobs| rsx! {
+                        if jobs.is_empty() { div { class: EMPTY_SMALL, "No job runs for @{agent}." } }
+                        Rows {
+                            for (i, job) in jobs.iter().enumerate() {
+                                div { key: "{job.id}", id: "dashboard-job-{i}", {job_row(job, open_job(i))} }
                             }
-                        },
-                    }
+                        }
+                    })}
                 }
-                if let Some(Ok(jobs)) = mine.as_ref() {
-                    Reminders { jobs: jobs.clone(), focus }
-                }
+                if let Some(Ok(jobs)) = read { {reminders(ui, jobs, focus)} }
             }
             div { class: "flex flex-col gap-3.5 min-w-0 flex-[1_1_0]",
                 Card { id: "dashboard-conversations",
                     CardTitle { text: "Conversations", icon: Icon::Chat, note: "latest first" }
-                    match sessions.read().as_ref() {
-                        None => rsx! { div { class: EMPTY_SMALL, "Reading the conversations…" } },
-                        Some(Err(e)) => rsx! { Banner { text: e.clone(), tone: Tone::Alert } },
-                        Some(Ok(all)) => {
-                            let shown = conversations(all, &whose.agents());
-                            rsx! {
-                                if shown.is_empty() { div { class: EMPTY_SMALL, "@{agent} has no conversation yet." } }
-                                Rows {
-                                    for (i, s) in shown.into_iter().enumerate() {
-                                        ConversationRow { key: "{s.key()}", index: i, session: s.clone(), focus }
-                                    }
+                    {read_or(sessions.read().as_ref(), "Reading the conversations…", |all| {
+                        let shown = conversations(all, &[agent, &endpoints.comment_agent]);
+                        rsx! {
+                            if shown.is_empty() { div { class: EMPTY_SMALL, "@{agent} has no conversation yet." } }
+                            Rows {
+                                for (i, s) in shown.into_iter().enumerate() {
+                                    div { key: "{s.key()}", id: "dashboard-conversation-{i}", {conversation_row(ui, s)} }
                                 }
                             }
                         }
-                    }
+                    })}
                 }
             }
         }
@@ -173,99 +192,67 @@ fn conversations<'a>(all: &'a [Session], agents: &[&str]) -> Vec<&'a Session> {
     out
 }
 
-#[component]
-fn JobRow(job: CronJob, onclick: EventHandler<()>) -> Element {
+fn job_row(job: &CronJob, onclick: EventHandler<()>) -> Element {
     let glyph = match job.kind() {
         JobKind::Reminders { .. } => Icon::Calendar,
         JobKind::Sweep => Icon::Repeat,
         JobKind::Agent => Icon::Spark,
         JobKind::Shell => Icon::Code,
     };
-    let next = match (job.enabled, job.next_run.as_deref()) {
-        (false, _) => "paused".to_string(),
-        (true, Some(at)) => format!("next {}", local(at)),
-        (true, None) => "not scheduled".to_string(),
-    };
-    let last = match (job.last_run.as_deref(), job.last_status.as_deref()) {
-        (Some(at), Some(status)) => format!("last {status} · {}", local(at)),
-        (Some(at), None) => format!("last {}", local(at)),
-        _ => "never ran".to_string(),
-    };
     rsx! {
         Row { title: job.title(), snippet: Some(job.when()).filter(|w| !w.is_empty()), leading: rsx! { {ui::icon(glyph)} },
             sub: rsx! {
-                SubItem { text: next, icon: Icon::Clock }
-                SubItem { text: last, icon: if job.failed() { Icon::AlertTriangle } else { Icon::Check } }
+                SubItem { text: format!("next {}", next_run(job)), icon: Icon::Clock }
+                SubItem { text: format!("last {}", last_run(job)), icon: if job.failed() { Icon::AlertTriangle } else { Icon::Check } }
                 SubItem { text: job.posts_to(), icon: Icon::Send }
             },
-            trailing: (job.agent_alias != "").then(|| format!("@{}", job.agent_alias)),
+            trailing: (!job.agent_alias.is_empty()).then(|| format!("@{}", job.agent_alias)),
             onclick: move |_| onclick.call(()) }
     }
 }
 
-#[component]
-fn ConversationRow(index: usize, session: Session, focus: Signal<Focus>) -> Element {
-    let ui = use_context::<Ui>();
-    let title = conversation_title(ui.ws.read().as_ref(), &session);
+/// A conversation opens as a transcript pane, with its steps.
+fn conversation_row(ui: Ui, session: &Session) -> Element {
+    let title = conversation_title(ui.ws.read().as_ref(), session);
     let when = dates::parse_time(&session.last_activity).map(|t| calendar::ago(dates::now(), t)).unwrap_or_default();
     let key = session.key().to_string();
     rsx! {
-        div { id: "dashboard-conversation-{index}",
-            Row { title: title.clone(), trailing: when,
-                sub: rsx! {
-                    SubItem { text: key.clone() }
-                    SubItem { text: format!("{} messages", session.message_count) }
-                },
-                onclick: move |_| focus.set(Focus::Conversation { key: key.clone(), title: title.clone() }) }
-        }
+        Row { title: title.clone(), trailing: when,
+            sub: rsx! {
+                SubItem { text: key.clone() }
+                SubItem { text: format!("{} messages", session.message_count) }
+            },
+            onclick: move |_| ui.open(Pane::Thread(key.clone(), title.clone())) }
     }
 }
 
-/// What a conversation is: the name the window gives its chat, else where it comes from.
+/// What a conversation is: the name the window gives its chat or its
+/// Telegram group, its own name, else where it comes from.
 fn conversation_title(ws: Option<&Workspace>, s: &Session) -> String {
     let key = s.key();
-    if let Some(ws) = ws
-        && let Some((t, th)) = ws.all().find_map(|t| t.threads.iter().find(|th| th.key == key).map(|th| (t, th)))
-    {
-        return format!("{} · {}", th.title, t.title);
-    }
-    if let Some(name) = s.name.as_deref().filter(|n| !n.trim().is_empty()) {
-        return name.to_string();
-    }
-    match s.origin() {
-        model::Origin::Topic(slug) => format!("Margin chat · {slug}"),
-        model::Origin::General => "General chat".into(),
-        model::Origin::Comment(_) => "Comment thread".into(),
-        model::Origin::Telegram { chat, .. } => {
-            let group = ws.and_then(|w| w.telegram_groups.iter().find(|g| g.chat_id == chat)).map(|g| g.label.clone());
-            match group {
-                Some(label) => label,
-                None if chat.starts_with('-') => format!("Telegram group {chat}"),
-                None => "Telegram DM".into(),
-            }
-        }
-        model::Origin::Slack { channel, .. } => format!("Slack {channel}"),
-        model::Origin::Gateway => "Dashboard chat".into(),
-        model::Origin::Other => key.to_string(),
-    }
+    let filed = ws.and_then(|ws| ws.all().find_map(|t| t.threads.iter().find(|th| th.key == key).map(|th| format!("{} · {}", th.title, t.title))));
+    let group = || match s.origin() {
+        model::Origin::Telegram { chat, .. } => ws.and_then(|w| w.telegram_groups.iter().find(|g| g.chat_id == chat)).map(|g| g.label.clone()),
+        _ => None,
+    };
+    let named = || s.name.clone().filter(|n| !n.trim().is_empty());
+    filed.or_else(group).or_else(named).unwrap_or_else(|| s.label())
 }
 
 /// Which job sends each open reminder of the space: osom-server's jobs list
 /// the rows they ping in their prompts.
-#[component]
-fn Reminders(jobs: Vec<CronJob>, focus: Signal<Focus>) -> Element {
-    let ui = use_context::<Ui>();
+fn reminders(ui: Ui, jobs: &[CronJob], mut focus: Signal<Focus>) -> Element {
     let ws = ui.ws.read();
     let open: Vec<(Agenda, String)> = ws
         .as_ref()
         .map(|w| w.all().flat_map(|t| t.agenda.iter().filter(|a| a.primary).map(move |a| (a.clone(), t.title.clone()))).collect())
         .unwrap_or_default();
-    let chats: Vec<(CronJob, String, Vec<String>)> = jobs
+    let chats: Vec<(&CronJob, String, Vec<String>)> = jobs
         .iter()
         .filter_map(|j| match j.kind() {
             JobKind::Reminders { chat, .. } => {
-                let ids: Vec<String> = model::pinged_rows(j.prompt.as_deref().unwrap_or_default()).into_iter().flat_map(|(_, ids)| ids).collect();
-                Some((j.clone(), chat_label(ws.as_ref(), &chat), ids))
+                let ids = model::pinged_rows(j.script().1).into_iter().flat_map(|(_, ids)| ids).collect();
+                Some((j, chat_label(ws.as_ref(), &chat), ids))
             }
             _ => None,
         })
@@ -294,7 +281,7 @@ fn Reminders(jobs: Vec<CronJob>, focus: Signal<Focus>) -> Element {
                                 if job.failed() { SubItem { text: "last run failed", icon: Icon::AlertTriangle } }
                                 if !job.enabled { SubItem { text: "paused" } }
                             },
-                            onclick: { let job = job.clone(); move |_| focus.set(Focus::Job(job.clone())) } }
+                            onclick: { let job = (*job).clone(); move |_| focus.set(Focus::Job(job.clone())) } }
                     }
                 }
             }
@@ -321,242 +308,169 @@ fn chat_label(ws: Option<&Workspace>, chat: &str) -> String {
     named.unwrap_or_else(|| if model::is_dm(chat) { format!("Telegram DM {chat}") } else { format!("Telegram {chat}") })
 }
 
-// ── A job, a run, a conversation ────────────────────────────────────────────
+// ── A job and a run ─────────────────────────────────────────────────────────
 
-/// The bar above a job, a run or a conversation: back, what it is, its id.
-#[component]
-fn Bar(back: String, onback: EventHandler<()>, title: String, detail: String) -> Element {
-    rsx! {
-        div { class: PANEBAR,
-            Button { id: "dashboard-back", label: format!("Back to {back}"), text: back, icon: Icon::Back, variant: Variant::Ghost,
-                onclick: move |_| onback.call(()) }
-            span { class: PANEBAR_CRUMB, "{title}" }
-            span { class: "flex-auto" }
-            span { class: "min-w-0 overflow-hidden text-faint type-mono-ui whitespace-nowrap text-ellipsis", "{detail}" }
-        }
-    }
-}
-
-/// Facts as label and value, one per line.
-#[component]
-fn Facts(rows: Vec<(&'static str, String)>) -> Element {
-    rsx! {
-        div { class: "flex flex-col gap-1.5",
-            for (label, value) in rows {
-                div { key: "{label}", class: "flex items-baseline gap-3 min-w-0",
-                    span { class: "flex-none w-20 text-faint type-label uppercase", "{label}" }
-                    span { class: "flex-auto min-w-0 text-ink text-body break-words", "{value}" }
-                }
-            }
-        }
-    }
-}
-
-fn job_facts(job: &CronJob) -> Vec<(&'static str, String)> {
+fn job_page(job: &CronJob, runs: Resource<Result<Vec<CronRun>, String>>, mut focus: Signal<Focus>) -> Element {
     let kind = match job.kind() {
         JobKind::Reminders { chat, .. } => format!("osom-server's reminders for chat {chat}"),
         JobKind::Sweep => "the agent's own reminder sweep".into(),
         JobKind::Agent => "a prompt for the agent".into(),
         JobKind::Shell => "a shell command".into(),
     };
-    let next = match (job.enabled, job.next_run.as_deref()) {
-        (false, _) => "paused".to_string(),
-        (true, Some(at)) => local(at),
-        (true, None) => "not scheduled".into(),
-    };
-    let last = match (job.last_run.as_deref(), job.last_status.as_deref()) {
-        (Some(at), Some(status)) => format!("{} · {status}", local(at)),
-        (Some(at), None) => local(at),
-        _ => "never".into(),
-    };
-    vec![
+    let facts = vec![
         ("What", kind),
         ("When", job.when()),
-        ("Next", next),
-        ("Last", last),
+        ("Next", next_run(job)),
+        ("Last", last_run(job)),
         ("Posts to", job.posts_to()),
         ("Agent", format!("@{}", job.agent_alias)),
         ("Tools", job.allowed_tools.as_ref().map_or_else(|| "all".into(), |t| t.join(", "))),
         ("Made", if job.declared() { "in ZeroClaw's config.toml: it comes back on each restart".into() } else { "through ZeroClaw's API".into() }),
         ("Id", job.id.clone()),
-    ]
-}
-
-#[component]
-fn JobPage(job: CronJob, focus: Signal<Focus>) -> Element {
-    let ui = use_context::<Ui>();
-    let id = job.id.clone();
-    let runs = use_resource(move || {
-        let live = ui.live();
-        let id = id.clone();
-        async move { live.ok_or_else(not_connected)?.zc.cron_runs(&id, RUNS).await }
-    });
-    let what = if job.job_type == "shell" { job.command.clone() } else { job.prompt.clone().unwrap_or_default() };
-    rsx! {
-        Bar { back: "Dashboard", onback: move |_| focus.set(Focus::Overview), title: job.title(), detail: job.id.clone() }
-        div { class: "flex flex-col gap-3.5 max-w-[860px] pt-3.5",
-            Card { id: "dashboard-job",
-                CardTitle { text: "Job", icon: Icon::Clock }
-                Facts { rows: job_facts(&job) }
+    ];
+    let (label, script) = job.script();
+    let open_run = move |i: usize| {
+        EventHandler::new(move |_| {
+            if let (Focus::Job(job), Some(Ok(all))) = (focus(), &*runs.read()) {
+                focus.set(Focus::Run(job, all[i].clone()));
             }
+        })
+    };
+    rsx! {
+        div { class: DETAIL,
+            Card { CardTitle { text: "Job", icon: Icon::Clock } Facts { id: "dashboard-job", rows: facts } }
             Card {
-                CardTitle { text: if job.job_type == "shell" { "Command" } else { "Prompt" }, icon: Icon::Spark, note: "as the job has it now" }
-                pre { id: "dashboard-prompt", class: TEXT_BLOCK, "{what}" }
+                CardTitle { text: label, icon: Icon::Spark, note: "as the job has it now" }
+                CodeBlock { id: "dashboard-prompt", text: script }
             }
             Card { id: "dashboard-runs",
                 CardTitle { text: "Runs", icon: Icon::Repeat, note: "latest first" }
-                match runs.read().as_ref() {
-                    None => rsx! { div { class: EMPTY_SMALL, "Reading the runs…" } },
-                    Some(Err(e)) => rsx! { Banner { text: e.clone(), tone: Tone::Alert } },
-                    Some(Ok(runs)) if runs.is_empty() => rsx! { div { class: EMPTY_SMALL, "It hasn't run yet." } },
-                    Some(Ok(runs)) => rsx! {
-                        Rows {
-                            for (i, run) in runs.iter().enumerate() {
-                                div { key: "{run.id}", id: "dashboard-run-{i}",
-                                    RunRow { run: run.clone(), onclick: { let (job, run) = (job.clone(), run.clone()); move |_| focus.set(Focus::Run(job.clone(), run.clone())) } }
-                                }
-                            }
+                {read_or(runs.read().as_ref(), "Reading the runs…", |runs| rsx! {
+                    if runs.is_empty() { div { class: EMPTY_SMALL, "It hasn't run yet." } }
+                    Rows {
+                        for (i, run) in runs.iter().enumerate() {
+                            div { key: "{run.id}", id: "dashboard-run-{i}", {run_row(run, open_run(i))} }
                         }
-                    },
-                }
+                    }
+                })}
             }
         }
     }
 }
 
-#[component]
-fn RunRow(run: CronRun, onclick: EventHandler<()>) -> Element {
-    let output = first_line(run.output.as_deref().unwrap_or_default());
+/// A run in a job's list: when, how it ended, and its output's first line.
+fn run_row(run: &CronRun, onclick: EventHandler<()>) -> Element {
+    let output = first_line(run.output.as_deref().unwrap_or_default(), 120);
     rsx! {
         Row { title: local(&run.started_at),
             snippet: (!output.is_empty()).then_some(output),
             leading: rsx! { Badge { text: run.status.clone(), tone: if run.ok() { Tone::Ok } else { Tone::Alert } } },
             sub: rsx! {
-                if let Some(ms) = run.duration_ms { SubItem { text: took(ms), icon: Icon::Clock } }
+                if let Some(ms) = run.duration_ms { SubItem { text: ui::duration(ms), icon: Icon::Clock } }
                 if let Some(d) = run.delivery.as_deref() { SubItem { text: d.replace('_', " "), icon: Icon::Send } }
             },
             onclick: move |_| onclick.call(()) }
     }
 }
 
+/// A run: its facts, its output, and its steps, read from ZeroClaw's log
+/// between its start and end.
 #[component]
 fn RunPage(job: CronJob, run: CronRun, focus: Signal<Focus>) -> Element {
     let ui = use_context::<Ui>();
-    let (job_id, window) = (job.id.clone(), run.log_window());
+    let (id, read) = (job.id.clone(), run.clone());
     let steps = use_resource(move || {
-        let live = ui.live();
-        let (job_id, window) = (job_id.clone(), window.clone());
+        let (zc, job, run) = (gateway(ui), id.clone(), read.clone());
         async move {
-            let zc = live.ok_or_else(not_connected)?.zc;
-            let (since, until) = window.ok_or("This run's times can't be read.")?;
-            let page = zc.log(("cron_job_id", &job_id), Some((&since, &until)), RUN_ENTRIES).await?;
-            Ok::<_, String>((model::logged_turns(&page.events), page.persistence_enabled))
+            let page = zc?.run_log(&job, &run, RUN_ENTRIES).await?;
+            Ok::<_, String>((model::logged_turns(&page.events), page.at_end, page.persistence_enabled))
         }
     });
-    let output = run.output.clone().filter(|o| !o.trim().is_empty());
     let facts = vec![
         ("Status", run.status.clone()),
         ("Started", local(&run.started_at)),
-        ("Took", run.duration_ms.map(took).unwrap_or_default()),
+        ("Took", run.duration_ms.map(ui::duration).unwrap_or_default()),
         ("Posted", run.delivery.as_deref().unwrap_or("—").replace('_', " ")),
     ];
-    let back = job.title();
+    let output = run.output.clone().filter(|o| !o.trim().is_empty());
     rsx! {
-        Bar { back, onback: { let job = job.clone(); move |_| focus.set(Focus::Job(job.clone())) },
+        PaneBar { back: job.title(), onback: move |_| focus.set(Focus::Job(job.clone())),
             title: format!("Run of {}", local(&run.started_at)), detail: format!("run {}", run.id) }
-        div { class: "flex flex-col gap-3.5 max-w-[860px] pt-3.5",
+        div { class: DETAIL,
             Card { Facts { rows: facts } }
             Card {
                 CardTitle { text: "Output", icon: Icon::Send, note: "what it answered, or why it failed" }
                 match output {
-                    Some(o) => rsx! { pre { id: "dashboard-output", class: TEXT_BLOCK, "{o}" } },
+                    Some(o) => rsx! { CodeBlock { id: "dashboard-output", text: o } },
                     None => rsx! { div { class: EMPTY_SMALL, "No output." } },
                 }
             }
             Card { id: "dashboard-steps",
                 CardTitle { text: "Steps", icon: Icon::Spark, note: "from ZeroClaw's log" }
-                match steps.read().as_ref() {
-                    None => rsx! { div { class: EMPTY_SMALL, "Reading ZeroClaw's log…" } },
-                    Some(Err(e)) => rsx! { Banner { text: e.clone(), tone: Tone::Alert } },
-                    Some(Ok((turns, saved))) => {
-                        let turns: Vec<LoggedTurn> = model::run_turns(turns, &run).into_iter().cloned().collect();
-                        rsx! {
-                            if turns.is_empty() { div { class: EMPTY_SMALL, {no_steps(*saved)} } }
-                            for turn in turns { TurnSteps { key: "{turn.id}", turn, answer: true } }
-                        }
-                    }
-                }
+                {read_or(steps.read().as_ref(), "Reading ZeroClaw's log…", |(turns, at_end, saved)| rsx! {
+                    {log_notes(turns.is_empty(), *at_end, *saved)}
+                    for turn in turns { div { key: "{turn.id}", {turn_steps(turn, true)} } }
+                })}
             }
         }
     }
 }
 
-/// Why the log has no steps for a run or a conversation.
-fn no_steps(saved: bool) -> String {
-    if saved {
-        "ZeroClaw's log no longer has these steps: it keeps its latest entries only (log_persistence under [observability] in its config.toml).".into()
-    } else {
-        "ZeroClaw doesn't save its log, so only what happened since it started is there.".into()
-    }
-}
+// ── A conversation ──────────────────────────────────────────────────────────
 
+/// A conversation as saved, each answer with the steps that wrote it, then
+/// the turns no message shows: the transcript pane's body on the dashboard.
 #[component]
-fn ConversationPage(session: String, title: String, focus: Signal<Focus>) -> Element {
+pub(super) fn ConversationSteps(session_key: String) -> Element {
     let ui = use_context::<Ui>();
-    let key = session.clone();
     let data = use_resource(move || {
-        let live = ui.live();
-        let key = key.clone();
+        let (zc, key) = (gateway(ui), session_key.clone());
         async move {
-            let zc = live.ok_or_else(not_connected)?.zc;
-            let lines = model::transcript(&zc.messages(&key).await?);
-            let page = zc.log(("session_key", &key), None, CONVERSATION_ENTRIES).await?;
-            Ok::<_, String>((lines, model::logged_turns(&page.events), page.at_end, page.persistence_enabled))
+            let zc = zc?;
+            let (messages, page) = futures_util::future::try_join(zc.messages(&key), zc.session_log(&key, CONVERSATION_ENTRIES)).await?;
+            let lines = model::transcript(&messages);
+            let turns = model::logged_turns(&page.events);
+            let (wrote, left) = model::match_turns(&lines, &turns);
+            Ok::<_, String>((lines, turns, wrote, left, page.at_end, page.persistence_enabled))
         }
     });
     rsx! {
-        Bar { back: "Dashboard", onback: move |_| focus.set(Focus::Overview), title, detail: session.clone() }
-        div { id: "dashboard-conversation", class: "flex flex-col gap-3.5 max-w-[860px] pt-3.5",
-            match data.read().as_ref() {
-                None => rsx! { div { class: EMPTY_SMALL, "Reading the conversation and ZeroClaw's log…" } },
-                Some(Err(e)) => rsx! { Banner { text: e.clone(), tone: Tone::Alert } },
-                Some(Ok((lines, turns, at_end, saved))) => {
-                    let (wrote, left) = model::match_turns(lines, turns);
-                    rsx! {
-                        if lines.is_empty() { div { class: EMPTY, "No saved messages." } }
-                        if !lines.is_empty() && turns.is_empty() { div { class: EMPTY_SMALL, {no_steps(*saved)} } }
-                        for (i, line) in lines.iter().enumerate() {
-                            {
-                                let at = display_at(line);
-                                rsx! {
-                                    Message { key: "{i}", author: if line.from_user { "user" } else { "agent" }, body: line.text.clone(), ai: !line.from_user,
-                                        at: (!at.is_empty()).then_some(at), style: MessageStyle::Card,
-                                        rich: rsx! { MarkdownView { text: line.text.clone(), compact: true } },
-                                        if let Some(t) = wrote[i] { TurnSteps { turn: turns[t].clone() } }
-                                    }
-                                }
-                            }
-                        }
-                        if !left.is_empty() {
-                            Card { id: "dashboard-unshown",
-                                CardTitle { text: "Turns not in the conversation", icon: Icon::Info, note: "a silent answer, or a turn the saved conversation dropped" }
-                                for t in left { TurnSteps { key: "{turns[t].id}", turn: turns[t].clone(), answer: true } }
-                            }
-                        }
-                        if !*at_end { div { class: "text-faint text-small", "Older steps are further back in ZeroClaw's log than the dashboard reads." } }
+        div { id: "dashboard-conversation", class: DETAIL,
+            {read_or(data.read().as_ref(), "Reading the conversation and ZeroClaw's log…", |(lines, turns, wrote, left, at_end, saved)| rsx! {
+                if lines.is_empty() { div { class: EMPTY, "No messages." } }
+                {log_notes(turns.is_empty() && !lines.is_empty(), *at_end, *saved)}
+                for (i, line) in lines.iter().enumerate() {
+                    {transcript_message(i, line, wrote[i].map(|t| turn_steps(&turns[t], false)))}
+                }
+                if !left.is_empty() {
+                    Card { id: "dashboard-unshown",
+                        CardTitle { text: "Turns not in the conversation", icon: Icon::Info, note: "a silent answer, or a turn the saved conversation dropped" }
+                        for &t in left { div { key: "{turns[t].id}", {turn_steps(&turns[t], true)} } }
                     }
                 }
-            }
+            })}
         }
     }
+}
+
+// ── Steps ───────────────────────────────────────────────────────────────────
+
+/// What a read of the log leaves out: everything when `empty` (its entries
+/// are gone, or it isn't saved), or its older entries when not `at_end`.
+fn log_notes(empty: bool, at_end: bool, saved: bool) -> Element {
+    let note = match (empty, saved) {
+        (true, true) => "ZeroClaw's log no longer has these steps: it keeps its latest entries only (log_persistence under [observability] in its config.toml).",
+        (true, false) => "ZeroClaw doesn't save its log, so only what happened since it started is there.",
+        (false, _) if !at_end => "Older steps are further back in ZeroClaw's log than the dashboard reads.",
+        _ => return rsx! {},
+    };
+    rsx! { div { class: EMPTY_SMALL, "{note}" } }
 }
 
 /// When a turn ran, on what model, and what it cost in tokens.
 fn turn_meta(t: &LoggedTurn) -> String {
     let mut parts = vec![local(&t.started)];
-    if let Some(model) = &t.model {
-        parts.push(model.clone());
-    }
+    parts.extend(t.model.clone());
     parts.push(match t.tools() {
         1 => "1 tool call".into(),
         n => format!("{n} tool calls"),
@@ -568,13 +482,11 @@ fn turn_meta(t: &LoggedTurn) -> String {
 }
 
 /// The steps of one turn as its log tells them, then its answer when
-/// `answer` (a run's, or a turn no line of the conversation shows).
-#[component]
-fn TurnSteps(turn: LoggedTurn, #[props(default)] answer: bool) -> Element {
-    let meta = turn_meta(&turn);
+/// `answer` (a run's, or a turn no message of the conversation shows).
+fn turn_steps(turn: &LoggedTurn, answer: bool) -> Element {
     rsx! {
         div { class: "dashboard-turn flex flex-col gap-2 mt-2 pt-2 border-0 border-t border-dashed border-line",
-            div { class: "text-faint type-mono-ui", "{meta}" }
+            div { class: "text-faint type-mono-ui", {turn_meta(turn)} }
             for (i, step) in turn.steps.iter().enumerate() {
                 match step {
                     Step::Said(text) => rsx! {
@@ -620,13 +532,12 @@ mod tests {
     const RUNS: &str = r##"{"runs":[{"id":7,"job_id":"r-home","started_at":"2026-12-02T09:35:00.100000+00:00","finished_at":"2026-12-02T09:35:04.500000+00:00",
         "duration_ms":4400,"status":"ok","output":"WOF is due Friday 🚗","delivery":"delivered"}]}"##;
 
-    /// Newest first, as `GET /api/logs` answers: the run's turn, and one of the day before.
+    /// Newest first, as `GET /api/logs` answers for the run's start and end.
     const RUN_LOG: &str = r##"{"events":[
         {"id":"5","@timestamp":"2026-12-02T09:35:04.400Z","severity_text":"INFO","message":"turn_final_response","zeroclaw":{"agent_alias":"family","cron_job_id":"r-home"},"attributes":{"text":"WOF is due Friday 🚗","trace_id":"run"}},
         {"id":"4","@timestamp":"2026-12-02T09:35:03.000Z","severity_text":"INFO","message":"tool_call_result","zeroclaw":{"agent_alias":"family","cron_job_id":"r-home","duration_ms":9},"attributes":{"tool":"file_read","output":"| wof | WOF | 2026-12-05 | pending |","trace_id":"run"}},
         {"id":"3","@timestamp":"2026-12-02T09:35:02.000Z","severity_text":"INFO","message":"tool_call_start","zeroclaw":{"agent_alias":"family","cron_job_id":"r-home"},"attributes":{"tool":"file_read","arguments":"{\"path\":\"space/car/reminders.md\"}","trace_id":"run"}},
-        {"id":"2","@timestamp":"2026-12-02T09:35:01.000Z","severity_text":"INFO","message":"llm_response","zeroclaw":{"agent_alias":"family","cron_job_id":"r-home"},"attributes":{"raw_response":"Reading the reminders.","parsed_tool_calls":1,"input_tokens":900,"output_tokens":20,"model":"claude","trace_id":"run"}},
-        {"id":"1","@timestamp":"2026-12-01T09:35:01.000Z","severity_text":"INFO","message":"turn_final_response","zeroclaw":{"agent_alias":"family","cron_job_id":"r-home"},"attributes":{"text":"NO_REPLY","trace_id":"yesterday"}}
+        {"id":"2","@timestamp":"2026-12-02T09:35:01.000Z","severity_text":"INFO","message":"llm_response","zeroclaw":{"agent_alias":"family","cron_job_id":"r-home"},"attributes":{"raw_response":"Reading the reminders.","parsed_tool_calls":1,"input_tokens":900,"output_tokens":20,"model":"claude","trace_id":"run"}}
     ],"at_end":true,"persistence_enabled":true}"##;
 
     const SESSIONS: &str = r##"{"sessions":[
@@ -731,12 +642,12 @@ mod tests {
         let steps = text(&doc, "dashboard-steps");
         assert!(steps.contains("Reading the reminders.") && steps.contains("space/car/reminders.md") && steps.contains("| wof | WOF |"), "{steps}");
         assert!(steps.contains("9 ms") && steps.contains("900 in · 20 out tokens"), "{steps}");
-        assert!(!steps.contains("NO_REPLY"), "the day before's run is another run: {steps}");
 
-        // Back to the job, then the dashboard; a conversation and what each answer took.
-        tap(&mut doc, "dashboard-back");
+        // Back to the job, then the dashboard; a conversation, as a transcript
+        // pane with what each answer took.
+        tap(&mut doc, "pane-back");
         wait_for(&mut doc, "dashboard-runs", "delivered");
-        tap(&mut doc, "dashboard-back");
+        tap(&mut doc, "pane-back");
         wait_for(&mut doc, "dashboard-conversations", "Osom · General");
         tap(&mut doc, "dashboard-conversation-0");
         wait_for(&mut doc, "dashboard-unshown", "NO_REPLY");
@@ -762,9 +673,9 @@ mod tests {
         shot(&mut doc, "job", "dashboard-runs", "delivered");
         tap(&mut doc, "dashboard-run-0");
         shot(&mut doc, "run", "dashboard-steps", "file_read");
-        tap(&mut doc, "dashboard-back");
+        tap(&mut doc, "pane-back");
         wait_for(&mut doc, "dashboard-runs", "delivered");
-        tap(&mut doc, "dashboard-back");
+        tap(&mut doc, "pane-back");
         wait_for(&mut doc, "dashboard-conversations", "Osom · General");
         tap(&mut doc, "dashboard-conversation-0");
         shot(&mut doc, "conversation", "dashboard-unshown", "NO_REPLY");

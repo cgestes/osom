@@ -314,6 +314,15 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                     }
                 }
             }
+            {section("Facts and code", rsx! {
+                div { class: GRID,
+                    Card {
+                        Facts { rows: vec![("When", "35 10 * * * · Europe/Paris".to_string()), ("Next", "2026-12-03 10:35".to_string()), ("Posts to", "telegram.home → -1001".to_string())] }
+                    }
+                    CodeBlock { text: "You are family, sending today's reminders.\n   - `space/car/reminders.md`: `wof`, `tyres`" }
+                    CodeBlock { text: "fn main() {{\n    println!(\"a line of code keeps its length and scrolls sideways\");\n}}", nowrap: true }
+                }
+            })}
             {section("Dialogs", rsx! {
                 div { class: ROW,
                     Button { label: "Open a dialog", onclick: move |_| dialog_open.set(true) }

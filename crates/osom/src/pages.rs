@@ -144,7 +144,7 @@ pub(super) fn DocPane(path: String) -> Element {
     match opened() {
         None if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "py-6 text-center text-faint text-heading", "Opening the page…" } },
         Some(Err(e)) if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "m-4", Banner { text: e, tone: Tone::Alert } } },
-        None => rsx! { div { class: PANEBAR, Button { label: back_to, icon: Icon::Back, text: back_to, variant: Variant::Ghost, onclick: move |_| ui.close_pane() } span { class: PANEBAR_CRUMB, "{host.crumb}" } } },
+        None => rsx! { PaneBar { back: back_to, onback: move |_| ui.close_pane(), title: host.crumb } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {
             div { class: if phone { PHONE_DOC } else { DOC_PANE }, onkeydown: router::keep_history_keys,
@@ -222,17 +222,47 @@ fn use_telegram_link(ui: Ui, key: &str) -> Option<String> {
     }
 }
 
+/// The bar above a pane: back to where it was opened from, what it shows,
+/// its id at the end, then its actions (`children`).
+#[component]
+pub(super) fn PaneBar(back: String, onback: EventHandler<()>, title: String, #[props(default)] detail: String, #[props(default)] children: Element) -> Element {
+    rsx! {
+        div { class: PANEBAR,
+            Button { id: "pane-back", label: back.clone(), icon: Icon::Back, text: back, variant: Variant::Ghost, onclick: move |_| onback.call(()) }
+            span { class: PANEBAR_CRUMB, "{title}" }
+            span { class: "flex-auto" }
+            span { class: "min-w-0 overflow-hidden text-faint type-mono-ui whitespace-nowrap text-ellipsis", "{detail}" }
+            {children}
+        }
+    }
+}
+
+/// One saved message of a conversation on its card, the `index`-th, with
+/// `under` below its text.
+pub(super) fn transcript_message(index: usize, t: &ChatLine, under: Option<Element>) -> Element {
+    let at = display_at(t);
+    rsx! {
+        Message { key: "{index}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
+            tools: t.tools.clone(), at: (!at.is_empty()).then_some(at), style: MessageStyle::Card,
+            rich: rsx! { MarkdownView { text: t.text.clone() } },
+            {under}
+        }
+    }
+}
+
 /// A stored conversation: the transcript read with the workspace, or read
 /// now when it was not. Keyed by session. A Telegram one opens in Telegram.
+/// With `steps` (on the Dashboard), each answer shows the steps that wrote it
+/// (`ConversationSteps`).
 #[component]
-pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
+pub(super) fn TranscriptPane(session_key: String, title: String, #[props(default)] steps: bool) -> Element {
     let ui = use_context::<Ui>();
     let telegram = use_telegram_link(ui, &session_key);
     let known = ui.turns.read().get(&session_key).cloned();
     let mut fetched = use_signal(|| None::<Result<Vec<ChatLine>, String>>);
     {
         let key = session_key.clone();
-        let missing = known.is_none();
+        let missing = known.is_none() && !steps;
         use_hook(move || {
             let Some(live) = ui.live().filter(|l| missing && l.zc.paired()) else {
                 return;
@@ -250,10 +280,10 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
     };
     // The conversation, a phone's or a Mac's: the same states, in each's look.
     let phone = (ui.phone)();
-    let (list, quiet, style) = if phone {
-        ("flex flex-col gap-4", "py-6 text-heading text-faint", MessageStyle::Phone)
+    let (list, quiet) = if phone {
+        ("flex flex-col gap-4", "py-6 text-heading text-faint")
     } else {
-        ("flex flex-col gap-3.5 max-w-[760px] pt-3.5", "py-6 text-faint", MessageStyle::Card)
+        ("flex flex-col gap-3.5 max-w-[760px] pt-3.5", "py-6 text-faint")
     };
     let body = match turns {
         None => rsx! { div { class: quiet, "Loading the conversation…" } },
@@ -261,14 +291,13 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
         Some(Ok(turns)) => rsx! {
             div { class: list,
                 if turns.is_empty() { div { class: if phone { quiet } else { EMPTY }, "No messages." } }
-                for (i, t) in turns.into_iter().enumerate() {
-                    {
-                        let at = display_at(&t);
-                        let at = if phone { clock_of(&at) } else { (!at.is_empty()).then_some(at) };
-                        rsx! {
-                            Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
-                                tools: t.tools, at, style, rich: rsx! { MarkdownView { text: t.text } } }
-                        }
+                for (i, t) in turns.iter().enumerate() {
+                    if phone {
+                        Message { key: "{i}", author: if t.from_user { "you" } else { "agent" }, body: t.text.clone(), ai: !t.from_user,
+                            tools: t.tools.clone(), at: clock_of(&display_at(t)), style: MessageStyle::Phone,
+                            rich: rsx! { MarkdownView { text: t.text.clone() } } }
+                    } else {
+                        {transcript_message(i, t, None)}
                     }
                 }
             }
@@ -285,17 +314,17 @@ pub(super) fn TranscriptPane(session_key: String, title: String) -> Element {
         };
     }
     rsx! {
-        div { class: PANEBAR,
-            Button { label: back_label(&ui), icon: Icon::Back, text: back_label(&ui), variant: Variant::Ghost, onclick: move |_| ui.close_pane() }
-            span { class: PANEBAR_CRUMB, "{title}" }
-            span { class: "flex-auto" }
-            span { class: "min-w-0 overflow-hidden text-faint type-mono-ui whitespace-nowrap text-ellipsis", "{session_key}" }
+        PaneBar { back: back_label(&ui), onback: move |_| ui.close_pane(), title, detail: session_key.clone(),
             if let Some(url) = telegram {
                 Button { id: "transcript-open-telegram", label: "Open in Telegram", text: "Open in Telegram", icon: Icon::Open,
                     variant: Variant::Ghost, tip: url.clone(), onclick: move |_| margin_runtime::open_url(&url) }
             }
         }
-        {body}
+        if steps {
+            ConversationSteps { session_key }
+        } else {
+            {body}
+        }
     }
 }
 

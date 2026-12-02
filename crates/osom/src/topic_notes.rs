@@ -207,7 +207,7 @@ impl NoteDraft {
         Self {
             space,
             topic: topic.into(),
-            stamp: { let now = dates::now(); dates::local_datetime(now, hub::local_tz_offset_secs(now)) },
+            stamp: hub::local_datetime(dates::now()),
         }
     }
 
