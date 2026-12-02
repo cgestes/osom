@@ -153,6 +153,16 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
         // The agent learns what a fresh topic chat is about before its first message.
         preamble: (!context.is_empty()).then(|| model::preamble(&context)),
     };
+    // While the agent can't be reached, the message waits for it.
+    if ui.reach.peek().trouble().is_some() {
+        if !append_user {
+            // A retried message goes among the waiting ones.
+            take_back(chat, &text);
+        }
+        queue(ui, &live, ask);
+        return;
+    }
+    let undelivered_ask = ask.clone();
     let (mut events, reply) = turn_with_approval(live.agent(), ask);
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
     let prompt_for_retry = text.clone();
@@ -179,6 +189,9 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
     // when you step back, and the reply must still land and free the chat.
     spawn_forever(async move {
         let mut stopped = false;
+        // The agent has the message; an error before then means it never left.
+        let mut delivered = false;
+        let mut undelivered = None;
         loop {
             let next = {
                 let batch_fut = pin!(batch(&mut events));
@@ -197,6 +210,7 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
             }
             for e in events {
                 match e {
+                    ChatEvent::Sent => delivered = true,
                     ChatEvent::Chunk(s) => {
                         if let Some(p) = pending.write().as_mut() {
                             p.text.push_str(&s);
@@ -213,6 +227,10 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
                         let text = if full.trim().is_empty() { streamed.text } else { full };
                         push_reply(chat, &session, text, streamed.tools);
                     }
+                    ChatEvent::Error(e) if !delivered => {
+                        pending.set(None);
+                        undelivered = Some(e);
+                    }
                     ChatEvent::Error(e) => {
                         pending.set(None);
                         let mut c = chat.write();
@@ -224,6 +242,9 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
             }
         }
         drop(events);
+        if let Some(why) = undelivered {
+            never_left(ui, live.clone(), undelivered_ask, why);
+        }
         // Only finalize UI state if this turn still owns the active session.
         if chat.peek().session != session || !ui.is_current(&live) {
             return;
@@ -242,6 +263,171 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
         let mut turns = ui.turns;
         turns.write().insert(model::session_key(&session), lines);
     });
+}
+
+/// Take the last message `text` of yours out of the conversation shown: it
+/// waits to be sent instead.
+fn take_back(mut chat: Signal<ChatState>, text: &str) {
+    let mut c = chat.write();
+    if let Some(i) = c.lines.iter().rposition(|l| l.from_user && l.text == text) {
+        c.lines.remove(i);
+    }
+}
+
+/// The messages waiting for the agent of `endpoints`'s space. The tests'
+/// windows open over this machine's own setup: theirs are kept in memory,
+/// never where the app would find and send them.
+pub(super) fn outbox_of(endpoints: &Endpoints) -> hub::ChatOutbox {
+    if cfg!(test) { hub::ChatOutbox::default() } else { hub::ChatOutbox::open(endpoints) }
+}
+
+/// Keep `ask` for the agent until it can be reached: it shows as waiting at
+/// the end of its conversation, and goes once the gateway answers
+/// (`send_waiting`). Asked of a gateway the window has left, it waits in
+/// that gateway's space.
+fn queue(mut ui: Ui, live: &Live, ask: Ask) {
+    let waiting = hub::Waiting::new(ask.session, ask.name, ask.content, ask.preamble);
+    let kept = if ui.is_current(live) { ui.outbox.write().add(waiting) } else { outbox_of(&live.endpoints).add(waiting) };
+    if let Err(e) = kept {
+        ui.chat.write().error = Some(e);
+    }
+}
+
+/// A message that never reached the agent: when the gateway can't be used,
+/// it waits for it; otherwise the turn failed, and Retry sends it again.
+fn never_left(ui: Ui, live: Live, ask: Ask, why: String) {
+    let mut chat = ui.chat;
+    spawn_forever(async move {
+        let trouble = live.zc.trouble().await;
+        let shown = chat.peek().session == ask.session && ui.is_current(&live);
+        match trouble {
+            Some(trouble) => {
+                if shown {
+                    take_back(chat, &ask.content);
+                    let lines = chat.peek().lines.clone();
+                    let mut turns = ui.turns;
+                    turns.write().insert(model::session_key(&ask.session), lines);
+                }
+                if ui.is_current(&live) {
+                    ui.went_down(trouble);
+                }
+                queue(ui, &live, ask);
+            }
+            None if shown => {
+                let mut c = chat.write();
+                c.error = Some(why);
+                c.failed_prompt = Some(ask.content);
+            }
+            None => {}
+        }
+    });
+}
+
+/// Send what waits for the agent, oldest first and one at a time, now that
+/// it can be reached. Each goes in the background; once answered, its
+/// conversation is read again: the one shown at once, another when it next
+/// opens. In the background a tool that needs approval is refused, and the
+/// agent says so in its answer.
+pub(super) fn send_waiting(mut ui: Ui) {
+    if ui.sending.peek().is_some() {
+        return;
+    }
+    let Some(live) = ui.live().filter(Live::paired) else { return };
+    let Some(first) = ui.outbox.peek().waiting().first().cloned() else { return };
+    ui.sending.set(Some(first.id.clone()));
+    spawn_forever(async move {
+        let mut next = Some(first);
+        while let Some(waiting) = next.take() {
+            // Not sent: the gateway went again, and the window will ask.
+            if !deliver(live.agent(), live.alias(), &waiting).await || !ui.is_current(&live) {
+                break;
+            }
+            reread(ui, &live, &waiting.session).await;
+            if let Err(e) = ui.outbox.write().remove(&waiting.id) {
+                ui.chat.write().error = Some(e);
+            }
+            next = ui.outbox.peek().waiting().first().cloned().filter(|_| ui.reach.peek().trouble().is_none());
+            ui.sending.set(next.as_ref().map(|w| w.id.clone()));
+        }
+        ui.sending.set(None);
+    });
+}
+
+/// Send `waiting` to `agent` (called `alias`) and wait for its answer:
+/// whether the agent got the message.
+async fn deliver(agent: Arc<dyn hub::AgentChat>, alias: String, waiting: &hub::Waiting) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let ask = Ask {
+        agent: alias,
+        session: waiting.session.clone(),
+        name: waiting.name.clone(),
+        content: waiting.content.clone(),
+        preamble: waiting.preamble.clone(),
+    };
+    let sent = Arc::new(AtomicBool::new(false));
+    let on = {
+        let sent = sent.clone();
+        Box::new(move |e: ChatEvent| {
+            if e == ChatEvent::Sent {
+                sent.store(true, Ordering::Relaxed);
+            }
+            true
+        })
+    };
+    let refuse = Box::new(|| -> hub::ChatFuture<bool> { Box::pin(async { false }) });
+    agent.chat(ask, on, refuse).await;
+    sent.load(Ordering::Relaxed)
+}
+
+/// Read conversation `session` again: the one shown into the chat (unless a
+/// reply streams in it), another when it next opens.
+async fn reread(ui: Ui, live: &Live, session: &str) {
+    let (mut chat, mut turns) = (ui.chat, ui.turns);
+    let key = model::session_key(session);
+    let quiet = |chat: &Signal<ChatState>| chat.peek().session == session && ui.pending.peek().is_none();
+    if quiet(&chat)
+        && let Ok(messages) = live.zc.messages(&key).await
+        && quiet(&chat)
+    {
+        let lines = model::transcript(&messages);
+        chat.write().lines = lines.clone();
+        turns.write().insert(key, lines);
+        return;
+    }
+    turns.write().remove(&key);
+}
+
+/// Your messages of conversation `session` waiting for the agent, at its
+/// end: Cancel takes one back until it goes.
+#[component]
+fn WaitingMessages(session: String, phone: bool) -> Element {
+    let mut ui = use_context::<Ui>();
+    let waiting: Vec<hub::Waiting> = ui.outbox.read().waiting().iter().filter(|w| w.session == session).cloned().collect();
+    let sending = ui.sending.read().clone();
+    rsx! {
+        for (i, w) in waiting.into_iter().enumerate() {
+            {
+                let on_its_way = sending.as_deref() == Some(w.id.as_str());
+                let id = w.id.clone();
+                rsx! {
+                    Message { key: "{w.id}", author: "you", body: w.content.clone(),
+                        style: if phone { MessageStyle::Phone } else { MessageStyle::Bubble },
+                        div { id: "osom-chat-waiting-{i}", class: "flex items-center gap-2 px-1 text-faint text-small",
+                            span { if on_its_way { "Sending…" } else { "Waiting to send" } }
+                            if !on_its_way {
+                                Button { id: format!("osom-chat-waiting-{i}-cancel"), label: "Don't send this message", text: "Cancel", variant: Variant::Link,
+                                    onclick: move |_| {
+                                        if let Err(e) = ui.outbox.write().remove(&id) {
+                                            ui.chat.write().error = Some(e);
+                                        }
+                                    } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The reply while it streams in: plain text until it is done.
@@ -490,6 +676,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
         }
     };
     let chat = ui.chat.read();
+    let waiting = ui.outbox.read().waiting().iter().any(|w| w.session == chat.session);
     let mut last_day: Option<String> = None;
     let mut items: Vec<(Option<String>, String, usize, &ChatLine)> = Vec::with_capacity(chat.lines.len());
     for (i, line) in chat.lines.iter().enumerate() {
@@ -539,12 +726,12 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                     }
                     if chat.loading {
                         div { class: "py-6 text-faint", "Loading the conversation…" }
-                    } else if items.is_empty() && !busy() && phone {
+                    } else if items.is_empty() && !busy() && !waiting && phone {
                         div { class: "flex flex-col gap-1 py-12 px-6 text-center",
                             div { class: "text-phone font-semibold text-ink", "No messages yet" }
                             div { class: "text-heading/[1.4] text-muted", "Ask {agent_author} below or pick a quick prompt." }
                         }
-                    } else if items.is_empty() && !busy() {
+                    } else if items.is_empty() && !busy() && !waiting {
                         div { class: "py-4 text-faint text-small text-center", "No messages yet. Ask {agent_author} below or pick a quick prompt." }
                     }
                     for (divider, local_at, i, l) in items {
@@ -596,6 +783,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                             }
                         }
                     }
+                    WaitingMessages { session: chat.session.clone(), phone }
                     PendingReply { author: agent_author, phone }
                     if let Some((tool, summary)) = chat.approval.as_ref() {
                         div { class: "flex flex-col gap-2",
@@ -647,6 +835,11 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                 div { class: if phone { "float-bottom z-[2] pt-6" } else { "contents" },
                     div { class: prompts_cls,
                         for q in actions.iter().copied() { Chip { label: q, onclick: move |_| send(ui, q.to_string()) } }
+                    }
+                    if let Some(words) = ui.reach_words() {
+                        div { id: "osom-chat-offline", class: "flex-none mx-4 mb-1.5 text-faint text-small",
+                            "{words.headline}. What you send waits, and goes once it answers."
+                        }
                     }
                     div { class: "flex-none mx-3 mb-3",
                         Composer {
@@ -724,5 +917,62 @@ mod tests {
         assert_eq!(clickable_doc_path("./car/maintenance.md").as_deref(), Some("car/maintenance.md"));
         assert_eq!(clickable_doc_path("../secret.md"), None);
         assert_eq!(clickable_doc_path("car/photo.png"), None);
+    }
+
+    /// An agent the message never reaches.
+    struct Unreachable;
+
+    impl hub::AgentChat for Unreachable {
+        fn chat(
+            self: Arc<Self>,
+            _ask: Ask,
+            mut on: Box<dyn FnMut(ChatEvent) -> bool + Send>,
+            _decide: Box<dyn FnMut() -> hub::ChatFuture<bool> + Send>,
+        ) -> hub::ChatFuture<()> {
+            on(ChatEvent::Error("WebSocket connection error".into()));
+            Box::pin(async {})
+        }
+    }
+
+    #[test]
+    fn a_waiting_message_counts_as_sent_once_the_agent_has_it() {
+        let waiting = hub::Waiting::new("topic-car".into(), "Osom · Car".into(), "When is the MOT?".into(), None);
+        let canned = Arc::new(hub::Canned { reply: Box::new(|_| "In June.".into()), pause: None });
+        assert!(hub::block_on(deliver(canned, "family".into(), &waiting)));
+        assert!(!hub::block_on(deliver(Arc::new(Unreachable), "family".into(), &waiting)));
+    }
+
+    #[test]
+    fn a_message_that_cant_reach_the_agent_waits_and_can_be_taken_back() {
+        use crate::test_support::{serve, window_showing};
+        use margin_editor::testing::{has, render, settle, tap, text};
+        // `tailscale serve` with nothing behind it: nothing reaches the agent.
+        let server = serve(|_, _, _| ("502 Bad Gateway", ""));
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.start_sync.call(None);
+            ui.sync.set(hub::Status::default());
+            let endpoints = Endpoints::new("", &server.url, "family");
+            ui.live.set(Some(Live { zc: Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into()))), space: None, endpoints }));
+            send(ui, "When is the MOT?".into());
+        });
+        let waiting = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().outbox.peek().waiting().len());
+        settle(&mut doc, Duration::from_secs(10), |doc| waiting(doc) == 1);
+        render(&mut doc);
+        assert!(text(&doc, "osom-chat-waiting-0").contains("Waiting to send"));
+        let lines = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().chat.peek().lines.len());
+        assert_eq!(lines, 0, "the message waits; it is not in the conversation the agent has");
+        assert!(text(&doc, "osom-chat-offline").contains("osom-server isn't running on 127.0.0.1"));
+        assert!(!has(&doc, "osom-chat-retry"), "nothing failed: it waits");
+
+        // While the gateway can't be used, a message waits at once.
+        doc.vdom.in_scope(ScopeId::APP, || send(consume_context::<Ui>(), "And the tyres?".into()));
+        render(&mut doc);
+        assert_eq!(waiting(&doc), 2);
+
+        tap(&mut doc, "osom-chat-waiting-0-cancel");
+        let left = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().outbox.peek().waiting().iter().map(|w| w.content.clone()).collect::<Vec<_>>());
+        assert_eq!(left, ["And the tyres?"]);
     }
 }

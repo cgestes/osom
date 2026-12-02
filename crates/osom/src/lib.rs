@@ -400,6 +400,10 @@ struct Ui {
     back: Signal<bool>,
     /// Ask whether the gateway answers (`reach::follow`).
     reach_kick: Callback<()>,
+    /// Messages for the agent waiting for it to be reached (`chat::send_waiting`).
+    outbox: Signal<hub::ChatOutbox>,
+    /// The waiting message on its way now.
+    sending: Signal<Option<String>>,
 }
 
 /// What the Inbox files a chat under when it is not about a topic.
@@ -813,6 +817,8 @@ pub fn Shell(start: Start) -> Element {
         checking: use_signal(|| false),
         back: use_signal(|| false),
         reach_kick: use_callback(move |()| reach_tx.send_modify(|n| *n += 1)),
+        outbox: use_signal(hub::ChatOutbox::default),
+        sending: use_signal(|| None),
         link: use_signal(|| start.link.clone()),
         app_link: use_signal(|| start.link.as_ref().filter(|_| cfg!(target_arch = "wasm32")).map(Link::app_url)),
     };

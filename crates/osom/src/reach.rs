@@ -80,10 +80,12 @@ impl Ui {
         }
     }
 
-    /// The gateway answers again: sync, read and send what waits.
+    /// The gateway answers (again): send what waits for it, and once back,
+    /// sync and read again.
     fn came_back(mut self, live: &Live) {
         let was_down = self.reach.peek().trouble().is_some();
         self.reach.set(Reach::Up);
+        chat::send_waiting(self);
         if !was_down {
             return;
         }
@@ -99,7 +101,8 @@ impl Ui {
         });
     }
 
-    fn went_down(mut self, trouble: Trouble) {
+    /// The gateway can't be used, for `trouble`.
+    pub(crate) fn went_down(mut self, trouble: Trouble) {
         let since = match &*self.reach.peek() {
             Reach::Down { trouble: was, since } if *was == trouble => *since,
             _ => dates::now(),

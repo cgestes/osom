@@ -15,6 +15,10 @@ pub type ChatFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 /// Something the agent did during a chat turn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatEvent {
+    /// The agent has the message: from here, the turn is its, whatever
+    /// happens to the connection. An error before it means the message
+    /// never left.
+    Sent,
     Chunk(String),
     Tool(String),
     /// The agent asks before running a tool; the chat's `decide` answers.
@@ -76,6 +80,9 @@ impl AgentChat for Canned {
         _decide: Box<dyn FnMut() -> ChatFuture<bool> + Send>,
     ) -> ChatFuture<()> {
         let reply = (self.reply)(&ask);
+        if !on(ChatEvent::Sent) {
+            return Box::pin(async {});
+        }
         if self.pause.is_none() || cfg!(target_arch = "wasm32") {
             for word in reply.split_inclusive(' ') {
                 if !on(ChatEvent::Chunk(word.into())) {

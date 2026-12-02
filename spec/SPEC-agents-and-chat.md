@@ -52,7 +52,7 @@ docs/comments-backend.md                  → Anchored comments wire & scribe co
 crates/margin-core/src/agent.rs           → AgentChat trait, Ask, ChatEvent, Canned test double
 crates/margin-core/src/comments/request.rs → Comment turn builder, visible()/edit() streaming parsers, Proposal::fits
 crates/osom-hub/src/lib.rs                → ZeroClaw WS/REST client, session abort
-crates/osom-hub/src/chat_outbox.rs        → Pure durable offline message queue & cached transcript store under ~/.config/osom/chat/
+crates/osom-hub/src/chat_outbox.rs        → Durable per-space queue of messages waiting for the agent, beside the gateway's space copies
 crates/margin-runtime/src/worker.rs       → Background turn runner and batched event stream
 crates/margin-editor/src/comments/mod.rs  → Editor comment pane wired to space-scoped scribe agent
 crates/osom/src/chat.rs                   → Osom right-hand space/topic Chat pane
@@ -114,14 +114,13 @@ pub trait AgentChat: Send + Sync {
 - **Requires explicit Approve/Deny:** Sending emails, posting unsolicited messages to external channels outside the active reply, running shell commands with side effects, deleting files outside normal cleanup, or any action flagged by ZeroClaw's risk profile.
 - **Read-only (`scribe`):** Enforced server-side by `risk_profile = "readonly"` — can never mutate files even if prompted to.
 
-### 5. Offline Chat Outbox & Cached History (`crates/osom-hub/src/chat_outbox.rs`)
-Stored under `~/.config/osom/chat/<encoded-gateway>/<encoded-space>/`:
-- `cache/<encoded-session>.json` — Last fetched transcript for offline reading (updated atomically after each load or completed turn).
-- `outbox/<encoded-session>.json` — Ordered queue of unsent `{ id, created_at, content, preamble?, state: Queued | Sending | Failed(reason) }`.
+### 5. Offline Chat Outbox (`crates/osom-hub/src/chat_outbox.rs`)
+Stored per space beside the gateway's copies, `<spaces-v2 gateway dir>/chat-outbox/<encoded lowercased space>.json` (written aside, then renamed into place); in a browser, kept with the page. One ordered list, oldest first, of `{ id, session, name, content, preamble?, at }`.
 - **Rules:**
-  - Sending while offline writes durably (`fsync` + atomic rename) to the outbox and displays the message immediately in the chat timeline with a *Queued (offline)* badge plus **Edit** / **Cancel** actions.
-  - When connectivity returns (detected via SSE reconnect or explicit retry), queued entries drain strictly FIFO per session.
-  - A message leaves the outbox **only** on `ChatEvent::Done`; on transient network failure it returns to `Queued` (with backoff); on permanent rejection it marks `Failed(reason)` with **Retry** / **Discard** so it never silently vanishes or blocks other sessions.
+  - While the window knows the gateway or its agent can't be reached (`crates/osom/src/reach.rs`), a message goes straight to the outbox and shows at the end of its conversation as *Waiting to send*, with **Cancel**; the chat says why above the composer.
+  - A turn that fails before `ChatEvent::Sent` (the agent has the message) never left: the window asks why (`hub::reach::check`); with the gateway down, the message moves to the outbox; otherwise the turn failed and **Retry** sends it again. A failure after `Sent` is the agent's turn failing, never queued, so a message is never sent twice.
+  - When the gateway answers again, the outbox drains oldest first, one at a time, in the background (*Sending…*); a message leaves it once `Sent` and its answer is done, and its conversation is read again (the one shown at once, another when it next opens). A tool needing approval during a background turn is refused. A message that again doesn't reach the agent stays, and the drain stops until the next return.
+  - Cached transcripts for offline reading remain the window's in-memory `turns`.
 
 ### 6. Automatic Conflict Rebase Turn
 When `spaces-and-isolation` reports an overlapping text conflict `{ path, base, head, client_commit }`:
@@ -162,7 +161,7 @@ pub(super) fn turn(
 
 | Layer | Location | What it verifies |
 |---|---|---|
-| Outbox & cache unit tests | `crates/osom-hub/src/chat_outbox.rs` (`#[cfg(test)]`) | Durable enqueue across restart, FIFO drain per session, edit/cancel before send, transient failure stays queued, permanent failure → `Failed` without blocking other sessions, atomic cache read/write |
+| Outbox tests | `crates/osom-hub/src/chat_outbox.rs`, `crates/osom/src/chat.rs` (`#[cfg(test)]`) | Waiting messages outlive the app in order; a message that can't reach the agent waits (out of the conversation), the next waits at once, Cancel takes one back; a waiting message counts as sent only once the agent has it |
 | Streaming & protocol unit tests | `crates/osom-hub/src/lib.rs`, `crates/margin-core/src/comments/request.rs` | `Canned` streaming chunks, tool badges, approval callback allow/deny, `Stop`/drop cancellation, `visible()` partial-fence holdback, `margin-edit` & `osom-rebase` block parsing |
 | Conflict rebase unit tests | `crates/osom-hub/src/spaces.rs` | Simulated 3-version overlap triggers rebase turn, commits clean reconciled doc, falls back safely to union merge if offline or malformed output |
 | Live opt-in smoke tests | `crates/osom/src/live/tests.rs` (`#[ignore]`), `osom comment-test` | Real `/ws/chat` streaming, tool call display, session abort, and read-only `scribe` isolation |
@@ -187,7 +186,7 @@ pub(super) fn turn(
 
 1. **Strict agent isolation:** Each space binds its own `agent` and read-only `review_agent` from `GET /api/spaces`; attempting to run a review comment in `family` uses `scribe-family` and cannot read `personal` files or memory.
 2. **Clean session separation:** Sending messages in a topic's in-app chat writes to `osom-topic-<space>-<topic>` and never modifies Telegram/Slack sessions, while Telegram/Slack transcripts remain visible under Discussions.
-3. **Offline chat outbox works end-to-end:** Composing messages while offline persists them across app restart, supports editing/cancelling before reconnect, and drains them in order upon reconnection with zero lost or duplicated prompts.
+3. **Offline chat outbox works end-to-end:** Composing messages while offline persists them across app restart, supports cancelling before reconnect, and drains them in order upon reconnection with zero lost or duplicated prompts.
 4. **Streaming, approvals & Stop:** Tokens stream smoothly via `worker::batch`, tool approvals block until Approve/Deny is clicked, and clicking Stop aborts the server turn cleanly.
 5. **Automatic conflict rebase:** Given a simulated overlapping text conflict, the client invokes the space agent with `(base, head, client_commit)`, commits the reconciled Markdown, and falls back safely without data loss if the agent is offline or returns malformed output.
 

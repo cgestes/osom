@@ -16,6 +16,8 @@ use std::sync::Arc;
 mod api;
 pub mod discovery;
 pub mod reach;
+mod chat_outbox;
+pub use chat_outbox::{ChatOutbox, Waiting};
 #[cfg(not(target_arch = "wasm32"))]
 mod space;
 #[cfg(target_arch = "wasm32")]
@@ -944,7 +946,7 @@ impl ZeroClaw {
                         _ => ask.content.clone(),
                     };
                     socket.send_text(json!({"type": "message", "content": content}).to_string()).await?;
-                    true
+                    on(ChatEvent::Sent)
                 }
                 "chunk" => {
                     let chunk = text("content");
