@@ -428,6 +428,42 @@ mod rendered {
         }
     }
 
+    fn combobox() -> Element {
+        let mut open = use_signal(|| false);
+        let mut picked = use_signal(|| "notes".to_string());
+        let items = ["notes", "car", "house"].map(|v| crate::ComboboxItem { value: v.into(), label: v.into(), hint: None, keywords: Vec::new(), id: None }).to_vec();
+        rsx! {
+            style { "{crate::CSS}" }
+            crate::Combobox { label: "Inside", value_label: picked(), selected: picked(), items, open: open(), trigger_id: "inside",
+                ontoggle: move |v| open.set(v), onselect: move |v| { picked.set(v); open.set(false); } }
+        }
+    }
+
+    fn focused(doc: &DioxusDocument) -> Option<String> {
+        let dom = doc.inner.borrow();
+        dom.get_node(dom.get_focussed_node_id()?)?.attr(blitz_dom::local_name!("id")).map(str::to_owned)
+    }
+
+    /// A list that closes, by Escape or a pick, gives the focus back to its
+    /// button, so the keyboard carries on from there.
+    #[test]
+    fn a_combobox_that_closes_gives_the_focus_back_to_its_button() {
+        let viewport = Viewport { window_size: SIZE, ..Default::default() };
+        let mut doc = DioxusDocument::new(VirtualDom::new(combobox), DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        render(&mut doc);
+        tap(&mut doc, "inside");
+        assert_eq!(focused(&doc).as_deref(), Some("ui-combobox-search"), "the search takes the focus");
+        press(&mut doc, Key::Named(NamedKey::Escape));
+        assert!(doc.inner.borrow().get_element_by_id("ui-combobox-search").is_none(), "Escape closes it");
+        assert_eq!(focused(&doc).as_deref(), Some("inside"), "after Escape");
+        tap(&mut doc, "inside");
+        press(&mut doc, Key::Named(NamedKey::ArrowDown));
+        press(&mut doc, Key::Named(NamedKey::Enter));
+        assert!(doc.inner.borrow().get_element_by_id("ui-combobox-search").is_none(), "a pick closes it");
+        assert_eq!(focused(&doc).as_deref(), Some("inside"), "after a pick");
+    }
+
     #[test]
     fn a_menu_closes_on_escape_a_press_outside_and_its_trigger() {
         let mut doc = show("left:20px; top:20px;", Align::Start);

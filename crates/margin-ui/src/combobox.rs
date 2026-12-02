@@ -120,6 +120,24 @@ fn scroll_option_into_view(list_handle: Signal<Option<DomHandle>>, idx: usize) {
     });
 }
 
+/// Give the focus back to the list's button as the list closes, so the
+/// keyboard carries on from there rather than from the window.
+#[cfg(not(target_arch = "wasm32"))]
+fn focus_trigger(trigger: Signal<Option<DomHandle>>) {
+    if let Some(handle) = trigger.peek().as_ref() {
+        handle.doc_mut().set_focus_to(handle.node_id());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn focus_trigger(trigger: Signal<Option<DomHandle>>) {
+    if let Some(button) = trigger.peek().clone() {
+        spawn(async move {
+            let _ = button.set_focus(true).await;
+        });
+    }
+}
+
 /// Focus the element that just mounted.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn focus_mounted(e: &MountedEvent) {
@@ -406,6 +424,7 @@ pub fn Combobox(
                                             if let Some(val) = option_values.get(clamped_active).cloned() {
                                                 reset_search();
                                                 onselect.call(val);
+                                                focus_trigger(trigger_handle);
                                             }
                                         }
                                         Key::Named(NamedKey::Escape) => {
@@ -416,6 +435,7 @@ pub fn Combobox(
                                             } else {
                                                 ontoggle.call(false);
                                             }
+                                            focus_trigger(trigger_handle);
                                         }
                                         _ => {}
                                     }
@@ -463,6 +483,7 @@ pub fn Combobox(
                                         onclick: move |_| {
                                             reset_search();
                                             onselect.call(val.clone());
+                                            focus_trigger(trigger_handle);
                                         },
                                     }
                                 }
