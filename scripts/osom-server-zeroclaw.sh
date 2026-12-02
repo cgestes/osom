@@ -2,7 +2,7 @@
 # Run Osom's server on the agent's machine: osom-server, which serves the
 # spaces and osom-web and starts ZeroClaw. This is the real-server
 # counterpart of scripts/dev-osom-server-zeroclaw.sh: release builds,
-# ZeroClaw with our full feature set (FEATURES below), and the real folders:
+# ZeroClaw with the features the server uses (FEATURES below), and the real folders:
 #   ~/.zeroclaw/                  ZeroClaw's config, data and agent workspaces
 #   ~/.zeroclaw/osom/server.toml  osom-server's settings and its spaces
 # Nothing is seeded or rewritten. Set those up once (README, "Run the
@@ -45,15 +45,30 @@ WEB=0
 BUILD_ONLY=0
 PULL=0
 
-# Built on top of ZeroClaw's crate defaults: agent-runtime, default-channels
-# (acp-server, webhook, email, telegram, discord, filesystem), acp-bridge,
-# gateway, observability-prometheus, schema-export. Uncomment a line to
-# enable it. `./install.sh --list-features` in the checkout lists them all.
+# The whole ZeroClaw build: it runs with --no-default-features, so this list
+# is all it gets. It holds what the server's config uses (Telegram, Slack,
+# Google Workspace, web search, the WASM plugins); a channel or tool added to
+# the config needs its line uncommented here first. `(default)` marks
+# ZeroClaw's defaults we leave out. `./install.sh --list-features` in the
+# checkout lists every feature.
 FEATURES=(
+  # ── Core ───────────────────────────────────────────────────
+  agent-runtime
+  gateway
+  schema-export           # the gateway's OpenAPI description
+  # acp-bridge              (default) the zeroclaw-acp-bridge binary, not built here
+  # observability-prometheus  (default) /metrics; the space dashboard reads /api/logs
+
   # ── Channels ───────────────────────────────────────────────
+  channel-telegram
   channel-slack
-  channel-signal
-  channel-git
+  # channel-acp-server      (default)
+  # channel-webhook         (default)
+  # channel-email           (default)
+  # channel-discord         (default)
+  # channel-filesystem      (default)
+  # channel-signal
+  # channel-git
   # channel-matrix
   # channel-mattermost
   # channel-irc
@@ -83,14 +98,14 @@ FEATURES=(
   # channel-clawdtalk
   # channels-full           # every channel above except matrix/nostr/wechat/whatsapp-web
   # voice-wake
-  provider-github         # git channel: GitHub provider
+  # provider-github         # git channel: GitHub provider
   # provider-gitea          # git channel: Gitea provider
 
   # ── Tools ──────────────────────────────────────────────────
-  tool-claude-code
-  tool-codex-cli
   tool-google-workspace
   tools-external          # web_search
+  # tool-claude-code        # also needs [claude_code] enabled = true
+  # tool-codex-cli          # also needs [codex_cli] enabled = true
   # tool-claude-code-runner
   # tool-gemini-cli
   # tool-opencode-cli
@@ -106,7 +121,7 @@ FEATURES=(
   # browser-native
 
   # ── Plugins ────────────────────────────────────────────────
-  plugins-wasm-cranelift  # WASM plugins (redact-text)
+  plugins-wasm-cranelift  # WASM plugins (redact-text, slack-home)
   # plugins-wasm
   # plugins-wasm-pulley
   # plugins-wasm-runtime-only
@@ -214,7 +229,7 @@ if [[ -z "$BIN" ]]; then
     exit 1
   }
   echo "Building ZeroClaw in $SRC (release; $(IFS=,; echo "${FEATURES[*]}")) ..."
-  (cd "$SRC" && cargo build --locked --release --bin zeroclaw \
+  (cd "$SRC" && cargo build --locked --release --bin zeroclaw --no-default-features \
     --features "$(IFS=,; echo "${FEATURES[*]}")")
   TARGET_DIR="$(cd "$SRC" && target_dir)"
   BIN="${TARGET_DIR:-$SRC/target}/release/zeroclaw"
