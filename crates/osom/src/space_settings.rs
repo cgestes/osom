@@ -199,7 +199,7 @@ fn BotRow(
     space_id: String,
     ontest: EventHandler<TelegramChannel>,
     onremove: EventHandler<TelegramChannelId>,
-    onaddperson: EventHandler<TelegramChannel>,
+    onaddperson: EventHandler<telegram::InviteTarget>,
     onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     onlookup: EventHandler<(TelegramChannelId, Option<String>)>,
     /// The bot reads every message in its groups now.

@@ -5,7 +5,7 @@
 //! When it can't read that token, Show names asks for it to be pasted; the
 //! gateway keeps the names, not the token.
 use super::*;
-use super::telegram::{BotToken, looks_like_bot_token};
+use super::telegram::{BotToken, InviteTarget, looks_like_bot_token};
 
 /// When Telegram named none of the people.
 pub(super) const NO_NAMES: &str =
@@ -15,7 +15,7 @@ pub(super) const NO_NAMES: &str =
 pub(super) fn BotPeople(
     bot: TelegramChannel,
     busy: bool,
-    onaddperson: EventHandler<TelegramChannel>,
+    onaddperson: EventHandler<InviteTarget>,
     /// (channel, identity, the name shown)
     onremoveperson: EventHandler<(TelegramChannelId, String, String)>,
     /// (channel, the token pasted when the gateway can't read it): ask
@@ -27,7 +27,7 @@ pub(super) fn BotPeople(
     let mut token = use_signal(String::new);
     let bot_name = bot.display_name();
     let channel = bot.channel.clone();
-    let invited = bot.clone();
+    let invited = InviteTarget::from(&bot);
     let lookup_channel = channel.clone();
     let look_up = use_callback(move |()| {
         let text = token.peek().trim().to_owned();

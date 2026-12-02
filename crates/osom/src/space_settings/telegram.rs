@@ -9,6 +9,21 @@ const TOKEN_INSTRUCTIONS_ID: &str = "telegram-token-instructions";
 const STEP_FOOTER: &str = "flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-line pt-3";
 const GUIDE_TEXT: &str = "m-0 text-muted type-ui leading-relaxed";
 
+/// The bot someone is invited to chat with: what the invite step uses of it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct InviteTarget {
+    pub(crate) channel: hub::TelegramChannelId,
+    /// How the guide names the bot (`@family_osom_bot`).
+    pub(crate) name: String,
+    pub(crate) reads_groups: Option<bool>,
+}
+
+impl From<&TelegramChannel> for InviteTarget {
+    fn from(bot: &TelegramChannel) -> Self {
+        Self { channel: bot.channel.clone(), name: bot.display_name(), reads_groups: bot.reads_groups }
+    }
+}
+
 /// Where the Telegram bot guide starts.
 #[derive(Clone, PartialEq)]
 pub(crate) enum BotEntry {
@@ -17,7 +32,7 @@ pub(crate) enum BotEntry {
     New,
     /// Let someone else chat with a bot the space has: a one-time invite
     /// link to send them, or else the bot's token again, then their username.
-    Person(TelegramChannel),
+    Person(InviteTarget),
     Test(TelegramChannel),
 }
 
@@ -32,7 +47,7 @@ enum Step {
     Access(VerifiedBot),
     /// A one-time invite link to a bot ZeroClaw already runs, for someone
     /// else to open.
-    Invite(TelegramChannel),
+    Invite(InviteTarget),
     /// The Start tap connected `person`, and the bot greeted them.
     Connected { person: String, bot: VerifiedBot },
     Test(TelegramChannel),
@@ -307,7 +322,7 @@ fn InviteLink(
     gateway: Signal<Option<Live>>,
     space_id: String,
     space_title: String,
-    bot: TelegramChannel,
+    target: InviteTarget,
     /// (who opened it, as Telegram names them; the bot's @username)
     onjoined: EventHandler<(String, String)>,
     onrenew: EventHandler<()>,
@@ -315,7 +330,7 @@ fn InviteLink(
 ) -> Element {
     let mut made = use_signal(|| None::<Result<TelegramInvite, String>>);
     let mut state = use_signal(|| None::<TelegramClaim>);
-    let (id, channel) = (space_id.clone(), bot.channel.clone());
+    let (id, channel) = (space_id.clone(), target.channel.clone());
     use_future(move || {
         let (id, channel) = (id.clone(), channel.clone());
         async move {
@@ -374,7 +389,7 @@ fn InviteLink(
             onclose.call(());
         }
     };
-    let name = bot.display_name();
+    let name = target.name;
     rsx! {
         p { class: GUIDE_TEXT, "Send this link to the person you want to add, in a message or an email. When they open it in Telegram and tap Start, they can chat with {space_title}’s agent through {name}, and the bot says hello." }
         Rows { CopyLine { label: "Invite link", value: invite.link.clone() } }
@@ -665,10 +680,10 @@ pub(crate) fn TelegramOnboarding(
                     variant: Variant::Primary, disabled: busy() || peer.read().trim().is_empty(), onclick: move |_| advance.call(()) }
             }),
         ),
-        Step::Invite(bot) => {
-            let (channel, reads_groups) = (bot.channel.clone(), bot.reads_groups);
+        Step::Invite(target) => {
+            let (channel, reads_groups) = (target.channel.clone(), target.reads_groups);
             (
-                rsx! { InviteLink { key: "{invites}", gateway, space_id: space.id.clone(), space_title: space.display_title().to_owned(), bot,
+                rsx! { InviteLink { key: "{invites}", gateway, space_id: space.id.clone(), space_title: space.display_title().to_owned(), target,
                     onjoined: move |(person, username): (String, String)| {
                         onconnected.call(());
                         step.set(Step::Connected { person, bot: VerifiedBot { channel: channel.clone(), username, reads_groups } });
@@ -800,7 +815,7 @@ mod tests {
                 let busy = use_signal(|| false);
                 let space = SpaceInfo { id: "family".into(), title: "Family".into(), enabled: true, ..Default::default() };
                 let bot = super::super::test_bot(1, &["4242"]);
-                rsx! { TelegramOnboarding { gateway, space, busy, entry: BotEntry::Person(bot), onconnected: |_| {}, onclose: |_| {} } }
+                rsx! { TelegramOnboarding { gateway, space, busy, entry: BotEntry::Person((&bot).into()), onconnected: |_| {}, onclose: |_| {} } }
             },
             url,
         ));
@@ -825,7 +840,7 @@ mod tests {
             let busy = use_signal(|| false);
             let space = SpaceInfo { id: "family".into(), enabled: true, ..Default::default() };
             let bot = super::super::test_bot(1, &["4242"]);
-            rsx! { TelegramOnboarding { gateway, space, busy, entry: BotEntry::Person(bot), onconnected: |_| {}, onclose: |_| {} } }
+            rsx! { TelegramOnboarding { gateway, space, busy, entry: BotEntry::Person((&bot).into()), onconnected: |_| {}, onclose: |_| {} } }
         }));
         render(&mut doc);
         assert!(text(&doc, "telegram-invite-status").contains("Connect to the gateway"));
