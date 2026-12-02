@@ -40,7 +40,8 @@ pub(super) fn TopicScreen(id: String) -> Element {
                     onclick: move |_| if let Some(p) = page.clone() { ui.open(Pane::Doc(p)) } }
                 ActionTile { id: "phone-topic-chat", label: "Chat", icon: Icon::Chat, onclick: move |_| ui.open(Pane::Chat(model::chat_session(&id))) }
                 div { class: "flex-1 flex [&>div]:flex-1",
-                    TopicTelegram { id: t.id.clone(), title: t.title.clone(), links: t.telegram.clone(), requested: t.telegram_requested, tile: true }
+                    TopicTelegram { id: t.id.clone(), title: t.title.clone(), links: t.telegram.clone(), requested: t.telegram_requested,
+                        reminders: t.reminders_to.clone(), choices: ws.as_ref().map(|w| w.reminder_choices.clone()).unwrap_or_default(), tile: true }
                 }
             }
             if !t.children.is_empty() {

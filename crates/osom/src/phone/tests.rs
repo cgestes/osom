@@ -178,6 +178,22 @@ fn a_tab_left_at_a_topic_the_space_no_longer_has_starts_afresh() {
 }
 
 #[test]
+fn a_topics_telegram_tile_says_where_its_reminders_go() {
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        let mut ws = sample();
+        ws.topics[0].reminders_to = Some(ReminderChats { automatic: "Telegram · Car".into(), chosen: None });
+        ui.ws.set(Some(ws));
+    });
+    render(&mut doc);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    tap(&mut doc, "topic-telegram");
+    assert!(text(&doc, "topic-reminders-to").contains("Automatic · Telegram · Car"), "{}", text(&doc, "topic-reminders-to"));
+}
+
+#[test]
 fn each_tab_keeps_its_steps_and_its_own_tap_returns_to_the_first() {
     let mut doc = phone((390, 844), 1.0);
     tap(&mut doc, "phone-tab-topics");
