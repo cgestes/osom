@@ -1030,6 +1030,25 @@ pub mod text {
 /// Keep a single-line field's caret in view. The browser scrolls its own fields.
 pub fn keep_caret_in_view(_doc: &mut Document, _id: NodeId) {}
 
+/// The nearest ancestor of `id` that scrolls up and down (`overflow-y`
+/// `auto` or `scroll`: an app's pane, the phone's page under its bars), or
+/// none when the window scrolls it.
+pub fn scroller_of(doc: &Document, id: NodeId) -> Option<NodeId> {
+    let mut at = doc.get_node(id)?.parent;
+    while let Some(node) = at.and_then(|i| doc.get_node(i)) {
+        let scrolls = || {
+            let style = window().get_computed_style(&node.element).ok()??;
+            let overflow = style.get_property_value("overflow-y").ok()?;
+            Some(matches!(overflow.as_str(), "auto" | "scroll"))
+        };
+        if node.parent.is_some() && scrolls() == Some(true) {
+            return Some(node.id);
+        }
+        at = node.parent;
+    }
+    None
+}
+
 /// Whether the field under a press already has its caret there. A browser
 /// places a touch's caret on the mouse events it sends after the finger lifts,
 /// later than the pointer events the notebook handles.

@@ -714,6 +714,37 @@ fn typing_at_the_end_of_a_long_page_on_a_phone_keeps_the_caret_in_view() {
     assert!(offset > 0.0, "the page scrolled to the caret");
 }
 
+/// On a Mac the page scrolls in the window's middle pane, not the window:
+/// typing at its end keeps the caret in that pane's view.
+#[test]
+fn typing_at_the_end_of_a_long_page_on_a_mac_keeps_the_caret_in_view() {
+    use margin_editor::testing::{commit_text, id, settle};
+    use osom_hub::{SpaceApi, spaces::Replica};
+    let lines: String = (1..=60).map(|i| format!("Line {i}\n\n")).collect();
+    let tmp = tempfile::tempdir().unwrap();
+    let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new("http://127.0.0.1:1", "home", None));
+    hub::block_on(space.write("car/README.md", &format!("# Car\n\n{lines}## End\n\nLast line\n"), None)).unwrap();
+    let mut doc = phone((1200, 700), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.phone.set(false);
+        ui.live.set(Some(Live { endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"), space: Some(space.clone()), zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.go(Place::Topic("car".into()));
+        ui.open(Pane::Doc("car/README.md#end".into()));
+    });
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "paper"));
+    // Back at the top, then a key at the end of the page, where the caret is.
+    let main = id(&doc, "osom-main");
+    doc.inner.borrow_mut().scroll_to(main, 0.0, 0.0, blitz_dom::ScrollBehavior::Instant);
+    render(&mut doc);
+    commit_text(&mut doc, "x");
+    let offset = doc.inner.borrow().get_node(main).unwrap().scroll_offset().y;
+    assert!(offset > 0.0, "the pane scrolled to the caret");
+    let field = doc.inner.borrow().get_focussed_node_id().unwrap();
+    let rect = doc.inner.borrow().get_client_bounding_rect(field).unwrap();
+    assert!(rect.y > 0.0 && rect.y < 700.0, "the caret's field is in the window: {}", rect.y);
+}
+
 #[test]
 fn a_new_note_from_today_asks_its_topic_in_a_sheet() {
     use margin_editor::testing::attribute;

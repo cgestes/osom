@@ -141,11 +141,11 @@ pub(super) fn scroll_caret(doc: &mut crate::platform::Document, id: crate::platf
     let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
     let top = origin + caret.y0 / scale;
     let bottom = origin + caret.y1 / scale;
-    // On a phone the page scrolls under the notebook's floating bars
-    // (`#note-scroll`), whose padding is what they cover; elsewhere the
-    // window scrolls it.
+    // The field's nearest scroller moves it: an app's pane, or on a phone the
+    // page under the notebook's floating bars (`#note-scroll`), whose padding
+    // is what they cover. Without one the window scrolls it.
     let window = f64::from(doc.viewport().logical_size().1);
-    let scroller = doc.get_element_by_id("note-scroll");
+    let scroller = crate::platform::scroller_of(doc, id);
     let (shown_top, shown_bottom) = scroller
         .and_then(|s| {
             let r = doc.get_client_bounding_rect(s)?;

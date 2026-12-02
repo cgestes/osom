@@ -974,7 +974,7 @@ pub fn Shell(start: Start) -> Element {
                 div { id: "osom-panes", class: "flex flex-row flex-auto min-h-0 overflow-hidden",
                     inert: (ui.spaces_modal)().then_some(""),
                     Sidebar {}
-                    main { class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
+                    main { id: "osom-main", class: "flex-auto min-w-0 h-full pt-4 px-[26px] pb-8 overflow-y-auto [&>.ui-banner]:mb-3",
                         WindowBanners {}
                         Center {}
                     }

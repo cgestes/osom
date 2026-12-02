@@ -119,7 +119,7 @@ preserves concurrent edits and a recovery window.
 - **Continuous Document Selection & Navigation:**
   - Drag, `Shift+Click`, `Shift+Arrows`, `⌘A`, copy, cut, paste, and arrow keys cross seamlessly across title, headings, prose, blank lines, and tables.
   - `Escape` parks focus on `body-surface`; pressing `Enter`, any arrow key, or typing resumes editing immediately.
-  - Caret scrolling maintains comfortable vertical scroll margin (`scroll_caret`).
+  - Caret scrolling maintains comfortable vertical scroll margin (`scroll_caret`) in the field's nearest scroller (`platform::scroller_of`: an app's pane such as Osom's middle column, a phone's `#note-scroll` less what its bars cover), else the window.
 - **Projection Sync Safety:**
   - `absolute_selection` and `track_field` guard against stale DOM buffers while a projection expansion/collapse (`focus`) is pending, preventing double-event (`pointerup` + `click`) caret drift.
   - `WindowLayout::RedrawRequested` syncs caret expansion on auto-repeating arrows and macOS Cocoa key bindings.

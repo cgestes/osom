@@ -57,6 +57,21 @@ pub fn keep_caret_in_view(doc: &mut Document, id: NodeId) {
     }
 }
 
+/// The nearest ancestor of `id` that scrolls up and down (`overflow-y`
+/// `auto` or `scroll`: an app's pane, the phone's page under its bars), or
+/// none when the window scrolls it.
+pub fn scroller_of(doc: &Document, id: NodeId) -> Option<NodeId> {
+    use style::values::computed::Overflow;
+    let mut at = doc.get_node(id)?.parent;
+    while let Some(node) = at.and_then(|i| doc.get_node(i)) {
+        if node.parent.is_some() && node.primary_styles().is_some_and(|s| matches!(s.clone_overflow_y(), Overflow::Auto | Overflow::Scroll)) {
+            return Some(node.id);
+        }
+        at = node.parent;
+    }
+    None
+}
+
 /// Whether the field under a press already has its caret there. Blitz places
 /// it as soon as a mouse or a finger presses.
 pub fn press_places_caret(_press: &PointerData) -> bool {
