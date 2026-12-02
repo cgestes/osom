@@ -157,16 +157,18 @@ impl SpaceApi {
     /// read at, or absent at.
     pub async fn get_file(&self, path: &str, at: Option<&str>) -> Result<FileRead> {
         let at = at.map(|c| format!("&at={}", encode(c))).unwrap_or_default();
-        let url = self.url(&format!("/file?path={}{at}", encode(path)));
+        // `missing=ok`: a missing file is a 204, which a browser doesn't log
+        // as an error; an older server still answers 404.
+        let url = self.url(&format!("/file?path={}{at}&missing=ok", encode(path)));
         let (http, bearer) = (self.http.clone(), self.bearer()?);
         ws::io(async move {
             let resp = http.get(&url).header("Authorization", bearer).send().await.map_err(|e| e.to_string())?;
             let status = resp.status().as_u16();
             let commit = resp.headers().get("x-commit").and_then(|v| v.to_str().ok()).map(str::to_string);
-            // Only a 404 naming its commit means "no such file": any other
-            // (an undeclared space, an older server) is an error, never an
-            // empty page.
-            if status == 404 && commit.is_some() {
+            // Only a 204 or a 404 naming its commit means "no such file": any
+            // other (an undeclared space, an older server) is an error, never
+            // an empty page.
+            if matches!(status, 204 | 404) && commit.is_some() {
                 return Ok(FileRead { bytes: None, commit });
             }
             let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();

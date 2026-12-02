@@ -315,6 +315,12 @@ async fn a_client_reads_commits_and_catches_up_at_both_addresses() {
         new_head.as_str(),
         "a missing file names its commit"
     );
+    // A client that expects a file may be missing asks for it without an
+    // error (a browser logs every 404).
+    let (s, h, b) = call(&f.app, get_req("/api/spaces/home/file?path=car/missing.md&missing=ok")).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(b.is_empty());
+    assert_eq!(h["x-commit"], new_head.as_str(), "it names its commit too");
     let (s, _, _) = call(&f.app, get_req("/api/spaces/home/file?path=car")).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 

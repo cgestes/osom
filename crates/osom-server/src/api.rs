@@ -109,6 +109,9 @@ pub struct FileQuery {
     pub path: String,
     #[serde(default)]
     pub at: Option<String>,
+    /// `missing=ok`: a missing file answers 204, not 404.
+    #[serde(default)]
+    pub missing: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -709,14 +712,24 @@ pub async fn handle_tree(
 /// `GET /api/spaces/{id}/file?path=<rel>&at=<commit>`: raw bytes, with the
 /// blob (`ETag`) and the commit they were read at (`X-Commit`; HEAD without
 /// `at`). A missing file's 404 carries `X-Commit` too: the commit it is
-/// absent at, so a client can send a new file on it.
+/// absent at, so a client can send a new file on it. With `missing=ok` it is
+/// a 204 instead, for a client that expects it may be missing (a browser
+/// logs every 404 as an error).
 pub async fn handle_file(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<FileQuery>,
 ) -> ApiResult {
     let space = open_space(&state, &id).await?;
-    let file = blocking(move || space.read(&q.path, q.at.as_deref())).await?;
+    let quiet = q.missing.as_deref() == Some("ok");
+    let file = match blocking(move || space.read(&q.path, q.at.as_deref())).await {
+        Err(SpaceError::Absent { commit, .. }) if quiet => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            insert_commit(&mut response, &commit);
+            return Ok(response);
+        }
+        read => read?,
+    };
     let mut response = Response::new(Body::from(file.bytes));
     let h = response.headers_mut();
     h.insert(
