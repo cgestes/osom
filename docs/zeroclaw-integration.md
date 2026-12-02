@@ -1,7 +1,7 @@
 # ZeroClaw integration
 
-Status: 2026-11-29. Everything Osom adds to ZeroClaw lives in this repo. What lives where:
-- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus five commits. `scripts/osom-server-zeroclaw.sh` builds it with our features.
+Status: 2026-12-02. Everything Osom adds to ZeroClaw lives in this repo. What lives where:
+- ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus six commits. `scripts/osom-server-zeroclaw.sh` builds it with our features.
 - The spaces, their committer, `osom-web` and a proxy to ZeroClaw are one binary, `osom-server`, which runs beside ZeroClaw and starts it.
 
 ## What lives where
@@ -26,6 +26,7 @@ The fork's `main` is upstream `master` plus these commits, rebased when upstream
 | Telegram: ask for a group | `channel_room create_room` on Telegram with no parent and one invited user ID sends that user a button that creates a group, with Topics on and the bot as an admin (`request_chat`). The caller may pick the request id (`request_id`); it returns `request:<id>`. The group arrives as `[Shared chat · chat_id <id> · request <id> · title "<title>"]` in the user's chat with the bot (the title last, as a JSON string, so a group's name can't fake the fields), which Osom reads to link the group to the topic it was made for. | It changes the Telegram channel's `create_room` and update parsing. |
 | Telegram: label topic messages | Inbound forum-topic messages start with `[Topic: <name> #<id>]`. | It runs in the Telegram channel's update parsing. |
 | Atomic `file_edit` | `file_edit` writes a synced temp file and renames it, as `file_write` does. Before, a crash or a full disk could leave the file truncated. | `file_edit` is a built-in tool. |
+| Read PDFs | `file_read` returns a PDF as an attachment instead of refusing it. Just before the request goes out, ZeroClaw reads the file in, and Anthropic's API gets it as a `document` block: Claude reads its text and sees its pages, scans and tables included. It is sent with the user turn that read it only, up to 10 MiB a file and 20 MiB a request. A model that can't read PDFs, an Anthropic-compatible endpoint other than `api.anthropic.com` included, gets a note saying so. Token estimates leave the PDF out. A PDF Anthropic refuses (over 600 pages on Opus 5.5, or password-protected) fails that turn; the next message works again. | `file_read`, the provider trait and the Anthropic adapter are ZeroClaw's; upstream dropped PDF reading over a security advisory. |
 
 `main` also holds our ZeroClaw plugins in `plugins/` (`slack-home`, the Slack App Home tab). `scripts/osom-server-zeroclaw.sh` builds a checkout of `main` with our features (its `FEATURES` list), builds and installs those plugins, and runs it under `osom-server`. To move to a newer upstream, rebase `main` in a ZeroClaw checkout (`git rebase upstream/master`). Run `cargo check -p zeroclaw -p zeroclaw-runtime -p zeroclaw-channels -p zeroclaw-tools`, then push with `--force-with-lease`.
 

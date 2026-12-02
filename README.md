@@ -61,7 +61,7 @@ Older versions sometimes paired a device without saving a gateway URL, particula
 
 ## Run the server beside ZeroClaw
 
-`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus five commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)), built with our features by `scripts/osom-server-zeroclaw.sh`. The spaces are no longer part of it. The server is one process:
+`osom-server` runs on the agent's machine, next to ZeroClaw. ZeroClaw is the `main` branch of the fork [cgestes/zeroclaw](https://github.com/cgestes/zeroclaw): upstream plus six commits that have to live inside it ([which and why](docs/zeroclaw-integration.md#zeroclaws-own-commits)), built with our features by `scripts/osom-server-zeroclaw.sh`. The spaces are no longer part of it. The server is one process:
 
 - It serves the spaces at `/api/spaces` ([protocol](docs/spaces-protocol.md)).
 - It commits the agents' edits, as the agent that made them, and pushes when a remote is set.
