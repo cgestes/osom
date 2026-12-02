@@ -10,11 +10,18 @@
 #
 # Usage:
 #   scripts/osom-server-zeroclaw.sh                    # build both, then run
+#   scripts/osom-server-zeroclaw.sh --pull             # pull both checkouts first
 #   scripts/osom-server-zeroclaw.sh --web              # also build osom-web into osom-server
 #   scripts/osom-server-zeroclaw.sh --config FILE      # osom-server's settings
 #   scripts/osom-server-zeroclaw.sh --zeroclaw-src DIR # ZeroClaw checkout to build
 #   scripts/osom-server-zeroclaw.sh --zeroclaw-bin BIN # a zeroclaw binary instead
 #   scripts/osom-server-zeroclaw.sh --build-only       # build and install, don't run
+#
+# --pull runs `git pull --rebase` in this Osom checkout and in the ZeroClaw
+# checkout, then restarts the script from the pulled version. It takes back the
+# connection patches an earlier build left uncommitted in ZeroClaw first; the
+# build applies them again if they are still needed. Other uncommitted changes
+# in either checkout stop the pull.
 #
 # --build-only is for a service manager: it prints the two binaries for the
 # unit to run (osom-server, with ZEROCLAW_BIN set to the ZeroClaw).
@@ -39,6 +46,9 @@ ZEROCLAW_SRC="${ZEROCLAW_SRC:-$HOME/src/osom/zeroclaw}"
 BIN="${ZEROCLAW_BIN:-}"
 WEB=0
 BUILD_ONLY=0
+PULL=0
+# Osom's fixes to older ZeroClaw revisions, applied to the checkout when needed.
+PATCHES=("$ROOT"/scripts/patches/zeroclaw-{config-array-test,telegram-bot-id}.patch)
 
 # Built on top of ZeroClaw's crate defaults: agent-runtime, default-channels
 # (acp-server, webhook, email, telegram, discord, filesystem), acp-bridge,
@@ -121,6 +131,13 @@ FEATURES=(
   # embedded-web            # bundle the dashboard into the binary (needs Node/npm)
 )
 
+# The options without --pull, for the pulled script to run with.
+ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == --pull ]]; then PULL=1; else ARGS+=("$arg"); fi
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --web) WEB=1; shift ;;
@@ -148,6 +165,27 @@ target_dir() {
   cargo metadata --no-deps --format-version 1 |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p'
 }
+
+if [[ "$PULL" -eq 1 ]]; then
+  SRC="${ZEROCLAW_SRC/#\~/$HOME}"
+  if [[ -e "$SRC/.git" ]]; then
+    # A patch that reverses on the files but not on the index is one an
+    # earlier build applied: take it back, before the Osom pull can change
+    # the patch, so the checkout is clean to pull.
+    for patch in "${PATCHES[@]}"; do
+      if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null &&
+        ! git -C "$SRC" apply --reverse --check --cached "$patch" 2>/dev/null; then
+        git -C "$SRC" apply --reverse "$patch"
+      fi
+    done
+    echo "Pulling $SRC ..."
+    git -C "$SRC" pull --rebase
+  fi
+  echo "Pulling $ROOT ..."
+  git -C "$ROOT" pull --rebase
+  # The pull may have changed this script (its FEATURES, its steps).
+  exec "$ROOT/scripts/osom-server-zeroclaw.sh" ${ARGS[@]+"${ARGS[@]}"}
+fi
 
 if [[ ! -f "$CONFIG" ]]; then
   echo "No settings at $CONFIG: osom-server starts with no spaces." >&2
@@ -192,7 +230,7 @@ if [[ -z "$BIN" ]]; then
   # Older fork revisions need these API fixes. Apply only clean patches and
   # recognize fixes already present, including an earlier build from this checkout.
   patches=()
-  for patch in "$ROOT"/scripts/patches/zeroclaw-{config-array-test,telegram-bot-id}.patch; do
+  for patch in "${PATCHES[@]}"; do
     if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null; then
       continue
     fi
