@@ -8,12 +8,17 @@ use super::*;
 use margin_ui::{BarButton, LargeTitle, ListRow, ListSection, NavBar, Sheet, TabBar, TabBarItem};
 
 mod chats;
+mod connection;
 mod note;
 mod settings;
 mod spaces;
 mod today;
 mod topic;
 mod topics;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::ConnectionSetup;
+pub(crate) use connection::{ConnectionSheet, PhoneConnection};
 
 /// How far from the left edge a swipe back starts, and how far it goes.
 const EDGE: f64 = 24.0;

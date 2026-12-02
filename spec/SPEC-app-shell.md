@@ -68,6 +68,7 @@ crates/osom/                       → Main `osom` desktop app crate:
   src/lib.rs                       → Shell root, window state (`Ui`), keyboard shortcuts (⌘O, ⌘⇧F, ⌘L, ⌘[, ⌘]), title bar, sidebar & sync footer
   src/router.rs                    → Where the window is (`Route`: place, tab, open page) and its Back/Forward history
   src/connection.rs                → The gateway and space the window is bound to: switching them, and following the server's list of spaces
+  src/connection_settings.rs       → Connection: the gateway in use, Tailscale discovery, pairing. `view.rs` derives what it shows once; `desk.rs` draws that in the Mac's dialog, `phone/connection.rs` in a phone's sheet
   src/link.rs                      → Links to a place in a space (`/go/…`, `osom://go/…`): parsing, following one, offering the app
   src/tests.rs                     → The window rendered headless: what each part shows and does
   src/live.rs                      → Multi-space backend adapter (replicas, SSE sync, cached transcripts/calendar)
@@ -75,7 +76,7 @@ crates/osom/                       → Main `osom` desktop app crate:
   src/today.rs                     → Active-space Today view (reminders, cached calendar events, recent discussions, shopping rollup)
   src/topic.rs                     → Topic header, facet tabs, Inbox triage, conflict-merge banner
   src/pages.rs                     → Embedded `margin-editor` host + space-scoped `scribe` comments
-  src/phone/                       → The phone's window: tab bar, a back stack per tab, Today, Topics, a topic and its sections, Chats, a chat, Settings
+  src/phone/                       → The phone's window: tab bar, a back stack per tab, Today, Topics, a topic and its sections, Chats, a chat, Settings, Connection
   src/chat.rs                      → Right-hand space/topic Chat pane (streaming, approvals, Stop, offline outbox queue)
   src/search.rs                    → ⌘O quick switcher & ⌘⇧F active-space full-text search overlay
   src/view.rs                      → Shared Workspace / TopicView model

@@ -778,3 +778,35 @@ fn on_a_phone_connection_lists_its_gateway_and_tailnet_as_rows() {
     let sheet = text(&doc, "osom-connection-dialog");
     assert!(sheet.contains("Available on Tailscale") && sheet.contains("Enter a gateway URL manually"), "{sheet}");
 }
+
+#[test]
+fn on_a_phone_forget_says_what_it_does_before_it_forgets_a_gateway() {
+    use crate::connection_settings::{ConnectionActions, UsedGateway};
+    use std::cell::RefCell;
+    thread_local! { static FORGOTTEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) }; }
+    #[component]
+    fn Rows() -> Element {
+        let ignore = use_callback(|_: String| ());
+        let actions = ConnectionActions {
+            test: ignore,
+            copy: use_callback(|_: String| false),
+            unpair: use_callback(|()| ()),
+            rescan: use_callback(|()| ()),
+            select: ignore,
+            switch: ignore,
+            forget: use_callback(|url: String| FORGOTTEN.with(|f| f.borrow_mut().push(url))),
+        };
+        let old = UsedGateway { url: "https://old.tail0.ts.net:8444".into(), name: "old :8444".into(), paired: true, silent: true };
+        rsx! { connection::UsedBefore { rows: vec![old], actions } }
+    }
+    let mut doc = margin_editor::testing::open(VirtualDom::new(Rows));
+    assert!(text(&doc, "osom-used-before").contains("Paired · not answering"));
+    tap(&mut doc, "osom-used-before-0-forget");
+    let question = text(&doc, "osom-forget-question");
+    assert!(question.contains("Forget old :8444? This removes its pairing from this"), "{question}");
+    assert!(!has(&doc, "osom-used-before-0-forget"), "the row waits for the answer");
+    assert!(FORGOTTEN.with(|f| f.borrow().is_empty()), "nothing forgotten before the answer");
+    tap(&mut doc, "osom-forget-confirm");
+    assert_eq!(FORGOTTEN.with(|f| f.borrow().clone()), ["https://old.tail0.ts.net:8444"]);
+    assert!(!has(&doc, "osom-forget-question"));
+}
