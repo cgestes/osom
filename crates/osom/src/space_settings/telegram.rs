@@ -256,7 +256,7 @@ fn StartTap(
     let status = match state() {
         Some(TelegramClaim::Expired) => Err("This Start link expired.".to_string()),
         Some(TelegramClaim::Failed { message }) => Err(message),
-        Some(TelegramClaim::Waiting { expires_in, .. }) => Ok(format!("Waiting for Start · the link works for about {} more min", expires_in.div_ceil(60))),
+        Some(TelegramClaim::Waiting { expires_in, .. }) => Ok(format!("Waiting for Start · the link works for {}", works_for(expires_in))),
         _ => Ok("Waiting for Start…".to_string()),
     };
     rsx! {
@@ -272,13 +272,7 @@ fn StartTap(
             }
         }
         Rows { CopyLine { label: "Or copy the link to another device", value: link.clone() } }
-        match status {
-            Ok(waiting) => rsx! { div { id: "telegram-start-status", role: "status", class: "type-hint text-muted", "{waiting}" } },
-            Err(problem) => rsx! {
-                Banner { id: "telegram-start-status", text: problem, tone: Tone::Warn,
-                    actions: rsx! { Button { label: "Get a new Start link", text: "New link", onclick: move |_| onrenew.call(()) } } }
-            },
-        }
+        LinkStatus { id: "telegram-start-status", status, renew: "Get a new Start link", onrenew }
         Banner { text: "Whoever taps Start first with this link can chat with the space. Open it yourself; don't forward it.", tone: Tone::Neutral }
     }
 }
@@ -291,9 +285,23 @@ fn works_for(seconds: u64) -> String {
     }
 }
 
+/// Where a one-time link stands: a status line while it waits, or what went
+/// wrong, with a button for a new link.
+#[component]
+fn LinkStatus(id: &'static str, status: Result<String, String>, renew: &'static str, onrenew: EventHandler<()>) -> Element {
+    match status {
+        Ok(waiting) => rsx! { div { id, role: "status", class: "type-hint text-muted", "{waiting}" } },
+        Err(problem) => rsx! {
+            Banner { id, text: problem, tone: Tone::Warn,
+                actions: rsx! { Button { label: renew, text: "New link", onclick: move |_| onrenew.call(()) } } }
+        },
+    }
+}
+
 /// A one-time invite link to `bot`, which ZeroClaw already runs, to send to
 /// the person to add. The gateway makes it when this opens, then says when
-/// someone used it. Closing this leaves the link working.
+/// someone used it: every 2 s for a minute, then every 15 s. Closing this
+/// leaves the link working.
 #[component]
 fn InviteLink(
     gateway: Signal<Option<Live>>,
@@ -322,20 +330,23 @@ fn InviteLink(
                     return;
                 }
             };
+            state.set(Some(TelegramClaim::Waiting { link: invite.link.clone(), expires_in: invite.expires_in }));
             made.set(Some(Ok(invite.clone())));
-            loop {
-                hub::pause(std::time::Duration::from_secs(2)).await;
+            for polls in 0u32.. {
+                hub::pause(std::time::Duration::from_secs(if polls < 30 { 2 } else { 15 })).await;
                 let Some(live) = gateway.peek().clone() else { continue };
                 match live.zc.telegram_invite(&id, &invite.id).await {
                     Ok(TelegramClaim::Connected { person, username, .. }) => {
                         onjoined.call((person, username));
                         break;
                     }
-                    Ok(TelegramClaim::Expired) => {
-                        state.set(Some(TelegramClaim::Expired));
-                        break;
+                    Ok(claim) => {
+                        let expired = claim == TelegramClaim::Expired;
+                        state.set(Some(claim));
+                        if expired {
+                            break;
+                        }
                     }
-                    Ok(other) => state.set(Some(other)),
                     Err(_) => {}
                 }
             }
@@ -350,9 +361,8 @@ fn InviteLink(
         Some(Ok(invite)) => invite,
     };
     let status = match state() {
-        Some(TelegramClaim::Expired) => Err("This link expired or was cancelled.".to_string()),
         Some(TelegramClaim::Waiting { expires_in, .. }) => Ok(format!("Waiting for them to open it · the link works for {}", works_for(expires_in))),
-        _ => Ok(format!("Waiting for them to open it · the link works for {}", works_for(invite.expires_in))),
+        _ => Err("This link expired or was cancelled.".to_string()),
     };
     let cancel = {
         let (id, invite) = (space_id.clone(), invite.id.clone());
@@ -372,13 +382,7 @@ fn InviteLink(
             QrCode { text: invite.link.clone(), label: "QR code with the invite link", size: 128 }
             span { class: "type-hint text-muted", "With them? They can scan this with their phone’s camera." }
         }
-        match status {
-            Ok(waiting) => rsx! { div { id: "telegram-invite-status", role: "status", class: "type-hint text-muted", "{waiting}" } },
-            Err(problem) => rsx! {
-                Banner { id: "telegram-invite-status", text: problem, tone: Tone::Warn,
-                    actions: rsx! { Button { label: "Make a new invite link", text: "New link", onclick: move |_| onrenew.call(()) } } }
-            },
-        }
+        LinkStatus { id: "telegram-invite-status", status, renew: "Make a new invite link", onrenew }
         Banner { text: "The link works once: whoever opens it first can chat with the space. Send it only to the person you are adding. It keeps working after you close this, for a day.", tone: Tone::Neutral,
             actions: rsx! { Button { id: "telegram-cancel-invite", label: "Cancel the invite link", text: "Cancel link", variant: Variant::Ghost, onclick: cancel } } }
     }
