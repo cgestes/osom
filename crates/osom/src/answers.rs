@@ -334,26 +334,52 @@ pub(super) fn open(ui: Ui, c: &Convo) {
 
 impl Ui {
     /// Show conversation `session` of the space shown.
-    fn show_conversation(mut self, session: &str) {
+    fn show_conversation(self, session: &str) {
+        if model::origin(session) == model::Origin::General {
+            self.open_general_chat();
+            return;
+        }
+        let topic = self.ws.peek().as_ref().and_then(|w| w.find_by_session(session).map(|t| t.id.clone()));
+        if let Some(id) = topic {
+            self.open_topic_chat(&id);
+        }
+    }
+
+    /// Open the space's general conversation: on a phone full screen, on
+    /// its Chat tab; elsewhere in the chat panel.
+    pub(super) fn open_general_chat(mut self) {
+        let session = self.general_session();
         if *self.phone.peek() {
             if self.phone_tab() != PhoneTab::Chat {
                 self.select_tab(PhoneTab::Chat);
             }
-            if *self.pane.peek() != Pane::Chat(session.to_string()) {
-                self.navigate(Route { pane: Pane::Chat(session.to_string()), ..PhoneTab::Chat.root() });
+            if *self.pane.peek() != Pane::Chat(session.clone()) {
+                self.navigate(Route { pane: Pane::Chat(session), ..PhoneTab::Chat.root() });
             }
             return;
         }
         if !*self.chat_open.peek() {
             self.toggle_chat();
         }
-        if model::origin(session) == model::Origin::General {
-            self.chat_scope.set(ChatScope::General);
+        self.chat_scope.set(ChatScope::General);
+    }
+
+    /// Open topic `id`'s conversation: on a phone full screen over the
+    /// topic, back leading to it; elsewhere in the chat panel beside it.
+    pub(super) fn open_topic_chat(mut self, id: &str) {
+        let place = Place::Topic(id.to_string());
+        if *self.phone.peek() {
+            self.navigate(Route { pane: Pane::Chat(self.topic_session(id)), ..Route::of(place) });
             return;
         }
-        let topic = self.ws.peek().as_ref().and_then(|w| w.find_by_session(session).map(|t| t.id.clone()));
-        if let Some(id) = topic {
-            self.go(Place::Topic(id));
+        if !*self.chat_open.peek() {
+            self.toggle_chat();
+        }
+        // At the topic already, whichever of its tabs shows: its chat only.
+        if *self.place.peek() == place {
+            self.chat_scope.set(ChatScope::Context);
+        } else {
+            self.go(place);
         }
     }
 }

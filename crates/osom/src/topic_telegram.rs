@@ -76,12 +76,7 @@ pub(super) async fn ask_for_group(mut ui: Ui, space: &hub::Space, id: &str, titl
     let text = model::group_ask(title, &format!("{id}/README.md"), dm, request);
     ui.queued_ask.set(Some(QueuedAsk { session, text }));
     // The agent may ask before it runs the bot's tool.
-    ui.chat_open.set(true);
-    ui.chat_scope.set(ChatScope::Context);
-    let place = Place::Topic(id.to_string());
-    if *ui.place.peek() != place {
-        ui.go(place);
-    }
+    ui.open_topic_chat(id);
     Ok(())
 }
 

@@ -97,8 +97,7 @@ fn ConversationRow(conversation: Conversation) -> Element {
         Open::Topic { id, icon, hue } => (
             rsx! { Tile { icon, hue } },
             EventHandler::new(move |()| {
-                let session = ui.topic_session(&id);
-                ui.navigate(Route { pane: Pane::Chat(session), ..Route::of(Place::Topic(id.clone())) });
+                ui.open_topic_chat(&id);
             }),
         ),
         Open::Thread { key, source } => {

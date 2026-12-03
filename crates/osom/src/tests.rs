@@ -1670,3 +1670,21 @@ fn a_test_window_keeps_its_settings_apart_from_this_macs() {
     assert!(!hub::config_dir().starts_with(home.join(".config")), "{}", hub::config_dir().display());
     assert!(!Endpoints::path().starts_with(home.join(".config")), "{}", Endpoints::path().display());
 }
+
+/// On a Mac a topic's conversation opens in the chat panel beside the
+/// topic, which stays on the tab it shows.
+#[test]
+fn a_topics_chat_opens_beside_the_topic_on_its_tab() {
+    use crate::test_support::{in_app, window_showing};
+    let ws = Workspace { topics: vec![TopicView { id: "car".into(), title: "Mazda".into(), ..Default::default() }], ..Default::default() };
+    let doc = window_showing(Start::new(Some("car"), Some("notes"), None), (1320, 860), ws);
+    in_app(&doc, |mut ui| {
+        ui.chat_open.set(false);
+        ui.chat_scope.set(ChatScope::General);
+        ui.open_topic_chat("car");
+        assert!(*ui.chat_open.peek());
+        assert_eq!(*ui.chat_scope.peek(), ChatScope::Context);
+        assert_eq!(ui.route(), Route { tab: Tab::Notes, ..Route::of(Place::Topic("car".into())) }, "still on its Notes");
+        assert_eq!(ui.session(), ui.topic_session("car"));
+    });
+}

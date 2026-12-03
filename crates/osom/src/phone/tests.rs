@@ -1042,3 +1042,19 @@ fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
     settle(&mut doc, Duration::from_secs(5), |doc| !has(doc, "osom-notice-0"));
     assert!(!has(&doc, "osom-notice-0"), "seen");
 }
+
+/// A topic's conversation opens the same way from anywhere: on a phone full
+/// screen over the topic (the Telegram group asked for, a banner's Open, the
+/// list of chats), back leading to the topic.
+#[test]
+fn a_topics_chat_opens_over_the_topic() {
+    use crate::test_support::in_app;
+    let mut doc = phone((390, 844), 1.0);
+    in_app(&doc, |ui| ui.open_topic_chat("car"));
+    render(&mut doc);
+    assert_eq!(route(&doc), Route { pane: Pane::Chat(model::chat_session("", "car")), ..Route::of(Place::Topic("car".into())) });
+    assert!(has(&doc, "osom-chat-scroll"), "the conversation, full screen");
+    in_app(&doc, |ui| ui.back());
+    render(&mut doc);
+    assert_eq!(route(&doc), Route::of(Place::Today), "back where it was asked from");
+}
