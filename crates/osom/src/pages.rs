@@ -455,11 +455,7 @@ mod tests {
         doc.vdom.in_scope(ScopeId::APP, || {
             let mut ui = consume_context::<Ui>();
             ui.error.set(None);
-            ui.live.set(Some(Live {
-                endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-                space: Some(space.clone()),
-                zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
-            }));
+            ui.live.set(Some(Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(space.clone()), Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
             ui.start_sync.call(Some(("test".into(), space.clone())));
             ui.refresh.call(());
         });

@@ -807,11 +807,7 @@ mod tests {
         let url = gateway.url.clone();
         let mut doc = open(VirtualDom::new_with_props(
             move |url: String| {
-                let gateway = use_signal(|| Some(Live {
-                    endpoints: Endpoints::new("family", &url, "family"),
-                    space: None,
-                    zc: Arc::new(hub::ZeroClaw::new(&url, Some("device-a".into()))),
-                }));
+                let gateway = use_signal(|| Some(Live::of(Endpoints::new("family", &url, "family"), None, Arc::new(hub::ZeroClaw::new(&url, Some("device-a".into()))))));
                 let busy = use_signal(|| false);
                 let space = SpaceInfo { id: "family".into(), title: "Family".into(), enabled: true, ..Default::default() };
                 let bot = super::super::test_bot(1, &["4242"]);

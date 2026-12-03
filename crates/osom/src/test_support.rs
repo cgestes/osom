@@ -69,26 +69,35 @@ pub(crate) const KEPT: &str = r#"{"messages":[{"role":"user","content":"When is 
 
 /// An agent that starts to answer ("Let me look. "), asks to run a tool when
 /// `asks`, and finishes ("Let me look. In June.") once `go` is sent; until
-/// then it holds the answer open. `decided` is what the window answered.
+/// then it holds the answer open. `decided` is what the window answered,
+/// `stopped` the sessions it was asked to stop.
 pub(crate) struct Held {
     asks: bool,
     go: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     decided: std::sync::Mutex<Option<bool>>,
+    stopped: std::sync::Mutex<Vec<String>>,
 }
 
 impl Held {
-    /// The agent, answering the chats of this thread's windows, and what
-    /// lets it finish.
+    /// The agent, and what lets it finish. A `Live` answers through it with
+    /// `answered_by`.
     pub(crate) fn answering(asks: bool) -> (Arc<Self>, tokio::sync::oneshot::Sender<()>) {
         let (go, held) = tokio::sync::oneshot::channel();
-        let agent = Arc::new(Self { asks, go: std::sync::Mutex::new(Some(held)), decided: Default::default() });
-        crate::live::answer_with(agent.clone());
-        (agent, go)
+        (Arc::new(Self { asks, go: std::sync::Mutex::new(Some(held)), decided: Default::default(), stopped: Default::default() }), go)
     }
 
     pub(crate) fn decided(&self) -> Option<bool> {
         *self.decided.lock().unwrap()
     }
+
+    pub(crate) fn stopped(&self) -> Vec<String> {
+        self.stopped.lock().unwrap().clone()
+    }
+}
+
+/// `live`, its chats answered by `agent`.
+pub(crate) fn answered_by(live: Live, agent: &Arc<Held>) -> Live {
+    Live { agent: agent.clone(), ..live }
 }
 
 impl hub::AgentChat for Held {
@@ -113,6 +122,11 @@ impl hub::AgentChat for Held {
             on(ChatEvent::Done("Let me look. In June.".into()));
         })
     }
+
+    fn stop(self: Arc<Self>, session: &str) -> hub::ChatFuture<Result<(), String>> {
+        self.stopped.lock().unwrap().push(session.to_string());
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// What a working gateway answers when the window asks whether it can be
@@ -133,7 +147,7 @@ pub(crate) fn live_space(dir: &std::path::Path, url: &str, id: &str) -> Live {
     let copy = dir.join(id);
     std::fs::create_dir_all(&copy).unwrap();
     let space = hub::Space::with(Replica::open(&copy, "Osom (test)").unwrap(), SpaceApi::new(url, id, None));
-    Live { endpoints: Endpoints::new(id, url, id), space: Some(space), zc: Arc::new(hub::ZeroClaw::new(url, Some("tok".into()))) }
+    Live::of(Endpoints::new(id, url, id), Some(space), Arc::new(hub::ZeroClaw::new(url, Some("tok".into()))))
 }
 
 /// A key pressed with `modifiers`, `code` being where it is on the keyboard,

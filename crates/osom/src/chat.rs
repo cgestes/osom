@@ -895,7 +895,7 @@ mod tests {
             ui.start_sync.call(None);
             ui.sync.set(hub::Status::default());
             let endpoints = Endpoints::new("", &server.url, "family");
-            ui.live.set(Some(Live { zc: Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into()))), space: None, endpoints }));
+            ui.live.set(Some(Live::of(endpoints, None, Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into()))))));
             send(ui, "When is the MOT?".into());
         });
         let waiting = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().outbox.peek().waiting().len());

@@ -67,7 +67,9 @@ pub(super) struct Answer {
     pub stage: Stage,
     reply: ApprovalReply,
     cancel: watch::Sender<bool>,
-    live: Live,
+    /// Who answers, to stop it, and the space it answers in.
+    agent: Arc<dyn hub::AgentChat>,
+    endpoints: Endpoints,
 }
 
 impl Answer {
@@ -141,7 +143,17 @@ pub(super) fn start(mut ui: Ui, live: Live, convo: Convo, ask: Ask, asked: ChatL
     let undelivered_ask = ask.clone();
     let (mut events, reply) = turn_with_approval(live.agent(), ask);
     let (cancel, mut cancelled) = watch::channel(false);
-    let answer = Answer { space_title: ui.active_space_title(), title, asked, line: ChatLine::default(), stage: Stage::Writing, reply, cancel, live: live.clone() };
+    let answer = Answer {
+        space_title: ui.active_space_title(),
+        title,
+        asked,
+        line: ChatLine::default(),
+        stage: Stage::Writing,
+        reply,
+        cancel,
+        agent: live.agent(),
+        endpoints: live.endpoints.clone(),
+    };
     ui.answers.write().insert(convo.clone(), answer);
     // The window's task, not the chat's: the answer must land wherever the
     // window has gone meanwhile.
@@ -234,15 +246,15 @@ pub(super) fn decide(mut ui: Ui, c: &Convo, yes: bool) {
 /// Stop the answer in conversation `c`: the agent stops on the server, and
 /// what had come in stays. A tool it asked to run is refused.
 pub(super) fn stop(ui: Ui, c: &Convo) {
-    let live = {
+    let agent = {
         let answers = ui.answers.peek();
         let Some(a) = answers.get(c) else { return };
         a.hang_up();
-        a.live.clone()
+        a.agent.clone()
     };
-    let (key, c) = (model::session_key(&c.session), c.clone());
+    let c = c.clone();
     spawn_forever(async move {
-        if let Err(e) = live.zc.abort(&key).await
+        if let Err(e) = agent.stop(&c.session).await
             && ui.chat_convo().as_ref() == Some(&c)
         {
             let mut chat = ui.chat;
@@ -255,7 +267,7 @@ pub(super) fn stop(ui: Ui, c: &Convo) {
 /// has left: each stops listening, a tool it asked to run refused.
 pub(super) fn let_go_of_others(mut ui: Ui, gateway: &str) {
     ui.answers.write().retain(|_, a| {
-        let ours = a.live.endpoints.zeroclaw == gateway;
+        let ours = a.endpoints.zeroclaw == gateway;
         if !ours {
             a.hang_up();
         }
@@ -312,7 +324,7 @@ pub(super) fn use_space_words(ui: Ui) -> Memo<BTreeMap<String, String>> {
 /// a phone full screen, elsewhere in the chat panel.
 pub(super) fn open(ui: Ui, c: &Convo) {
     if ui.shown_space().as_ref() != Some(&c.space) {
-        let Some(a) = ui.answers.peek().get(c).map(|a| a.live.endpoints.clone()) else { return };
+        let Some(a) = ui.answers.peek().get(c).map(|a| a.endpoints.clone()) else { return };
         let known = ui.spaces.peek().iter().find(|s| ui.space_key_of(s).as_ref() == Some(&c.space)).cloned();
         let space = known.unwrap_or_else(|| hub::SpaceInfo { id: a.space, agent: a.agent, enabled: true, ..Default::default() });
         ui.switch_space(space);
@@ -406,9 +418,8 @@ pub(super) fn Notices() -> Element {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::test_support::{Held, KEPT, healthy, in_app, live_space, serve, window_showing};
+    use crate::test_support::{Held, KEPT, answered_by, healthy, in_app, live_space, serve, window_showing};
     use margin_editor::testing::{render, settle, tap, text};
-    use std::sync::Mutex;
 
     fn stage(doc: &dioxus_native::DioxusDocument, live: &Live) -> Option<Stage> {
         in_app(doc, |ui| ui.answers.peek().get(&Convo::of(live, &model::general_chat("family"))).map(|a| a.stage.clone()))
@@ -420,9 +431,9 @@ mod tests {
             ("GET", "/api/sessions/gw_osom.family.general/messages") => ("200 OK", KEPT),
             _ => healthy(target),
         });
-        let (_agent, go) = Held::answering(false);
+        let (agent, go) = Held::answering(false);
         let tmp = tempfile::tempdir().unwrap();
-        let family = live_space(tmp.path(), &server.url, "family");
+        let family = answered_by(live_space(tmp.path(), &server.url, "family"), &agent);
         let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
         in_app(&doc, |mut ui| ui.live.set(Some(family.clone())));
         render(&mut doc);
@@ -468,29 +479,20 @@ mod tests {
 
     #[test]
     fn stop_stops_the_agent_and_keeps_what_it_wrote() {
-        let aborted = Arc::new(Mutex::new(Vec::new()));
-        let server = serve({
-            let aborted = aborted.clone();
-            move |method, target, _| {
-                if method == "POST" {
-                    aborted.lock().unwrap().push(target.to_string());
-                    return ("200 OK", r#"{"status":"aborted"}"#);
-                }
-                healthy(target)
-            }
-        });
-        let (_agent, _go) = Held::answering(false);
+        let server = serve(|_, target, _| healthy(target));
+        let (agent, _go) = Held::answering(false);
         let tmp = tempfile::tempdir().unwrap();
-        let family = live_space(tmp.path(), &server.url, "family");
+        let family = answered_by(live_space(tmp.path(), &server.url, "family"), &agent);
         let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
         in_app(&doc, |mut ui| ui.live.set(Some(family.clone())));
         render(&mut doc);
         in_app(&doc, |ui| send(ui, "When is the MOT?".into()));
         settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat").contains("Let me look."));
 
+        // Stop asks the agent to stop (ZeroClaw: `POST …/abort`, osom-hub's tests).
         tap(&mut doc, "osom-chat-send");
-        settle(&mut doc, Duration::from_secs(5), |_| !aborted.lock().unwrap().is_empty());
-        assert_eq!(*aborted.lock().unwrap(), ["/api/sessions/gw_osom.family.general/abort"]);
+        settle(&mut doc, Duration::from_secs(5), |_| !agent.stopped().is_empty());
+        assert_eq!(agent.stopped(), ["osom.family.general"]);
         assert_eq!(stage(&doc, &family), None);
         let last = in_app(&doc, |ui| ui.chat.peek().lines.last().cloned()).unwrap();
         assert!(!last.from_user && last.text == "Let me look.", "{last:?}");

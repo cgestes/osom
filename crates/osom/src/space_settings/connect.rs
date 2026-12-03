@@ -161,11 +161,7 @@ mod tests {
     #[component]
     fn Host(url: String) -> Element {
         let gateway = use_signal(|| {
-            Some(Live {
-                endpoints: hub::Endpoints::new("", &url, ""),
-                space: None,
-                zc: Arc::new(hub::ZeroClaw::new(&url, Some("test-token".into()))),
-            })
+            Some(Live::of(hub::Endpoints::new("", &url, ""), None, Arc::new(hub::ZeroClaw::new(&url, Some("test-token".into())))))
         });
         let busy = use_signal(|| false);
         let space = SpaceInfo { id: "family".into(), agent: "family".into(), enabled: true, ..Default::default() };

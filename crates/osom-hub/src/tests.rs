@@ -430,3 +430,37 @@ fn a_write_or_a_delete_tells_the_listener_which_file_but_a_comment_file_does_not
     // The sync can't reach the server: it pulls nothing.
     assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
 }
+
+/// Stopping ZeroClaw's turn asks the gateway to abort it: hanging up the
+/// chat's socket would leave the turn running.
+#[test]
+fn stopping_a_turn_aborts_it_on_the_gateway() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let (mut request, mut auth) = (String::new(), String::new());
+        reader.read_line(&mut request).unwrap();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+            if line.to_ascii_lowercase().starts_with("authorization:") {
+                auth = line.trim().to_string();
+            }
+        }
+        let reply = r#"{"status":"aborted"}"#;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        (request, auth)
+    });
+    let zc: Arc<dyn AgentChat> = Arc::new(ZeroClaw::new(&format!("http://{addr}"), Some("tok".into())));
+    assert_eq!(block_on(zc.stop("osom.family.general")), Ok(()));
+    let (request, auth) = server.join().unwrap();
+    assert!(request.starts_with("POST /api/sessions/osom.family.general/abort "), "{request}");
+    assert_eq!(auth.to_ascii_lowercase(), "authorization: bearer tok");
+}

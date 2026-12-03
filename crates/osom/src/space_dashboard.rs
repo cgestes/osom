@@ -628,11 +628,7 @@ mod tests {
             ui.start_sync.call(None);
             ui.sync.set(hub::Status::default());
             ui.error.set(None);
-            ui.live.set(Some(Live {
-                endpoints: Endpoints { comment_agent: "scribe_family".into(), ..Endpoints::new("home", url, "family") },
-                space: None,
-                zc: Arc::new(hub::ZeroClaw::new(url, Some("test-token".into()))),
-            }));
+            ui.live.set(Some(Live::of(Endpoints { comment_agent: "scribe_family".into(), ..Endpoints::new("home", url, "family") }, None, Arc::new(hub::ZeroClaw::new(url, Some("test-token".into()))))));
         });
         // The window reads the space when it opens: with no copy of it here,
         // it shows none. Let it, before showing the workspace below.

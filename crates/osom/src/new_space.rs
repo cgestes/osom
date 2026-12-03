@@ -784,11 +784,7 @@ mod tests {
     #[component]
     fn Host(url: String, spaces: Vec<SpaceInfo>, log: Log) -> Element {
         let gateway = use_signal(|| {
-            (!url.is_empty()).then(|| Live {
-                endpoints: hub::Endpoints::new("", &url, ""),
-                space: None,
-                zc: Arc::new(hub::ZeroClaw::new(&url, Some("test-token".into()))),
-            })
+            (!url.is_empty()).then(|| Live::of(hub::Endpoints::new("", &url, ""), None, Arc::new(hub::ZeroClaw::new(&url, Some("test-token".into())))))
         });
         let spaces = use_signal(|| spaces.clone());
         let busy = use_signal(|| false);

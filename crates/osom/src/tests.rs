@@ -1638,11 +1638,7 @@ fn a_space_named_in_another_case_keeps_the_steps() {
     use margin_editor::testing::render;
 
     let mut doc = test_support::window_showing(Start::new(None, None, None), (1320, 860), two_topics());
-    let live = |space: &str| Live {
-        endpoints: Endpoints::new(space, "http://127.0.0.1:1", "test"),
-        space: None,
-        zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
-    };
+    let live = |space: &str| Live::of(Endpoints::new(space, "http://127.0.0.1:1", "test"), None, Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)));
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
         ui.live.set(Some(live("family")));

@@ -40,11 +40,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &'static str) -> (temp
     let url = &server.url;
     let replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
     let api = SpaceApi::new(url, "home", Some("test-token".into()));
-    let live = Live {
-        endpoints: Endpoints::new("home", url, "test"),
-        space: Some(Space::with(replica, api)),
-        zc: Arc::new(ZeroClaw::new(url, None)),
-    };
+    let live = Live::of(Endpoints::new("home", url, "test"), Some(Space::with(replica, api)), Arc::new(ZeroClaw::new(url, None)));
     let synced = osom_hub::block_on(live.space.as_ref().unwrap().sync()).unwrap();
     // The gateway is gone once the copy is synced.
     drop(server);
@@ -68,11 +64,7 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
 
     // Now completely offline: reloading from the same replica directory succeeds with zero network.
     let offline_replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
-    let offline_live = Live {
-        endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-        space: Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))),
-        zc: Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)),
-    };
+    let offline_live = Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))), Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)));
     let offline = osom_hub::block_on(load(&offline_live, None, &Snapshot::default())).expect("offline boot from replica");
     assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 2);
     // An edit of the space reloads only the space, with the conversations it had.

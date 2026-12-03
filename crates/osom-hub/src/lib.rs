@@ -1032,6 +1032,13 @@ impl ZeroClaw {
 }
 
 impl AgentChat for ZeroClaw {
+    /// `POST /api/sessions/{id}/abort`, which also stops a turn whose
+    /// viewer has gone.
+    fn stop(self: Arc<Self>, session: &str) -> ChatFuture<Result<()>> {
+        let session = session.to_string();
+        Box::pin(async move { self.abort(&session).await })
+    }
+
     fn chat(
         self: Arc<Self>,
         ask: Ask,

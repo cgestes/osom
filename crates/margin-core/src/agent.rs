@@ -62,6 +62,15 @@ pub trait AgentChat: Send + Sync {
     fn inline(&self) -> bool {
         false
     }
+
+    /// Stop the turn the agent runs in `session`, on its side too: a
+    /// listener that stops listening (`on` returning `false`) only hangs up,
+    /// and an agent such as ZeroClaw lets a turn whose viewer left run to
+    /// its end. A stand-in has nothing more to stop.
+    fn stop(self: Arc<Self>, session: &str) -> ChatFuture<Result<(), String>> {
+        let _ = session;
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// A stand-in agent that answers every turn with the text `reply` builds,

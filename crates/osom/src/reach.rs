@@ -456,7 +456,7 @@ mod tests {
             ui.start_sync.call(None);
             ui.sync.set(hub::Status::default());
             let endpoints = Endpoints::new("", url, "");
-            ui.live.set(Some(Live { zc: Arc::new(hub::ZeroClaw::new(url, Some("tok".into()))), space: None, endpoints }));
+            ui.live.set(Some(Live::of(endpoints, None, Arc::new(hub::ZeroClaw::new(url, Some("tok".into()))))));
             ui.error.set(Some(error.into()));
             ui.suspect();
         });

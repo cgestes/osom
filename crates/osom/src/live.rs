@@ -19,6 +19,8 @@ pub(super) struct Live {
     pub endpoints: Endpoints,
     pub space: Option<Space>,
     pub zc: Arc<ZeroClaw>,
+    /// Who answers its chats: the gateway's agent, or in a test a stand-in.
+    pub agent: Arc<dyn AgentChat>,
 }
 
 impl Live {
@@ -29,20 +31,18 @@ impl Live {
         } else {
             Some(Space::open(&endpoints)?)
         };
-        Ok(Self {
-            zc: Arc::new(endpoints.zeroclaw()),
-            space,
-            endpoints,
-        })
+        let zc = Arc::new(endpoints.zeroclaw());
+        Ok(Self::of(endpoints, space, zc))
+    }
+
+    /// `space` of the gateway `zc`, whose agent answers its chats.
+    pub fn of(endpoints: Endpoints, space: Option<Space>, zc: Arc<ZeroClaw>) -> Self {
+        Self { agent: zc.clone(), endpoints, space, zc }
     }
 
     /// Who answers the topic chat.
     pub fn agent(&self) -> Arc<dyn AgentChat> {
-        #[cfg(test)]
-        if let Some(agent) = TEST_AGENT.with_borrow(Clone::clone) {
-            return agent;
-        }
-        self.zc.clone()
+        self.agent.clone()
     }
 
     /// The topic chat's agent alias.
@@ -54,18 +54,6 @@ impl Live {
     pub fn paired(&self) -> bool {
         self.zc.paired()
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_AGENT: std::cell::RefCell<Option<Arc<dyn AgentChat>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// In a test, `agent` answers the chats of the windows on this thread in
-/// place of ZeroClaw, which a test can't hold mid-answer.
-#[cfg(test)]
-pub(super) fn answer_with(agent: Arc<dyn AgentChat>) {
-    TEST_AGENT.with_borrow_mut(|a| *a = Some(agent));
 }
 
 /// Which space `endpoints` shows, whatever the case of its id: one gateway's

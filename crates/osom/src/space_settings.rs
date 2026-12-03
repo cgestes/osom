@@ -636,7 +636,7 @@ mod tests {
             ui.start_sync.call(None);
             ui.sync.set(hub::Status::default());
             let zc = Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into())));
-            ui.live.set(Some(Live { endpoints: Endpoints::new("", &server.url, ""), space: None, zc }));
+            ui.live.set(Some(Live::of(Endpoints::new("", &server.url, ""), None, zc)));
             ui.spaces.set(family.clone());
             ui.spaces_modal.set(true);
         });

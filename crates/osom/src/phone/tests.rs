@@ -248,7 +248,7 @@ fn a_reply_still_frees_the_chat_after_stepping_back_from_it() {
     let mut doc = phone((390, 844), 1.0);
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
-        ui.live.set(Some(Live { endpoints: Endpoints::new("home", &agent, "test"), space: None, zc: Arc::new(hub::ZeroClaw::new(&agent, Some("token".into()))) }));
+        ui.live.set(Some(Live::of(Endpoints::new("home", &agent, "test"), None, Arc::new(hub::ZeroClaw::new(&agent, Some("token".into()))))));
     });
     render(&mut doc);
     tap(&mut doc, "phone-tab-chat");
@@ -313,7 +313,7 @@ fn settings_offer_to_pair_the_device_they_run_on() {
     let mut doc = phone((390, 844), 1.0);
     doc.vdom.in_scope(ScopeId::APP, || {
         let agent = "http://127.0.0.1:9";
-        consume_context::<Ui>().live.set(Some(Live { endpoints: Endpoints::new("home", agent, "test"), space: None, zc: Arc::new(hub::ZeroClaw::new(agent, None)) }));
+        consume_context::<Ui>().live.set(Some(Live::of(Endpoints::new("home", agent, "test"), None, Arc::new(hub::ZeroClaw::new(agent, None)))));
     });
     render(&mut doc);
     tap(&mut doc, "phone-settings");
@@ -448,11 +448,7 @@ fn phone_page_shots() {
     let mut doc = phone((780, 1688), 2.0);
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
-        ui.live.set(Some(Live {
-            endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-            space: Some(space.clone()),
-            zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
-        }));
+        ui.live.set(Some(Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(space.clone()), Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
         ui.go(Place::Topic("car".into()));
         ui.open(Pane::Doc("car/README.md".into()));
     });
@@ -582,7 +578,7 @@ fn the_space_shown_is_the_current_one_whatever_the_case_of_its_id() {
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
         // The Mac's copy keeps "Family"; the server lists "family".
-        ui.live.set(Some(Live { endpoints: Endpoints::new("Family", "http://127.0.0.1:1", "test"), space: None, zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.live.set(Some(Live::of(Endpoints::new("Family", "http://127.0.0.1:1", "test"), None, Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
         ui.open_spaces();
     });
     // The window reads the gateway's list as it opens; the server's comes after.
@@ -639,11 +635,7 @@ fn phone_page(text: &str, path: &str) -> (DioxusDocument, tempfile::TempDir) {
     let mut doc = phone((390, 844), 1.0);
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
-        ui.live.set(Some(Live {
-            endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"),
-            space: Some(space.clone()),
-            zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
-        }));
+        ui.live.set(Some(Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(space.clone()), Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
         ui.go(Place::Topic("car".into()));
         ui.open(Pane::Doc(path.into()));
     });
@@ -797,7 +789,7 @@ fn typing_at_the_end_of_a_long_page_on_a_mac_keeps_the_caret_in_view() {
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
         ui.phone.set(false);
-        ui.live.set(Some(Live { endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"), space: Some(space.clone()), zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.live.set(Some(Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(space.clone()), Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
         ui.go(Place::Topic("car".into()));
         ui.open(Pane::Doc("car/README.md#end".into()));
     });
@@ -827,7 +819,7 @@ fn typing_in_a_table_at_the_end_of_a_long_page_on_a_mac_keeps_the_caret_in_view(
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
         ui.phone.set(false);
-        ui.live.set(Some(Live { endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"), space: Some(space.clone()), zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.live.set(Some(Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(space.clone()), Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
         ui.go(Place::Topic("car".into()));
         ui.open(Pane::Doc("car/README.md#end".into()));
     });
@@ -854,7 +846,7 @@ fn a_new_note_from_today_asks_its_topic_in_a_sheet() {
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
         let space = hub::Space::with(osom_hub::spaces::Replica::open(tmp.path(), "Osom (test)").unwrap(), osom_hub::SpaceApi::new("http://127.0.0.1:1", "home", None));
-        ui.live.set(Some(Live { endpoints: Endpoints::new("home", "http://127.0.0.1:1", "test"), space: Some(space), zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)) }));
+        ui.live.set(Some(Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(space), Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)))));
         ui.ws.set(Some(sample()));
     });
     render(&mut doc);
@@ -916,12 +908,12 @@ fn on_a_phone_forget_says_what_it_does_before_it_forgets_a_gateway() {
 /// space refuses it or hangs up.
 #[test]
 fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
-    use crate::test_support::{Held, healthy, in_app, live_space, serve};
+    use crate::test_support::{Held, answered_by, healthy, in_app, live_space, serve};
     use margin_editor::testing::settle;
     let server = serve(|_, target, _| healthy(target));
     let (agent, go) = Held::answering(true);
     let tmp = tempfile::tempdir().unwrap();
-    let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
+    let (family, personal) = (answered_by(live_space(tmp.path(), &server.url, "family"), &agent), live_space(tmp.path(), &server.url, "personal"));
     let mut doc = phone((390, 844), 1.0);
     in_app(&doc, |mut ui| ui.live.set(Some(family.clone())));
     tap(&mut doc, "phone-tab-chat");
@@ -1007,15 +999,15 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
 /// says so while it comes, a banner once it ends, and Open goes there.
 #[test]
 fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
-    use crate::test_support::{Held, KEPT, healthy, in_app, live_space, serve, space_info};
+    use crate::test_support::{Held, KEPT, answered_by, healthy, in_app, live_space, serve, space_info};
     use margin_editor::testing::settle;
     let server = serve(|_, target, _| match target {
         "/api/sessions/gw_osom.family.general/messages" => ("200 OK", KEPT),
         _ => healthy(target),
     });
-    let (_agent, go) = Held::answering(false);
+    let (agent, go) = Held::answering(false);
     let tmp = tempfile::tempdir().unwrap();
-    let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
+    let (family, personal) = (answered_by(live_space(tmp.path(), &server.url, "family"), &agent), live_space(tmp.path(), &server.url, "personal"));
     let spaces = || vec![space_info("family", "Family"), space_info("personal", "Personal")];
     let mut doc = phone((390, 844), 1.0);
     in_app(&doc, |mut ui| {
