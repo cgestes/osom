@@ -552,24 +552,46 @@ fn phone_setup_shots() {
     margin_ui::testing::write_png(&doc, dir.join("15-new-space-light.png"));
 }
 
+/// The space shown is named at the top right of every screen but a page's
+/// (Today, a topic, its conversation, a transcript): what the screen
+/// belongs to, and a tap away from the others.
 #[test]
-fn the_topics_title_chooses_the_space_in_a_sheet() {
+fn the_space_shown_names_every_screen_and_chooses_another() {
+    use crate::test_support::in_app;
     let mut doc = phone((390, 844), 1.0);
-    doc.vdom.in_scope(ScopeId::APP, || {
-        let mut ui = consume_context::<Ui>();
+    in_app(&doc, |mut ui| {
         ui.spaces.set(vec![
             hub::SpaceInfo { id: "personal".into(), title: "Personal".into(), agent: "personal".into(), enabled: true, ..Default::default() },
             hub::SpaceInfo { id: "old".into(), title: "Old".into(), enabled: false, ..Default::default() },
             hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() },
         ]);
+        let url = "http://127.0.0.1:1";
+        ui.live.set(Some(Live::of(Endpoints::new("family", url, "family"), None, Arc::new(hub::ZeroClaw::new(url, None)))));
     });
+    render(&mut doc);
+    let named = |doc: &DioxusDocument| has(doc, "phone-settings") && text(doc, "phone-settings").contains("Family");
+    assert!(named(&doc), "Today: {}", text(&doc, "phone-nav"));
     tap(&mut doc, "phone-tab-topics");
-    tap(&mut doc, "phone-space");
+    assert!(named(&doc), "Topics");
+    tap(&mut doc, "phone-topic-car");
+    assert!(named(&doc), "a topic");
+    tap(&mut doc, "phone-topic-chat");
+    assert!(named(&doc), "its conversation");
+    in_app(&doc, |ui| ui.open(Pane::Thread("telegram_telegram_-1001000001_cgestes".into(), "Car group".into())));
+    render(&mut doc);
+    assert!(named(&doc), "a transcript");
+    in_app(&doc, |ui| ui.open(Pane::Doc("car/README.md".into())));
+    render(&mut doc);
+    assert!(!has(&doc, "phone-settings"), "a page has its editor's bar");
+    in_app(&doc, |ui| ui.back());
+    render(&mut doc);
+
+    tap(&mut doc, "phone-settings");
     let sheet = text(&doc, "phone-spaces-sheet");
     assert!(sheet.contains("Personal") && sheet.contains("@family") && !sheet.contains("Old"), "{sheet}");
     tap(&mut doc, "phone-spaces-manage");
     assert!(!has(&doc, "phone-spaces-sheet"));
-    assert!(doc.vdom.in_scope(ScopeId::APP, || *consume_context::<Ui>().spaces_modal.peek()), "Manage spaces… opens Spaces");
+    assert!(in_app(&doc, |ui| *ui.spaces_modal.peek()), "Manage spaces… opens Spaces");
 }
 
 #[test]

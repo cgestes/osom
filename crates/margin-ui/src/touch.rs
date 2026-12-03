@@ -30,21 +30,21 @@ pub fn NavBar(
         }),
         _ => None,
     };
+    // The ends share what the title leaves, so it stays centred; an end
+    // wider than its share keeps its width, and the title moves over and
+    // is cut short rather than run under it.
     rsx! {
-        header { id, class: "ui-navbar relative z-[2] flex-none flex items-center justify-between gap-2 h-14 px-3",
-            match leading.or(back) {
-                Some(leading) => rsx! { div { class: "relative z-[1] flex items-center gap-2", {leading} } },
-                None => rsx! { span {} },
-            }
+        header { id, class: "ui-navbar relative z-[2] flex-none flex items-center gap-2 h-14 px-3",
+            div { class: "flex-1 basis-0 flex items-center justify-start gap-2", {leading.or(back)} }
             if !title.is_empty() {
-                div { class: "absolute left-24 right-24 top-0 h-14 flex flex-col items-center justify-center pointer-events-none",
+                div { class: "flex-[0_1_auto] min-w-0 flex flex-col items-center",
                     span { class: "max-w-full truncate text-phone/[1.2] font-semibold text-ink", "{title}" }
                     if !subtitle.is_empty() {
                         span { class: "max-w-full truncate text-small text-muted", "{subtitle}" }
                     }
                 }
             }
-            div { class: "relative z-[1] flex items-center gap-2", {actions} }
+            div { class: "flex-1 basis-0 flex items-center justify-end gap-2", {actions} }
         }
     }
 }
@@ -109,8 +109,9 @@ pub fn LargeTitle(
 
 /// A 44 px glass button in a phone bar: round with an icon (`+`, a pencil)
 /// or a short mark such as a space's initial, or a capsule with a word
-/// (`text`: Cancel). The bar's `primary` action (Done, Create) is filled
-/// with the accent while it can be done.
+/// (`text`: Cancel), cut short past 9 rem, and with `icon` the icon after
+/// it (the space shown, `⌄`). The bar's `primary` action (Done, Create) is
+/// filled with the accent while it can be done.
 #[component]
 pub fn BarButton(
     label: String,
@@ -122,14 +123,19 @@ pub fn BarButton(
     #[props(default)] disabled: bool,
     onclick: EventHandler<()>,
 ) -> Element {
+    let shape = match (text.is_empty(), icon.is_some()) {
+        (true, _) => "w-11",
+        // A word and its icon after it, the word cut short past 9 rem.
+        (false, true) => "gap-1 pl-4 pr-3 text-phone [&>svg]:!w-4 [&>svg]:!h-4",
+        (false, false) => "px-4 text-phone",
+    };
     rsx! {
         button { id, disabled, aria_label: "{label}", title: "{label}",
-            class: "glass flex-none flex items-center justify-center h-11 m-0 p-0 rounded-full text-ink cursor-pointer active:opacity-60 disabled:opacity-45 disabled:cursor-default [&>svg]:w-[22px] [&>svg]:h-[22px]",
-            class: if text.is_empty() { "w-11" } else { "px-4 text-phone" },
+            class: "glass flex-none flex items-center justify-center h-11 m-0 p-0 rounded-full text-ink cursor-pointer active:opacity-60 disabled:opacity-45 disabled:cursor-default [&>svg]:w-[22px] [&>svg]:h-[22px] {shape}",
             class: if primary { "font-semibold" },
             class: if primary && !disabled { "!bg-accent !text-on-accent !border-transparent" },
             onclick: move |_| onclick.call(()),
-            if !text.is_empty() { "{text}" }
+            if !text.is_empty() { span { class: "max-w-36 truncate", "{text}" } }
             if let Some(icon) = icon { {icon.svg("")} }
             if !mark.is_empty() {
                 span { class: "flex items-center justify-center w-8 h-8 rounded-full bg-pale text-accent-deep text-heading font-semibold", "{mark}" }

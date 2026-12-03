@@ -124,7 +124,7 @@ pub(super) fn ChatScreen(session: String) -> Element {
         div { id: "phone-chat", class: "relative flex flex-col flex-auto min-h-0 bg-page [--screen:var(--page)]",
             div { class: "relative flex flex-col flex-auto min-h-0 [&_.ui-msg]:text-phone", ChatBody { phone: true } }
             div { class: "float-top z-[3]",
-                NavBar { id: "phone-nav", title, subtitle, back_label: back_label(ui), onback: move |_| ui.back() }
+                NavBar { id: "phone-nav", title, subtitle, back_label: back_label(ui), onback: move |_| ui.back(), actions: space_button(ui) }
             }
         }
     }

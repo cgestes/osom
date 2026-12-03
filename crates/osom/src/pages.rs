@@ -142,8 +142,8 @@ pub(super) fn DocPane(path: String) -> Element {
         move || page_host(&ui, onback, || phone::page_title(&ui, &path), model::basename(&path).into())
     })();
     match opened() {
-        None if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "py-6 text-center text-faint text-heading", "Opening the page…" } },
-        Some(Err(e)) if phone => rsx! { phone::PaneBar { title: host.crumb } div { class: "m-4", Banner { text: e, tone: Tone::Alert } } },
+        None if phone => rsx! { phone::PaneBar { title: host.crumb, bare: true } div { class: "py-6 text-center text-faint text-heading", "Opening the page…" } },
+        Some(Err(e)) if phone => rsx! { phone::PaneBar { title: host.crumb, bare: true } div { class: "m-4", Banner { text: e, tone: Tone::Alert } } },
         None => rsx! { PaneBar { back: back_to, onback: move |_| ui.close_pane(), title: host.crumb } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(page)) => rsx! {

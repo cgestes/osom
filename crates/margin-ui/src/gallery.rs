@@ -263,7 +263,7 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                         NavBar { back_label: "Topics".to_string(), onback: move |_| {},
                             actions: rsx! {
                                 BarButton { label: "New topic", icon: Icon::Plus, onclick: move |_| {} }
-                                BarButton { label: "Settings", mark: "P", onclick: move |_| {} }
+                                BarButton { label: "Spaces and settings", text: "Personal", icon: Icon::ChevronDown, onclick: move |_| {} }
                             } }
                         LargeTitle { eyebrow: "Monday 30 November", title: "Today" }
                         div { class: "flex gap-2 mx-4 mt-2",

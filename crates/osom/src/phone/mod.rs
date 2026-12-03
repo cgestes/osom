@@ -166,9 +166,9 @@ fn tabs_shown(ui: &Ui) -> bool {
 
 /// A screen's bar: `NavBar`, taking the screen's `scroll_title` once its
 /// large title has scrolled under it. With `back`, its way back returns to
-/// the step before, named after it. Its `actions` end with the round button
-/// of spaces and settings, so another space is two taps away from any
-/// screen; a `bare` bar (first-time setup) has none.
+/// the step before, named after it. Its `actions` end with the space shown
+/// (`space_button`), so another space is two taps away from any screen; a
+/// `bare` bar (first-time setup) has none.
 #[component]
 fn Bar(
     #[props(default)] title: String,
@@ -181,7 +181,7 @@ fn Bar(
     let scrolled = try_use_context::<Scrolled>().is_some_and(|s| (s.0)());
     let title = if scrolled && title.is_empty() { scroll_title } else { title };
     let (back_label, onback) = if back { (back_label(ui), Some(EventHandler::new(move |()| ui.back()))) } else { (None, None) };
-    let actions = if bare { actions } else { Some(rsx! { {actions} {settings_button(ui)} }) };
+    let actions = if bare { actions } else { Some(rsx! { {actions} {space_button(ui)} }) };
     rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions } }
 }
 
@@ -398,20 +398,28 @@ pub(super) fn page_title(ui: &Ui, path: &str) -> String {
 
 /// The bar of a page, a new note or a transcript on a phone: back to the
 /// step before (or, when it opened first, to the place it is over), its
-/// title, and its `actions`.
+/// title, and its `actions`, then the space shown (`space_button`). A page
+/// being opened has a `bare` one: on its page the editor's bar has room
+/// for its own.
 #[component]
-pub(super) fn PaneBar(title: String, #[props(default)] subtitle: String, #[props(default)] actions: Option<Element>) -> Element {
+pub(super) fn PaneBar(
+    title: String,
+    #[props(default)] subtitle: String,
+    #[props(default)] actions: Option<Element>,
+    #[props(default)] bare: bool,
+) -> Element {
     let ui = use_context::<Ui>();
+    let actions = if bare { actions } else { Some(rsx! { {actions} {space_button(ui)} }) };
     rsx! { NavBar { id: "phone-nav", title, subtitle, actions, back_label: back_to(ui), onback: move |_| leave_page(ui) } }
 }
 
-/// The round button that opens the sheet of spaces and the settings,
-/// marked with the space's initial, from every screen with a bar.
-fn settings_button(ui: Ui) -> Element {
-    let title = ui.active_space_title();
-    let mark = title.chars().next().map_or_else(|| "O".to_string(), |c| c.to_uppercase().to_string());
+/// The space shown, by name, at the end of every bar but a page's: what
+/// the screen belongs to, and a tap away from the others (the sheet of
+/// spaces, then the settings).
+fn space_button(ui: Ui) -> Element {
+    let name = Some(ui.active_space_title()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Spaces".into());
     let sheets = consume_context::<Sheets>();
-    rsx! { BarButton { id: "phone-settings", label: "Spaces and settings", mark, onclick: move |_| sheets.open(PhoneSheet::Spaces) } }
+    rsx! { BarButton { id: "phone-settings", label: "Spaces and settings", text: name, icon: Icon::ChevronDown, onclick: move |_| sheets.open(PhoneSheet::Spaces) } }
 }
 
 /// What the back button names: the step it returns to.

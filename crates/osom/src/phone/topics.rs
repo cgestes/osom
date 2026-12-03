@@ -1,17 +1,15 @@
-//! The Topics tab: the space as its title (tap to switch spaces), a search,
-//! the Inbox, the topics, and the people the space knows. A topic with
-//! sub-topics lists them on its own screen.
+//! The Topics tab: a search, the Inbox, the topics, and the people the
+//! space knows (the space itself is named in the bar, `space_button`). A
+//! topic with sub-topics lists them on its own screen.
 use super::*;
 
 #[component]
 pub(super) fn TopicsScreen() -> Element {
     let ui = use_context::<Ui>();
     let query = use_signal(String::new);
-    let sheets = use_context::<Sheets>();
     let q = query.read().trim().to_lowercase();
     let ws = ui.ws.read();
     let Some(w) = ws.as_ref() else { return rsx! {} };
-    let title = Some(ui.active_space_title()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Topics".into());
     let to_file = ui.unfiled_count();
     let people = w.find("people");
     let topics: Vec<&TopicView> = w.topics.iter().filter(|t| t.id != "people").collect();
@@ -22,11 +20,11 @@ pub(super) fn TopicsScreen() -> Element {
     };
     rsx! {
         Screen { id: "phone-topics", refresh: true,
-            bar: rsx! { Bar { scroll_title: title.clone(),
+            bar: rsx! { Bar { scroll_title: "Topics",
                 actions: rsx! {
                     BarButton { id: "phone-new-topic", label: "New topic", icon: Icon::Plus, onclick: move |_| ui.open_new_topic() }
                 } } },
-            LargeTitle { id: "phone-space", title, onclick: move |_| sheets.open(PhoneSheet::Spaces) }
+            LargeTitle { id: "phone-topics-title", title: "Topics" }
             div { class: "flex items-center gap-1.5 h-9 mx-4 mt-1.5 px-2.5 rounded-[10px] bg-surface text-faint text-phone",
                 {ui::icon(Icon::Search)}
                 TextField { id: "phone-topic-search", value: query, placeholder: "Search topics" }
