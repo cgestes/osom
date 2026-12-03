@@ -161,6 +161,7 @@ fn PendingGoogle(
         div { class: "pt-2 flex flex-wrap gap-2",
             if let Some(url) = url.filter(|link| link.starts_with("https://accounts.google.com/o/oauth2/v2/auth?")) {
                 Button {
+                    id: "space-google-continue",
                     label: "Continue with Google",
                     text: "Continue with Google",
                     icon: Icon::Open,
@@ -657,6 +658,72 @@ mod tests {
         assert!(inside("space-google-choices") && !inside("space-settings-notice"), "the notice is pinned, out of what scrolls");
         tap(&mut doc, "space-settings-notice-dismiss");
         assert!(!has(&doc, "space-settings-notice"));
+    }
+
+    /// Sign-in started at the bottom of the long setup guide, which then
+    /// goes: what comes next shows where the dialog was scrolled to, not
+    /// blank space past the end of what is left.
+    #[test]
+    fn google_sign_in_started_below_its_setup_guide_shows_what_comes_next() {
+        use crate::test_support::{serve, window_showing};
+        use margin_editor::testing::{commit_text, has, render, settle, tap};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let started = Arc::new(AtomicBool::new(false));
+        let server = serve({
+            let started = started.clone();
+            move |_, target, _| match target {
+                "/_osom/health" => ("200 OK", "ok".to_string()),
+                "/health" => ("200 OK", "{}".to_string()),
+                t if t.starts_with("/api/spaces/family/connections/google/start") => {
+                    started.store(true, Ordering::Relaxed);
+                    ("200 OK", "{}".to_string())
+                }
+                t if t.starts_with("/api/spaces/family/connections") => {
+                    let sign_in = if started.load(Ordering::Relaxed) {
+                        r#"{"stage":"waiting","url":"https://accounts.google.com/o/oauth2/v2/auth?x","access":{"drive":"read"}}"#
+                    } else {
+                        "null"
+                    };
+                    ("200 OK", format!(r#"{{"telegram":[],"choices":{{}},"google_available":false,"google_setup":"needs_web_client","google":null,"sign_in":{sign_in}}}"#))
+                }
+                t if t.starts_with("/api/spaces") => ("200 OK", r#"[{"id":"family","title":"Family","agent":"family","enabled":true}]"#.to_string()),
+                _ => ("200 OK", "{}".to_string()),
+            }
+        });
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        let family = vec![SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() }];
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.start_sync.call(None);
+            ui.sync.set(hub::Status::default());
+            let zc = Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into())));
+            ui.live.set(Some(Live { endpoints: Endpoints::new("", &server.url, ""), space: None, zc }));
+            ui.spaces.set(family.clone());
+            ui.spaces_modal.set(true);
+        });
+        render(&mut doc);
+        settle(&mut doc, Duration::from_secs(10), |doc| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.peek().is_empty()));
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(family));
+        render(&mut doc);
+        tap(&mut doc, "space-edit-family");
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-client"));
+        tap(&mut doc, "space-read-Drive");
+        tap(&mut doc, "space-google-client");
+        commit_text(&mut doc, r#"{"web":{"client_id":"x","client_secret":"y","redirect_uris":["http://127.0.0.1/_osom/google/callback"]}}"#);
+        // Scrolled to the bottom of the guide, where the JSON goes.
+        let body = margin_editor::testing::id(&doc, "space-settings-body");
+        doc.inner.borrow_mut().scroll_by(body, 0.0, 10_000.0, blitz_dom::ScrollBehavior::Instant);
+        render(&mut doc);
+        tap(&mut doc, "space-google-start");
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-continue"));
+        render(&mut doc);
+        let (offset, end) = {
+            let dom = doc.inner.borrow();
+            let node = dom.get_node(body).unwrap();
+            (node.scroll_offset().y, f64::from(node.final_layout().scroll_height()))
+        };
+        assert!(offset <= end, "scrolled to {offset}, past the end of what is left ({end})");
     }
 }
 

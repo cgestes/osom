@@ -6,7 +6,7 @@ MIT OR Apache-2.0, used through `[patch.crates-io]` in the workspace's
 `Cargo.toml`. Dioxus pins this exact version, so the fix can't come from a
 newer release.
 
-Three changes, each marked `OSOM PATCH`.
+Four changes, each marked `OSOM PATCH`.
 
 **Removed nodes** (`src/mutator.rs`, `DocumentMutator::flush`): the title,
 `<style>` and form-control nodes recorded during a batch of changes are
@@ -42,7 +42,18 @@ Neither is shaped again until the text is built from the DOM again, which
 drops them. The test is `margin-ui`'s
 `a_truncated_line_ends_in_an_ellipsis_and_grows_back`.
 
+**Scroll offsets** (`src/scrolling.rs`, `clamp_scroll_offsets`, called
+from `resolve` in `src/resolve.rs` once layout is done): each element's
+scroll offset, and the viewport's, is brought back within its scrollable
+range, as a browser does. Blitz clamped an offset only when it was written,
+so a box scrolled down whose content then got shorter kept its offset past
+the new end and showed blank space until it was scrolled again: in Osom, a
+space's settings went blank once Google sign-in started from the bottom of
+its setup guide. No `scroll` event is sent for the change. The test is
+`margin-ui`'s `a_box_whose_content_gets_shorter_scrolls_back_within_it`.
+
 **Drop this copy** once Dioxus moves to a blitz-dom whose `flush` checks
 `get_node` before using these nodes, that records a press when its default
 action is cancelled, and that draws `text-overflow: ellipsis` (0.3.0-beta.6
-does none of them).
+does none of them), and that clamps scroll offsets after layout (not yet
+checked against a newer release).

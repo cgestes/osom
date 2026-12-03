@@ -282,6 +282,44 @@ impl BaseDocument {
         }
     }
 
+    /// OSOM PATCH: bring each scroll offset back within its scrollable range, once layout
+    /// is done, as a browser does. Blitz clamped an offset only when it was written, so a
+    /// box scrolled down whose content then got shorter kept its offset past the new end,
+    /// and showed blank space until it was scrolled again. No `scroll` event is sent: the
+    /// event driver is not reachable from layout.
+    pub(crate) fn clamp_scroll_offsets(&mut self) {
+        fn within(offset: Point<f64>, max: Point<f64>) -> Point<f64> {
+            Point {
+                x: offset.x.min(max.x).max(0.0),
+                y: offset.y.min(max.y).max(0.0),
+            }
+        }
+        let scrolled: Vec<NodeId> = self
+            .nodes
+            .iter()
+            // Only elements scroll; a text node has no offset to read.
+            .filter(|(_, node)| node.is_element() && *node.scroll_offset() != Point::ZERO)
+            .map(|(id, _)| id)
+            .collect();
+        for id in scrolled {
+            let target = ScrollTarget::Node(id);
+            // The root element's offset is the viewport's, clamped below.
+            if self.canonical_scroll_target(target) != target {
+                continue;
+            }
+            let (offset, max) = self.scroll_state(target, true);
+            let clamped = within(offset, max);
+            if clamped != offset {
+                *self.nodes[id].scroll_offset_mut() = clamped;
+            }
+        }
+        let (offset, max) = self.scroll_state(ScrollTarget::Viewport, true);
+        let clamped = within(offset, max);
+        if clamped != offset {
+            self.set_viewport_scroll(clamped);
+        }
+    }
+
     /// Write a scroll target's offset (which must already be clamped to its scrollable
     /// range), dispatching a `scroll` event and returning whether the offset changed.
     pub(crate) fn write_scroll_offset(
