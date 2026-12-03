@@ -93,6 +93,7 @@ impl Ui {
             space.sync_soon();
         }
         self.refresh_all();
+        chat::read_again(self, live);
         self.back.set(true);
         let mut back = self.back;
         self.spawn_refresh(async move {
@@ -372,6 +373,12 @@ impl Ui {
     pub(crate) fn agent_down(&self) -> bool {
         self.reach.read().trouble().is_some()
     }
+
+    /// What it waits for: "the agent" while only ZeroClaw is down, else
+    /// "the gateway".
+    pub(crate) fn awaited(&self) -> &'static str {
+        if self.reach.read().trouble() == Some(&Trouble::AgentDown) { "the agent" } else { "the gateway" }
+    }
 }
 
 /// In place of what only the gateway can do or show (a space's
@@ -385,7 +392,7 @@ pub(crate) fn NeedsGateway(what: String, #[props(default)] id: Option<String>, #
     if !(if agent { ui.agent_down() } else { ui.gateway_down() }) {
         return rsx! {};
     }
-    let whom = if ui.reach.read().trouble() == Some(&Trouble::AgentDown) { "the agent" } else { "the gateway" };
+    let whom = ui.awaited();
     rsx! {
         div { id: id.unwrap_or_else(|| "osom-needs-gateway".into()), class: "flex flex-col gap-3 p-3 border border-dashed border-line-strong rounded-lg",
             div { class: "text-muted text-small", "{what} once {whom} answers." }

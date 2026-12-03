@@ -894,6 +894,67 @@ fn a_telegram_transcript_offers_to_open_it_in_telegram() {
 }
 
 #[test]
+fn a_conversation_that_cant_be_read_waits_for_the_gateway_and_shows_once_it_answers() {
+    use crate::test_support::{serve, window};
+    use margin_editor::testing::{has, render, settle, text};
+    use osom_hub::{SpaceApi, spaces::Replica};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let up = Arc::new(AtomicBool::new(false));
+    // While down, `tailscale serve` answers for the stopped osom-server.
+    let server = serve({
+        let up = up.clone();
+        move |_, target, _| match target {
+            _ if !up.load(Ordering::Relaxed) => ("502 Bad Gateway", ""),
+            "/_osom/health" => ("200 OK", "ok"),
+            "/health" => ("200 OK", "{}"),
+            "/api/spaces" => ("200 OK", "[]"),
+            "/api/sessions/gw_x/messages" => ("200 OK", r#"{"messages":[{"role":"user","content":"Tyres on Friday?"},{"role":"assistant","content":"Booked for 9am."}]}"#),
+            _ => ("404 Not Found", r#"{"error":"no such thing"}"#),
+        }
+    });
+    // A copy of the space kept here, so the page shows while the gateway can't be used.
+    let tmp = tempfile::tempdir().unwrap();
+    let space = hub::Space::with(Replica::open(tmp.path(), "Osom (test)").unwrap(), SpaceApi::new(&server.url, "home", Some("tok".into())));
+    let mut doc = window(Start::new(Some("today"), None, None), (1320, 860));
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.start_sync.call(None);
+        ui.sync.set(hub::Status::default());
+        ui.error.set(None);
+        ui.live.set(Some(Live {
+            endpoints: Endpoints::new("home", &server.url, "family"),
+            space: Some(space.clone()),
+            zc: Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into()))),
+        }));
+        ui.ws.set(Some(Workspace::default()));
+        ui.open(Pane::Thread("gw_x".into(), "Car".into()));
+    });
+    let reach = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().reach.peek().clone());
+    settle(&mut doc, Duration::from_secs(10), |doc| reach(doc).trouble().is_some());
+    render(&mut doc);
+    let page = text(&doc, "osom-main");
+    assert!(!page.contains("HTTP 502"), "the raw error stays out of the page: {page}");
+    let waits = text(&doc, "transcript-needs-gateway");
+    assert!(waits.contains("This conversation shows once the gateway answers."), "{waits}");
+
+    // osom-server is back: the window finds it, and reads the conversation.
+    up.store(true, Ordering::Relaxed);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().check_reach());
+    settle(&mut doc, Duration::from_secs(10), |doc| {
+        reach(doc) == Reach::Up && doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().ws.peek().is_some())
+    });
+    for _ in 0..200 {
+        render(&mut doc);
+        if text(&doc, "osom-main").contains("Booked for 9am.") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(text(&doc, "osom-main").contains("Booked for 9am."), "{}", text(&doc, "osom-main"));
+    assert!(!has(&doc, "transcript-needs-gateway"));
+}
+
+#[test]
 fn spaces_dialog_closes_on_escape_and_a_new_topic_shows_before_the_reload() {
     use dioxus_native::DioxusDocument;
     use margin_editor::testing::{has, press, render};

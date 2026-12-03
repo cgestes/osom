@@ -379,6 +379,53 @@ async fn deliver(agent: Arc<dyn hub::AgentChat>, alias: String, waiting: &hub::W
     sent.load(Ordering::Relaxed)
 }
 
+/// Read conversation `session` into the chat. When it can't be, the window
+/// finds out why; while the agent can't be reached the chat says the
+/// conversation waits for it (and doesn't ask), and reads it again once it
+/// answers (`read_again`).
+pub(super) fn read(ui: Ui, live: Live, session: String) {
+    let mut chat = ui.chat;
+    {
+        let mut c = chat.write();
+        c.error = None;
+        c.unread = ui.reach.peek().trouble().is_some();
+        if c.unread {
+            return;
+        }
+        c.loading = true;
+    }
+    spawn_forever(async move {
+        let result = live.zc.messages(&model::session_key(&session)).await;
+        if chat.peek().session != session || !ui.is_current(&live) {
+            return;
+        }
+        let mut c = chat.write();
+        c.loading = false;
+        match result {
+            Ok(messages) => c.lines = model::transcript(&messages),
+            Err(e) => {
+                c.error = Some(e);
+                c.unread = true;
+                drop(c);
+                ui.suspect();
+            }
+        }
+    });
+}
+
+/// The agent answers again: read the conversation shown if it couldn't be,
+/// unless a reply streams in it.
+pub(super) fn read_again(ui: Ui, live: &Live) {
+    let session = {
+        let c = ui.chat.peek();
+        if !c.unread || ui.pending.peek().is_some() {
+            return;
+        }
+        c.session.clone()
+    };
+    read(ui, live.clone(), session);
+}
+
 /// Read conversation `session` again: the one shown into the chat (unless a
 /// reply streams in it), another when it next opens.
 async fn reread(ui: Ui, live: &Live, session: &str) {
@@ -677,6 +724,12 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     };
     let chat = ui.chat.read();
     let waiting = ui.outbox.read().waiting().iter().any(|w| w.session == chat.session);
+    // While the window finds out, or knows, why the agent can't be reached,
+    // what failed meanwhile says nothing of its own: the line over the
+    // composer says why.
+    let reach = ui.reach.read().clone();
+    let explained = reach != Reach::Up;
+    let whom = ui.awaited();
     let mut last_day: Option<String> = None;
     let mut items: Vec<(Option<String>, String, usize, &ChatLine)> = Vec::with_capacity(chat.lines.len());
     for (i, line) in chat.lines.iter().enumerate() {
@@ -724,8 +777,12 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                     div { class: context_cls,
                         {ui::icon(Icon::Spark)} if phone { "{context}" } else { "Context — {context}" }
                     }
-                    if chat.loading {
+                    if chat.loading || (chat.unread && reach == Reach::Checking) {
                         div { class: "py-6 text-faint", "Loading the conversation…" }
+                    } else if chat.unread && explained {
+                        div { id: "osom-chat-unread", class: "py-4 text-faint text-small text-center", "This conversation shows once {whom} answers." }
+                    } else if chat.unread {
+                        // Its error says why, below.
                     } else if items.is_empty() && !busy() && !waiting && phone {
                         div { class: "flex flex-col gap-1 py-12 px-6 text-center",
                             div { class: "text-phone font-semibold text-ink", "No messages yet" }
@@ -794,7 +851,9 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                             }
                         }
                     }
-                    if let Some(e) = chat.error.clone() {
+                    if let Some(e) = chat.error.clone()
+                        && !explained
+                    {
                         div { class: "flex flex-col gap-2",
                             Banner { text: e, tone: Tone::Alert }
                             if chat.failed_prompt.is_some() && !busy() {
@@ -974,5 +1033,54 @@ mod tests {
         tap(&mut doc, "osom-chat-waiting-0-cancel");
         let left = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().outbox.peek().waiting().iter().map(|w| w.content.clone()).collect::<Vec<_>>());
         assert_eq!(left, ["And the tyres?"]);
+    }
+
+    #[test]
+    fn a_conversation_that_cant_be_read_says_why_and_shows_once_the_gateway_answers() {
+        use crate::test_support::{serve, window_showing};
+        use margin_editor::testing::{has, render, settle, text};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let up = Arc::new(AtomicBool::new(false));
+        // While down, `tailscale serve` answers for the stopped osom-server.
+        let server = serve({
+            let up = up.clone();
+            move |_, target, _| match target {
+                _ if !up.load(Ordering::Relaxed) => ("502 Bad Gateway", ""),
+                "/_osom/health" => ("200 OK", "ok"),
+                "/health" => ("200 OK", "{}"),
+                "/api/spaces" => ("200 OK", "[]"),
+                t if t.starts_with("/api/sessions/") && t.ends_with("/messages") => {
+                    ("200 OK", r#"{"messages":[{"role":"user","content":"What's due?"},{"role":"assistant","content":"The WOF, on Friday."}]}"#)
+                }
+                _ => ("404 Not Found", r#"{"error":"no such thing"}"#),
+            }
+        });
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.start_sync.call(None);
+            ui.sync.set(hub::Status::default());
+            let endpoints = Endpoints::new("", &server.url, "family");
+            let live = Live { zc: Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into()))), space: None, endpoints };
+            ui.live.set(Some(live.clone()));
+            read(ui, live, ui.session());
+        });
+        let reach = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().reach.peek().clone());
+        settle(&mut doc, Duration::from_secs(10), |doc| reach(doc).trouble().is_some());
+        render(&mut doc);
+        let chat = text(&doc, "osom-chat");
+        assert!(!chat.contains("HTTP 502"), "the raw error stays out of the chat: {chat}");
+        assert!(!chat.contains("No messages yet"), "the conversation has messages, unread: {chat}");
+        assert!(text(&doc, "osom-chat-unread").contains("This conversation shows once the gateway answers."));
+        assert!(text(&doc, "osom-chat-offline").contains("osom-server isn't running on 127.0.0.1"));
+
+        // osom-server is back: the window finds it, and reads the conversation.
+        up.store(true, Ordering::Relaxed);
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().check_reach());
+        let lines = |doc: &dioxus_native::DioxusDocument| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().chat.peek().lines.len());
+        settle(&mut doc, Duration::from_secs(10), |doc| lines(doc) == 2);
+        render(&mut doc);
+        assert!(text(&doc, "osom-chat").contains("The WOF, on Friday."));
+        assert!(!has(&doc, "osom-chat-unread"));
     }
 }

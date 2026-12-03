@@ -260,15 +260,25 @@ pub(super) fn TranscriptPane(session_key: String, title: String, #[props(default
     let telegram = use_telegram_link(ui, &session_key);
     let known = ui.turns.read().get(&session_key).cloned();
     let mut fetched = use_signal(|| None::<Result<Vec<ChatLine>, String>>);
+    // Read when it opens; while the agent can't be reached it waits, and is
+    // read once it answers. A read that fails has the window find out why.
+    let down = use_memo(move || ui.agent_down());
     {
         let key = session_key.clone();
         let missing = known.is_none() && !steps;
-        use_hook(move || {
-            let Some(live) = ui.live().filter(|l| missing && l.zc.paired()) else {
+        use_effect(move || {
+            if down() || !missing || fetched.peek().as_ref().is_some_and(Result::is_ok) {
+                return;
+            }
+            let Some(live) = ui.live.peek().clone().filter(|l| l.zc.paired()) else {
                 return;
             };
+            let key = key.clone();
             spawn(async move {
                 let result = live.zc.messages(&key).await.map(|m| model::transcript(&m));
+                if result.is_err() {
+                    ui.suspect();
+                }
                 fetched.set(Some(result));
             });
         });
@@ -278,6 +288,7 @@ pub(super) fn TranscriptPane(session_key: String, title: String, #[props(default
         None if ui.live().is_none() => Some(Ok(Vec::new())),
         None => fetched(),
     };
+    let checking = *ui.reach.read() == Reach::Checking;
     // The conversation, a phone's or a Mac's: the same states, in each's look.
     let phone = (ui.phone)();
     let (list, quiet) = if phone {
@@ -286,7 +297,9 @@ pub(super) fn TranscriptPane(session_key: String, title: String, #[props(default
         ("flex flex-col gap-3.5 max-w-[760px] pt-3.5", "py-6 text-faint")
     };
     let body = match turns {
+        None | Some(Err(_)) if down() => rsx! { NeedsGateway { id: "transcript-needs-gateway", what: "This conversation shows", agent: true } },
         None => rsx! { div { class: quiet, "Loading the conversation…" } },
+        Some(Err(_)) if checking => rsx! { div { class: quiet, "Loading the conversation…" } },
         Some(Err(e)) => rsx! { Banner { text: e, tone: Tone::Alert } },
         Some(Ok(turns)) => rsx! {
             div { class: list,
