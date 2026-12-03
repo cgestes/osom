@@ -1007,22 +1007,14 @@ fn chat_scope_switcher_tool_pills_and_copy_work_on_topics() {
     tap(&mut doc, "osom-chat-copy-0");
     assert_eq!(clipboard.0.lock().unwrap().as_str(), "Updated the maintenance log.");
 
-    // Scope switcher flips between Topic and General without leaving `Place::Topic("car")`,
-    // and cancels any in-flight stream from the previous session.
-    let (cancel_tx, cancel_rx) = watch::channel(false);
-    doc.vdom.in_scope(ScopeId::APP, || {
-        let mut ui = consume_context::<Ui>();
-        ui.chat.write().cancel = Some(cancel_tx);
-        ui.pending.set(Some(ChatLine { text: "partial".into(), ..Default::default() }));
-    });
-    render(&mut doc);
+    // Scope switcher flips between Topic and General without leaving
+    // `Place::Topic("car")`. An answer on its way stays its conversation's
+    // (`answers::tests`).
     tap(&mut doc, "osom-chat-scope-general");
-    assert!(*cancel_rx.borrow(), "switching sessions cancels the active stream");
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
         assert_eq!((ui.place)(), Place::Topic("car".into()));
         assert_eq!(ui.session(), model::GENERAL_CHAT);
-        assert!(ui.pending.read().is_none(), "pending reply from previous session is cleared");
     });
     tap(&mut doc, "osom-chat-scope-topic");
     doc.vdom.in_scope(ScopeId::APP, || {

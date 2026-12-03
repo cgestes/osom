@@ -21,7 +21,9 @@ impl ApprovalReply {
 }
 
 /// Start one agent turn whose tool approvals can be answered asynchronously via
-/// the returned `ApprovalReply`.
+/// the returned `ApprovalReply`. The turn is the app's, not the component's
+/// that started it: it lasts while its events are listened to, wherever the
+/// app has gone meanwhile.
 pub fn turn_with_approval(agent: Arc<dyn AgentChat>, ask: Ask) -> (UnboundedReceiver<ChatEvent>, ApprovalReply) {
     let (tx, rx) = unbounded();
     let reply = ApprovalReply::default();
@@ -35,7 +37,7 @@ pub fn turn_with_approval(agent: Arc<dyn AgentChat>, ask: Ask) -> (UnboundedRece
     });
     let fut = agent.chat(ask, on, decide);
     if !inline {
-        margin_ui::prelude::spawn(fut);
+        margin_ui::prelude::spawn_forever(fut);
     }
     (rx, reply)
 }

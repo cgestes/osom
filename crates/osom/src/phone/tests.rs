@@ -893,3 +893,45 @@ fn on_a_phone_forget_says_what_it_does_before_it_forgets_a_gateway() {
     assert_eq!(FORGOTTEN.with(|f| f.borrow().clone()), ["https://old.tail0.ts.net:8444"]);
     assert!(!has(&doc, "osom-forget-question"));
 }
+
+/// A tool the agent asks to run waits for you while you are in another
+/// space, and its answer goes on: neither leaving the conversation nor the
+/// space refuses it or hangs up.
+#[test]
+fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
+    use crate::test_support::{Held, healthy, live_space, serve};
+    use margin_editor::testing::settle;
+    let server = serve(|_, target, _| healthy(target).unwrap_or(("404 Not Found", "")));
+    let (agent, go) = Held::answering(true);
+    let tmp = tempfile::tempdir().unwrap();
+    let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
+    let mut doc = phone((390, 844), 1.0);
+    let in_app = |doc: &mut DioxusDocument, f: &dyn Fn(Ui)| doc.vdom.in_scope(ScopeId::APP, || f(consume_context::<Ui>()));
+    in_app(&mut doc, &|mut ui| ui.live.set(Some(family.clone())));
+    tap(&mut doc, "phone-tab-chat");
+    // Sent from the conversation's screen, which goes as you step back.
+    tap(&mut doc, "osom-chat-field");
+    margin_editor::testing::commit_text(&mut doc, "Tidy the car folder");
+    tap(&mut doc, "osom-chat-send");
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-approval"));
+
+    // Back to the list of chats, then another space.
+    in_app(&mut doc, &|ui| ui.back());
+    render(&mut doc);
+    in_app(&mut doc, &|ui| ui.apply_live(personal.clone(), true));
+    render(&mut doc);
+    assert_eq!(agent.decided(), None, "nobody refused it");
+
+    // Back in the family space, the agent still asks, in its conversation.
+    in_app(&mut doc, &|ui| ui.apply_live(family.clone(), true));
+    in_app(&mut doc, &|mut ui| ui.ws.set(Some(sample())));
+    render(&mut doc);
+    tap(&mut doc, "phone-tab-chat");
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-approval"));
+    assert!(text(&doc, "osom-chat-scroll").contains("Tidy the car folder"), "your message, under the answer coming in");
+    tap(&mut doc, "osom-chat-approve");
+    settle(&mut doc, Duration::from_secs(5), |_| agent.decided().is_some());
+    assert_eq!(agent.decided(), Some(true));
+    go.send(()).unwrap();
+    settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat-scroll").contains("In June."));
+}

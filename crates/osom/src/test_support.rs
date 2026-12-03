@@ -45,6 +45,75 @@ pub(crate) fn show(doc: &mut DioxusDocument, ws: Workspace) {
     render(doc);
 }
 
+/// An agent that starts to answer ("Let me look. "), asks to run a tool when
+/// `asks`, and finishes ("Let me look. In June.") once `go` is sent; until
+/// then it holds the answer open. `decided` is what the window answered.
+pub(crate) struct Held {
+    asks: bool,
+    go: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    pub(crate) decided: Arc<std::sync::Mutex<Option<bool>>>,
+}
+
+impl Held {
+    /// The agent, answering the chats of this thread's windows, and what
+    /// lets it finish.
+    pub(crate) fn answering(asks: bool) -> (Arc<Self>, tokio::sync::oneshot::Sender<()>) {
+        let (go, held) = tokio::sync::oneshot::channel();
+        let agent = Arc::new(Self { asks, go: std::sync::Mutex::new(Some(held)), decided: Arc::default() });
+        crate::live::answer_with(agent.clone());
+        (agent, go)
+    }
+
+    pub(crate) fn decided(&self) -> Option<bool> {
+        *self.decided.lock().unwrap()
+    }
+}
+
+impl hub::AgentChat for Held {
+    fn chat(
+        self: Arc<Self>,
+        _ask: Ask,
+        mut on: Box<dyn FnMut(ChatEvent) -> bool + Send>,
+        mut decide: Box<dyn FnMut() -> hub::ChatFuture<bool> + Send>,
+    ) -> hub::ChatFuture<()> {
+        let go = self.go.lock().unwrap().take();
+        Box::pin(async move {
+            on(ChatEvent::Sent);
+            on(ChatEvent::Chunk("Let me look. ".into()));
+            if self.asks {
+                on(ChatEvent::Approval { tool: "shell".into(), summary: "ls car".into() });
+                let yes = decide().await;
+                *self.decided.lock().unwrap() = Some(yes);
+            }
+            if let Some(go) = go {
+                let _ = go.await;
+            }
+            on(ChatEvent::Done("Let me look. In June.".into()));
+        })
+    }
+}
+
+/// What a working gateway answers when the window asks whether it can be
+/// reached (`hub::reach::check`), which another test's failed call can
+/// set off at any time: `None` for other requests.
+pub(crate) fn healthy(target: &str) -> Option<(&'static str, &'static str)> {
+    match target {
+        "/_osom/health" => Some(("200 OK", "ok")),
+        "/health" => Some(("200 OK", "{}")),
+        "/api/spaces" => Some(("200 OK", "[]")),
+        _ => None,
+    }
+}
+
+/// Space `id` of the gateway at `url`, paired, with its own copy in `dir`.
+pub(crate) fn live_space(dir: &std::path::Path, url: &str, id: &str) -> Live {
+    use osom_hub::{SpaceApi, spaces::Replica};
+    let copy = dir.join(id);
+    std::fs::create_dir_all(&copy).unwrap();
+    let space = hub::Space::with(Replica::open(&copy, "Osom (test)").unwrap(), SpaceApi::new(url, id, None));
+    Live { endpoints: Endpoints::new(id, url, id), space: Some(space), zc: Arc::new(hub::ZeroClaw::new(url, Some("tok".into()))) }
+}
+
 /// A key pressed with `modifiers`, `code` being where it is on the keyboard,
 /// sent to what has the focus.
 pub(crate) fn key_down(doc: &mut DioxusDocument, key: &str, code: Code, modifiers: Modifiers) {

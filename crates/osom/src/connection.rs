@@ -82,11 +82,10 @@ impl Ui {
         if changed_gateway {
             self.spaces.set(Vec::new());
         }
-        chat::stop(self);
+        // An answer on its way goes on in its space (`answers`).
         self.ws.set(None);
         self.turns.set(HashMap::new());
         self.filed.set(HashMap::new());
-        self.pending.set(None);
         self.chat_scope.set(ChatScope::Context);
         self.error.set(None);
         self.link_error.set(None);

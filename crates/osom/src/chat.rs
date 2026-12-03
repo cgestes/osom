@@ -1,7 +1,5 @@
 //! The chat with the agent, and pairing Osom with ZeroClaw.
 use super::*;
-use futures_util::future::{Either, select};
-use std::pin::pin;
 
 /// Current local timestamp as (`YYYY-MM-DD HH:MM`, Unix seconds).
 fn now_local_stamp() -> (String, i64) {
@@ -94,7 +92,7 @@ fn copy_text(scroll: Option<&ui::ScrollHandle>, text: String) -> bool {
     }
 }
 
-fn push_reply(mut chat: Signal<ChatState>, session: &str, text: String, tools: Vec<String>) {
+pub(super) fn push_reply(mut chat: Signal<ChatState>, session: &str, text: String, tools: Vec<String>) {
     let trimmed = text.trim();
     if trimmed.is_empty() || chat.peek().session != session {
         return;
@@ -109,8 +107,8 @@ fn push_reply(mut chat: Signal<ChatState>, session: &str, text: String, tools: V
     });
 }
 
-/// Send a message in the current place's chat; the reply streams into
-/// `Ui::pending` and joins the lines when it is done.
+/// Send a message in the current place's chat; the answer comes in apart
+/// (`answers`), in that conversation whatever the window shows meanwhile.
 pub(super) fn send(ui: Ui, text: String) {
     margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Tap);
     send_inner(ui, text, true);
@@ -123,27 +121,15 @@ pub(super) fn retry(ui: Ui) {
     }
 }
 
-/// Stop the currently streaming agent reply, keeping any partial text received so far.
-pub(super) fn stop(ui: Ui) {
-    let c = ui.chat.peek();
-    if let Some(reply) = c.reply.as_ref() {
-        reply.send(false);
-    }
-    if let Some(cancel) = c.cancel.as_ref() {
-        cancel.send_replace(true);
-    }
-}
-
-fn send_inner(ui: Ui, text: String, append_user: bool) {
+fn send_inner(mut ui: Ui, text: String, append_user: bool) {
     let text = text.trim().to_string();
-    let (mut chat, mut pending) = (ui.chat, ui.pending);
-    if text.is_empty() || pending.peek().is_some() {
-        return;
-    }
     let Some(live) = ui.live() else {
         return;
     };
     let session = ui.session();
+    if text.is_empty() || ui.answering(&session) {
+        return;
+    }
     let (name, context) = ui.topic_brief().unwrap_or_else(|| ("General".into(), String::new()));
     let ask = Ask {
         agent: live.alias(),
@@ -153,6 +139,7 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
         // The agent learns what a fresh topic chat is about before its first message.
         preamble: (!context.is_empty()).then(|| model::preamble(&context)),
     };
+    let mut chat = ui.chat;
     // While the agent can't be reached, the message waits for it.
     if ui.reach.peek().trouble().is_some() {
         if !append_user {
@@ -162,107 +149,23 @@ fn send_inner(ui: Ui, text: String, append_user: bool) {
         queue(ui, &live, ask);
         return;
     }
-    let undelivered_ask = ask.clone();
-    let (mut events, reply) = turn_with_approval(live.agent(), ask);
-    let (cancel_tx, mut cancel_rx) = watch::channel(false);
-    let prompt_for_retry = text.clone();
-    {
+    let (at, ts) = now_local_stamp();
+    let asked = ChatLine { from_user: true, text: text.clone(), at, timestamp: Some(ts), ..Default::default() };
+    let lines = {
         let mut c = chat.write();
         let already_last = c.lines.last().is_some_and(|l| l.from_user && l.text == text);
         if append_user || !already_last {
-            let (at, ts) = now_local_stamp();
-            c.lines.push(ChatLine {
-                from_user: true,
-                text,
-                at,
-                timestamp: Some(ts),
-                ..Default::default()
-            });
+            c.lines.push(asked.clone());
         }
-        c.reply = Some(reply);
-        c.cancel = Some(cancel_tx);
         c.failed_prompt = None;
         c.error = None;
-    }
-    pending.set(Some(ChatLine::default()));
-    // The window's task, not the chat screen's: a phone's chat screen goes
-    // when you step back, and the reply must still land and free the chat.
-    spawn_forever(async move {
-        let mut stopped = false;
-        // The agent has the message; an error before then means it never left.
-        let mut delivered = false;
-        let mut undelivered = None;
-        loop {
-            let next = {
-                let batch_fut = pin!(batch(&mut events));
-                let cancel_fut = pin!(cancel_rx.changed());
-                match select(batch_fut, cancel_fut).await {
-                    Either::Left((ev, _)) => ev,
-                    Either::Right(_) => {
-                        stopped = true;
-                        None
-                    }
-                }
-            };
-            let Some(events) = next else { break };
-            if chat.peek().session != session || !ui.is_current(&live) {
-                break;
-            }
-            for e in events {
-                match e {
-                    ChatEvent::Sent => delivered = true,
-                    ChatEvent::Chunk(s) => {
-                        if let Some(p) = pending.write().as_mut() {
-                            p.text.push_str(&s);
-                        }
-                    }
-                    ChatEvent::Tool(name) => {
-                        if let Some(p) = pending.write().as_mut() {
-                            p.tools.push(name);
-                        }
-                    }
-                    ChatEvent::Approval { tool, summary } => chat.write().approval = Some((tool, summary)),
-                    ChatEvent::Done(full) => {
-                        let streamed = pending.take().unwrap_or_default();
-                        let text = if full.trim().is_empty() { streamed.text } else { full };
-                        push_reply(chat, &session, text, streamed.tools);
-                    }
-                    ChatEvent::Error(e) if !delivered => {
-                        pending.set(None);
-                        undelivered = Some(e);
-                    }
-                    ChatEvent::Error(e) => {
-                        pending.set(None);
-                        let mut c = chat.write();
-                        c.error = Some(e);
-                        c.failed_prompt = Some(prompt_for_retry.clone());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        drop(events);
-        if let Some(why) = undelivered {
-            never_left(ui, live.clone(), undelivered_ask, why);
-        }
-        // Only finalize UI state if this turn still owns the active session.
-        if chat.peek().session != session || !ui.is_current(&live) {
-            return;
-        }
-        if stopped && let Some(partial) = pending.take() {
-            push_reply(chat, &session, partial.text, partial.tools);
-        }
-        pending.set(None);
-        let lines = {
-            let mut c = chat.write();
-            c.approval = None;
-            c.reply = None;
-            c.cancel = None;
-            c.lines.clone()
-        };
-        let mut turns = ui.turns;
-        turns.write().insert(model::session_key(&session), lines);
-    });
+        c.lines.clone()
+    };
+    // The conversation keeps your message while the answer comes, for when
+    // it opens again before then.
+    ui.turns.write().insert(model::session_key(&session), lines);
+    let convo = answers::Convo::of(&live, &session);
+    answers::start(ui, live, convo, ask, asked);
 }
 
 /// Take the last message `text` of yours out of the conversation shown: it
@@ -295,7 +198,7 @@ fn queue(mut ui: Ui, live: &Live, ask: Ask) {
 
 /// A message that never reached the agent: when the gateway can't be used,
 /// it waits for it; otherwise the turn failed, and Retry sends it again.
-fn never_left(ui: Ui, live: Live, ask: Ask, why: String) {
+pub(super) fn never_left(ui: Ui, live: Live, ask: Ask, why: String) {
     let mut chat = ui.chat;
     spawn_forever(async move {
         let trouble = live.zc.trouble().await;
@@ -384,7 +287,7 @@ async fn deliver(agent: Arc<dyn hub::AgentChat>, alias: String, waiting: &hub::W
 async fn reread(ui: Ui, live: &Live, session: &str) {
     let (mut chat, mut turns) = (ui.chat, ui.turns);
     let key = model::session_key(session);
-    let quiet = |chat: &Signal<ChatState>| chat.peek().session == session && ui.pending.peek().is_none();
+    let quiet = |chat: &Signal<ChatState>| chat.peek().session == session && !ui.answering(session);
     if quiet(&chat)
         && let Ok(messages) = live.zc.messages(&key).await
         && quiet(&chat)
@@ -430,16 +333,42 @@ fn WaitingMessages(session: String, phone: bool) -> Element {
     }
 }
 
-/// The reply while it streams in: plain text until it is done.
+/// The answer while it comes in: plain text until it is done.
 #[component]
 pub(super) fn PendingReply(author: String, #[props(default)] phone: bool) -> Element {
     let ui = use_context::<Ui>();
-    let pending = ui.pending.read();
-    let Some(p) = pending.as_ref() else {
+    let ChatView { convo, .. } = use_context();
+    let answers = ui.answers.read();
+    let Some(p) = convo().and_then(|c| answers.get(&c)).filter(|a| a.on_its_way()).map(|a| &a.line) else {
         return rsx! {};
     };
     let style = if phone { MessageStyle::Phone } else { MessageStyle::Bubble };
     rsx! { Message { author, body: p.text.clone(), ai: true, pending: true, tools: p.tools.clone(), style } }
+}
+
+/// The tool the agent asks to run in the conversation shown, and the
+/// buttons that answer it.
+#[component]
+fn ApprovalAsked() -> Element {
+    let ui = use_context::<Ui>();
+    let ChatView { convo, asking, .. } = use_context();
+    let Some((tool, summary)) = asking() else { return rsx! {} };
+    let decide = move |yes: bool| {
+        move |_| {
+            if let Some(c) = convo() {
+                answers::decide(ui, &c, yes);
+            }
+        }
+    };
+    rsx! {
+        div { class: "flex flex-col gap-2",
+            Banner { id: "osom-chat-approval", text: if summary.is_empty() { format!("The agent wants to run {tool}.") } else { format!("The agent wants to run {tool}: {summary}") }, tone: Tone::Warn }
+            div { class: "flex gap-2",
+                Button { id: "osom-chat-approve", label: "Approve", variant: Variant::Primary, onclick: decide(true) }
+                Button { id: "osom-chat-deny", label: "Deny", onclick: decide(false) }
+            }
+        }
+    }
 }
 
 /// Interactive tool-call strip under an agent reply: clickable doc links and
@@ -580,23 +509,38 @@ fn ChatHeader(name: String, agent: String, session: String, busy: bool, has_topi
     }
 }
 
-/// What the chat shows of the window, memoized once for it, so a reply
-/// streaming in re-renders only what follows it.
+/// What the chat shows of the window, memoized once for it, so an answer
+/// coming in re-renders only what follows it.
 #[derive(Clone, Copy)]
 pub(super) struct ChatView {
     /// The topic's name and its context line; none for the general chat.
     pub brief: Memo<Option<(String, String)>>,
     pub session: Memo<String>,
-    /// Whether a reply is on its way, not each chunk of it.
+    /// The conversation the chat holds, in the space shown.
+    pub convo: Memo<Option<answers::Convo>>,
+    /// Whether an answer is on its way in it, not each chunk of it.
     pub busy: Memo<bool>,
+    /// The tool the agent asks to run there: (tool, what it would do).
+    pub asking: Memo<Option<(String, String)>>,
 }
 
 /// The window's `ChatView`, for every chat in it (the shell, once).
 pub(super) fn use_chat_view(ui: Ui) {
     let brief = use_memo(move || ui.topic_brief());
     let session = use_memo(move || ui.session());
-    let busy = use_memo(move || ui.pending.read().is_some());
-    use_context_provider(|| ChatView { brief, session, busy });
+    let convo = use_memo(move || {
+        let session = ui.chat.read().session.clone();
+        ui.live.read().as_ref().map(|l| answers::Convo::of(l, &session))
+    });
+    let busy = use_memo(move || convo().is_some_and(|c| ui.answers.read().get(&c).is_some_and(answers::Answer::on_its_way)));
+    let asking = use_memo(move || {
+        let c = convo()?;
+        match &ui.answers.read().get(&c)?.stage {
+            answers::Stage::Asking { tool, summary } => Some((tool.clone(), summary.clone())),
+            _ => None,
+        }
+    });
+    use_context_provider(|| ChatView { brief, session, convo, busy, asking });
 }
 
 /// The window's chat panel, beside the page: its header, then the
@@ -604,7 +548,7 @@ pub(super) fn use_chat_view(ui: Ui) {
 #[component]
 pub(super) fn ChatPanel() -> Element {
     let ui = use_context::<Ui>();
-    let ChatView { brief, session, busy } = use_context();
+    let ChatView { brief, session, busy, .. } = use_context();
     let has_topic = use_memo(move || ui.current_topic_title().is_some());
     let name = brief().map_or_else(|| "General".to_string(), |(name, _)| name);
     let width_px = (ui.chat_width)().round() as i32;
@@ -633,7 +577,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     let mut expanded_tools = use_signal(|| None::<usize>);
 
     // Memoized so streaming chunks only re-render `PendingReply` and the scroll effect.
-    let ChatView { brief, session, busy } = use_context();
+    let ChatView { brief, session, convo, busy, .. } = use_context();
 
     let (name, context) = brief().unwrap_or_else(|| ("General".into(), "General · all topics".into()));
     let agent = ui.agent_name();
@@ -646,7 +590,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     use_effect(move || {
         let cur_session = session();
         let _count = ui.chat.read().lines.len();
-        let _stream = ui.pending.read().as_ref().map_or(0, |p| p.text.len() + p.tools.len());
+        let _stream = convo().and_then(|c| ui.answers.read().get(&c).map(|a| a.line.text.len() + a.line.tools.len()));
         let switched = *last_session.peek() != cur_session;
         if switched {
             last_session.set(cur_session);
@@ -665,15 +609,6 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
         &["Summarize this week", "Add reminder", "What’s next?"]
     } else {
         &["Plan my week", "What’s overdue?"]
-    };
-    let decide = move |yes: bool| {
-        move |_| {
-            let mut chat = ui.chat;
-            if let Some(reply) = chat.peek().reply.as_ref() {
-                reply.send(yes);
-            }
-            chat.write().approval = None;
-        }
     };
     let chat = ui.chat.read();
     let waiting = ui.outbox.read().waiting().iter().any(|w| w.session == chat.session);
@@ -785,15 +720,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                     }
                     WaitingMessages { session: chat.session.clone(), phone }
                     PendingReply { author: agent_author, phone }
-                    if let Some((tool, summary)) = chat.approval.as_ref() {
-                        div { class: "flex flex-col gap-2",
-                            Banner { text: if summary.is_empty() { format!("The agent wants to run {tool}.") } else { format!("The agent wants to run {tool}: {summary}") }, tone: Tone::Warn }
-                            div { class: "flex gap-2",
-                                Button { label: "Approve", variant: Variant::Primary, onclick: decide(true) }
-                                Button { label: "Deny", onclick: decide(false) }
-                            }
-                        }
-                    }
+                    ApprovalAsked {}
                     if let Some(e) = chat.error.clone() {
                         div { class: "flex flex-col gap-2",
                             Banner { text: e, tone: Tone::Alert }
@@ -849,7 +776,11 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
                             field_id: "osom-chat-field".to_string(),
                             send_id: "osom-chat-send".to_string(),
                             busy: busy(),
-                            onstop: move |()| stop(ui),
+                            onstop: move |()| {
+                                if let Some(c) = convo() {
+                                    answers::stop(ui, &c);
+                                }
+                            },
                             onsend: move |text: String| {
                                 stick_to_bottom.set(true);
                                 send(ui, text);

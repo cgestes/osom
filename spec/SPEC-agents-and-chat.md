@@ -107,7 +107,8 @@ pub trait AgentChat: Send + Sync {
 }
 ```
 - `chat()` emits `Chunk(String)`, `Tool(String)`, `Approval { tool, summary }`, `Tick`, and terminates with **exactly one** `Done(full)` or `Error(reason)` unless `on` returns `false` (cancelled/dropped).
-- Pressing **Stop** drops the UI receiver and calls `abort(session)` (`POST /api/sessions/{id}/abort`), preserving any partial text clearly marked as stopped.
+- Pressing **Stop** drops the UI receiver and calls `abort(session)` (`POST /api/sessions/{id}/abort`), preserving any partial text clearly marked as stopped. Hanging up alone does not stop the agent: ZeroClaw lets a turn whose viewer left run to its end and keeps it.
+- An answer belongs to its conversation in its space (`crates/osom/src/answers.rs`), not to what the window shows. Opening another conversation or switching space neither stops it nor refuses a tool it asks to run: it keeps coming in, the approval waits in its conversation, and both show again when it opens. The turn is the window's task (`turn_with_approval` spawns it for the app, not the component), so a phone's chat screen closing does not hang it up.
 
 ### 4. Tool Approval Boundary
 - **Auto-allowed (no prompt):** Reading/writing/creating Markdown & config files inside the agent's own space repo, reading files in its own space `files_dir`, memory recall/store, reading open questions/reminders, web search (read-only).

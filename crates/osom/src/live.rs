@@ -38,6 +38,10 @@ impl Live {
 
     /// Who answers the topic chat.
     pub fn agent(&self) -> Arc<dyn AgentChat> {
+        #[cfg(test)]
+        if let Some(agent) = TEST_AGENT.with_borrow(Clone::clone) {
+            return agent;
+        }
         self.zc.clone()
     }
 
@@ -50,6 +54,18 @@ impl Live {
     pub fn paired(&self) -> bool {
         self.zc.paired()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_AGENT: std::cell::RefCell<Option<Arc<dyn AgentChat>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// In a test, `agent` answers the chats of the windows on this thread in
+/// place of ZeroClaw, which a test can't hold mid-answer.
+#[cfg(test)]
+pub(super) fn answer_with(agent: Arc<dyn AgentChat>) {
+    TEST_AGENT.with_borrow_mut(|a| *a = Some(agent));
 }
 
 /// Concurrent requests the loader keeps in flight at once (matches `osom-hub`'s pool).

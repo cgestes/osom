@@ -916,6 +916,22 @@ impl ZeroClaw {
         self.get(&format!("/api/logs?hide_internal=true&limit={limit}&{filter}")).await
     }
 
+    /// Stop the turn the agent is running in session `key`
+    /// (`POST /api/sessions/{key}/abort`). Hanging up the chat's socket
+    /// does not: ZeroClaw lets a turn whose viewer left run to its end.
+    pub async fn abort(&self, key: &str) -> Result<()> {
+        let auth = format!("Bearer {}", self.token()?);
+        ok(request(
+            &self.http,
+            Method::POST,
+            format!("{}/api/sessions/{}/abort", self.base, encode(key)),
+            vec![("Authorization".into(), auth)],
+            None,
+        )
+        .await?)?;
+        Ok(())
+    }
+
     pub async fn delete_session(&self, key: &str) -> Result<()> {
         let auth = format!("Bearer {}", self.token()?);
         ok(request(

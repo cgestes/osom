@@ -15,6 +15,7 @@ pub mod commands;
 pub mod link;
 mod live;
 mod view;
+mod answers;
 mod appearance;
 mod chat;
 mod connection;
@@ -293,20 +294,14 @@ impl Column {
     }
 }
 
-/// The conversation in the chat panel. The reply being written is apart,
-/// in `Ui::pending`, so a streamed chunk re-renders that reply only.
+/// The conversation in the chat panel. An answer coming in is apart, in
+/// `Ui::answers`: it is its conversation's, wherever the window goes.
 #[derive(Clone, Debug, Default)]
 struct ChatState {
     /// Session these lines belong to.
     session: String,
     lines: Vec<ChatLine>,
     loading: bool,
-    /// A tool the agent asks to run: (tool, summary).
-    approval: Option<(String, String)>,
-    /// Answers the agent's approval request for the turn in flight.
-    reply: Option<ApprovalReply>,
-    /// Signals the in-flight streaming turn to stop early.
-    cancel: Option<watch::Sender<bool>>,
     /// Prompt of the most recent failed turn, enabling one-click retry.
     failed_prompt: Option<String>,
     error: Option<String>,
@@ -356,8 +351,9 @@ struct Ui {
     /// Reload the space and the agent's conversations.
     refresh: Callback<()>,
     chat: Signal<ChatState>,
-    /// The agent's reply while it streams in.
-    pending: Signal<Option<ChatLine>>,
+    /// The agent's answers on their way, in every conversation of every
+    /// space, and those that ended out of view (`answers`).
+    answers: Signal<BTreeMap<answers::Convo, answers::Answer>>,
     /// Transcripts by session key, read with the workspace.
     turns: Signal<HashMap<String, Vec<ChatLine>>>,
     /// Where the space's background sync stands.
@@ -802,7 +798,7 @@ pub fn Shell(start: Start) -> Element {
         filed: use_signal(HashMap::new),
         refresh: use_callback(move |()| request.send_modify(|r| r.full += 1)),
         chat: use_signal(ChatState::default),
-        pending: use_signal(|| None),
+        answers: use_signal(BTreeMap::new),
         turns: use_signal(HashMap::new),
         sync: use_signal(hub::Status::default),
         spaces: use_signal(Vec::new),
@@ -832,6 +828,7 @@ pub fn Shell(start: Start) -> Element {
     };
     use_context_provider(|| ui);
     chat::use_chat_view(ui);
+    answers::use_seen(ui);
     router::use_forget_gone_topics(ui);
     router::use_phone_tabs(ui);
     router::use_browser_back(ui);
@@ -886,25 +883,18 @@ pub fn Shell(start: Start) -> Element {
         let asked = ui.queued_ask.read().as_ref().is_some_and(|q| q.session == session);
         let mut chat = ui.chat;
         if chat.peek().session != session {
-            // Stop any in-flight turn from the previous session so streamed chunks
-            // never bleed into the newly selected conversation. Its reply goes on
-            // on the server, so the copy kept here would miss it: forget it, and
-            // the conversation is read again when it opens.
-            let was_answering = ui.pending.peek().is_some();
-            chat::stop(ui);
-            let mut pending = ui.pending;
-            pending.set(None);
-            if was_answering {
-                let left = model::session_key(&chat.peek().session);
-                let mut turns = ui.turns;
-                turns.write().remove(&left);
-            }
+            // An answer on its way stays with its conversation, which shows
+            // it again when it opens (`answers`).
             let key = model::session_key(&session);
             let known = ui.turns.read().get(&key).cloned();
             let fetch = known.is_none() && !asked;
+            let mut lines = known.unwrap_or_default();
+            if let Some(c) = ui.convo(&session) {
+                answers::with_question(&ui, &c, &mut lines);
+            }
             chat.set(ChatState {
                 session: session.clone(),
-                lines: known.unwrap_or_default(),
+                lines,
                 ..Default::default()
             });
             if let Some(live) = live.filter(|l| fetch && l.paired() && l.space.is_some()) {
@@ -918,7 +908,10 @@ pub fn Shell(start: Start) -> Element {
                     let mut c = chat.write();
                     c.loading = false;
                     match result {
-                        Ok(messages) => c.lines = model::transcript(&messages),
+                        Ok(messages) => {
+                            c.lines = model::transcript(&messages);
+                            answers::with_question(&ui, &answers::Convo::of(&live, &session), &mut c.lines);
+                        }
                         Err(e) => c.error = Some(e),
                     }
                 });
