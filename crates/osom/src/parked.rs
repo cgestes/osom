@@ -9,11 +9,12 @@ use crate::router::Steps;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A space set aside while another shows.
+/// A space set aside while another shows, with its sync, which goes on.
 pub(super) struct Parked {
     pub live: Live,
     pub view: SpaceView,
     steps: Steps,
+    sync: Option<Syncing>,
 }
 
 /// What the window shows of a space, besides its steps and transcripts
@@ -34,35 +35,37 @@ pub(super) struct Syncing {
     shown: Arc<AtomicBool>,
 }
 
-/// The window's syncs, by `space_key`.
-pub(super) type Syncs = Signal<HashMap<String, Syncing>>;
-
-/// Sync `space` (named `key`), the one shown from now on; the others the
-/// window keeps go on quietly. `None`: stop them all. `on_update` tells the
-/// window of the shown space's sync.
-pub(super) fn sync(mut syncs: Syncs, space: Option<(String, hub::Space)>, on_update: impl Fn(&hub::Status, &hub::Changed) + Send + 'static) {
-    let mut all = syncs.write();
-    for s in all.values() {
-        s.shown.store(false, Ordering::Relaxed);
+impl Syncing {
+    fn show(&self, shown: bool) {
+        self.shown.store(shown, Ordering::Relaxed);
     }
+}
+
+/// The sync of the space shown, by its `space_key`; a space set aside
+/// keeps its own (`Parked`).
+pub(super) type ShownSync = Signal<Option<(String, Syncing)>>;
+
+/// Sync `space` (named `key`), the one shown, unless its sync came back
+/// with it (`resume`). `None`: stop it. `on_update` tells the window of
+/// the shown space's sync.
+pub(super) fn sync(mut shown: ShownSync, space: Option<(String, hub::Space)>, on_update: impl Fn(&hub::Status, &hub::Changed) + Send + 'static) {
     let Some((key, space)) = space else {
-        all.clear();
+        shown.set(None);
         return;
     };
-    if let Some(s) = all.get(&key) {
-        s.shown.store(true, Ordering::Relaxed);
+    if shown.peek().as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }
-    let shown = Arc::new(AtomicBool::new(true));
+    let flag = Arc::new(AtomicBool::new(true));
     let handle = space.start_sync({
-        let shown = shown.clone();
+        let flag = flag.clone();
         move |status, files| {
-            if shown.load(Ordering::Relaxed) {
+            if flag.load(Ordering::Relaxed) {
                 on_update(status, files);
             }
         }
     });
-    all.insert(key, Syncing { _handle: handle, shown });
+    shown.set(Some((key, Syncing { _handle: handle, shown: flag })));
 }
 
 impl Ui {
@@ -87,7 +90,11 @@ impl Ui {
     /// Set the space shown aside, as it is.
     pub(super) fn park(mut self) {
         let Some(live) = self.live.peek().clone().filter(|l| l.space.is_some()) else { return };
-        let parked = Parked { steps: self.steps(), view: self.take_view(), live };
+        let sync = self.syncing.write().take().map(|(_, s)| s);
+        if let Some(s) = &sync {
+            s.show(false);
+        }
+        let parked = Parked { steps: self.steps(), view: self.take_view(), live, sync };
         self.parked.write().insert(space_key(&parked.live.endpoints), parked);
     }
 
@@ -96,6 +103,10 @@ impl Ui {
     pub(super) fn resume(mut self, live: Live, p: Parked) {
         // Arriving at a topic sets its chat: the one it held comes after.
         let scope = p.view.chat_scope;
+        if let Some(s) = p.sync {
+            s.show(true);
+            self.syncing.set(Some((space_key(&live.endpoints), s)));
+        }
         self.put_view(p.view);
         self.bind_live(live);
         self.return_to(p.steps);
@@ -107,7 +118,7 @@ impl Ui {
     /// gateway, or the pairing, before.
     pub(super) fn forget_parked(mut self) {
         self.parked.write().clear();
-        self.syncs.write().clear();
+        self.syncing.set(None);
         self.turns.write().clear();
     }
 
@@ -117,7 +128,40 @@ impl Ui {
         let Some(shown) = self.shown_space() else { return };
         let kept: HashSet<String> = list.iter().filter(|s| s.enabled).filter_map(|s| self.space_key_of(s)).collect();
         self.parked.write().retain(|k, _| kept.contains(k));
-        self.syncs.write().retain(|k, _| *k == shown || kept.contains(k));
         self.turns.write().retain(|k, _| *k == shown || kept.contains(k));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::test_support::{healthy, in_app, live_space, serve, space_info, window_showing};
+
+    /// The sync a space shown again brings back: its own, not a new one.
+    fn shown_flag(ui: &Ui) -> Option<(String, Arc<AtomicBool>)> {
+        ui.syncing.peek().as_ref().map(|(k, s)| (k.clone(), s.shown.clone()))
+    }
+
+    #[test]
+    fn a_space_set_aside_keeps_its_sync_and_brings_it_back() {
+        let server = serve(|_, target, _| healthy(target));
+        let tmp = tempfile::tempdir().unwrap();
+        let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
+        let doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        in_app(&doc, |ui| {
+            ui.bind_live(family.clone());
+            let (key, first) = shown_flag(&ui).expect("the shown space syncs");
+            assert_eq!(key, space_key(&family.endpoints));
+
+            ui.switch_space_inner(space_info("personal", ""), true);
+            assert!(!first.load(Ordering::Relaxed), "set aside, it syncs quietly");
+            assert!(ui.parked.peek().get(&key).is_some_and(|p| p.sync.is_some()), "with the space it belongs to");
+            assert_eq!(shown_flag(&ui).map(|(k, _)| k), Some(space_key(&personal.endpoints)));
+
+            ui.switch_space_inner(space_info("family", ""), true);
+            let (again, flag) = shown_flag(&ui).unwrap();
+            assert_eq!(again, key);
+            assert!(Arc::ptr_eq(&flag, &first) && flag.load(Ordering::Relaxed), "the same sync, shown again");
+        });
     }
 }

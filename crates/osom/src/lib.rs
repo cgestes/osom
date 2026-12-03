@@ -337,12 +337,13 @@ struct Ui {
     /// What the window talks to; `None` when Osom is not set up.
     live: Signal<Option<Live>>,
     /// Sync a space (by `space_key`), the one shown from now on;
-    /// `None` stops them all (`parked::sync`).
+    /// `None` stops it (`parked::sync`).
     start_sync: Callback<Option<(String, hub::Space)>>,
     /// The spaces of the gateway shown since the window opened, kept as
-    /// they were left (`parked`), and the syncs of all of them.
+    /// they were left, each with its sync (`parked`).
     parked: Signal<HashMap<String, parked::Parked>>,
-    syncs: parked::Syncs,
+    /// The shown space's sync.
+    syncing: parked::ShownSync,
     ws: Signal<Option<Workspace>>,
     /// Where the window is and has been; `place`, `tab` and `pane` read its
     /// current step (`router`).
@@ -782,7 +783,7 @@ pub fn Shell(start: Start) -> Element {
     use_hook(|| std::rc::Rc::new(reach::listen(signs_tx.clone())));
     let saved = use_hook(SavedPaths::default);
     let changed = request.clone();
-    let syncs = use_signal(HashMap::new);
+    let syncing = use_signal(|| None);
     let start_sync = use_callback({
         let saved = saved.clone();
         move |space: Option<(String, hub::Space)>| {
@@ -792,7 +793,7 @@ pub fn Shell(start: Start) -> Element {
                 status_tx.send_replace(space.status());
             }
             let (status_tx, changed, saved) = (status_tx.clone(), changed.clone(), saved.clone());
-            parked::sync(syncs, space, move |status, files| {
+            parked::sync(syncing, space, move |status, files| {
                 status_tx.send_if_modified(|seen| {
                     let new = seen != status;
                     if new {
@@ -823,7 +824,7 @@ pub fn Shell(start: Start) -> Element {
         live: use_signal(|| None),
         start_sync,
         parked: use_signal(HashMap::new),
-        syncs,
+        syncing,
         router,
         place,
         tab,
