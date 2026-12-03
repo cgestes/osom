@@ -218,6 +218,43 @@ mod blitz_patch_tests {
         set(&mut doc, Some(600), None);
         assert_eq!(shown(&doc, "cut").0, "Check the tyres before the long drive north");
     }
+
+    /// A box scrolled down whose content gets shorter: Blitz kept its offset,
+    /// past the new end, and the box showed blank space until it was scrolled
+    /// again. Fixed in `vendor/blitz-dom`: after layout, each offset is brought
+    /// back within its box, as a browser does.
+    #[test]
+    fn a_box_whose_content_gets_shorter_scrolls_back_within_it() {
+        use blitz_dom::Document as _;
+        use dioxus_native::prelude::*;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        fn app() -> Element {
+            let tall = use_signal(|| 2000);
+            use_context_provider(|| tall);
+            rsx! {
+                div { id: "box", style: "width: 100px; height: 100px; overflow-y: auto",
+                    div { style: "height: {tall}px" }
+                }
+            }
+        }
+        let viewport = blitz_traits::shell::Viewport { window_size: (200, 200), ..Default::default() };
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig { viewport: Some(viewport), ..Default::default() });
+        doc.initial_build();
+        doc.inner.borrow_mut().resolve(0.0);
+        let id = doc.inner.borrow().get_element_by_id("box").unwrap();
+        doc.inner.borrow_mut().scroll_by(id, 0.0, 10_000.0, blitz_dom::ScrollBehavior::Instant);
+        let offset = |doc: &DioxusDocument| doc.inner.borrow().get_node(id).unwrap().scroll_offset().y;
+        assert_eq!(offset(&doc), 1900.0, "at its end");
+        let tall = |doc: &mut DioxusDocument, px: i32| {
+            doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<i32>>().set(px));
+            doc.poll(None);
+            doc.inner.borrow_mut().resolve(0.0);
+        };
+        tall(&mut doc, 300);
+        assert_eq!(offset(&doc), 200.0, "at its new end");
+        tall(&mut doc, 50);
+        assert_eq!(offset(&doc), 0.0, "nothing left to scroll");
+    }
 }
 
 /// A component's optional callback that comes in a later render (a sheet

@@ -16,7 +16,9 @@ use std::time::Duration;
 /// A sign of the gateway's connection, as the hub's calls see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
-    /// A call got no answer, or the space's event stream was lost.
+    /// A call got no answer, or only from what stands in front of the
+    /// gateway (`tailscale serve`, osom-server for ZeroClaw), or the
+    /// space's event stream was lost.
     NoAnswer,
     /// The space's event stream is back.
     Answered,
@@ -365,6 +367,31 @@ mod tests {
         assert_eq!(origin("https://home.net.ts.net:8444/api/spaces").as_deref(), Some("https://home.net.ts.net:8444"));
         assert_eq!(origin("https://home.net.ts.net/_zeroclaw/ws/chat").as_deref(), Some("https://home.net.ts.net"), "the scheme's own port left out");
         assert_eq!(origin("not a url"), None);
+    }
+
+    #[test]
+    fn an_answer_from_in_front_of_the_gateway_is_a_sign_and_reads_cleanly() {
+        let reply = |status, body: &str| crate::Reply { status, body: body.into() };
+        // `tailscale serve` for a stopped osom-server; osom-server for a stopped ZeroClaw.
+        assert!(crate::stood_in(&reply(502, "")));
+        assert!(crate::stood_in(&reply(502, "ZeroClaw is not answering: connection refused")));
+        assert!(crate::stood_in(&reply(504, "Gateway Timeout")));
+        // The gateway's own 502, worded for people: Telegram or Google failed.
+        assert!(!crate::stood_in(&reply(502, r#"{"error":"Telegram is unavailable. Try again."}"#)));
+        assert!(!crate::stood_in(&reply(500, "")));
+        // An empty answer leaves no dangling colon.
+        assert_eq!(crate::ok(reply(502, "")).err().as_deref(), Some("HTTP 502"));
+        assert_eq!(crate::ok(reply(500, "boom")).err().as_deref(), Some("HTTP 500: boom"));
+
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let _listening = listen({
+            let seen = seen.clone();
+            move |sign, _: Option<&str>| seen.lock().unwrap().push(sign)
+        });
+        let (base, _) = gateway(1, |_, _| (502, ""));
+        let zc = crate::ZeroClaw::new(&base, Some("tok".into()));
+        assert!(crate::block_on(zc.messages("gw_x")).is_err());
+        assert!(seen.lock().unwrap().contains(&Sign::NoAnswer));
     }
 
     #[test]

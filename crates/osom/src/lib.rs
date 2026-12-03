@@ -306,6 +306,9 @@ struct ChatState {
     /// Prompt of the most recent failed turn, enabling one-click retry.
     failed_prompt: Option<String>,
     error: Option<String>,
+    /// The conversation couldn't be read: it is read again once the
+    /// gateway answers (`chat::read_again`).
+    unread: bool,
 }
 
 /// What the window was asked to reload: counters, so requests made during
@@ -941,23 +944,7 @@ pub fn Shell(start: Start) -> Element {
                 ..Default::default()
             });
             if let Some(live) = live.filter(|l| fetch && l.paired() && l.space.is_some()) {
-                chat.write().loading = true;
-                let session = session.clone();
-                spawn(async move {
-                    let result = live.zc.messages(&key).await;
-                    if chat.peek().session != session || !ui.is_current(&live) {
-                        return;
-                    }
-                    let mut c = chat.write();
-                    c.loading = false;
-                    match result {
-                        Ok(messages) => {
-                            c.lines = model::transcript(&messages);
-                            answers::with_question(&ui, &answers::Convo::of(&live, &session), &mut c.lines);
-                        }
-                        Err(e) => c.error = Some(e),
-                    }
-                });
+                chat::read(ui, live, session.clone());
             }
         }
         let mut queued = ui.queued_ask;

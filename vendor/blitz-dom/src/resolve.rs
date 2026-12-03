@@ -113,6 +113,10 @@ impl BaseDocument {
         timer.record_time("layout");
         self.nodes.bump_geometry_generation();
 
+        // OSOM PATCH: a scroll offset past the end of content that got shorter
+        // is brought back within it (`clamp_scroll_offsets`).
+        self.clamp_scroll_offsets();
+
         // Resolve transforms
         self.resolve_transforms(root_node_id);
         timer.record_time("transform");

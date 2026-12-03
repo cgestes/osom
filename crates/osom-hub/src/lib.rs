@@ -539,14 +539,28 @@ pub(crate) fn ok(r: Reply) -> Result<Reply> {
     if (200..300).contains(&r.status) {
         return Ok(r);
     }
-    let said = serde_json::from_str::<Value>(&r.body)
+    Err(said(&r).unwrap_or_else(|| {
+        let detail: String = r.body.chars().take(240).collect();
+        match detail.trim() {
+            "" => format!("HTTP {}", r.status),
+            detail => format!("HTTP {}: {detail}", r.status),
+        }
+    }))
+}
+
+/// The JSON `error` the gateway worded for people, if `r` holds one.
+fn said(r: &Reply) -> Option<String> {
+    serde_json::from_str::<Value>(&r.body)
         .ok()
         .and_then(|v| v["error"].as_str().map(|e| e.trim().to_owned()))
-        .filter(|e| !e.is_empty());
-    Err(said.unwrap_or_else(|| {
-        let detail: String = r.body.chars().take(240).collect();
-        format!("HTTP {}: {}", r.status, detail.trim())
-    }))
+        .filter(|e| !e.is_empty())
+}
+
+/// Whether `r` came from what stands in front of the gateway, answering
+/// for what behind it didn't: `tailscale serve` for a stopped osom-server,
+/// osom-server for a stopped ZeroClaw. The gateway words its own 502s.
+pub(crate) fn stood_in(r: &Reply) -> bool {
+    matches!(r.status, 502..=504) && said(r).is_none()
 }
 
 /// Shared HTTP client builder: `reqwest` uses `rustls` + platform verifier on
@@ -634,7 +648,7 @@ pub(crate) async fn request_within(
 ) -> Result<Reply> {
     let at = url.clone();
     let reply = send_within(client, method, url, headers, body, timeout).await;
-    if reply.is_err() {
+    if reply.as_ref().ok().is_none_or(stood_in) {
         reach::sign(reach::Sign::NoAnswer, &at);
     }
     reply
