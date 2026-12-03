@@ -115,14 +115,23 @@ impl Ui {
         self.chat_convo().as_ref() == Some(c) && if (self.phone)() { (self.pane)() == Pane::Chat(c.session.clone()) } else { (self.chat_open)() }
     }
 
+    /// The transcript the window keeps of conversation `session_key` of
+    /// the space shown, if it has read it.
+    pub(super) fn transcript(&self, session_key: &str) -> Option<Vec<ChatLine>> {
+        let space = self.shown_space().unwrap_or_default();
+        self.turns.read().get(&space)?.get(session_key).cloned()
+    }
+
+    /// Keep `lines` as the transcript of conversation `c`.
+    pub(super) fn keep_transcript(mut self, c: &Convo, lines: Vec<ChatLine>) {
+        self.turns.write().entry(c.space.clone()).or_default().insert(model::session_key(&c.session), lines);
+    }
+
     /// Forget the transcript the window keeps of `c`: the next time it opens,
     /// it is read again, with what the agent said meanwhile.
     pub(super) fn forget_transcript(mut self, c: &Convo) {
-        let key = model::session_key(&c.session);
-        if self.shown_space().as_ref() == Some(&c.space) {
-            self.turns.write().remove(&key);
-        } else if let Some(p) = self.parked.write().get_mut(&c.space) {
-            p.view.turns.remove(&key);
+        if let Some(space) = self.turns.write().get_mut(&c.space) {
+            space.remove(&model::session_key(&c.session));
         }
     }
 }
@@ -199,7 +208,7 @@ fn finish(mut ui: Ui, convo: &Convo, failed: Option<String>, stopped: bool) {
             let line = ui.answers.peek().get(convo).map(|a| a.line.clone()).unwrap_or_default();
             push_reply(ui.chat, &convo.session, line.text, line.tools);
             let lines = ui.chat.peek().lines.clone();
-            ui.turns.write().insert(model::session_key(&convo.session), lines);
+            ui.keep_transcript(convo, lines);
         } else {
             ui.forget_transcript(convo);
         }
@@ -438,6 +447,23 @@ mod tests {
         let general = Convo::of(&family, &model::general_chat("family"));
         settle(&mut doc, Duration::from_secs(5), |doc| in_app(doc, |ui| ui.answers.peek().get(&general).is_none()));
         assert_eq!(stage(&doc, &family), None, "seen");
+    }
+
+    #[test]
+    fn a_transcript_stays_with_its_space() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (family, personal) = (live_space(tmp.path(), "http://127.0.0.1:1", "family"), live_space(tmp.path(), "http://127.0.0.1:1", "personal"));
+        let doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        let key = model::session_key("s");
+        let said = vec![ChatLine { from_user: true, text: "When is the MOT?".into(), ..Default::default() }];
+        in_app(&doc, |mut ui| {
+            ui.live.set(Some(family.clone()));
+            ui.keep_transcript(&Convo::of(&family, "s"), said.clone());
+            ui.live.set(Some(personal.clone()));
+            assert_eq!(ui.transcript(&key), None, "another space's");
+            ui.live.set(Some(family.clone()));
+            assert_eq!(ui.transcript(&key), Some(said.clone()));
+        });
     }
 
     #[test]

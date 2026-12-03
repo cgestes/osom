@@ -121,7 +121,7 @@ pub(super) fn retry(ui: Ui) {
     }
 }
 
-fn send_inner(mut ui: Ui, text: String, append_user: bool) {
+fn send_inner(ui: Ui, text: String, append_user: bool) {
     let text = text.trim().to_string();
     let Some(live) = ui.live() else {
         return;
@@ -163,8 +163,8 @@ fn send_inner(mut ui: Ui, text: String, append_user: bool) {
     };
     // The conversation keeps your message while the answer comes, for when
     // it opens again before then.
-    ui.turns.write().insert(model::session_key(&session), lines);
     let convo = answers::Convo::of(&live, &session);
+    ui.keep_transcript(&convo, lines);
     answers::start(ui, live, convo, ask, asked, name);
 }
 
@@ -208,8 +208,7 @@ pub(super) fn never_left(ui: Ui, live: Live, ask: Ask, why: String) {
                 if shown {
                     take_back(chat, &ask.content);
                     let lines = chat.peek().lines.clone();
-                    let mut turns = ui.turns;
-                    turns.write().insert(model::session_key(&ask.session), lines);
+                    ui.keep_transcript(&answers::Convo::of(&live, &ask.session), lines);
                 }
                 if ui.is_current(&live) {
                     ui.went_down(trouble);
@@ -285,19 +284,19 @@ async fn deliver(agent: Arc<dyn hub::AgentChat>, alias: String, waiting: &hub::W
 /// Read conversation `session` again: the one shown into the chat (unless a
 /// reply streams in it), another when it next opens.
 async fn reread(ui: Ui, live: &Live, session: &str) {
-    let (mut chat, mut turns) = (ui.chat, ui.turns);
-    let key = model::session_key(session);
+    let mut chat = ui.chat;
+    let convo = answers::Convo::of(live, session);
     let quiet = |chat: &Signal<ChatState>| ui.is_current(live) && chat.peek().session == session && !ui.answering(session);
     if quiet(&chat)
-        && let Ok(messages) = live.zc.messages(&key).await
+        && let Ok(messages) = live.zc.messages(&model::session_key(session)).await
         && quiet(&chat)
     {
         let lines = model::transcript(&messages);
         chat.write().lines = lines.clone();
-        turns.write().insert(key, lines);
+        ui.keep_transcript(&convo, lines);
         return;
     }
-    ui.forget_transcript(&answers::Convo::of(live, session));
+    ui.forget_transcript(&convo);
 }
 
 /// Your messages of conversation `session` waiting for the agent, at its

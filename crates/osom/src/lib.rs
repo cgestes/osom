@@ -363,8 +363,9 @@ struct Ui {
     /// The agent's answers on their way, in every conversation of every
     /// space, and those that ended out of view (`answers`).
     answers: Signal<BTreeMap<answers::Convo, answers::Answer>>,
-    /// Transcripts by session key, read with the workspace.
-    turns: Signal<HashMap<String, Vec<ChatLine>>>,
+    /// Transcripts by space (`space_key`), then by session key, read with
+    /// each space's workspace: a space set aside keeps its own here.
+    turns: Signal<HashMap<String, HashMap<String, Vec<ChatLine>>>>,
     /// Where the space's background sync stands.
     sync: Signal<hub::Status>,
     /// Discovered spaces on the gateway (active + archived when online).
@@ -640,12 +641,12 @@ impl Ui {
             let asked = *requests.borrow_and_update();
             let paths: Vec<String> = std::mem::take(&mut *saved.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
             let Some(live) = self.live() else { continue };
+            let key = space_key(&live.endpoints);
             if live.space.is_none() {
                 self.ws.set(None);
-                self.turns.set(HashMap::new());
+                self.turns.write().remove(&key);
                 continue;
             }
-            let key = space_key(&live.endpoints);
             // Only the spaces the window keeps start from their last load.
             last.retain(|k, _| *k == key || self.parked.peek().contains_key(k));
             let result = match last.get(&key).filter(|l| l.endpoints == live.endpoints) {
@@ -663,13 +664,13 @@ impl Ui {
                 Ok(loaded) => {
                     let turns = loaded.turns.or_else(|| last.remove(&key).and_then(|l| l.unshown));
                     let (turns, unshown) = if shown { (turns, None) } else { (None, turns) };
-                    last.insert(key, LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read, unshown });
+                    last.insert(key.clone(), LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read, unshown });
                     if !shown {
                         continue;
                     }
                     self.ws.set(Some(loaded.ws));
                     if let Some(turns) = turns {
-                        self.turns.set(turns);
+                        self.turns.write().insert(key, turns);
                     }
                     self.error.set(loaded.warning);
                 }
@@ -920,7 +921,7 @@ pub fn Shell(start: Start) -> Element {
             // An answer on its way stays with its conversation, which shows
             // it again when it opens (`answers`).
             let key = model::session_key(&session);
-            let known = ui.turns.read().get(&key).cloned();
+            let known = ui.transcript(&key);
             let fetch = known.is_none() && !asked;
             let mut lines = known.unwrap_or_default();
             if let Some(c) = ui.convo(&session) {

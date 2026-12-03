@@ -16,13 +16,13 @@ pub(super) struct Parked {
     steps: Steps,
 }
 
-/// What the window shows of a space, besides its steps: what it read of
-/// it, its transcripts (by session key), the chats filed meanwhile, and
-/// which conversation the chat panel holds. A space not read yet has none.
+/// What the window shows of a space, besides its steps and transcripts
+/// (`Ui::turns`, by space): what it read of it, the chats filed meanwhile,
+/// and which conversation the chat panel holds. A space not read yet has
+/// none.
 #[derive(Default)]
 pub(super) struct SpaceView {
     ws: Option<Workspace>,
-    pub turns: HashMap<String, Vec<ChatLine>>,
     filed: HashMap<String, String>,
     chat_scope: ChatScope,
 }
@@ -70,7 +70,6 @@ impl Ui {
     fn take_view(mut self) -> SpaceView {
         SpaceView {
             ws: self.ws.write().take(),
-            turns: std::mem::take(&mut *self.turns.write()),
             filed: std::mem::take(&mut *self.filed.write()),
             chat_scope: *self.chat_scope.peek(),
         }
@@ -79,7 +78,6 @@ impl Ui {
     /// Show `view` of a space, with nothing said yet of it.
     pub(super) fn put_view(mut self, view: SpaceView) {
         self.ws.set(view.ws);
-        self.turns.set(view.turns);
         self.filed.set(view.filed);
         self.chat_scope.set(view.chat_scope);
         self.error.set(None);
@@ -110,6 +108,7 @@ impl Ui {
     pub(super) fn forget_parked(mut self) {
         self.parked.write().clear();
         self.syncs.write().clear();
+        self.turns.write().clear();
     }
 
     /// Forget the spaces set aside that the gateway no longer has, or has
@@ -119,5 +118,6 @@ impl Ui {
         let kept: HashSet<String> = list.iter().filter(|s| s.enabled).filter_map(|s| self.space_key_of(s)).collect();
         self.parked.write().retain(|k, _| kept.contains(k));
         self.syncs.write().retain(|k, _| *k == shown || kept.contains(k));
+        self.turns.write().retain(|k, _| *k == shown || kept.contains(k));
     }
 }

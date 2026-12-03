@@ -865,7 +865,7 @@ fn a_telegram_transcript_offers_to_open_it_in_telegram() {
             ui.live.set(None);
             ui.error.set(None);
             ui.ws.set(Some(ws));
-            ui.turns.write().insert(key.into(), vec![ChatLine { from_user: true, text: "Tyres on Friday?".into(), ..Default::default() }]);
+            ui.turns.write().entry(String::new()).or_default().insert(key.into(), vec![ChatLine { from_user: true, text: "Tyres on Friday?".into(), ..Default::default() }]);
             ui.open(Pane::Thread(key.into(), "Telegram · Car".into()));
         });
         render(doc);

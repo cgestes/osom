@@ -108,7 +108,8 @@ fn phone(size: (u32, u32), scale: f32) -> DioxusDocument {
     let mut doc = crate::test_support::window_scaled(Start::new(None, None, None), size, scale);
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
-        ui.turns.set(turns);
+        // A window with no space yet keeps them under none.
+        ui.turns.set(HashMap::from([(String::new(), turns)]));
         ui.phone.set(true);
     });
     crate::test_support::show(&mut doc, ws);

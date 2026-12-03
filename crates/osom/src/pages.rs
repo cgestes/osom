@@ -258,7 +258,7 @@ pub(super) fn transcript_message(index: usize, t: &ChatLine, under: Option<Eleme
 pub(super) fn TranscriptPane(session_key: String, title: String, #[props(default)] steps: bool) -> Element {
     let ui = use_context::<Ui>();
     let telegram = use_telegram_link(ui, &session_key);
-    let known = ui.turns.read().get(&session_key).cloned();
+    let known = ui.transcript(&session_key);
     let mut fetched = use_signal(|| None::<Result<Vec<ChatLine>, String>>);
     {
         let key = session_key.clone();

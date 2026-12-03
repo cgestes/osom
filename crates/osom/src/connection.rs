@@ -94,6 +94,7 @@ impl Ui {
         }
         // An answer on its way in this gateway goes on in its space (`answers`).
         self.put_view(parked::SpaceView::default());
+        self.turns.write().remove(&space_key(&next_live.endpoints));
         self.bind_live(next_live);
         // Another space's steps lead nowhere.
         if afresh {
