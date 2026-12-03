@@ -1,6 +1,6 @@
 ---
 name: osom-space
-description: How an Osom space is laid out and written. Covers where topics, notes, reminders, questions, people and key dates go, and how to name files, write dates and sources, link pages and record facts that disagree. Read it before you create or edit any file in a space.
+description: How an Osom space is laid out and written. Covers where topics, notes, reminders, questions, people, key dates and settled plans go, and how to name files, write dates and sources, link pages and record facts that disagree. Read it before you create or edit any file in a space.
 always: true
 ---
 
@@ -158,6 +158,14 @@ Every deadline is one row in the `reminders.md` of the topic it belongs to: `/ca
 ## Key dates
 
 Key dates live in `_planning/README.md`, under `## Key dates ⭐`. Write one list item per date, with the date first: `- **Tue 2026-12-01**: what, where, who.` The app shows the next three weeks on Today, and the day brief opens with them.
+
+## Plans
+
+A chat remembers only its own conversation. The space is what every chat, the day brief and the app share, so a plan settled in one chat belongs in the space.
+
+- **Write it once it is settled:** when a departure time, a train, a booking or who drives whom is agreed, write it in the same reply. Put it on the topic's page (the trip's README) and add its times to the key date, replacing their `_TBD_`: `- **Fri 2026-12-04**: leave home 17:45, Ligne R to Gare de Lyon, TGV 20:09 → 23:34.` Then say what you wrote.
+- **Read it before you advise:** before advice that depends on where someone is or when they go, read the topic's page and the key dates as well as the calendar. A train's time is not when they leave home.
+- **Once the time comes:** near or after a planned time, take it that the plan went ahead (they have left), unless they say otherwise.
 
 ## People
 
