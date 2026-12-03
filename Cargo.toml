@@ -52,3 +52,8 @@ strip = false
 # vendor/blitz-dom/PATCHED.md.
 [patch.crates-io]
 blitz-dom = { path = "vendor/blitz-dom" }
+
+# Dioxus's props macro with the fix its pinned rev lacks:
+# vendor/dioxus-vdom-macro/PATCHED.md.
+[patch."https://github.com/DioxusLabs/dioxus.git"]
+dioxus-vdom-macro = { path = "vendor/dioxus-vdom-macro" }

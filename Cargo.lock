@@ -2265,7 +2265,6 @@ dependencies = [
 [[package]]
 name = "dioxus-vdom-macro"
 version = "0.8.0-alpha.3"
-source = "git+https://github.com/DioxusLabs/dioxus.git?rev=0a7242a2a72b08975584bf8ecb05076a5ee0b9c7#0a7242a2a72b08975584bf8ecb05076a5ee0b9c7"
 dependencies = [
  "convert_case 0.12.0",
  "dioxus-rsx",

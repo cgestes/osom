@@ -486,6 +486,40 @@ mod tests {
         assert_eq!(stage(&doc, &family), None, "seen");
     }
 
+    /// An agent whose answer fails once it has the message.
+    struct Failing;
+
+    impl hub::AgentChat for Failing {
+        fn chat(
+            self: Arc<Self>,
+            _ask: Ask,
+            mut on: Box<dyn FnMut(ChatEvent) -> bool + Send>,
+            _decide: Box<dyn FnMut() -> hub::ChatFuture<bool> + Send>,
+        ) -> hub::ChatFuture<()> {
+            on(ChatEvent::Sent);
+            on(ChatEvent::Error("The agent stopped answering".into()));
+            Box::pin(async {})
+        }
+    }
+
+    /// Retry sends again what failed. It read the chat while it wrote it,
+    /// and panicked (on an iPhone the app aborted).
+    #[test]
+    fn retry_sends_again_what_failed() {
+        let server = serve(|_, target, _| healthy(target));
+        let tmp = tempfile::tempdir().unwrap();
+        let family = Live { agent: Arc::new(Failing), ..live_space(tmp.path(), &server.url, "family") };
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        in_app(&doc, |mut ui| ui.live.set(Some(family.clone())));
+        render(&mut doc);
+        in_app(&doc, |ui| send(ui, "When is the MOT?".into()));
+        settle(&mut doc, Duration::from_secs(5), |doc| margin_editor::testing::has(doc, "osom-chat-retry"));
+        tap(&mut doc, "osom-chat-retry");
+        settle(&mut doc, Duration::from_secs(5), |doc| margin_editor::testing::has(doc, "osom-chat-retry"));
+        let asked = in_app(&doc, |ui| ui.chat.peek().lines.iter().filter(|l| l.from_user).count());
+        assert_eq!(asked, 1, "the message once, sent again");
+    }
+
     #[test]
     fn a_transcript_stays_with_its_space() {
         let tmp = tempfile::tempdir().unwrap();

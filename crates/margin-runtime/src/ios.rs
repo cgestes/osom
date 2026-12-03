@@ -346,7 +346,23 @@ impl ApplicationHandler for App {
     forward_to_native!(native);
 }
 
+/// Keep the last panic in the app's `Library/Caches/last-panic.txt`, then
+/// let the default hook have it: a panic in a touch or a frame aborts the
+/// app, and the crash report says only `abort()`. `devicectl` copies the
+/// file from the app's container (the root README says how).
+fn record_panics() {
+    let path = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Library/Caches/last-panic.txt"));
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(path) = &path {
+            let _ = std::fs::write(path, format!("{info}\n\n{}\n", std::backtrace::Backtrace::force_capture()));
+        }
+        default(info);
+    }));
+}
+
 pub(super) fn launch(window: WindowAttributes, root: fn() -> Element) {
+    record_panics();
     fn host(root: fn() -> Element) -> Element {
         let window = dioxus_native::use_window();
         use_hook(move || {

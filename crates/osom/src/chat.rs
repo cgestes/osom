@@ -116,7 +116,9 @@ pub(super) fn send(ui: Ui, text: String) {
 
 /// Retry the last failed prompt in the current chat without duplicating the user bubble.
 pub(super) fn retry(ui: Ui) {
-    if let Some(prompt) = ui.chat.peek().failed_prompt.clone() {
+    // Read, then send: an `if let` would hold the read while sending writes.
+    let prompt = ui.chat.peek().failed_prompt.clone();
+    if let Some(prompt) = prompt {
         send_inner(ui, prompt, false);
     }
 }

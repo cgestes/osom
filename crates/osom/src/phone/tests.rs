@@ -1080,3 +1080,79 @@ fn a_topics_chat_opens_over_the_topic() {
     render(&mut doc);
     assert_eq!(route(&doc), Route::of(Place::Today), "back where it was asked from");
 }
+
+/// Tapping anywhere, in any order, on a phone with two spaces, an agent
+/// answering and asking, switches between spaces and messages sent: nothing
+/// panics (on an iPhone a panic in a tap aborts the app). Each run is
+/// seeded, and says its steps when it fails.
+#[test]
+fn tapping_anywhere_on_a_phone_never_panics() {
+    use crate::test_support::{Held, answered_by, healthy, in_app, live_space, serve, space_info};
+    fn ids(doc: &DioxusDocument) -> Vec<String> {
+        let dom = doc.inner.borrow();
+        let mut out = Vec::new();
+        let mut stack = vec![dom.root_element().id];
+        while let Some(n) = stack.pop() {
+            let Some(node) = dom.get_node(n) else { continue };
+            if let Some(id) = node.attr(blitz_dom::local_name!("id"))
+                && ["phone-", "osom-", "space-", "new-topic-", "topic-", "link-", "transcript-", "note-"].iter().any(|p| id.starts_with(p))
+                // Nothing that opens a page outside the app (Telegram, a link).
+                && !id.contains("telegram")
+                && !id.contains("open-in")
+            {
+                out.push(id.to_string());
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        out.sort();
+        out
+    }
+    for seed in 0..10u64 {
+        let mut rng = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) | 1;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let server = serve(|_, target, _| healthy(target));
+        let tmp = tempfile::tempdir().unwrap();
+        let (agent, _go) = Held::answering(seed % 2 == 0);
+        let (family, personal) = (answered_by(live_space(tmp.path(), &server.url, "family"), &agent), answered_by(live_space(tmp.path(), &server.url, "personal"), &agent));
+        let mut doc = phone((390, 844), 1.0);
+        in_app(&doc, |mut ui| {
+            ui.spaces.set(vec![space_info("family", "Family"), space_info("personal", "Personal")]);
+            ui.live.set(Some(personal.clone()));
+            ui.ws.set(Some(sample()));
+            ui.park();
+            ui.live.set(Some(family.clone()));
+            ui.ws.set(Some(sample()));
+        });
+        for step in 1..=200 {
+            let what = match next() % 20 {
+                0 => {
+                    in_app(&doc, |ui| ui.back());
+                    "back".to_string()
+                }
+                1 => {
+                    let to = if in_app(&doc, |ui| ui.live().map(|l| l.endpoints.space)).as_deref() == Some("family") { "personal" } else { "family" };
+                    in_app(&doc, |ui| ui.switch_space_inner(space_info(to, ""), true));
+                    format!("switch to {to}")
+                }
+                2 => {
+                    in_app(&doc, |ui| send(ui, "When is the MOT?".into()));
+                    "send".to_string()
+                }
+                _ => {
+                    let all = ids(&doc);
+                    let id = all[(next() as usize) % all.len()].clone();
+                    margin_editor::testing::tap(&mut doc, &id);
+                    id
+                }
+            };
+            eprintln!("seed {seed} step {step}: {what}");
+            doc.inner.borrow_mut().resolve(10.0);
+            render(&mut doc);
+        }
+    }
+}

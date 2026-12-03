@@ -219,3 +219,68 @@ mod blitz_patch_tests {
         assert_eq!(shown(&doc, "cut").0, "Check the tyres before the long drive north");
     }
 }
+
+/// A component's optional callback that comes in a later render (a sheet
+/// pushing a page with a way back, as New Topic does for Inside): Dioxus
+/// moved it into the props it keeps but left it in the new props' owner,
+/// dropped with them, so the next render or a tap on it panicked
+/// (`ValueDroppedError`); on an iPhone, inside a touch, the app aborted.
+/// Fixed in `vendor/dioxus-vdom-macro`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod optional_callback_tests {
+    use crate::prelude::*;
+    use blitz_dom::Document as _;
+    use blitz_traits::events::{MouseEventButtons, UiEvent};
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+    use keyboard_types::Modifiers;
+
+    #[derive(Clone, Copy)]
+    struct State(Signal<i32>, Signal<bool>, Signal<i32>);
+
+    fn app() -> Element {
+        let renders = use_signal(|| 0);
+        let inside = use_signal(|| false);
+        let backs = use_signal(|| 0);
+        use_context_provider(|| State(renders, inside, backs));
+        let _ = renders();
+        let mut backs = backs;
+        // Two pages of one sheet, from two branches: the second has a way back.
+        if inside() {
+            return rsx! {
+                crate::Sheet { id: "sheet", label: "New topic", title: "Inside", onclose: move |_| {},
+                    back_label: "New Topic", onback: move |_| backs += 1,
+                    div { "Topics" }
+                }
+            };
+        }
+        rsx! { crate::Sheet { id: "sheet", label: "New topic", title: "New Topic", onclose: move |_| {}, div { "Fields" } } }
+    }
+
+    #[test]
+    fn a_way_back_that_comes_in_a_later_render_lasts() {
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig::default());
+        doc.initial_build();
+        let act = |doc: &mut DioxusDocument, f: &dyn Fn(State)| {
+            doc.vdom.in_scope(ScopeId::APP, || f(consume_context::<State>()));
+            doc.poll(None);
+        };
+        act(&mut doc, &|State(_, mut inside, _)| inside.set(true));
+        for _ in 0..3 {
+            act(&mut doc, &|State(mut renders, _, _)| {
+                let next = *renders.peek() + 1;
+                renders.set(next);
+            });
+        }
+        // A press on the way back, as a finger's.
+        doc.inner.borrow_mut().resolve(0.0);
+        let back = doc.inner.borrow().get_element_by_id("sheet-bar-back").expect("the way back");
+        let mut press = doc.inner.borrow().get_node(back).unwrap().synthetic_click_event_data(Modifiers::empty());
+        press.buttons = MouseEventButtons::Primary;
+        doc.handle_ui_event(UiEvent::PointerDown(press.clone()));
+        press.buttons = MouseEventButtons::None;
+        doc.handle_ui_event(UiEvent::PointerUp(press));
+        doc.poll(None);
+        let backs = doc.vdom.in_scope(ScopeId::APP, || *consume_context::<State>().2.peek());
+        assert_eq!(backs, 1, "the way back works");
+    }
+}
