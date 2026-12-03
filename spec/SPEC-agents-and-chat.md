@@ -97,17 +97,18 @@ Every agent interaction (live ZeroClaw, `Canned` demo/test double, comment turns
 ```rust
 pub trait AgentChat: Send + Sync {
     fn chat(
-        &self,
-        ask: &Ask,
-        on: &mut dyn FnMut(ChatEvent) -> bool,
-        decide: &mut dyn FnMut() -> bool,
-    );
-    fn abort(&self, session: &str) -> Result<()>;
+        self: Arc<Self>,
+        ask: Ask,
+        on: Box<dyn FnMut(ChatEvent) -> bool + Send>,
+        decide: Box<dyn FnMut() -> ChatFuture<bool> + Send>,
+    ) -> ChatFuture<()>;
     fn inline(&self) -> bool { false }
+    /// Stop the turn on the agent's side; a stand-in has nothing to stop.
+    fn stop(self: Arc<Self>, session: &str) -> ChatFuture<Result<(), String>> { … }
 }
 ```
 - `chat()` emits `Chunk(String)`, `Tool(String)`, `Approval { tool, summary }`, `Tick`, and terminates with **exactly one** `Done(full)` or `Error(reason)` unless `on` returns `false` (cancelled/dropped).
-- Pressing **Stop** drops the UI receiver and calls `abort(session)` (`POST /api/sessions/{id}/abort`), preserving any partial text clearly marked as stopped. Hanging up alone does not stop the agent: ZeroClaw lets a turn whose viewer left run to its end and keeps it.
+- Pressing **Stop** drops the UI receiver and calls the agent's `stop(session)` (ZeroClaw: `POST /api/sessions/{id}/abort`), preserving any partial text clearly marked as stopped. Hanging up alone does not stop the agent: ZeroClaw lets a turn whose viewer left run to its end and keeps it.
 - An answer belongs to its conversation in its space (`crates/osom/src/answers.rs`), not to what the window shows. Opening another conversation or switching space neither stops it nor refuses a tool it asks to run: it keeps coming in, the approval waits in its conversation, and both show again when it opens. The turn is the window's task (`turn_with_approval` spawns it for the app, not the component), so a phone's chat screen closing does not hang it up.
 
 ### 4. Tool Approval Boundary
