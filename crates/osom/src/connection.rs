@@ -238,7 +238,9 @@ impl Ui {
 }
 
 /// Remember `endpoints`' space as the one the app opens with. A test's
-/// window opens over this machine's own settings: it never saves over them.
+/// window never does: a test run's windows share their settings
+/// (`test_support::isolate`), and one test's space would become the next
+/// one's to open with.
 fn remember_space(endpoints: &Endpoints) -> Result<(), String> {
     if cfg!(test) { Ok(()) } else { endpoints.save_space() }
 }

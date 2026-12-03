@@ -9,6 +9,15 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
+/// Keep this test run's device settings in a folder of its own: a test's
+/// window must neither read the gateway, token and spaces this Mac uses
+/// (it would sync them, over the network) nor write over them. `Shell`
+/// calls it first thing; the folder outlives the run, in the temp dir.
+pub(crate) fn isolate() {
+    static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    hub::use_home(HOME.get_or_init(|| tempfile::tempdir().unwrap().keep()).clone());
+}
+
 /// The app's window, `size` big in its own fonts, opening at `start`.
 pub(crate) fn window(start: Start, size: (u32, u32)) -> DioxusDocument {
     window_scaled(start, size, 1.0)

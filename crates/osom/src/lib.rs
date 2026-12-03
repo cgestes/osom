@@ -744,6 +744,8 @@ impl From<&TopicView> for TopicTag {
 
 #[component]
 pub fn Shell(start: Start) -> Element {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    test_support::isolate();
     #[cfg(not(target_arch = "wasm32"))]
     let (initial, boot_error) = use_hook(|| {
         match Endpoints::load().and_then(Live::new) {

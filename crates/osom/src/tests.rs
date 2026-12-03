@@ -1663,3 +1663,14 @@ fn a_topic_named_like_a_place_opens_with_the_topic_prefix() {
     assert_eq!(Start::new(Some("topic:today"), None, None).place, Place::Topic("today".into()));
     assert_eq!(Start::new(Some("car"), None, None).place, Place::Topic("car".into()));
 }
+
+/// A test's window keeps its settings apart from this Mac's: it neither
+/// reads the gateway, token and spaces the Mac uses (it would sync them,
+/// over the network) nor writes over them.
+#[test]
+fn a_test_window_keeps_its_settings_apart_from_this_macs() {
+    let _doc = crate::test_support::window(Start::new(None, None, None), (400, 300));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    assert!(!hub::config_dir().starts_with(home.join(".config")), "{}", hub::config_dir().display());
+    assert!(!Endpoints::path().starts_with(home.join(".config")), "{}", Endpoints::path().display());
+}

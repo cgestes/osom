@@ -973,8 +973,9 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
         render(doc);
         shown
     };
-    // The window opens over this Mac's own settings, which a switch must
-    // leave as they are.
+    // The settings the window opens with, which a switch must leave as
+    // they are (the test run's own: `test_support::isolate`).
+    crate::test_support::isolate();
     let settings = std::fs::read(Endpoints::path()).ok();
     let mut doc = phone((390, 844), 1.0);
     // Personal was shown first, at Today, and set aside.

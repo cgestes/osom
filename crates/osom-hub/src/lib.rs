@@ -36,6 +36,8 @@ pub use space::{Space, SyncHandle};
 pub use space_web::{Space, SyncHandle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::config_dir;
+#[cfg(not(target_arch = "wasm32"))]
+pub use storage::use_home;
 pub use storage::{ThemePreference, UiLayout, local_tz_offset_secs, token};
 
 /// `unix` as `YYYY-MM-DD HH:MM` in this device's time zone.

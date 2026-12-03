@@ -123,8 +123,18 @@ mod imp {
         }
     }
 
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+    /// Keep this process's device settings under `home` rather than the
+    /// user's: an app's tests, whose windows must neither read the gateway,
+    /// token and spaces this machine uses nor write over them. The first
+    /// call wins; `OSOM_CONFIG` still names the settings file.
+    pub fn use_home(home: PathBuf) {
+        let _ = HOME.set(home);
+    }
+
     fn home_config_dir(app: &str) -> PathBuf {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = HOME.get().cloned().or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_default();
         platform_config_dir(&home, app, cfg!(target_os = "ios"))
     }
 
@@ -731,7 +741,7 @@ mod imp {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use imp::config_dir;
+pub use imp::{config_dir, use_home};
 #[cfg(target_arch = "wasm32")]
 pub use imp::{copy_to_clipboard, copy_to_clipboard_confirmed};
 
