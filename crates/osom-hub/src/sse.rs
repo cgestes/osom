@@ -106,7 +106,7 @@ fn subscribe_with_read_timeout(
                     return false;
                 }
                 if std::mem::take(&mut lost) {
-                    crate::reach::sign(crate::reach::Sign::Answered);
+                    crate::reach::sign(crate::reach::Sign::Answered, &url);
                 }
                 let mut parser = Parser::default();
                 // Ends when the stream ends, fails, or stays silent too long.
@@ -123,7 +123,7 @@ fn subscribe_with_read_timeout(
             }
             if !lost && !flag.load(Ordering::Relaxed) {
                 lost = true;
-                crate::reach::sign(crate::reach::Sign::NoAnswer);
+                crate::reach::sign(crate::reach::Sign::NoAnswer, &url);
             }
             sleep_cancelable(backoff, &flag);
             backoff = (backoff * 2).min(Duration::from_secs(30));

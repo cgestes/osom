@@ -632,9 +632,10 @@ pub(crate) async fn request_within(
     body: Option<String>,
     timeout: Option<std::time::Duration>,
 ) -> Result<Reply> {
+    let at = url.clone();
     let reply = send_within(client, method, url, headers, body, timeout).await;
     if reply.is_err() {
-        reach::sign(reach::Sign::NoAnswer);
+        reach::sign(reach::Sign::NoAnswer, &at);
     }
     reply
 }
@@ -942,7 +943,7 @@ impl ZeroClaw {
             encode(&ask.session),
             encode(&ask.name)
         );
-        let mut socket = ws::Socket::connect(&url, &token).await.inspect_err(|_| reach::sign(reach::Sign::NoAnswer))?;
+        let mut socket = ws::Socket::connect(&url, &token).await.inspect_err(|_| reach::sign(reach::Sign::NoAnswer, &self.base))?;
         socket.send_text(json!({"type": "connect"}).to_string()).await?;
         let mut fresh = false;
         let mut sent = false;

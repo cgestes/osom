@@ -3,9 +3,10 @@
 //! this device. When nothing answers, it looks from the device out: has it
 //! a network, is Tailscale on here, is the gateway's machine on the tailnet.
 //!
-//! The hub's calls tell who [`listen`]s of the signs they see: a call that
-//! got no answer, the space's event stream lost or back. The app checks on
-//! them rather than wait for its own next call to fail.
+//! The hub's calls tell who [`listen`]s of the signs they see, with the
+//! gateway they saw them on: a call that got no answer, the space's event
+//! stream lost or back. The app checks on its own gateway's rather than
+//! wait for its own next call to fail.
 use crate::{Reply, http_client, send_within};
 use reqwest::Method;
 use std::sync::Mutex;
@@ -21,14 +22,17 @@ pub enum Sign {
     Answered,
 }
 
-type Listener = Box<dyn Fn(Sign) + Send>;
+/// A listener, told of a sign and the origin it was seen at
+/// (`scheme://host:port`, `None` when the address can't be read).
+type Listener = Box<dyn Fn(Sign, Option<&str>) + Send>;
 
 /// Who hears of the signs, by number.
 static LISTENERS: Mutex<Vec<(u64, Listener)>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-/// Hear of each sign until the returned [`Listening`] drops.
-pub fn listen(listener: impl Fn(Sign) + Send + 'static) -> Listening {
+/// Hear of each sign, and where it was seen, until the returned
+/// [`Listening`] drops.
+pub fn listen(listener: impl Fn(Sign, Option<&str>) + Send + 'static) -> Listening {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).push((id, Box::new(listener)));
     Listening(id)
@@ -43,11 +47,18 @@ impl Drop for Listening {
     }
 }
 
-/// Tell the listeners of `sign`.
-pub(crate) fn sign(sign: Sign) {
+/// Tell the listeners of `sign`, seen on a call to `url`.
+pub(crate) fn sign(sign: Sign, url: &str) {
+    let at = origin(url);
     for (_, listener) in LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-        listener(sign);
+        listener(sign, at.as_deref());
     }
+}
+
+/// The gateway `url` is on, as signs name it: `scheme://host:port`, the
+/// scheme's own port left out. `None` when `url` can't be read.
+pub fn origin(url: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok().map(|u| u.origin().ascii_serialization()).filter(|o| o != "null")
 }
 
 /// What stands between this device and its gateway, nearest first.
@@ -332,21 +343,28 @@ mod tests {
     }
 
     #[test]
-    fn a_call_that_gets_no_answer_is_a_sign() {
+    fn a_call_that_gets_no_answer_is_a_sign_of_its_gateway() {
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let listening = listen({
             let seen = seen.clone();
-            move |sign| seen.lock().unwrap().push(sign)
+            move |sign, at: Option<&str>| seen.lock().unwrap().push((sign, at.map(str::to_owned)))
         });
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let zc = crate::ZeroClaw::new(&format!("http://127.0.0.1:{port}"), Some("tok".into()));
         assert!(crate::block_on(zc.spaces()).is_err());
-        assert!(seen.lock().unwrap().contains(&Sign::NoAnswer));
+        assert!(seen.lock().unwrap().contains(&(Sign::NoAnswer, Some(format!("http://127.0.0.1:{port}")))));
         // Once it stops listening, it hears no more.
         drop(listening);
         let heard = seen.lock().unwrap().len();
         assert!(crate::block_on(zc.spaces()).is_err());
         assert_eq!(seen.lock().unwrap().len(), heard);
+    }
+
+    #[test]
+    fn a_sign_names_its_gateway_by_origin() {
+        assert_eq!(origin("https://home.net.ts.net:8444/api/spaces").as_deref(), Some("https://home.net.ts.net:8444"));
+        assert_eq!(origin("https://home.net.ts.net/_zeroclaw/ws/chat").as_deref(), Some("https://home.net.ts.net"), "the scheme's own port left out");
+        assert_eq!(origin("not a url"), None);
     }
 
     #[test]

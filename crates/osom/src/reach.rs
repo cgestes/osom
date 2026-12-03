@@ -121,14 +121,36 @@ pub(crate) struct Signs {
     answered: u64,
 }
 
-/// Count the hub's signs into `signs` while the returned value lives.
-pub(crate) fn listen(signs: Arc<watch::Sender<Signs>>) -> hub::reach::Listening {
-    hub::reach::listen(move |sign| {
+/// The gateway whose signs a window hears: its origin
+/// (`hub::reach::origin`), `None` before it has one.
+pub(crate) type Watched = Arc<std::sync::Mutex<Option<String>>>;
+
+/// Whether a window watching `watched` hears a sign seen at `at`: another
+/// gateway's (another window's, a test's) is not its news. A sign or a
+/// window whose address can't be read hears and is heard, as before.
+fn heard(watched: Option<&str>, at: Option<&str>) -> bool {
+    !matches!((watched, at), (Some(ours), Some(at)) if ours != at)
+}
+
+/// Count the hub's signs of `watched`'s gateway into `signs` while the
+/// returned value lives.
+pub(crate) fn listen(signs: Arc<watch::Sender<Signs>>, watched: Watched) -> hub::reach::Listening {
+    hub::reach::listen(move |sign, at| {
+        if !heard(watched.lock().unwrap_or_else(|e| e.into_inner()).as_deref(), at) {
+            return;
+        }
         signs.send_modify(|s| match sign {
             hub::reach::Sign::NoAnswer => s.no_answer += 1,
             hub::reach::Sign::Answered => s.answered += 1,
         });
     })
+}
+
+impl Ui {
+    /// Hear the hub's signs of `endpoints`' gateway only.
+    pub(crate) fn watch_gateway(&self, endpoints: &Endpoints) {
+        *self.watched.peek().lock().unwrap_or_else(|e| e.into_inner()) = hub::reach::origin(&endpoints.zeroclaw);
+    }
 }
 
 /// Ask whether the gateway answers each time the window is asked to, and
@@ -433,6 +455,15 @@ mod tests {
     use super::*;
     use crate::test_support::{serve, window_showing};
     use margin_editor::testing::{has, render, settle, tap, text};
+
+    #[test]
+    fn a_window_hears_only_its_own_gateways_signs() {
+        let ours = Some("https://home.ts.net:8444");
+        assert!(heard(ours, Some("https://home.ts.net:8444")));
+        assert!(!heard(ours, Some("http://127.0.0.1:5000")), "another gateway's, or a test's");
+        assert!(heard(ours, None), "a sign whose address can't be read");
+        assert!(heard(None, Some("http://127.0.0.1:5000")), "a window with no gateway yet hears all, as before");
+    }
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// A gateway whose osom-server answers while `up`; else `tailscale

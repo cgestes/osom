@@ -414,6 +414,8 @@ struct Ui {
     back: Signal<bool>,
     /// Ask whether the gateway answers (`reach::follow`).
     reach_kick: Callback<()>,
+    /// The gateway whose signs the window hears (`reach::listen`).
+    watched: Signal<reach::Watched>,
     /// Messages for the agent waiting for it to be reached (`chat::send_waiting`).
     outbox: Signal<hub::ChatOutbox>,
     /// The waiting message on its way now.
@@ -783,7 +785,8 @@ pub fn Shell(start: Start) -> Element {
         (Arc::new(tx), rx)
     });
     // The hub's signs of the gateway, while the window lives.
-    use_hook(|| std::rc::Rc::new(reach::listen(signs_tx.clone())));
+    let watched: reach::Watched = use_hook(Default::default);
+    use_hook(|| std::rc::Rc::new(reach::listen(signs_tx.clone(), watched.clone())));
     let saved = use_hook(SavedPaths::default);
     let changed = request.clone();
     let syncing = use_signal(|| None);
@@ -860,6 +863,7 @@ pub fn Shell(start: Start) -> Element {
         checking: use_signal(|| false),
         back: use_signal(|| false),
         reach_kick: use_callback(move |()| reach_tx.send_modify(|n| *n += 1)),
+        watched: use_signal(|| watched.clone()),
         outbox: use_signal(hub::ChatOutbox::default),
         sending: use_signal(|| None),
         link: use_signal(|| start.link.clone()),

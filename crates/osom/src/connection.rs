@@ -60,6 +60,7 @@ impl Ui {
         self.sync.set(space.as_ref().map(|(_, s)| s.status()).unwrap_or_default());
         let same_gateway = self.live.peek().as_ref().is_some_and(|old| old.endpoints.zeroclaw == live.endpoints.zeroclaw);
         self.outbox.set(chat::outbox_of(&live.endpoints));
+        self.watch_gateway(&live.endpoints);
         self.live.set(Some(live));
         // What was known of another gateway is not of this one, until the
         // window has asked.

@@ -93,7 +93,7 @@ pub struct SpaceApi {
 
 /// A call that got no answer: why, and a sign of it (`reach`).
 fn no_answer(e: reqwest::Error) -> String {
-    crate::reach::sign(crate::reach::Sign::NoAnswer);
+    crate::reach::sign(crate::reach::Sign::NoAnswer, e.url().map_or("", |u| u.as_str()));
     e.to_string()
 }
 
