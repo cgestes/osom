@@ -42,6 +42,9 @@ pub(super) enum Stage {
 /// An answer, and what the window keeps to show it, answer it and stop it.
 #[derive(Clone)]
 pub(super) struct Answer {
+    /// The space's and the conversation's titles, for a word about it elsewhere.
+    pub space_title: String,
+    pub title: String,
     /// Your message it answers.
     pub asked: ChatLine,
     /// What has come in so far.
@@ -105,11 +108,13 @@ impl Ui {
 }
 
 /// Start answering `ask` in conversation `convo`, your message being `asked`.
-pub(super) fn start(mut ui: Ui, live: Live, convo: Convo, ask: Ask, asked: ChatLine) {
+pub(super) fn start(mut ui: Ui, live: Live, convo: Convo, ask: Ask, asked: ChatLine, title: String) {
     let undelivered_ask = ask.clone();
     let (mut events, reply) = turn_with_approval(live.agent(), ask);
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
     let answer = Answer {
+        space_title: ui.active_space_title(),
+        title,
         asked,
         line: ChatLine::default(),
         stage: Stage::Writing,
@@ -281,6 +286,120 @@ pub(super) fn use_seen(mut ui: Ui) {
     });
 }
 
+/// What the agent of space `key` is at, in a word for its row: asking
+/// first, as it waits for you, then what ended, then what comes in.
+pub(super) fn space_word(ui: &Ui, key: &str) -> Option<String> {
+    let answers = ui.answers.read();
+    let here: Vec<&Answer> = answers.iter().filter(|(c, _)| c.space == key).map(|(_, a)| a).collect();
+    let asking = here.iter().find_map(|a| match &a.stage {
+        Stage::Asking { tool, .. } => Some(format!("Asks to run {tool}")),
+        _ => None,
+    });
+    let word = |stage: fn(&Stage) -> bool, word: &str| here.iter().any(|a| stage(&a.stage)).then(|| word.to_string());
+    asking
+        .or_else(|| word(|s| matches!(s, Stage::Failed { .. }), "Couldn't answer"))
+        .or_else(|| word(|s| *s == Stage::Answered, "Answered"))
+        .or_else(|| word(|s| *s == Stage::Writing, "Answering…"))
+}
+
+/// Show conversation `c`: in its space, which the window switches to, on
+/// a phone full screen, elsewhere in the chat panel.
+pub(super) fn open(ui: Ui, c: &Convo) {
+    let Some(live) = ui.live() else { return };
+    if space_key(&live.endpoints) != c.space {
+        let Some(a) = ui.answers.peek().get(c).map(|a| a.live.endpoints.clone()) else { return };
+        let known = ui.spaces.peek().iter().find(|s| space_key(&live.endpoints.with_space(s)) == c.space).cloned();
+        let space = known.unwrap_or_else(|| hub::SpaceInfo { id: a.space, agent: a.agent, enabled: true, ..Default::default() });
+        ui.switch_space(space);
+    }
+    ui.show_conversation(&c.session);
+}
+
+impl Ui {
+    /// Show conversation `session` of the space shown.
+    fn show_conversation(mut self, session: &str) {
+        if *self.phone.peek() {
+            if self.phone_tab() != PhoneTab::Chat {
+                self.select_tab(PhoneTab::Chat);
+            }
+            if *self.pane.peek() != Pane::Chat(session.to_string()) {
+                self.navigate(Route { pane: Pane::Chat(session.to_string()), ..PhoneTab::Chat.root() });
+            }
+            return;
+        }
+        if !*self.chat_open.peek() {
+            self.toggle_chat();
+        }
+        if session == model::GENERAL_CHAT {
+            self.chat_scope.set(ChatScope::General);
+            return;
+        }
+        let topic = self.ws.peek().as_ref().and_then(|w| w.all().find(|t| model::chat_session(&t.id) == session).map(|t| t.id.clone()));
+        if let Some(id) = topic {
+            self.go(Place::Topic(id));
+        }
+    }
+}
+
+/// An answer the window says something of: one that ended, or asks, in a
+/// conversation out of view, of the gateway shown.
+#[derive(Clone, Debug, PartialEq)]
+struct Notice {
+    convo: Convo,
+    /// Where: the conversation, after its space when it is another.
+    place: String,
+    stage: Stage,
+}
+
+/// The answers that ended or ask out of view, each with Open, which goes
+/// there; one that ended also has Dismiss.
+#[component]
+pub(super) fn Notices() -> Element {
+    let ui = use_context::<Ui>();
+    let notices = use_memo(move || {
+        let _ = (ui.pane.read(), ui.chat.read(), ui.chat_open.read());
+        let Some(live) = ui.live.read().clone() else { return Vec::new() };
+        let shown = space_key(&live.endpoints);
+        ui.answers
+            .read()
+            .iter()
+            .filter(|(c, a)| !matches!(a.stage, Stage::Writing) && a.live.endpoints.zeroclaw == live.endpoints.zeroclaw && !ui.in_view(c))
+            .map(|(c, a)| Notice {
+                convo: c.clone(),
+                place: if c.space == shown { a.title.clone() } else { format!("{} · {}", a.space_title, a.title) },
+                stage: a.stage.clone(),
+            })
+            .collect::<Vec<_>>()
+    });
+    rsx! {
+        for (i, n) in notices().into_iter().enumerate() {
+            {
+                let (text, tone) = match &n.stage {
+                    Stage::Asking { tool, .. } => (format!("{}: the agent asks to run {tool}.", n.place), Tone::Warn),
+                    Stage::Failed { .. } => (format!("{}: the agent couldn't answer.", n.place), Tone::Alert),
+                    _ => (format!("{}: the agent answered.", n.place), Tone::Info),
+                };
+                let asking = matches!(n.stage, Stage::Asking { .. });
+                let variant = if (ui.phone)() { Variant::Touch } else { Variant::Default };
+                let (open_c, gone_c) = (n.convo.clone(), n.convo.clone());
+                rsx! {
+                    Banner { key: "{n.convo.space}/{n.convo.session}", id: format!("osom-notice-{i}"), text, tone,
+                        actions: rsx! {
+                            Button { id: format!("osom-notice-{i}-open"), label: "Open", variant, onclick: move |_| open(ui, &open_c) }
+                            if !asking {
+                                Button { id: format!("osom-notice-{i}-dismiss"), label: "Dismiss", variant,
+                                    onclick: move |_| {
+                                        let mut answers = ui.answers;
+                                        answers.write().remove(&gone_c);
+                                    } }
+                            }
+                        } }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -322,6 +441,8 @@ mod tests {
         go.send(()).unwrap();
         settle(&mut doc, Duration::from_secs(5), |doc| doc.vdom.in_scope(ScopeId::APP, || !consume_context::<Ui>().answering(model::GENERAL_CHAT)));
         assert_eq!(stage(&mut doc, &family), Some(Stage::Answered), "it ended out of view");
+        render(&mut doc);
+        assert!(text(&doc, "osom-notice-0").contains("General: the agent answered."), "{}", text(&doc, "osom-notice-0"));
 
         in_app(&mut doc, |ui| ui.go(Place::Today));
         settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat").contains("In June."));

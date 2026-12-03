@@ -62,7 +62,9 @@ pub(super) fn SpaceSwitcher() -> Element {
                         {
                             let is_current = is_shown(&s, &active_id);
                             let title = s.display_title().to_string();
-                            let hint = space_hint(&s);
+                            // What its agent is at: answering, answered, asking.
+                            let word = live.as_ref().and_then(|l| answers::space_word(&ui, &answers::space_key(&l.endpoints.with_space(&s))));
+                            let hint = word.map_or_else(|| space_hint(&s), |w| format!("{} · {w}", space_hint(&s)));
                             let target = s.clone();
                             rsx! {
                                 NavItem {

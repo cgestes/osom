@@ -73,7 +73,7 @@ pub(super) fn ChatsScreen() -> Element {
     let (general, when, _) = last_said(&w.general_chat, &today);
     let list = conversations(w, &today);
     rsx! {
-        Screen { id: "phone-chats", refresh: true, bar: rsx! { Bar { scroll_title: "Chats", actions: settings_button(ui) } },
+        Screen { id: "phone-chats", refresh: true, bar: rsx! { Bar { scroll_title: "Chats" } },
             LargeTitle { title: "Chats" }
             ListSection {
                 ListRow { id: "phone-chat-general", title: "General", trailing: when,

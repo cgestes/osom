@@ -31,9 +31,8 @@ const PULL: f64 = 70.0;
 /// One of the phone's own sheets over the screen.
 #[derive(Clone, Copy, PartialEq)]
 enum PhoneSheet {
-    /// Settings (`settings::SettingsSheet`), from the round button.
-    Settings,
-    /// The choice of space (`spaces::SpacesSheet`), from the Topics title.
+    /// The spaces, then the settings (`spaces::SpacesSheet`), from the
+    /// round button and the Topics title.
     Spaces,
     /// The topic a new note goes in (`note::NoteSheet`), from Today's pencil.
     Note,
@@ -65,8 +64,8 @@ pub(super) fn PhoneShell() -> Element {
     let loaded = ui.ws.read().is_some();
     let screen = match (pane, place) {
         // First-time setup draws its own rows; the other states are notes.
-        _ if !loaded && ui.live().is_none() && !cfg!(target_arch = "wasm32") => rsx! { Screen { bar: rsx! { Bar { scroll_title: "Connect" } }, Center {} } },
-        _ if !loaded => rsx! { Screen { bar: rsx! { Bar { title: "Osom", actions: settings_button(ui) } }, div { class: "px-4 pt-2", Center {} } } },
+        _ if !loaded && ui.live().is_none() && !cfg!(target_arch = "wasm32") => rsx! { Screen { bar: rsx! { Bar { scroll_title: "Connect", bare: true } }, Center {} } },
+        _ if !loaded => rsx! { Screen { bar: rsx! { Bar { title: "Osom" } }, div { class: "px-4 pt-2", Center {} } } },
         (Pane::Chat(session), _) => rsx! { chats::ChatScreen { key: "{session}", session } },
         // A page draws its own bars (`page_bar`), a transcript its `PaneBar`.
         (Pane::Doc(path), _) => rsx! { div { class: FULL_SCREEN, DocPane { key: "{path}", path } } },
@@ -127,7 +126,6 @@ pub(super) fn PhoneShell() -> Element {
             }
         }
         match (sheets.0)() {
-            Some(PhoneSheet::Settings) => rsx! { settings::SettingsSheet {} },
             Some(PhoneSheet::Spaces) => rsx! { spaces::SpacesSheet {} },
             Some(PhoneSheet::Note) => rsx! { note::NoteSheet {} },
             None => rsx! {},
@@ -168,18 +166,22 @@ fn tabs_shown(ui: &Ui) -> bool {
 
 /// A screen's bar: `NavBar`, taking the screen's `scroll_title` once its
 /// large title has scrolled under it. With `back`, its way back returns to
-/// the step before, named after it.
+/// the step before, named after it. Its `actions` end with the round button
+/// of spaces and settings, so another space is two taps away from any
+/// screen; a `bare` bar (first-time setup) has none.
 #[component]
 fn Bar(
     #[props(default)] title: String,
     #[props(default)] scroll_title: String,
     #[props(default)] back: bool,
     #[props(default)] actions: Option<Element>,
+    #[props(default)] bare: bool,
 ) -> Element {
     let ui = use_context::<Ui>();
     let scrolled = try_use_context::<Scrolled>().is_some_and(|s| (s.0)());
     let title = if scrolled && title.is_empty() { scroll_title } else { title };
     let (back_label, onback) = if back { (back_label(ui), Some(EventHandler::new(move |()| ui.back()))) } else { (None, None) };
+    let actions = if bare { actions } else { Some(rsx! { {actions} {settings_button(ui)} }) };
     rsx! { NavBar { id: "phone-nav", title, back_label, onback, actions } }
 }
 
@@ -309,8 +311,8 @@ fn Screen(
 }
 
 /// A phone has no status menu: while the gateway can't be used, a line at
-/// the top of each screen says why, and Details opens Settings, which says
-/// more. For a moment after it answers again, the line says so. A screen
+/// the top of each screen says why, and Details opens the sheet of spaces,
+/// whose settings say more. For a moment after it answers again, the line says so. A screen
 /// with nothing to show yet says why itself (`Center`).
 #[component]
 fn OfflineStrip() -> Element {
@@ -329,7 +331,7 @@ fn OfflineStrip() -> Element {
         Banner { id: "phone-offline", text: words.headline, tone: Tone::Neutral,
             actions: rsx! {
                 Button { id: "phone-offline-details", label: "Connection details", text: "Details", variant: Variant::Touch,
-                    onclick: move |_| sheets.open(PhoneSheet::Settings) }
+                    onclick: move |_| sheets.open(PhoneSheet::Spaces) }
             },
         }
     }
@@ -403,12 +405,13 @@ pub(super) fn PaneBar(title: String, #[props(default)] subtitle: String, #[props
     rsx! { NavBar { id: "phone-nav", title, subtitle, actions, back_label: back_to(ui), onback: move |_| leave_page(ui) } }
 }
 
-/// The round button that opens Settings, marked with the space's initial.
+/// The round button that opens the sheet of spaces and the settings,
+/// marked with the space's initial, from every screen with a bar.
 fn settings_button(ui: Ui) -> Element {
     let title = ui.active_space_title();
     let mark = title.chars().next().map_or_else(|| "O".to_string(), |c| c.to_uppercase().to_string());
     let sheets = consume_context::<Sheets>();
-    rsx! { BarButton { id: "phone-settings", label: "Settings", mark, onclick: move |_| sheets.open(PhoneSheet::Settings) } }
+    rsx! { BarButton { id: "phone-settings", label: "Spaces and settings", mark, onclick: move |_| sheets.open(PhoneSheet::Spaces) } }
 }
 
 /// What the back button names: the step it returns to.

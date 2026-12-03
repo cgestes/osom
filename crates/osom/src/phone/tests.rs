@@ -292,14 +292,18 @@ fn ask_opens_the_topics_chat_and_back_returns_to_the_topic() {
 }
 
 #[test]
-fn settings_open_as_a_sheet_and_done_closes_it() {
+fn the_round_button_opens_the_spaces_then_the_settings_and_done_closes_them() {
     let mut doc = phone((390, 844), 1.0);
+    // From any screen with a bar: here a topic's, deep in Topics.
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    assert!(has(&doc, "phone-topic"));
     tap(&mut doc, "phone-settings");
-    assert!(has(&doc, "phone-settings-sheet"));
-    let sheet = text(&doc, "phone-settings-sheet");
-    assert!(sheet.contains("Space") && sheet.contains("Gateway") && sheet.contains("Appearance"), "{sheet}");
-    tap(&mut doc, "phone-settings-done");
-    assert!(!has(&doc, "phone-settings-sheet"));
+    assert!(has(&doc, "phone-spaces-sheet"));
+    let sheet = text(&doc, "phone-spaces-sheet");
+    assert!(sheet.contains("Spaces") && sheet.contains("Manage spaces…") && sheet.contains("Gateway") && sheet.contains("Appearance"), "{sheet}");
+    tap(&mut doc, "phone-spaces-done");
+    assert!(!has(&doc, "phone-spaces-sheet"));
 }
 
 #[test]
@@ -394,6 +398,10 @@ fn phone_shots() {
             doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().set_theme(hub::ThemePreference::Dark));
             render(&mut doc);
         }
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let space = |id: &str, title: &str| hub::SpaceInfo { id: id.into(), title: title.into(), agent: id.into(), enabled: true, ..Default::default() };
+            consume_context::<Ui>().spaces.set(vec![space("family", "Family"), space("personal", "Personal")]);
+        });
         let mode = if dark { "dark" } else { "light" };
         let snap = |doc: &mut DioxusDocument, name: &str| {
             render(doc);
@@ -411,8 +419,8 @@ fn phone_shots() {
         tap(&mut doc, "phone-nav-back");
         snap(&mut doc, "06-chats");
         tap(&mut doc, "phone-settings");
-        snap(&mut doc, "07-settings");
-        tap(&mut doc, "phone-settings-done");
+        snap(&mut doc, "07-spaces");
+        tap(&mut doc, "phone-spaces-done");
         tap(&mut doc, "phone-tab-topics");
         tap(&mut doc, "phone-tab-topics");
         tap(&mut doc, "phone-inbox");
@@ -448,6 +456,7 @@ fn phone_page_shots() {
     });
     settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-phone").contains("Ponsonby"));
     settle_slide(&mut doc);
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("09-page-light.png"));
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
@@ -456,6 +465,7 @@ fn phone_page_shots() {
     });
     render(&mut doc);
     settle_slide(&mut doc);
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("10-new-note-light.png"));
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
@@ -464,6 +474,7 @@ fn phone_page_shots() {
     });
     render(&mut doc);
     settle_slide(&mut doc);
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("11-transcript-light.png"));
 }
 
@@ -516,6 +527,7 @@ fn phone_setup_shots() {
     });
     render(&mut doc);
     settle_slide(&mut doc);
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("12-setup-light.png"));
     doc.vdom.in_scope(ScopeId::APP, || {
         let mut ui = consume_context::<Ui>();
@@ -527,6 +539,7 @@ fn phone_setup_shots() {
         ui.open_connection();
     });
     render(&mut doc);
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("13-connection-light.png"));
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
@@ -534,8 +547,10 @@ fn phone_setup_shots() {
         ui.open_spaces();
     });
     render(&mut doc);
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("14-spaces-light.png"));
     tap(&mut doc, "space-new");
+    render(&mut doc);
     margin_ui::testing::write_png(&doc, dir.join("15-new-space-light.png"));
 }
 
@@ -982,4 +997,55 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
     assert_eq!(doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone_tab()), PhoneTab::Topics);
     let behind = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().previous_route());
     assert_eq!(behind, Some(Route::of(Place::Topics)), "its way back leads to Topics");
+}
+
+/// An answer that ends in another space: its row in the sheet of spaces
+/// says so while it comes, a banner once it ends, and Open goes there.
+#[test]
+fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
+    use crate::test_support::{Held, healthy, live_space, serve};
+    use margin_editor::testing::settle;
+    const KEPT: &str = r#"{"messages":[{"role":"user","content":"When is the MOT?"},{"role":"assistant","content":"Let me look. In June."}]}"#;
+    let server = serve(|_, target, _| match target {
+        "/api/sessions/gw_margin-general/messages" => ("200 OK", KEPT),
+        _ => healthy(target).unwrap_or(("404 Not Found", "")),
+    });
+    let (_agent, go) = Held::answering(false);
+    let tmp = tempfile::tempdir().unwrap();
+    let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
+    let space = |id: &str, title: &str| hub::SpaceInfo { id: id.into(), title: title.into(), agent: id.into(), enabled: true, ..Default::default() };
+    let mut doc = phone((390, 844), 1.0);
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.spaces.set(vec![space("family", "Family"), space("personal", "Personal")]);
+        ui.live.set(Some(personal.clone()));
+        ui.ws.set(Some(Workspace::default()));
+        ui.park();
+        ui.live.set(Some(family.clone()));
+        ui.ws.set(Some(sample()));
+    });
+    tap(&mut doc, "phone-tab-chat");
+    doc.vdom.in_scope(ScopeId::APP, || send(consume_context::<Ui>(), "When is the MOT?".into()));
+    settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat-scroll").contains("Let me look."));
+
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().switch_space_inner(space("personal", "Personal"), true));
+    // The window reads the gateway's list of spaces again; this one has none
+    // to give (answering would write it among this machine's settings).
+    settle(&mut doc, Duration::from_millis(600), |_| false);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(vec![space("family", "Family"), space("personal", "Personal")]));
+    render(&mut doc);
+    tap(&mut doc, "phone-settings");
+    assert!(text(&doc, "phone-space-family").contains("Answering…"), "{}", text(&doc, "phone-space-family"));
+    tap(&mut doc, "phone-spaces-done");
+
+    go.send(()).unwrap();
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-notice-0"));
+    assert_eq!(text(&doc, "osom-notice-0").trim_end_matches("OpenDismiss").trim(), "Family · General: the agent answered.");
+    tap(&mut doc, "osom-notice-0-open");
+    settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-scroll") && text(doc, "osom-chat-scroll").contains("In June."));
+    let shown = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().live().map(|l| l.endpoints.space));
+    assert_eq!(shown.as_deref(), Some("family"));
+    assert_eq!(route(&doc).pane, Pane::Chat(model::GENERAL_CHAT.into()));
+    settle(&mut doc, Duration::from_secs(5), |doc| !has(doc, "osom-notice-0"));
+    assert!(!has(&doc, "osom-notice-0"), "seen");
 }

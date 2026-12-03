@@ -165,7 +165,7 @@ fn send_inner(mut ui: Ui, text: String, append_user: bool) {
     // it opens again before then.
     ui.turns.write().insert(model::session_key(&session), lines);
     let convo = answers::Convo::of(&live, &session);
-    answers::start(ui, live, convo, ask, asked);
+    answers::start(ui, live, convo, ask, asked, name);
 }
 
 /// Take the last message `text` of yours out of the conversation shown: it

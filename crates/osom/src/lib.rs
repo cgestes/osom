@@ -1054,6 +1054,7 @@ fn WindowBanners() -> Element {
         if let Some(e) = ui.link_error.read().clone() {
             Banner { id: "osom-link-error", text: e, tone: Tone::Alert }
         }
+        answers::Notices {}
         if let Some(w) = ui.live().and_then(|l| l.space.as_ref().and_then(|s| sync_warning(&ui.sync.read(), s.rejected_dir().as_deref(), explained))) {
             Banner { id: "osom-sync-warning", text: w, tone: Tone::Warn }
         }

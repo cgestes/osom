@@ -24,7 +24,6 @@ pub(super) fn TodayScreen() -> Element {
             bar: rsx! { Bar { scroll_title: "Today",
                 actions: rsx! {
                     BarButton { id: "phone-new-note", label: "New note", icon: Icon::Pencil, disabled: !ui.can_write(), onclick: move |_| sheets.open(PhoneSheet::Note) }
-                    {settings_button(ui)}
                 } } },
             LargeTitle { eyebrow: d.label.clone(), title: "Today" }
             p { class: "m-0 px-5 text-heading text-muted", "{summary}" }

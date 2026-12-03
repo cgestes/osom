@@ -25,7 +25,6 @@ pub(super) fn TopicsScreen() -> Element {
             bar: rsx! { Bar { scroll_title: title.clone(),
                 actions: rsx! {
                     BarButton { id: "phone-new-topic", label: "New topic", icon: Icon::Plus, onclick: move |_| ui.open_new_topic() }
-                    {settings_button(ui)}
                 } } },
             LargeTitle { id: "phone-space", title, onclick: move |_| sheets.open(PhoneSheet::Spaces) }
             div { class: "flex items-center gap-1.5 h-9 mx-4 mt-1.5 px-2.5 rounded-[10px] bg-surface text-faint text-phone",
