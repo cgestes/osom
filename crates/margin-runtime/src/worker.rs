@@ -47,7 +47,9 @@ pub fn turn_with_approval(agent: Arc<dyn AgentChat>, ask: Ask) -> (UnboundedRece
 
 /// Start one agent turn; its events arrive on the receiver. Dropping the
 /// receiver stops the turn. A stand-in agent that answers at once runs here,
-/// so its whole answer is waiting before this returns.
+/// so its whole answer is waiting before this returns. Unlike
+/// `turn_with_approval`'s, the turn is the component's that starts it and
+/// ends with it: a comment thread's answer belongs to its page.
 pub fn turn(
     agent: Arc<dyn AgentChat>,
     ask: Ask,

@@ -598,9 +598,10 @@ mod tests {
         serve(|method, target, _| {
             let body = match (method, target) {
                 // It answers the window's checks as a gateway does.
-                ("GET", "/_osom/health") => "ok",
-                ("GET", "/health") => "{}",
-                ("GET", "/api/spaces") => "[]",
+                ("GET", "/_osom/health" | "/health" | "/api/spaces") => {
+                    let (status, body) = crate::test_support::healthy(target);
+                    return (status, body.to_string());
+                }
                 ("GET", "/api/cron") => JOBS,
                 ("GET", "/api/cron/r-home/runs?limit=50") => RUNS,
                 ("GET", "/api/cron/backup/runs?limit=50") => SHELL_RUNS,
