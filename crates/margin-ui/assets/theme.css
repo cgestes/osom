@@ -161,6 +161,17 @@
   --font-table-number: 400 12.5px/20px var(--mono);
 }
 
+/* On a phone the type steps down from iOS's default sizes, about two
+   points a step (iOS's Small text): more of a list or a page on its
+   screen. Rows keep their 44 px, so a finger finds them as before. */
+[data-form="phone"] {
+  --text-display: 28px;
+  --text-phone-title: 24px;
+  --text-title: 18px;
+  --text-phone: 15px;
+  --text-heading: 14px;
+}
+
 :root[data-theme="light"],
 [data-theme="light"] {
   color-scheme: light;
