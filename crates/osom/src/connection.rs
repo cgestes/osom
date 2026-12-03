@@ -55,9 +55,9 @@ impl Ui {
     }
 
     pub(crate) fn bind_live(mut self, live: Live) {
-        let space = live.space.clone();
+        let space = live.space.clone().map(|s| (answers::space_key(&live.endpoints), s));
         self.chat.set(ChatState::default());
-        self.sync.set(space.as_ref().map(hub::Space::status).unwrap_or_default());
+        self.sync.set(space.as_ref().map(|(_, s)| s.status()).unwrap_or_default());
         let same_gateway = self.live.peek().as_ref().is_some_and(|old| old.endpoints.zeroclaw == live.endpoints.zeroclaw);
         self.outbox.set(chat::outbox_of(&live.endpoints));
         self.live.set(Some(live));
@@ -74,8 +74,17 @@ impl Ui {
         self.refresh_agent_model();
     }
 
-    /// Reset all space-scoped state and bind the window to `next_live`.
-    pub(crate) fn apply_live(mut self, next_live: Live, go_today: bool) {
+    /// Reset all space-scoped state and bind the window to `next_live`; the
+    /// spaces kept from before are forgotten (`parked`). With `afresh`, the
+    /// window starts at the space's start (`start_afresh`).
+    pub(crate) fn apply_live(self, next_live: Live, afresh: bool) {
+        self.forget_parked();
+        self.show_space(next_live, afresh);
+    }
+
+    /// Bind the window to `next_live`, a space it does not keep, from
+    /// nothing read yet.
+    fn show_space(mut self, next_live: Live, afresh: bool) {
         let changed_gateway = self.live.peek().as_ref().is_none_or(|old| old.endpoints.zeroclaw != next_live.endpoints.zeroclaw);
         let changed_space = changed_gateway || self.live.peek().as_ref().is_some_and(|old| !old.endpoints.space.eq_ignore_ascii_case(&next_live.endpoints.space));
         let needs_pairing = changed_gateway && !next_live.paired();
@@ -91,13 +100,9 @@ impl Ui {
         self.link_error.set(None);
         self.bind_live(next_live);
         // Another space's steps lead nowhere.
-        if go_today {
-            // Arriving at Today from another page reads the space.
-            let arrives = self.route() != Route::of(Place::Today);
-            self.start_over(Place::Today);
-            if !arrives {
-                self.refresh.call(());
-            }
+        if afresh {
+            self.start_afresh();
+            self.refresh.call(());
         } else {
             if changed_space {
                 self.forget_steps();
@@ -140,6 +145,9 @@ impl Ui {
                 return;
             }
             self.spaces.set(list.clone());
+            if online {
+                self.forget_gone_spaces(&list);
+            }
             self.reconcile_spaces(&expected_gateway, &expected_space, &list, online);
         });
     }
@@ -203,18 +211,36 @@ impl Ui {
         self.switch_space_inner(target, true);
     }
 
+    /// Show space `target`. The one shown is set aside as it is (`parked`):
+    /// one set aside before shows again at once, where it was left; another
+    /// opens at its start.
     pub(crate) fn switch_space_inner(mut self, target: hub::SpaceInfo, close: bool) {
         let Some(current) = self.live() else { return };
         let next_endpoints = current.endpoints.with_space(&target);
-        match Live::new(next_endpoints.clone()) {
-            Ok(next_live) => {
-                let _ = next_endpoints.save_space();
-                if close {
-                    self.close_spaces();
+        let key = answers::space_key(&next_endpoints);
+        let same = key == answers::space_key(&current.endpoints);
+        let kept = if same { None } else { self.parked.write().remove(&key) };
+        let next_live = match (&kept, same) {
+            (Some(p), _) => Live { endpoints: next_endpoints.clone(), ..p.live.clone() },
+            (None, true) => Live { endpoints: next_endpoints.clone(), ..current },
+            (None, false) => match Live::new(next_endpoints.clone()) {
+                Ok(live) => live,
+                Err(e) => {
+                    self.error.set(Some(e));
+                    return;
                 }
-                self.apply_live(next_live, true);
-            }
-            Err(e) => self.error.set(Some(e)),
+            },
+        };
+        let _ = next_endpoints.save_space();
+        if close {
+            self.close_spaces();
+        }
+        if !same {
+            self.park();
+        }
+        match kept {
+            Some(p) => self.resume(next_live, p),
+            None => self.show_space(next_live, true),
         }
     }
 }

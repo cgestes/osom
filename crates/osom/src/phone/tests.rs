@@ -922,11 +922,12 @@ fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
     render(&mut doc);
     assert_eq!(agent.decided(), None, "nobody refused it");
 
-    // Back in the family space, the agent still asks, in its conversation.
+    // Back in the family space, on the Chat tab, at the general
+    // conversation, the agent still asks.
     in_app(&mut doc, &|ui| ui.apply_live(family.clone(), true));
     in_app(&mut doc, &|mut ui| ui.ws.set(Some(sample())));
     render(&mut doc);
-    tap(&mut doc, "phone-tab-chat");
+    assert_eq!(route(&doc).pane, Pane::Chat(model::GENERAL_CHAT.into()), "a space opens on the tab you are on");
     settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-approval"));
     assert!(text(&doc, "osom-chat-scroll").contains("Tidy the car folder"), "your message, under the answer coming in");
     tap(&mut doc, "osom-chat-approve");
@@ -934,4 +935,51 @@ fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
     assert_eq!(agent.decided(), Some(true));
     go.send(()).unwrap();
     settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat-scroll").contains("In June."));
+}
+
+/// A space shown again comes back at once, as it was read, at the screen
+/// you left it on; the space you leave is kept the same way.
+#[test]
+fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
+    use crate::test_support::{healthy, live_space, serve};
+    let server = serve(|_, target, _| healthy(target).unwrap_or(("404 Not Found", "")));
+    let tmp = tempfile::tempdir().unwrap();
+    let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
+    hub::block_on(family.space.as_ref().unwrap().write("car/README.md", "# Car\n", None)).unwrap();
+    let space = |id: &str| hub::SpaceInfo { id: id.into(), agent: id.into(), enabled: true, ..Default::default() };
+    // Which space the window shows, the moment it switches: read before
+    // anything else runs, the read that follows included.
+    let switch = |doc: &mut DioxusDocument, to: &str| {
+        let shown = doc.vdom.in_scope(ScopeId::APP, || {
+            let ui = consume_context::<Ui>();
+            ui.switch_space_inner(space(to), true);
+            ui.ws.peek().as_ref().map(|w| w.inbox_title.clone())
+        });
+        render(doc);
+        shown
+    };
+    let mut doc = phone((390, 844), 1.0);
+    // Personal was shown first, at Today, and set aside.
+    doc.vdom.in_scope(ScopeId::APP, || {
+        let mut ui = consume_context::<Ui>();
+        ui.live.set(Some(personal.clone()));
+        ui.ws.set(Some(Workspace { inbox_title: "Personal's inbox".into(), ..Default::default() }));
+        ui.park();
+        ui.live.set(Some(family.clone()));
+        ui.ws.set(Some(Workspace { inbox_title: "Family's inbox".into(), ..sample() }));
+    });
+    render(&mut doc);
+    tap(&mut doc, "phone-tab-topics");
+    tap(&mut doc, "phone-topic-car");
+    let at_car = route(&doc);
+
+    assert_eq!(switch(&mut doc, "personal").as_deref(), Some("Personal's inbox"), "shown at once, as it was read");
+    assert_eq!(route(&doc), Route::of(Place::Today));
+    assert!(has(&doc, "phone-today"));
+
+    assert_eq!(switch(&mut doc, "family").as_deref(), Some("Family's inbox"));
+    assert_eq!(route(&doc), at_car, "back at the car's topic");
+    assert_eq!(doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone_tab()), PhoneTab::Topics);
+    let behind = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().previous_route());
+    assert_eq!(behind, Some(Route::of(Place::Topics)), "its way back leads to Topics");
 }

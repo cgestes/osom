@@ -195,6 +195,13 @@ pub(crate) struct Tabs {
     parked: [Option<History>; 3],
 }
 
+/// Where the window was in a space: its steps, and a phone's tabs.
+#[derive(Clone, Debug)]
+pub(crate) struct Steps {
+    history: History,
+    tabs: Tabs,
+}
+
 /// The window's history and the current step's parts, which only `Ui`'s
 /// navigation writes. The parts are signals of their own, so that a view
 /// reading the place does not render again when only the tab changes.
@@ -339,6 +346,38 @@ impl Ui {
         // A phone's tabs start afresh too, on the tab the place belongs to.
         self.router.tabs.set(Tabs { shown: PhoneTab::of(&route), parked: Default::default() });
         self.router.history.set(History::new(route));
+        self.router.motion.set(None);
+        self.show_workspace();
+        self.arrive(&from);
+    }
+
+    /// Where the window is in the space shown, to return to (`parked`).
+    pub(crate) fn steps(&self) -> Steps {
+        Steps { history: self.router.history.peek().clone(), tabs: self.router.tabs.peek().clone() }
+    }
+
+    /// Be where `steps` left the window, in the space shown again.
+    pub(crate) fn return_to(mut self, steps: Steps) {
+        let from = self.route();
+        self.router.history.set(steps.history);
+        self.router.tabs.set(steps.tabs);
+        self.router.motion.set(None);
+        self.show_workspace();
+        self.arrive(&from);
+    }
+
+    /// Start in a space the window has not shown yet: on a phone, on the
+    /// tab shown, at its first screen (Chat on the general conversation);
+    /// elsewhere, at Today.
+    pub(crate) fn start_afresh(mut self) {
+        if !*self.phone.peek() {
+            self.start_over(Place::Today);
+            return;
+        }
+        let from = self.route();
+        let tab = self.router.tabs.peek().shown;
+        self.router.tabs.set(Tabs { shown: tab, parked: Default::default() });
+        self.router.history.set(tab.start());
         self.router.motion.set(None);
         self.show_workspace();
         self.arrive(&from);

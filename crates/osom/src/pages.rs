@@ -460,7 +460,7 @@ mod tests {
                 space: Some(space.clone()),
                 zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
             }));
-            ui.start_sync.call(Some(space.clone()));
+            ui.start_sync.call(Some(("test".into(), space.clone())));
             ui.refresh.call(());
         });
         // (Docs row, Lists title) of the page, as the window shows them.

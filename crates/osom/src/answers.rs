@@ -95,8 +95,11 @@ impl Ui {
     /// Forget the transcript the window keeps of `c`: the next time it opens,
     /// it is read again, with what the agent said meanwhile.
     fn forget_transcript(mut self, c: &Convo) {
+        let key = model::session_key(&c.session);
         if self.convo(&c.session).as_ref() == Some(c) {
-            self.turns.write().remove(&model::session_key(&c.session));
+            self.turns.write().remove(&key);
+        } else if let Some(p) = self.parked.write().get_mut(&c.space) {
+            p.turns().remove(&key);
         }
     }
 }

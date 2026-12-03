@@ -27,6 +27,7 @@ mod reach;
 mod topic_telegram;
 mod topic_notes;
 mod pages;
+mod parked;
 mod remembered;
 mod router;
 mod spaces_ui;
@@ -333,7 +334,13 @@ struct LastLoad {
 struct Ui {
     /// What the window talks to; `None` when Osom is not set up.
     live: Signal<Option<Live>>,
-    start_sync: Callback<Option<hub::Space>>,
+    /// Sync a space (by `answers::space_key`), the one shown from now on;
+    /// `None` stops them all (`parked::sync`).
+    start_sync: Callback<Option<(String, hub::Space)>>,
+    /// The spaces of the gateway shown since the window opened, kept as
+    /// they were left (`parked`), and the syncs of all of them.
+    parked: Signal<HashMap<String, parked::Parked>>,
+    syncs: parked::Syncs,
     ws: Signal<Option<Workspace>>,
     /// Where the window is and has been; `place`, `tab` and `pane` read its
     /// current step (`router`).
@@ -609,9 +616,10 @@ impl Ui {
     /// entry changed, and the agent's conversations (`load`).
     async fn load_workspaces(mut self, mut requests: watch::Receiver<Reloads>, saved: SavedPaths) {
         requests.mark_changed(); // Load once when the window opens.
-        let mut last: Option<LastLoad> = None;
+        // Each space's, by `answers::space_key`: one shown again starts from it.
+        let mut last: HashMap<String, LastLoad> = HashMap::new();
         // Transcripts read by a load whose workspace was never shown.
-        let mut unshown = None;
+        let mut unshown: HashMap<String, HashMap<String, Vec<ChatLine>>> = HashMap::new();
         while requests.changed().await.is_ok() {
             let asked = *requests.borrow_and_update();
             let paths: Vec<String> = std::mem::take(&mut *saved.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
@@ -621,7 +629,8 @@ impl Ui {
                 self.turns.set(HashMap::new());
                 continue;
             }
-            let result = match last.as_ref().filter(|l| l.endpoints == live.endpoints) {
+            let key = answers::space_key(&live.endpoints);
+            let result = match last.get(&key).filter(|l| l.endpoints == live.endpoints) {
                 Some(l) if l.full == asked.full => load_saved(&live, l.chats.clone(), &l.read, &paths).await,
                 Some(l) => load(&live, None, &l.read).await,
                 None => load(&live, None, &Snapshot::default()).await,
@@ -634,10 +643,12 @@ impl Ui {
             let shown = !requests.has_changed().unwrap_or(true);
             match result {
                 Ok(loaded) => {
-                    last = Some(LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read });
-                    let turns = loaded.turns.or_else(|| unshown.take());
+                    last.insert(key.clone(), LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read });
+                    let turns = loaded.turns.or_else(|| unshown.remove(&key));
                     if !shown {
-                        unshown = turns;
+                        if let Some(turns) = turns {
+                            unshown.insert(key, turns);
+                        }
                         continue;
                     }
                     self.ws.set(Some(loaded.ws));
@@ -752,30 +763,28 @@ pub fn Shell(start: Start) -> Element {
     use_hook(|| std::rc::Rc::new(reach::listen(signs_tx.clone())));
     let saved = use_hook(SavedPaths::default);
     let changed = request.clone();
-    let mut syncing = use_signal(|| None::<hub::SyncHandle>);
+    let syncs = use_signal(HashMap::new);
     let start_sync = use_callback({
         let saved = saved.clone();
-        move |space: Option<hub::Space>| {
-            syncing.set(space.map(|space| {
-                let (status_tx, changed, saved) = (status_tx.clone(), changed.clone(), saved.clone());
-                space.start_sync(move |status, files| {
-                    status_tx.send_if_modified(|seen| {
-                        let new = seen != status;
-                        if new {
-                            *seen = status.clone();
-                        }
-                        new
-                    });
-                    match files {
-                        hub::Changed::Nothing => {}
-                        hub::Changed::Pulled => changed.send_modify(|r| r.full += 1),
-                        hub::Changed::Saved(paths) => {
-                            saved.lock().unwrap_or_else(|e| e.into_inner()).extend(paths.iter().cloned());
-                            changed.send_modify(|r| r.saved += 1);
-                        }
+        move |space: Option<(String, hub::Space)>| {
+            let (status_tx, changed, saved) = (status_tx.clone(), changed.clone(), saved.clone());
+            parked::sync(syncs, space, move |status, files| {
+                status_tx.send_if_modified(|seen| {
+                    let new = seen != status;
+                    if new {
+                        *seen = status.clone();
                     }
-                })
-            }));
+                    new
+                });
+                match files {
+                    hub::Changed::Nothing => {}
+                    hub::Changed::Pulled => changed.send_modify(|r| r.full += 1),
+                    hub::Changed::Saved(paths) => {
+                        saved.lock().unwrap_or_else(|e| e.into_inner()).extend(paths.iter().cloned());
+                        changed.send_modify(|r| r.saved += 1);
+                    }
+                }
+            });
         }
     });
     let (router, place, tab, pane) = Router::use_new(Route {
@@ -789,6 +798,8 @@ pub fn Shell(start: Start) -> Element {
         link_error: use_signal(|| None),
         live: use_signal(|| None),
         start_sync,
+        parked: use_signal(HashMap::new),
+        syncs,
         router,
         place,
         tab,

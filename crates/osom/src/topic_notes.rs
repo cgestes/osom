@@ -257,7 +257,7 @@ mod tests {
                 zc: Arc::new(hub::ZeroClaw::new("http://127.0.0.1:1", None)),
             }));
             // The window hears of each save from the space.
-            ui.start_sync.call(Some(space));
+            ui.start_sync.call(Some(("test".into(), space)));
             ui.refresh.call(());
         });
         doc
