@@ -174,7 +174,7 @@ impl Ui {
         match resolve_active_space(&current.endpoints, current.space.is_some(), list) {
             SpaceResolution::Keep => {}
             SpaceResolution::UpdateAgents(next) => {
-                if let Err(error) = next.save_space() {
+                if let Err(error) = remember_space(&next) {
                     self.error.set(Some(error));
                 }
                 let agent_changed = current.endpoints.agent != next.agent;
@@ -200,7 +200,7 @@ impl Ui {
         let Ok(next_live) = Live::new(next_endpoints.clone()) else {
             return;
         };
-        let _ = next_endpoints.save_space();
+        let _ = remember_space(&next_endpoints);
         self.apply_live(next_live, false);
         self.open_spaces();
     }
@@ -231,7 +231,7 @@ impl Ui {
                 }
             },
         };
-        let _ = next_endpoints.save_space();
+        let _ = remember_space(&next_endpoints);
         if close {
             self.close_spaces();
         }
@@ -243,6 +243,12 @@ impl Ui {
             None => self.show_space(next_live, true),
         }
     }
+}
+
+/// Remember `endpoints`' space as the one the app opens with. A test's
+/// window opens over this machine's own settings: it never saves over them.
+fn remember_space(endpoints: &Endpoints) -> Result<(), String> {
+    if cfg!(test) { Ok(()) } else { endpoints.save_space() }
 }
 
 /// What to do with the currently selected space after the server answers

@@ -973,6 +973,9 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
         render(doc);
         shown
     };
+    // The window opens over this Mac's own settings, which a switch must
+    // leave as they are.
+    let settings = std::fs::read(Endpoints::path()).ok();
     let mut doc = phone((390, 844), 1.0);
     // Personal was shown first, at Today, and set aside.
     doc.vdom.in_scope(ScopeId::APP, || {
@@ -997,6 +1000,7 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
     assert_eq!(doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone_tab()), PhoneTab::Topics);
     let behind = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().previous_route());
     assert_eq!(behind, Some(Route::of(Place::Topics)), "its way back leads to Topics");
+    assert_eq!(std::fs::read(Endpoints::path()).ok(), settings, "this Mac's settings are as they were");
 }
 
 /// An answer that ends in another space: its row in the sheet of spaces
