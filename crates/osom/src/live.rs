@@ -311,21 +311,34 @@ pub(super) struct Chats {
 
 /// The conversations of `agents` (the space's agent and its review agent),
 /// and those ZeroClaw names no agent for: one gateway answers every space,
-/// and another space's are not this one's to show.
-async fn load_chats(zc: &ZeroClaw, agents: &[&str]) -> Result<Chats, String> {
+/// and another space's are not this one's to show. One that has not moved
+/// since `earlier` (as many messages, the same last activity) keeps what
+/// was read of it then; the others are read.
+async fn load_chats(zc: &ZeroClaw, agents: &[&str], earlier: Option<&Chats>) -> Result<Chats, String> {
     let mut sessions = zc.sessions().await?;
     sessions.retain(|s| s.agent_alias.as_deref().is_none_or(|a| agents.contains(&a)));
-    let keys: Vec<String> = sessions
-        .iter()
-        .filter(|x| x.message_count > 0)
-        .map(|s| s.key().to_string())
-        .collect();
-    let turns = stream::iter(keys)
+    let kept = |s: &Session| {
+        let e = earlier?;
+        let was = e.sessions.iter().find(|w| w.key() == s.key())?;
+        (was.message_count == s.message_count && was.last_activity == s.last_activity).then(|| e.turns.get(s.key()).cloned())?
+    };
+    let mut turns = HashMap::new();
+    let mut keys = Vec::new();
+    for s in sessions.iter().filter(|x| x.message_count > 0) {
+        match kept(s) {
+            Some(lines) => {
+                turns.insert(s.key().to_string(), lines);
+            }
+            None => keys.push(s.key().to_string()),
+        }
+    }
+    let read: Vec<(String, Vec<ChatLine>)> = stream::iter(keys)
         .map(|key| async move { zc.messages(&key).await.ok().map(|m| (key, model::transcript(&m))) })
         .buffer_unordered(WORKERS)
         .filter_map(|item| async move { item })
         .collect()
         .await;
+    turns.extend(read);
     Ok(Chats { sessions, turns })
 }
 
@@ -347,14 +360,15 @@ pub(super) struct Loaded {
 /// workspace (one shared async loader for both native and wasm32). Pages
 /// whose listing entry did not change since `before` are not read again.
 /// With `reuse`, read only the space: an edit of the space changes nothing
-/// in ZeroClaw.
-pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>, before: &Snapshot) -> Result<Loaded, String> {
+/// in ZeroClaw. Otherwise read only the conversations that moved since
+/// `earlier`.
+pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>, before: &Snapshot, earlier: Option<&Chats>) -> Result<Loaded, String> {
     let space = live.space.as_ref().ok_or_else(|| "No active space selected.".to_string())?;
     let fresh = reuse.is_none();
     let chats_fut = async {
         match reuse {
             Some(chats) => Ok(chats),
-            None if live.zc.paired() => load_chats(&live.zc, &[&live.endpoints.agent, &live.endpoints.comment_agent]).await.map(Arc::new),
+            None if live.zc.paired() => load_chats(&live.zc, &[&live.endpoints.agent, &live.endpoints.comment_agent], earlier).await.map(Arc::new),
             None => Ok(Arc::default()),
         }
     };

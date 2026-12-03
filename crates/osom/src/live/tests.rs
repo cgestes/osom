@@ -45,7 +45,7 @@ fn serve_space_with_failure(failed: Option<&str>, status: &'static str) -> (temp
     // The gateway is gone once the copy is synced.
     drop(server);
     assert_eq!(synced.offline.is_some(), failed.is_some());
-    let loaded = osom_hub::block_on(load(&live, None, &Snapshot::default())).unwrap();
+    let loaded = osom_hub::block_on(load(&live, None, &Snapshot::default(), None)).unwrap();
     let space = live.space.as_ref().unwrap();
     let warning = sync_warning(&space.status(), space.rejected_dir().as_deref(), false);
     (tmp, loaded, warning)
@@ -65,10 +65,10 @@ fn syncs_space_over_api_spaces_and_boots_offline_from_local_replica() {
     // Now completely offline: reloading from the same replica directory succeeds with zero network.
     let offline_replica = Replica::open(tmp.path(), "Osom (test)").unwrap();
     let offline_live = Live::of(Endpoints::new("home", "http://127.0.0.1:1", "test"), Some(Space::with(offline_replica, SpaceApi::new("http://127.0.0.1:1", "home", None))), Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)));
-    let offline = osom_hub::block_on(load(&offline_live, None, &Snapshot::default())).expect("offline boot from replica");
+    let offline = osom_hub::block_on(load(&offline_live, None, &Snapshot::default(), None)).expect("offline boot from replica");
     assert_eq!(offline.ws.find("house").unwrap().agenda.len(), 2);
     // An edit of the space reloads only the space, with the conversations it had.
-    let again = osom_hub::block_on(load(&offline_live, Some(offline.chats.clone()), &offline.read)).unwrap();
+    let again = osom_hub::block_on(load(&offline_live, Some(offline.chats.clone()), &offline.read, None)).unwrap();
     assert!(again.turns.is_none() && Arc::ptr_eq(&again.chats, &offline.chats));
     assert_eq!(again.ws.find("house").unwrap().agenda.len(), 2);
     assert_eq!(offline.ws.key_dates.len(), 1);
@@ -365,8 +365,42 @@ fn a_space_reads_only_its_own_agents_conversations() {
         }
     });
     let zc = ZeroClaw::new(&server.url, Some("tok".into()));
-    let chats = osom_hub::block_on(load_chats(&zc, &["family", "scribe_family"])).unwrap();
+    let chats = osom_hub::block_on(load_chats(&zc, &["family", "scribe_family"], None)).unwrap();
     let keys: Vec<&str> = chats.sessions.iter().map(|s| s.key()).collect();
     assert_eq!(keys, ["gw_osom.family.general", "gw_margin-comment-1", "telegram_telegram_1000000001_sam"]);
     assert!(!read.lock().unwrap().iter().any(|t| t.contains("personal")), "{:?}", read.lock().unwrap());
+}
+
+/// A space read again reads only the conversations that moved: one with as
+/// many messages and the same last activity keeps what was read of it.
+#[test]
+fn a_reload_reads_only_the_conversations_that_moved() {
+    use std::sync::{Arc, Mutex};
+    let car = Arc::new(Mutex::new(2));
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let server = serve({
+        let (car, read) = (car.clone(), read.clone());
+        move |_, target, _| {
+            if target == "/api/sessions" {
+                let car = *car.lock().unwrap();
+                return (
+                    "200 OK",
+                    format!(r#"{{"sessions":[
+                        {{"session_id":"osom.family.general","session_key":"gw_osom.family.general","message_count":2,"last_activity":"2026-12-01T09:00:00Z","agent_alias":"family"}},
+                        {{"session_id":"osom.family.topic-car","session_key":"gw_osom.family.topic-car","message_count":{car},"last_activity":"2026-12-0{car}T09:00:00Z","agent_alias":"family"}}
+                    ]}}"#),
+                );
+            }
+            read.lock().unwrap().push(target.to_string());
+            ("200 OK", r#"{"messages":[{"role":"user","content":"Hello"}]}"#.to_string())
+        }
+    });
+    let zc = ZeroClaw::new(&server.url, Some("tok".into()));
+    let first = osom_hub::block_on(load_chats(&zc, &["family"], None)).unwrap();
+    assert_eq!(read.lock().unwrap().len(), 2);
+    read.lock().unwrap().clear();
+    *car.lock().unwrap() = 3;
+    let again = osom_hub::block_on(load_chats(&zc, &["family"], Some(&first))).unwrap();
+    assert_eq!(*read.lock().unwrap(), ["/api/sessions/gw_osom.family.topic-car/messages"], "the general chat hasn't moved");
+    assert_eq!(again.turns.len(), 2, "and keeps what was read of it");
 }

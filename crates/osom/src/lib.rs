@@ -657,8 +657,8 @@ impl Ui {
             last.retain(|k, _| *k == key || self.parked.peek().contains_key(k));
             let result = match last.get(&key).filter(|l| l.endpoints == live.endpoints) {
                 Some(l) if l.full == asked.full => load_saved(&live, l.chats.clone(), &l.read, &paths).await,
-                Some(l) => load(&live, None, &l.read).await,
-                None => load(&live, None, &Snapshot::default()).await,
+                Some(l) => load(&live, None, &l.read, Some(&l.chats)).await,
+                None => load(&live, None, &Snapshot::default(), None).await,
             };
             if !self.is_current(&live) {
                 continue;
