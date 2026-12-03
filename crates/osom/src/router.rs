@@ -339,16 +339,19 @@ impl Ui {
     }
 
     /// Show `place` with no step behind it: the steps of another space lead
-    /// nowhere.
-    pub(crate) fn start_over(mut self, place: Place) {
-        let from = self.route();
+    /// nowhere. A phone's tabs start afresh too, on the tab the place
+    /// belongs to.
+    pub(crate) fn start_over(self, place: Place) {
         let route = Route::of(place);
-        // A phone's tabs start afresh too, on the tab the place belongs to.
-        self.router.tabs.set(Tabs { shown: PhoneTab::of(&route), parked: Default::default() });
-        self.router.history.set(History::new(route));
-        self.router.motion.set(None);
-        self.show_workspace();
-        self.arrive(&from);
+        self.return_to(Steps { tabs: Tabs { shown: PhoneTab::of(&route), parked: Default::default() }, history: History::new(route) });
+    }
+
+    /// Start in a space the window has not shown yet: on a phone, on the
+    /// tab shown, at its first screen (Chat on the general conversation);
+    /// elsewhere, at Today.
+    pub(crate) fn start_afresh(self) {
+        let tab = if *self.phone.peek() { self.router.tabs.peek().shown } else { PhoneTab::Today };
+        self.return_to(Steps { history: tab.start(), tabs: Tabs { shown: tab, parked: Default::default() } });
     }
 
     /// Where the window is in the space shown, to return to (`parked`).
@@ -356,28 +359,12 @@ impl Ui {
         Steps { history: self.router.history.peek().clone(), tabs: self.router.tabs.peek().clone() }
     }
 
-    /// Be where `steps` left the window, in the space shown again.
+    /// Be at `steps`, with no slide: a start, or a space shown again where
+    /// it was left.
     pub(crate) fn return_to(mut self, steps: Steps) {
         let from = self.route();
         self.router.history.set(steps.history);
         self.router.tabs.set(steps.tabs);
-        self.router.motion.set(None);
-        self.show_workspace();
-        self.arrive(&from);
-    }
-
-    /// Start in a space the window has not shown yet: on a phone, on the
-    /// tab shown, at its first screen (Chat on the general conversation);
-    /// elsewhere, at Today.
-    pub(crate) fn start_afresh(mut self) {
-        if !*self.phone.peek() {
-            self.start_over(Place::Today);
-            return;
-        }
-        let from = self.route();
-        let tab = self.router.tabs.peek().shown;
-        self.router.tabs.set(Tabs { shown: tab, parked: Default::default() });
-        self.router.history.set(tab.start());
         self.router.motion.set(None);
         self.show_workspace();
         self.arrive(&from);

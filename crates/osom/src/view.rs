@@ -293,6 +293,11 @@ impl Workspace {
         self.all().find(|t| t.id == id)
     }
 
+    /// The topic whose chat with the agent is `session`.
+    pub fn find_by_session(&self, session: &str) -> Option<&TopicView> {
+        self.all().find(|t| osom_topics::chat_session(&t.id) == session)
+    }
+
     pub fn find_mut(&mut self, id: &str) -> Option<&mut TopicView> {
         self.topics.iter_mut().find_map(|t| t.find_mut(id))
     }

@@ -9,6 +9,7 @@ use super::*;
 pub(super) fn SpacesSheet() -> Element {
     let ui = use_context::<Ui>();
     let sheets = use_context::<Sheets>();
+    let words = answers::use_space_words(ui);
     let live = ui.live();
     let shown = live.as_ref().map(|l| l.endpoints.space.clone()).unwrap_or_default();
     let spaces: Vec<hub::SpaceInfo> = ui.spaces.read().iter().filter(|s| s.enabled).cloned().collect();
@@ -22,8 +23,7 @@ pub(super) fn SpacesSheet() -> Element {
                 for s in spaces {
                     {
                         let here = crate::spaces_ui::is_shown(&s, &shown);
-                        let key = live.as_ref().map(|l| answers::space_key(&l.endpoints.with_space(&s))).unwrap_or_default();
-                        let word = answers::space_word(&ui, &key);
+                        let word = ui.space_key_of(&s).and_then(|k| words.read().get(&k).cloned());
                         let hint = [here.then(|| state.clone()), Some(crate::spaces_ui::space_hint(&s)), word].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                         rsx! { SpaceRow { key: "{s.id}", here, hint, space: s } }
                     }

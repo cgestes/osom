@@ -12,18 +12,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// A space set aside while another shows.
 pub(super) struct Parked {
     pub live: Live,
-    ws: Option<Workspace>,
-    turns: HashMap<String, Vec<ChatLine>>,
-    filed: HashMap<String, String>,
+    pub view: SpaceView,
     steps: Steps,
-    chat_scope: ChatScope,
 }
 
-impl Parked {
-    /// The transcripts it keeps, by session key.
-    pub fn turns(&mut self) -> &mut HashMap<String, Vec<ChatLine>> {
-        &mut self.turns
-    }
+/// What the window shows of a space, besides its steps: what it read of
+/// it, its transcripts (by session key), the chats filed meanwhile, and
+/// which conversation the chat panel holds. A space not read yet has none.
+#[derive(Default)]
+pub(super) struct SpaceView {
+    ws: Option<Workspace>,
+    pub turns: HashMap<String, Vec<ChatLine>>,
+    filed: HashMap<String, String>,
+    chat_scope: ChatScope,
 }
 
 /// A space's background sync, and whether the window shows that space:
@@ -33,7 +34,7 @@ pub(super) struct Syncing {
     shown: Arc<AtomicBool>,
 }
 
-/// The window's syncs, by `answers::space_key`.
+/// The window's syncs, by `space_key`.
 pub(super) type Syncs = Signal<HashMap<String, Syncing>>;
 
 /// Sync `space` (named `key`), the one shown from now on; the others the
@@ -65,27 +66,42 @@ pub(super) fn sync(mut syncs: Syncs, space: Option<(String, hub::Space)>, on_upd
 }
 
 impl Ui {
+    /// Take what the window shows of the space shown, leaving it empty.
+    fn take_view(mut self) -> SpaceView {
+        SpaceView {
+            ws: self.ws.write().take(),
+            turns: std::mem::take(&mut *self.turns.write()),
+            filed: std::mem::take(&mut *self.filed.write()),
+            chat_scope: *self.chat_scope.peek(),
+        }
+    }
+
+    /// Show `view` of a space, with nothing said yet of it.
+    pub(super) fn put_view(mut self, view: SpaceView) {
+        self.ws.set(view.ws);
+        self.turns.set(view.turns);
+        self.filed.set(view.filed);
+        self.chat_scope.set(view.chat_scope);
+        self.error.set(None);
+        self.link_error.set(None);
+    }
+
     /// Set the space shown aside, as it is.
     pub(super) fn park(mut self) {
         let Some(live) = self.live.peek().clone().filter(|l| l.space.is_some()) else { return };
-        let ws = self.ws.write().take();
-        let turns = std::mem::take(&mut *self.turns.write());
-        let filed = std::mem::take(&mut *self.filed.write());
-        let parked = Parked { live, ws, turns, filed, steps: self.steps(), chat_scope: *self.chat_scope.peek() };
-        self.parked.write().insert(answers::space_key(&parked.live.endpoints), parked);
+        let parked = Parked { steps: self.steps(), view: self.take_view(), live };
+        self.parked.write().insert(space_key(&parked.live.endpoints), parked);
     }
 
     /// Show a space set aside, through `live`, where it was left; then read
     /// what changed while it was.
     pub(super) fn resume(mut self, live: Live, p: Parked) {
-        self.ws.set(p.ws);
-        self.turns.set(p.turns);
-        self.filed.set(p.filed);
-        self.error.set(None);
-        self.link_error.set(None);
+        // Arriving at a topic sets its chat: the one it held comes after.
+        let scope = p.view.chat_scope;
+        self.put_view(p.view);
         self.bind_live(live);
         self.return_to(p.steps);
-        self.chat_scope.set(p.chat_scope);
+        self.chat_scope.set(scope);
         self.refresh.call(());
     }
 
@@ -99,14 +115,9 @@ impl Ui {
     /// Forget the spaces set aside that the gateway no longer has, or has
     /// archived.
     pub(super) fn forget_gone_spaces(mut self, list: &[hub::SpaceInfo]) {
-        let Some(current) = self.live() else { return };
-        let kept: HashSet<String> = list.iter().filter(|s| s.enabled).map(|s| answers::space_key(&current.endpoints.with_space(s))).collect();
-        let shown = answers::space_key(&current.endpoints);
-        if self.parked.peek().keys().any(|k| !kept.contains(k)) {
-            self.parked.write().retain(|k, _| kept.contains(k));
-        }
-        if self.syncs.peek().keys().any(|k| *k != shown && !kept.contains(k)) {
-            self.syncs.write().retain(|k, _| *k == shown || kept.contains(k));
-        }
+        let Some(shown) = self.shown_space() else { return };
+        let kept: HashSet<String> = list.iter().filter(|s| s.enabled).filter_map(|s| self.space_key_of(s)).collect();
+        self.parked.write().retain(|k, _| kept.contains(k));
+        self.syncs.write().retain(|k, _| *k == shown || kept.contains(k));
     }
 }

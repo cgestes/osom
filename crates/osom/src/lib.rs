@@ -39,7 +39,7 @@ mod topic;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_support;
 use margin_editor::CommentAgent;
-use crate::live::{Chats, Live, Snapshot, first_line, load, load_saved, new_topic_view, sync_warning};
+use crate::live::{Chats, Live, Snapshot, first_line, load, load_saved, new_topic_view, space_key, sync_warning};
 use crate::view::*;
 pub use link::Link;
 use link::OpenInApp;
@@ -328,13 +328,15 @@ struct LastLoad {
     full: u64,
     chats: Arc<Chats>,
     read: Snapshot,
+    /// Transcripts it read for a workspace that was never shown.
+    unshown: Option<HashMap<String, Vec<ChatLine>>>,
 }
 
 #[derive(Clone, Copy)]
 struct Ui {
     /// What the window talks to; `None` when Osom is not set up.
     live: Signal<Option<Live>>,
-    /// Sync a space (by `answers::space_key`), the one shown from now on;
+    /// Sync a space (by `space_key`), the one shown from now on;
     /// `None` stops them all (`parked::sync`).
     start_sync: Callback<Option<(String, hub::Space)>>,
     /// The spaces of the gateway shown since the window opened, kept as
@@ -616,10 +618,8 @@ impl Ui {
     /// entry changed, and the agent's conversations (`load`).
     async fn load_workspaces(mut self, mut requests: watch::Receiver<Reloads>, saved: SavedPaths) {
         requests.mark_changed(); // Load once when the window opens.
-        // Each space's, by `answers::space_key`: one shown again starts from it.
+        // Each space's, by `space_key`: one shown again starts from it.
         let mut last: HashMap<String, LastLoad> = HashMap::new();
-        // Transcripts read by a load whose workspace was never shown.
-        let mut unshown: HashMap<String, HashMap<String, Vec<ChatLine>>> = HashMap::new();
         while requests.changed().await.is_ok() {
             let asked = *requests.borrow_and_update();
             let paths: Vec<String> = std::mem::take(&mut *saved.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
@@ -629,7 +629,9 @@ impl Ui {
                 self.turns.set(HashMap::new());
                 continue;
             }
-            let key = answers::space_key(&live.endpoints);
+            let key = space_key(&live.endpoints);
+            // Only the spaces the window keeps start from their last load.
+            last.retain(|k, _| *k == key || self.parked.peek().contains_key(k));
             let result = match last.get(&key).filter(|l| l.endpoints == live.endpoints) {
                 Some(l) if l.full == asked.full => load_saved(&live, l.chats.clone(), &l.read, &paths).await,
                 Some(l) => load(&live, None, &l.read).await,
@@ -643,12 +645,10 @@ impl Ui {
             let shown = !requests.has_changed().unwrap_or(true);
             match result {
                 Ok(loaded) => {
-                    last.insert(key.clone(), LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read });
-                    let turns = loaded.turns.or_else(|| unshown.remove(&key));
+                    let turns = loaded.turns.or_else(|| last.remove(&key).and_then(|l| l.unshown));
+                    let (turns, unshown) = if shown { (turns, None) } else { (None, turns) };
+                    last.insert(key, LastLoad { endpoints: live.endpoints.clone(), full: asked.full, chats: loaded.chats, read: loaded.read, unshown });
                     if !shown {
-                        if let Some(turns) = turns {
-                            unshown.insert(key, turns);
-                        }
                         continue;
                     }
                     self.ws.set(Some(loaded.ws));
@@ -767,6 +767,11 @@ pub fn Shell(start: Start) -> Element {
     let start_sync = use_callback({
         let saved = saved.clone();
         move |space: Option<(String, hub::Space)>| {
+            // The channel starts from the shown space's status, so that its
+            // next change is told even when it is the space before's.
+            if let Some((_, space)) = &space {
+                status_tx.send_replace(space.status());
+            }
             let (status_tx, changed, saved) = (status_tx.clone(), changed.clone(), saved.clone());
             parked::sync(syncs, space, move |status, files| {
                 status_tx.send_if_modified(|seen| {

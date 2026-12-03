@@ -440,7 +440,7 @@ fn chat_title(ui: &Ui, session: &str) -> String {
     ui.ws
         .read()
         .as_ref()
-        .and_then(|w| w.all().find(|t| model::chat_session(&t.id) == session).map(|t| t.title.clone()))
+        .and_then(|w| w.find_by_session(session).map(|t| t.title.clone()))
         .unwrap_or_else(|| "Chat".into())
 }
 

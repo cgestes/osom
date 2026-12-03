@@ -68,6 +68,14 @@ pub(super) fn answer_with(agent: Arc<dyn AgentChat>) {
     TEST_AGENT.with_borrow_mut(|a| *a = Some(agent));
 }
 
+/// Which space `endpoints` shows, whatever the case of its id: one gateway's
+/// spaces are told apart by id, two gateways' by address. What the window
+/// keeps of each space (`answers`, `parked`, the loader's last loads) is
+/// filed under it.
+pub(super) fn space_key(endpoints: &Endpoints) -> String {
+    format!("{}\n{}", endpoints.zeroclaw, endpoints.space.to_ascii_lowercase())
+}
+
 /// Concurrent requests the loader keeps in flight at once (matches `osom-hub`'s pool).
 const WORKERS: usize = 8;
 

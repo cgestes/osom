@@ -27,12 +27,15 @@ impl ApprovalReply {
 pub fn turn_with_approval(agent: Arc<dyn AgentChat>, ask: Ask) -> (UnboundedReceiver<ChatEvent>, ApprovalReply) {
     let (tx, rx) = unbounded();
     let reply = ApprovalReply::default();
-    let slot = reply.pending.clone();
+    // Once no one can answer, an approval asked is refused.
+    let slot = Arc::downgrade(&reply.pending);
     let inline = agent.inline();
     let on = Box::new(move |e: ChatEvent| tx.unbounded_send(e).is_ok());
     let decide = Box::new(move || -> ChatFuture<bool> {
         let (dtx, drx) = oneshot::channel();
-        *slot.lock().unwrap() = Some(dtx);
+        if let Some(slot) = slot.upgrade() {
+            *slot.lock().unwrap() = Some(dtx);
+        }
         Box::pin(async move { drx.await.unwrap_or(false) })
     });
     let fut = agent.chat(ask, on, decide);

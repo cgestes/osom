@@ -741,6 +741,13 @@ impl ZeroClaw {
         serde_json::from_str(&r.body).map_err(|e| format!("{path}: {e}"))
     }
 
+    /// `method` on `path`, with no body, its answer only checked.
+    async fn send(&self, method: Method, path: &str) -> Result<()> {
+        let auth = format!("Bearer {}", self.token()?);
+        ok(request(&self.http, method, format!("{}{path}", self.base), vec![("Authorization".into(), auth)], None).await?)?;
+        Ok(())
+    }
+
     async fn pair_code(&self, code: &str) -> Result<String> {
         let r = ok(request(
             &self.http,
@@ -850,16 +857,7 @@ impl ZeroClaw {
 
     /// Archive (disable) a space without deleting its git repository (`DELETE /api/spaces/{id}`).
     pub async fn archive_space(&self, id: &str) -> Result<()> {
-        let auth = format!("Bearer {}", self.token()?);
-        ok(request(
-            &self.http,
-            Method::DELETE,
-            format!("{}/api/spaces/{}", self.base, encode(id)),
-            vec![("Authorization".into(), auth)],
-            None,
-        )
-        .await?)?;
-        Ok(())
+        self.send(Method::DELETE, &format!("/api/spaces/{}", encode(id))).await
     }
 
     pub async fn sessions(&self) -> Result<Vec<Session>> {
@@ -920,29 +918,11 @@ impl ZeroClaw {
     /// (`POST /api/sessions/{key}/abort`). Hanging up the chat's socket
     /// does not: ZeroClaw lets a turn whose viewer left run to its end.
     pub async fn abort(&self, key: &str) -> Result<()> {
-        let auth = format!("Bearer {}", self.token()?);
-        ok(request(
-            &self.http,
-            Method::POST,
-            format!("{}/api/sessions/{}/abort", self.base, encode(key)),
-            vec![("Authorization".into(), auth)],
-            None,
-        )
-        .await?)?;
-        Ok(())
+        self.send(Method::POST, &format!("/api/sessions/{}/abort", encode(key))).await
     }
 
     pub async fn delete_session(&self, key: &str) -> Result<()> {
-        let auth = format!("Bearer {}", self.token()?);
-        ok(request(
-            &self.http,
-            Method::DELETE,
-            format!("{}/api/sessions/{}", self.base, encode(key)),
-            vec![("Authorization".into(), auth)],
-            None,
-        )
-        .await?)?;
-        Ok(())
+        self.send(Method::DELETE, &format!("/api/sessions/{}", encode(key))).await
     }
 
     /// One turn over `/ws/chat`; shared protocol loop for both native and wasm32.

@@ -45,13 +45,26 @@ pub(crate) fn show(doc: &mut DioxusDocument, ws: Workspace) {
     render(doc);
 }
 
+/// `f` with the window's `Ui`, in its scope.
+pub(crate) fn in_app<T>(doc: &DioxusDocument, f: impl FnOnce(Ui) -> T) -> T {
+    doc.vdom.in_scope(ScopeId::APP, || f(consume_context::<Ui>()))
+}
+
+/// Space `id`, called `title`, whose agent is `id`.
+pub(crate) fn space_info(id: &str, title: &str) -> hub::SpaceInfo {
+    hub::SpaceInfo { id: id.into(), title: title.into(), agent: id.into(), enabled: true, ..Default::default() }
+}
+
+/// What ZeroClaw keeps of the general conversation once `Held` is done.
+pub(crate) const KEPT: &str = r#"{"messages":[{"role":"user","content":"When is the MOT?"},{"role":"assistant","content":"Let me look. In June."}]}"#;
+
 /// An agent that starts to answer ("Let me look. "), asks to run a tool when
 /// `asks`, and finishes ("Let me look. In June.") once `go` is sent; until
 /// then it holds the answer open. `decided` is what the window answered.
 pub(crate) struct Held {
     asks: bool,
     go: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-    pub(crate) decided: Arc<std::sync::Mutex<Option<bool>>>,
+    decided: std::sync::Mutex<Option<bool>>,
 }
 
 impl Held {
@@ -59,7 +72,7 @@ impl Held {
     /// lets it finish.
     pub(crate) fn answering(asks: bool) -> (Arc<Self>, tokio::sync::oneshot::Sender<()>) {
         let (go, held) = tokio::sync::oneshot::channel();
-        let agent = Arc::new(Self { asks, go: std::sync::Mutex::new(Some(held)), decided: Arc::default() });
+        let agent = Arc::new(Self { asks, go: std::sync::Mutex::new(Some(held)), decided: Default::default() });
         crate::live::answer_with(agent.clone());
         (agent, go)
     }
@@ -95,13 +108,13 @@ impl hub::AgentChat for Held {
 
 /// What a working gateway answers when the window asks whether it can be
 /// reached (`hub::reach::check`), which another test's failed call can
-/// set off at any time: `None` for other requests.
-pub(crate) fn healthy(target: &str) -> Option<(&'static str, &'static str)> {
+/// set off at any time; any other request is not found.
+pub(crate) fn healthy(target: &str) -> (&'static str, &'static str) {
     match target {
-        "/_osom/health" => Some(("200 OK", "ok")),
-        "/health" => Some(("200 OK", "{}")),
-        "/api/spaces" => Some(("200 OK", "[]")),
-        _ => None,
+        "/_osom/health" => ("200 OK", "ok"),
+        "/health" => ("200 OK", "{}"),
+        "/api/spaces" => ("200 OK", "[]"),
+        _ => ("404 Not Found", ""),
     }
 }
 

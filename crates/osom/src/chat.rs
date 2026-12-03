@@ -287,7 +287,7 @@ async fn deliver(agent: Arc<dyn hub::AgentChat>, alias: String, waiting: &hub::W
 async fn reread(ui: Ui, live: &Live, session: &str) {
     let (mut chat, mut turns) = (ui.chat, ui.turns);
     let key = model::session_key(session);
-    let quiet = |chat: &Signal<ChatState>| chat.peek().session == session && !ui.answering(session);
+    let quiet = |chat: &Signal<ChatState>| ui.is_current(live) && chat.peek().session == session && !ui.answering(session);
     if quiet(&chat)
         && let Ok(messages) = live.zc.messages(&key).await
         && quiet(&chat)
@@ -297,7 +297,7 @@ async fn reread(ui: Ui, live: &Live, session: &str) {
         turns.write().insert(key, lines);
         return;
     }
-    turns.write().remove(&key);
+    ui.forget_transcript(&answers::Convo::of(live, session));
 }
 
 /// Your messages of conversation `session` waiting for the agent, at its
@@ -337,9 +337,13 @@ fn WaitingMessages(session: String, phone: bool) -> Element {
 #[component]
 pub(super) fn PendingReply(author: String, #[props(default)] phone: bool) -> Element {
     let ui = use_context::<Ui>();
-    let ChatView { convo, .. } = use_context();
-    let answers = ui.answers.read();
-    let Some(p) = convo().and_then(|c| answers.get(&c)).filter(|a| a.on_its_way()).map(|a| &a.line) else {
+    // Follows how much has come in, not every answer's chunks.
+    let ChatView { convo, streamed, .. } = use_context();
+    if streamed().is_none() {
+        return rsx! {};
+    }
+    let answers = ui.answers.peek();
+    let Some(p) = convo().and_then(|c| answers.get(&c)).map(|a| &a.line) else {
         return rsx! {};
     };
     let style = if phone { MessageStyle::Phone } else { MessageStyle::Bubble };
@@ -518,6 +522,9 @@ pub(super) struct ChatView {
     pub session: Memo<String>,
     /// The conversation the chat holds, in the space shown.
     pub convo: Memo<Option<answers::Convo>>,
+    /// How much of the answer on its way in it has come in (text, tools):
+    /// a chunk of another conversation's leaves it as it is.
+    pub streamed: Memo<Option<(usize, usize)>>,
     /// Whether an answer is on its way in it, not each chunk of it.
     pub busy: Memo<bool>,
     /// The tool the agent asks to run there: (tool, what it would do).
@@ -532,7 +539,11 @@ pub(super) fn use_chat_view(ui: Ui) {
         let session = ui.chat.read().session.clone();
         ui.live.read().as_ref().map(|l| answers::Convo::of(l, &session))
     });
-    let busy = use_memo(move || convo().is_some_and(|c| ui.answers.read().get(&c).is_some_and(answers::Answer::on_its_way)));
+    let streamed = use_memo(move || {
+        let c = convo()?;
+        ui.answers.read().get(&c).filter(|a| a.on_its_way()).map(|a| (a.line.text.len(), a.line.tools.len()))
+    });
+    let busy = use_memo(move || streamed().is_some());
     let asking = use_memo(move || {
         let c = convo()?;
         match &ui.answers.read().get(&c)?.stage {
@@ -540,7 +551,7 @@ pub(super) fn use_chat_view(ui: Ui) {
             _ => None,
         }
     });
-    use_context_provider(|| ChatView { brief, session, convo, busy, asking });
+    use_context_provider(|| ChatView { brief, session, convo, streamed, busy, asking });
 }
 
 /// The window's chat panel, beside the page: its header, then the
@@ -577,7 +588,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     let mut expanded_tools = use_signal(|| None::<usize>);
 
     // Memoized so streaming chunks only re-render `PendingReply` and the scroll effect.
-    let ChatView { brief, session, convo, busy, .. } = use_context();
+    let ChatView { brief, session, convo, streamed, busy, .. } = use_context();
 
     let (name, context) = brief().unwrap_or_else(|| ("General".into(), "General · all topics".into()));
     let agent = ui.agent_name();
@@ -590,7 +601,7 @@ pub(super) fn ChatBody(#[props(default)] phone: bool) -> Element {
     use_effect(move || {
         let cur_session = session();
         let _count = ui.chat.read().lines.len();
-        let _stream = convo().and_then(|c| ui.answers.read().get(&c).map(|a| a.line.text.len() + a.line.tools.len()));
+        let _stream = streamed();
         let switched = *last_session.peek() != cur_session;
         if switched {
             last_session.set(cur_session);

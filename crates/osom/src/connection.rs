@@ -55,7 +55,7 @@ impl Ui {
     }
 
     pub(crate) fn bind_live(mut self, live: Live) {
-        let space = live.space.clone().map(|s| (answers::space_key(&live.endpoints), s));
+        let space = live.space.clone().map(|s| (space_key(&live.endpoints), s));
         self.chat.set(ChatState::default());
         self.sync.set(space.as_ref().map(|(_, s)| s.status()).unwrap_or_default());
         let same_gateway = self.live.peek().as_ref().is_some_and(|old| old.endpoints.zeroclaw == live.endpoints.zeroclaw);
@@ -90,25 +90,18 @@ impl Ui {
         let needs_pairing = changed_gateway && !next_live.paired();
         if changed_gateway {
             self.spaces.set(Vec::new());
+            answers::let_go_of_others(self, &next_live.endpoints.zeroclaw);
         }
-        // An answer on its way goes on in its space (`answers`).
-        self.ws.set(None);
-        self.turns.set(HashMap::new());
-        self.filed.set(HashMap::new());
-        self.chat_scope.set(ChatScope::Context);
-        self.error.set(None);
-        self.link_error.set(None);
+        // An answer on its way in this gateway goes on in its space (`answers`).
+        self.put_view(parked::SpaceView::default());
         self.bind_live(next_live);
         // Another space's steps lead nowhere.
         if afresh {
             self.start_afresh();
-            self.refresh.call(());
-        } else {
-            if changed_space {
-                self.forget_steps();
-            }
-            self.refresh.call(());
+        } else if changed_space {
+            self.forget_steps();
         }
+        self.refresh.call(());
         if needs_pairing {
             self.open_pairing();
         }
@@ -217,13 +210,12 @@ impl Ui {
     pub(crate) fn switch_space_inner(mut self, target: hub::SpaceInfo, close: bool) {
         let Some(current) = self.live() else { return };
         let next_endpoints = current.endpoints.with_space(&target);
-        let key = answers::space_key(&next_endpoints);
-        let same = key == answers::space_key(&current.endpoints);
-        let kept = if same { None } else { self.parked.write().remove(&key) };
-        let next_live = match (&kept, same) {
-            (Some(p), _) => Live { endpoints: next_endpoints.clone(), ..p.live.clone() },
-            (None, true) => Live { endpoints: next_endpoints.clone(), ..current },
-            (None, false) => match Live::new(next_endpoints.clone()) {
+        let same = space_key(&next_endpoints) == space_key(&current.endpoints);
+        // The space shown is never set aside: only another comes back.
+        let kept = self.parked.write().remove(&space_key(&next_endpoints));
+        let next_live = match kept.as_ref().map(|p| &p.live).or(same.then_some(&current)) {
+            Some(live) => Live { endpoints: next_endpoints.clone(), ..live.clone() },
+            None => match Live::new(next_endpoints.clone()) {
                 Ok(live) => live,
                 Err(e) => {
                     self.error.set(Some(e));

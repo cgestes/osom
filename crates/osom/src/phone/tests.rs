@@ -398,9 +398,9 @@ fn phone_shots() {
             doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().set_theme(hub::ThemePreference::Dark));
             render(&mut doc);
         }
-        doc.vdom.in_scope(ScopeId::APP, || {
-            let space = |id: &str, title: &str| hub::SpaceInfo { id: id.into(), title: title.into(), agent: id.into(), enabled: true, ..Default::default() };
-            consume_context::<Ui>().spaces.set(vec![space("family", "Family"), space("personal", "Personal")]);
+        crate::test_support::in_app(&doc, |mut ui| {
+            use crate::test_support::space_info;
+            ui.spaces.set(vec![space_info("family", "Family"), space_info("personal", "Personal")]);
         });
         let mode = if dark { "dark" } else { "light" };
         let snap = |doc: &mut DioxusDocument, name: &str| {
@@ -914,15 +914,14 @@ fn on_a_phone_forget_says_what_it_does_before_it_forgets_a_gateway() {
 /// space refuses it or hangs up.
 #[test]
 fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
-    use crate::test_support::{Held, healthy, live_space, serve};
+    use crate::test_support::{Held, healthy, in_app, live_space, serve};
     use margin_editor::testing::settle;
-    let server = serve(|_, target, _| healthy(target).unwrap_or(("404 Not Found", "")));
+    let server = serve(|_, target, _| healthy(target));
     let (agent, go) = Held::answering(true);
     let tmp = tempfile::tempdir().unwrap();
     let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
     let mut doc = phone((390, 844), 1.0);
-    let in_app = |doc: &mut DioxusDocument, f: &dyn Fn(Ui)| doc.vdom.in_scope(ScopeId::APP, || f(consume_context::<Ui>()));
-    in_app(&mut doc, &|mut ui| ui.live.set(Some(family.clone())));
+    in_app(&doc, |mut ui| ui.live.set(Some(family.clone())));
     tap(&mut doc, "phone-tab-chat");
     // Sent from the conversation's screen, which goes as you step back.
     tap(&mut doc, "osom-chat-field");
@@ -931,16 +930,18 @@ fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
     settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-approval"));
 
     // Back to the list of chats, then another space.
-    in_app(&mut doc, &|ui| ui.back());
+    in_app(&doc, |ui| ui.back());
     render(&mut doc);
-    in_app(&mut doc, &|ui| ui.apply_live(personal.clone(), true));
+    in_app(&doc, |ui| ui.apply_live(personal.clone(), true));
     render(&mut doc);
     assert_eq!(agent.decided(), None, "nobody refused it");
 
     // Back in the family space, on the Chat tab, at the general
     // conversation, the agent still asks.
-    in_app(&mut doc, &|ui| ui.apply_live(family.clone(), true));
-    in_app(&mut doc, &|mut ui| ui.ws.set(Some(sample())));
+    in_app(&doc, |mut ui| {
+        ui.apply_live(family.clone(), true);
+        ui.ws.set(Some(sample()));
+    });
     render(&mut doc);
     assert_eq!(route(&doc).pane, Pane::Chat(model::GENERAL_CHAT.into()), "a space opens on the tab you are on");
     settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-approval"));
@@ -956,18 +957,16 @@ fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
 /// you left it on; the space you leave is kept the same way.
 #[test]
 fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
-    use crate::test_support::{healthy, live_space, serve};
-    let server = serve(|_, target, _| healthy(target).unwrap_or(("404 Not Found", "")));
+    use crate::test_support::{healthy, in_app, live_space, serve, space_info};
+    let server = serve(|_, target, _| healthy(target));
     let tmp = tempfile::tempdir().unwrap();
     let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
     hub::block_on(family.space.as_ref().unwrap().write("car/README.md", "# Car\n", None)).unwrap();
-    let space = |id: &str| hub::SpaceInfo { id: id.into(), agent: id.into(), enabled: true, ..Default::default() };
     // Which space the window shows, the moment it switches: read before
     // anything else runs, the read that follows included.
     let switch = |doc: &mut DioxusDocument, to: &str| {
-        let shown = doc.vdom.in_scope(ScopeId::APP, || {
-            let ui = consume_context::<Ui>();
-            ui.switch_space_inner(space(to), true);
+        let shown = in_app(doc, |ui| {
+            ui.switch_space_inner(space_info(to, ""), true);
             ui.ws.peek().as_ref().map(|w| w.inbox_title.clone())
         });
         render(doc);
@@ -978,8 +977,7 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
     let settings = std::fs::read(Endpoints::path()).ok();
     let mut doc = phone((390, 844), 1.0);
     // Personal was shown first, at Today, and set aside.
-    doc.vdom.in_scope(ScopeId::APP, || {
-        let mut ui = consume_context::<Ui>();
+    in_app(&doc, |mut ui| {
         ui.live.set(Some(personal.clone()));
         ui.ws.set(Some(Workspace { inbox_title: "Personal's inbox".into(), ..Default::default() }));
         ui.park();
@@ -997,9 +995,8 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
 
     assert_eq!(switch(&mut doc, "family").as_deref(), Some("Family's inbox"));
     assert_eq!(route(&doc), at_car, "back at the car's topic");
-    assert_eq!(doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().phone_tab()), PhoneTab::Topics);
-    let behind = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().previous_route());
-    assert_eq!(behind, Some(Route::of(Place::Topics)), "its way back leads to Topics");
+    assert_eq!(in_app(&doc, |ui| ui.phone_tab()), PhoneTab::Topics);
+    assert_eq!(in_app(&doc, |ui| ui.previous_route()), Some(Route::of(Place::Topics)), "its way back leads to Topics");
     assert_eq!(std::fs::read(Endpoints::path()).ok(), settings, "this Mac's settings are as they were");
 }
 
@@ -1007,21 +1004,19 @@ fn a_space_shown_again_comes_back_at_once_where_you_left_it() {
 /// says so while it comes, a banner once it ends, and Open goes there.
 #[test]
 fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
-    use crate::test_support::{Held, healthy, live_space, serve};
+    use crate::test_support::{Held, KEPT, healthy, in_app, live_space, serve, space_info};
     use margin_editor::testing::settle;
-    const KEPT: &str = r#"{"messages":[{"role":"user","content":"When is the MOT?"},{"role":"assistant","content":"Let me look. In June."}]}"#;
     let server = serve(|_, target, _| match target {
         "/api/sessions/gw_margin-general/messages" => ("200 OK", KEPT),
-        _ => healthy(target).unwrap_or(("404 Not Found", "")),
+        _ => healthy(target),
     });
     let (_agent, go) = Held::answering(false);
     let tmp = tempfile::tempdir().unwrap();
     let (family, personal) = (live_space(tmp.path(), &server.url, "family"), live_space(tmp.path(), &server.url, "personal"));
-    let space = |id: &str, title: &str| hub::SpaceInfo { id: id.into(), title: title.into(), agent: id.into(), enabled: true, ..Default::default() };
+    let spaces = || vec![space_info("family", "Family"), space_info("personal", "Personal")];
     let mut doc = phone((390, 844), 1.0);
-    doc.vdom.in_scope(ScopeId::APP, || {
-        let mut ui = consume_context::<Ui>();
-        ui.spaces.set(vec![space("family", "Family"), space("personal", "Personal")]);
+    in_app(&doc, |mut ui| {
+        ui.spaces.set(spaces());
         ui.live.set(Some(personal.clone()));
         ui.ws.set(Some(Workspace::default()));
         ui.park();
@@ -1029,14 +1024,14 @@ fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
         ui.ws.set(Some(sample()));
     });
     tap(&mut doc, "phone-tab-chat");
-    doc.vdom.in_scope(ScopeId::APP, || send(consume_context::<Ui>(), "When is the MOT?".into()));
+    in_app(&doc, |ui| send(ui, "When is the MOT?".into()));
     settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat-scroll").contains("Let me look."));
 
-    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().switch_space_inner(space("personal", "Personal"), true));
+    in_app(&doc, |ui| ui.switch_space_inner(space_info("personal", "Personal"), true));
     // The window reads the gateway's list of spaces again; this one has none
     // to give (answering would write it among this machine's settings).
     settle(&mut doc, Duration::from_millis(600), |_| false);
-    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(vec![space("family", "Family"), space("personal", "Personal")]));
+    in_app(&doc, |mut ui| ui.spaces.set(spaces()));
     render(&mut doc);
     tap(&mut doc, "phone-settings");
     assert!(text(&doc, "phone-space-family").contains("Answering…"), "{}", text(&doc, "phone-space-family"));
@@ -1047,8 +1042,7 @@ fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
     assert_eq!(text(&doc, "osom-notice-0").trim_end_matches("OpenDismiss").trim(), "Family · General: the agent answered.");
     tap(&mut doc, "osom-notice-0-open");
     settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-scroll") && text(doc, "osom-chat-scroll").contains("In June."));
-    let shown = doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().live().map(|l| l.endpoints.space));
-    assert_eq!(shown.as_deref(), Some("family"));
+    assert_eq!(in_app(&doc, |ui| ui.live().map(|l| l.endpoints.space)).as_deref(), Some("family"));
     assert_eq!(route(&doc).pane, Pane::Chat(model::GENERAL_CHAT.into()));
     settle(&mut doc, Duration::from_secs(5), |doc| !has(doc, "osom-notice-0"));
     assert!(!has(&doc, "osom-notice-0"), "seen");

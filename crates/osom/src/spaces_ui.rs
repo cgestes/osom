@@ -29,6 +29,7 @@ pub(super) fn space_tile(shown: bool) -> Element {
 pub(super) fn SpaceSwitcher() -> Element {
     let ui = use_context::<Ui>();
     let mut open = use_signal(|| false);
+    let words = answers::use_space_words(ui);
     let live = ui.live();
     let spaces = ui.spaces.read();
     let active_id = live.as_ref().map(|l| l.endpoints.space.clone()).unwrap_or_default();
@@ -63,7 +64,7 @@ pub(super) fn SpaceSwitcher() -> Element {
                             let is_current = is_shown(&s, &active_id);
                             let title = s.display_title().to_string();
                             // What its agent is at: answering, answered, asking.
-                            let word = live.as_ref().and_then(|l| answers::space_word(&ui, &answers::space_key(&l.endpoints.with_space(&s))));
+                            let word = ui.space_key_of(&s).and_then(|k| words.read().get(&k).cloned());
                             let hint = word.map_or_else(|| space_hint(&s), |w| format!("{} · {w}", space_hint(&s)));
                             let target = s.clone();
                             rsx! {
