@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn what_telegram_said_is_kept_for_its_space_and_an_unsure_answer_changes_nothing() {
-        let (family, work) = (("gw".to_string(), "family".to_string()), ("gw".to_string(), "work".to_string()));
+        let (family, work) = ("gw\nfamily".to_string(), "gw\nwork".to_string());
         let mut names = Remembered::default();
         let left = TelegramChat { chat_id: "-1004".into(), title: None, left: true };
         learn(&mut names, &family, vec![named("-1001", "Car family").1, left.clone()], 1_000);
@@ -444,7 +444,7 @@ mod tests {
     fn link_to_telegram_shows_only_what_its_own_space_learnt() {
         let mut doc = window(1320, space(), vec![named("-1001", "Car family")]);
         doc.vdom.in_scope(ScopeId::APP, || {
-            let work = ("https://gw.example".to_string(), "work".to_string());
+            let work = "https://gw.example\nwork".to_string();
             let found = vec![named("-1002", "Work drinks").1, TelegramChat { chat_id: "-1004".into(), title: None, left: true }];
             learn(&mut NAMES.write(), &work, found, dates::now_ms());
         });

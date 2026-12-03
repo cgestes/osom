@@ -9,12 +9,13 @@ use std::collections::HashMap;
 /// How long an answer counts as fresh, in milliseconds.
 pub(super) const FRESH_MS: u64 = 5 * 60 * 1000;
 
-/// A space on a gateway: (gateway, space id).
-pub(super) type SpaceKey = (String, String);
+/// A space on a gateway, as the window files everything it keeps of one
+/// (`live::space_key`, whatever the case of its id).
+pub(super) type SpaceKey = String;
 
-/// The space `live` shows; none, `("", "")`, without a gateway.
+/// The space `live` shows; none, `""`, without a gateway.
 pub(super) fn space_key(live: Option<&Live>) -> SpaceKey {
-    live.map(|l| (l.endpoints.zeroclaw.clone(), l.endpoints.space.clone())).unwrap_or_default()
+    live.map(|l| crate::live::space_key(&l.endpoints)).unwrap_or_default()
 }
 
 /// Answers by space, then by key, each with when it came (ms).
@@ -62,7 +63,7 @@ mod tests {
 
     #[test]
     fn each_space_remembers_its_own_answers_for_a_few_minutes() {
-        let (family, work) = (("gw".to_string(), "family".to_string()), ("gw".to_string(), "work".to_string()));
+        let (family, work) = ("gw\nfamily".to_string(), "gw\nwork".to_string());
         let mut names = Remembered::default();
         names.keep(&family, "-1001".into(), "Car family", 1_000);
         assert_eq!(names.get(&family, "-1001"), Some(&"Car family"));
@@ -73,5 +74,15 @@ mod tests {
         assert_eq!(ask(&names, &family, 1_001 + FRESH_MS), ["-1001", "-1002"], "and what grew old");
         assert_eq!(ask(&names, &work, 1_000), ["-1001", "-1002"]);
         assert_eq!(names.get(&family, "-1001"), Some(&"Car family"), "an old answer is shown until a new one comes");
+    }
+
+    #[test]
+    fn a_space_is_one_whatever_the_case_of_its_id() {
+        use osom_hub::{Endpoints, ZeroClaw};
+        use std::sync::Arc;
+        let live = |id: &str| Live::of(Endpoints::new(id, "http://127.0.0.1:1", "family"), None, Arc::new(ZeroClaw::new("http://127.0.0.1:1", None)));
+        // The Mac's copy may keep "Family" where the server says "family".
+        assert_eq!(space_key(Some(&live("Family"))), space_key(Some(&live("family"))));
+        assert_ne!(space_key(Some(&live("family"))), space_key(Some(&live("work"))));
     }
 }

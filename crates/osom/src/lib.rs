@@ -464,6 +464,9 @@ impl Ui {
         }
     }
 
+    /// The space's id alone, whatever its case: what this device saves of a
+    /// space (`UiLayout::folded_topics`) outlives its gateway's address,
+    /// unlike what the window keeps while it runs (`space_key`).
     fn active_space_key(live: Option<&Live>) -> String {
         live.map(|l| l.endpoints.space.to_ascii_lowercase()).unwrap_or_default()
     }
