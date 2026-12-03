@@ -326,7 +326,7 @@ impl Ui {
         if !*self.chat_open.peek() {
             self.toggle_chat();
         }
-        if session == model::GENERAL_CHAT {
+        if model::origin(session) == model::Origin::General {
             self.chat_scope.set(ChatScope::General);
             return;
         }
@@ -402,13 +402,13 @@ mod tests {
     use std::sync::Mutex;
 
     fn stage(doc: &dioxus_native::DioxusDocument, live: &Live) -> Option<Stage> {
-        in_app(doc, |ui| ui.answers.peek().get(&Convo::of(live, model::GENERAL_CHAT)).map(|a| a.stage.clone()))
+        in_app(doc, |ui| ui.answers.peek().get(&Convo::of(live, &model::general_chat("family"))).map(|a| a.stage.clone()))
     }
 
     #[test]
     fn an_answer_goes_on_while_another_conversation_shows_and_lands_in_its_own() {
         let server = serve(|method, target, _| match (method, target) {
-            ("GET", "/api/sessions/gw_margin-general/messages") => ("200 OK", KEPT),
+            ("GET", "/api/sessions/gw_osom.family.general/messages") => ("200 OK", KEPT),
             _ => healthy(target),
         });
         let (_agent, go) = Held::answering(false);
@@ -417,6 +417,8 @@ mod tests {
         let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
         in_app(&doc, |mut ui| ui.live.set(Some(family.clone())));
         render(&mut doc);
+        // The space's own general chat, apart from every other space's.
+        assert_eq!(in_app(&doc, |ui| ui.session()), "osom.family.general");
         in_app(&doc, |ui| send(ui, "When is the MOT?".into()));
         settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat").contains("Let me look."));
 
@@ -426,14 +428,14 @@ mod tests {
         assert!(!text(&doc, "osom-chat").contains("Let me look."), "the car's chat shows");
         assert_eq!(stage(&doc, &family), Some(Stage::Writing));
         go.send(()).unwrap();
-        settle(&mut doc, Duration::from_secs(5), |doc| in_app(doc, |ui| !ui.answering(model::GENERAL_CHAT)));
+        settle(&mut doc, Duration::from_secs(5), |doc| in_app(doc, |ui| !ui.answering(&model::general_chat("family"))));
         assert_eq!(stage(&doc, &family), Some(Stage::Answered), "it ended out of view");
         render(&mut doc);
         assert!(text(&doc, "osom-notice-0").contains("General: the agent answered."), "{}", text(&doc, "osom-notice-0"));
 
         in_app(&doc, |ui| ui.go(Place::Today));
         settle(&mut doc, Duration::from_secs(5), |doc| text(doc, "osom-chat").contains("In June."));
-        let general = Convo::of(&family, model::GENERAL_CHAT);
+        let general = Convo::of(&family, &model::general_chat("family"));
         settle(&mut doc, Duration::from_secs(5), |doc| in_app(doc, |ui| ui.answers.peek().get(&general).is_none()));
         assert_eq!(stage(&doc, &family), None, "seen");
     }
@@ -462,7 +464,7 @@ mod tests {
 
         tap(&mut doc, "osom-chat-send");
         settle(&mut doc, Duration::from_secs(5), |_| !aborted.lock().unwrap().is_empty());
-        assert_eq!(*aborted.lock().unwrap(), ["/api/sessions/gw_margin-general/abort"]);
+        assert_eq!(*aborted.lock().unwrap(), ["/api/sessions/gw_osom.family.general/abort"]);
         assert_eq!(stage(&doc, &family), None);
         let last = in_app(&doc, |ui| ui.chat.peek().lines.last().cloned()).unwrap();
         assert!(!last.from_user && last.text == "Let me look.", "{last:?}");

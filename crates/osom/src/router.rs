@@ -169,11 +169,12 @@ impl PhoneTab {
     }
 
     /// The steps the tab opens with: Chat opens on the general
-    /// conversation, with the list of every conversation behind it.
-    fn start(self) -> History {
+    /// conversation (`general`, the space's), with the list of every
+    /// conversation behind it.
+    fn start(self, general: &str) -> History {
         let mut steps = History::new(self.root());
         if self == Self::Chat {
-            steps.push(Route { pane: Pane::Chat(model::GENERAL_CHAT.into()), ..self.root() });
+            steps.push(Route { pane: Pane::Chat(general.to_string()), ..self.root() });
         }
         steps
     }
@@ -283,13 +284,14 @@ impl Ui {
         margin_runtime::haptic::play(margin_runtime::haptic::Haptic::Selection);
         let from = self.route();
         let shown = self.router.tabs.peek().shown;
+        let general = self.general_session();
         let steps = if tab == shown {
-            tab.start()
+            tab.start(&general)
         } else {
             let mut tabs = self.router.tabs.write();
             tabs.parked[shown.index()] = Some(self.router.history.peek().clone());
             tabs.shown = tab;
-            tabs.parked[tab.index()].take().unwrap_or_else(|| tab.start())
+            tabs.parked[tab.index()].take().unwrap_or_else(|| tab.start(&general))
         };
         self.router.history.set(steps);
         self.router.motion.set(None);
@@ -351,7 +353,7 @@ impl Ui {
     /// elsewhere, at Today.
     pub(crate) fn start_afresh(self) {
         let tab = if *self.phone.peek() { self.router.tabs.peek().shown } else { PhoneTab::Today };
-        self.return_to(Steps { history: tab.start(), tabs: Tabs { shown: tab, parked: Default::default() } });
+        self.return_to(Steps { history: tab.start(&self.general_session()), tabs: Tabs { shown: tab, parked: Default::default() } });
     }
 
     /// Where the window is in the space shown, to return to (`parked`).
@@ -443,7 +445,7 @@ pub(crate) fn use_forget_gone_topics(ui: Ui) {
                     if keep(&h.current) {
                         h.retain(keep);
                     } else {
-                        *parked = Some(PhoneTab::ALL[i].start());
+                        *parked = Some(PhoneTab::ALL[i].start(&ui.general_session()));
                     }
                 }
             }

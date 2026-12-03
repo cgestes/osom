@@ -79,7 +79,7 @@ pub(super) fn ChatsScreen() -> Element {
                 ListRow { id: "phone-chat-general", title: "General", trailing: when,
                     subtitle: if general.is_empty() { "Ask the agent about anything in the space.".to_string() } else { general },
                     leading: rsx! { Tile { icon: Icon::Spark, hue: Hue::Pine } },
-                    onclick: move |_| ui.open(Pane::Chat(model::GENERAL_CHAT.into())) }
+                    onclick: move |_| ui.open(Pane::Chat(ui.general_session())) }
             }
             ListSection { id: "phone-chat-list", title: "Recent",
                 if list.is_empty() { ListRow { title: "No conversations yet." } }
@@ -97,7 +97,7 @@ fn ConversationRow(conversation: Conversation) -> Element {
         Open::Topic { id, icon, hue } => (
             rsx! { Tile { icon, hue } },
             EventHandler::new(move |()| {
-                let session = model::chat_session(&id);
+                let session = ui.topic_session(&id);
                 ui.navigate(Route { pane: Pane::Chat(session), ..Route::of(Place::Topic(id.clone())) });
             }),
         ),

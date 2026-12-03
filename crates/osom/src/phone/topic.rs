@@ -17,7 +17,7 @@ pub(super) fn TopicScreen(id: String) -> Element {
     let open_q: Vec<QuestionRow> = t.questions.iter().filter(|q| q.open).cloned().collect();
     let see_all = move |tab: Tab| move |_| ui.set_tab(tab);
     let (id, note_id) = (t.id.clone(), t.id.clone());
-    let session = model::chat_session(&t.id);
+    let session = ui.topic_session(&t.id);
     let page = t.overview_path.clone();
     let subtitle = if t.subtitle.is_empty() { t.next.clone() } else { t.subtitle.clone() };
     let checklists: Vec<(Tab, &Checklist)> =
@@ -38,7 +38,7 @@ pub(super) fn TopicScreen(id: String) -> Element {
                 ActionTile { id: "phone-topic-note", label: "Note", icon: Icon::Pencil, disabled: !ui.can_write(), onclick: move |_| ui.new_note(&note_id) }
                 ActionTile { id: "phone-topic-page", label: "Page", icon: Icon::File, disabled: page.is_none(),
                     onclick: move |_| if let Some(p) = page.clone() { ui.open(Pane::Doc(p)) } }
-                ActionTile { id: "phone-topic-chat", label: "Chat", icon: Icon::Chat, onclick: move |_| ui.open(Pane::Chat(model::chat_session(&id))) }
+                ActionTile { id: "phone-topic-chat", label: "Chat", icon: Icon::Chat, onclick: move |_| ui.open(Pane::Chat(ui.topic_session(&id))) }
                 div { class: "flex-1 flex [&>div]:flex-1",
                     TopicTelegram { id: t.id.clone(), title: t.title.clone(), links: t.telegram.clone(), requested: t.telegram_requested,
                         reminders: t.reminders_to.clone(), choices: ws.as_ref().map(|w| w.reminder_choices.clone()).unwrap_or_default(), tile: true }

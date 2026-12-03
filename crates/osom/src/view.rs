@@ -295,7 +295,8 @@ impl Workspace {
 
     /// The topic whose chat with the agent is `session`.
     pub fn find_by_session(&self, session: &str) -> Option<&TopicView> {
-        self.all().find(|t| osom_topics::chat_session(&t.id) == session)
+        let own = osom_topics::origin(session);
+        self.all().find(|t| own == osom_topics::Origin::Topic(osom_topics::topic_slug(&t.id)))
     }
 
     pub fn find_mut(&mut self, id: &str) -> Option<&mut TopicView> {

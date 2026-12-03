@@ -67,7 +67,7 @@ pub(crate) fn change_readme(
 /// request row in the channel map, then the ask in the topic's chat, which
 /// the window opens.
 pub(super) async fn ask_for_group(mut ui: Ui, space: &hub::Space, id: &str, title: &str, dm: &model::TelegramDm) -> Result<(), String> {
-    let session = model::chat_session(id);
+    let session = ui.topic_session(id);
     if ui.answering(&session) {
         return Err("The agent is still answering in this topic's chat. Try again once it's done.".into());
     }

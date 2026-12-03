@@ -83,8 +83,8 @@ read_memory_from = ["luc"]
 ### 2. Session Naming & Separation
 | Purpose | Session ID | Agent |
 |---|---|---|
-| Space-wide in-app chat | `osom-space-<space>` | `space.agent` |
-| Topic in-app chat | `osom-topic-<space>-<topic-id>` | `space.agent` |
+| Space-wide in-app chat | `osom.<space>.general` | `space.agent` |
+| Topic in-app chat | `osom.<space>.topic-<topic-id>` (`/` → `-`) | `space.agent` |
 | Anchored comment thread | `osom-comment-<space>-<thread-id>` | `space.review_agent` |
 | Automatic conflict rebase | `osom-rebase-<space>-<change-id>` (ephemeral, deleted after commit) | `space.agent` |
 | External channels (Telegram / Slack) | Native ZeroClaw session keys (`telegram_…`, `slack_…`) | `space.agent` |
@@ -186,7 +186,7 @@ pub(super) fn turn(
 ## Success Criteria
 
 1. **Strict agent isolation:** Each space binds its own `agent` and read-only `review_agent` from `GET /api/spaces`; attempting to run a review comment in `family` uses `scribe-family` and cannot read `personal` files or memory.
-2. **Clean session separation:** Sending messages in a topic's in-app chat writes to `osom-topic-<space>-<topic>` and never modifies Telegram/Slack sessions, while Telegram/Slack transcripts remain visible under Discussions.
+2. **Clean session separation:** Sending messages in a topic's in-app chat writes to `osom.<space>.topic-<topic>` and never modifies Telegram/Slack sessions, while Telegram/Slack transcripts remain visible under Discussions. ZeroClaw files a conversation, and hands its history to whichever agent answers in it, by its session alone: the space is in the id so that two spaces never share one, and a space's window lists only the sessions of its agent and review agent (and those ZeroClaw names no agent for).
 3. **Offline chat outbox works end-to-end:** Composing messages while offline persists them across app restart, supports cancelling before reconnect, and drains them in order upon reconnection with zero lost or duplicated prompts.
 4. **Streaming, approvals & Stop:** Tokens stream smoothly via `worker::batch`, tool approvals block until Approve/Deny is clicked, and clicking Stop aborts the server turn cleanly.
 5. **Automatic conflict rebase:** Given a simulated overlapping text conflict, the client invokes the space agent with `(base, head, client_commit)`, commits the reconciled Markdown, and falls back safely without data loss if the agent is offline or returns malformed output.

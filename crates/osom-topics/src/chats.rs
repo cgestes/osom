@@ -29,10 +29,15 @@ pub struct Session {
 /// Where a session's messages come from, read from its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
-    /// Margin's chat about one topic (`topic-<slug>`).
+    /// Margin's chat about one topic (`osom.<space>.topic-<slug>`, or
+    /// `topic-<slug>` from before each space had its own).
     Topic(String),
-    /// Margin's chat outside any topic.
+    /// Margin's chat outside any topic (`osom.<space>.general`).
     General,
+    /// Margin's chat outside any topic from before each space had its own
+    /// (`margin-general`): every space of the gateway shared it, so it is
+    /// read apart, as a chat to file.
+    EarlierGeneral,
     /// A comment thread on a page (`margin-comment-<thread>`).
     Comment(String),
     /// `telegram_<alias>_<chat>_<user>`, or `telegram_<alias>_<chat>_<topic>_<topic>_<user>`
@@ -50,7 +55,7 @@ impl Origin {
         match self {
             Self::Telegram { .. } => Source::Telegram,
             Self::Slack { .. } => Source::Slack,
-            Self::Topic(_) | Self::General | Self::Comment(_) | Self::Gateway => Source::Chat,
+            Self::Topic(_) | Self::General | Self::EarlierGeneral | Self::Comment(_) | Self::Gateway => Source::Chat,
             Self::Other => Source::Other,
         }
     }
@@ -61,12 +66,30 @@ impl Origin {
     }
 }
 
-/// The session Margin uses outside any topic.
-pub const GENERAL_CHAT: &str = "margin-general";
+/// The session every space of a gateway chatted in outside any topic,
+/// before each space had its own (`general_chat`).
+pub const EARLIER_GENERAL_CHAT: &str = "margin-general";
 
-/// The ZeroClaw session Margin uses to chat about one topic.
-pub fn chat_session(topic_id: &str) -> String {
-    format!("topic-{}", topic_id.replace('/', "-"))
+/// The ZeroClaw session space `space` chats in outside any topic. Each
+/// space has its own: ZeroClaw files a conversation, and gives its history
+/// to whichever agent answers in it, by its session alone.
+pub fn general_chat(space: &str) -> String {
+    format!("osom.{}.general", space.to_ascii_lowercase())
+}
+
+/// The ZeroClaw session space `space` chats in about topic `topic_id`.
+pub fn chat_session(space: &str, topic_id: &str) -> String {
+    format!("osom.{}.topic-{}", space.to_ascii_lowercase(), topic_slug(topic_id))
+}
+
+/// A topic's id as its chat's session names it: `people/nikki` → `people-nikki`.
+pub fn topic_slug(topic_id: &str) -> String {
+    topic_id.replace('/', "-")
+}
+
+/// Whether `key` is a chat Margin had before each space had its own.
+fn earlier(key: &str) -> bool {
+    !key.strip_prefix("gw_").unwrap_or(key).starts_with("osom.")
 }
 
 /// The stored key of a session Margin opened through the gateway.
@@ -74,14 +97,24 @@ pub fn session_key(session_id: &str) -> String {
     format!("gw_{session_id}")
 }
 
-/// Parse a session key; the inverse of `chat_session` and the channel keys.
+/// Parse a session key (or id); the inverse of `general_chat`,
+/// `chat_session` and the channel keys.
 pub fn origin(key: &str) -> Origin {
     let bare = key.strip_prefix("gw_").unwrap_or(key);
+    // A space's own chat: space ids have no `.` (`osom_integrations::names`).
+    if let Some((_, chat)) = bare.strip_prefix("osom.").and_then(|rest| rest.split_once('.')) {
+        if chat == "general" {
+            return Origin::General;
+        }
+        if let Some(slug) = chat.strip_prefix("topic-") {
+            return Origin::Topic(slug.into());
+        }
+    }
     if let Some(slug) = bare.strip_prefix("topic-") {
         return Origin::Topic(slug.into());
     }
-    if bare == GENERAL_CHAT {
-        return Origin::General;
+    if bare == EARLIER_GENERAL_CHAT {
+        return Origin::EarlierGeneral;
     }
     if let Some(thread) = bare.strip_prefix(margin_core::comments::request::SESSION_PREFIX) {
         return Origin::Comment(thread.into());
@@ -144,6 +177,7 @@ impl Session {
         match self.origin() {
             Origin::Topic(slug) => format!("Margin chat · {slug}"),
             Origin::General => "General chat".into(),
+            Origin::EarlierGeneral => "Earlier general chat".into(),
             Origin::Comment(_) => "Comment thread".into(),
             Origin::Telegram { chat, .. } if chat.starts_with('-') => "Telegram group".into(),
             Origin::Telegram { .. } => "Telegram DM".into(),
@@ -211,14 +245,15 @@ fn by_activity(threads: &mut [Thread]) {
 /// Sessions whose chat is routed to this topic, plus Margin's own topic chat,
 /// most recent first.
 pub fn threads(topic: &Topic, routes: &[Route], sessions: &[Session]) -> Vec<Thread> {
-    let own = Origin::Topic(chat_session(&topic.id)["topic-".len()..].into());
+    let own = Origin::Topic(topic_slug(&topic.id));
     let routes: Vec<&Route> = routes.iter().filter(|r| r.target == topic.id).collect();
     let mut out: Vec<Thread> = sessions
         .iter()
         .filter_map(|s| {
             let origin = s.origin();
             if origin == own {
-                return Some(Thread::new(s, origin, "Margin chat".into()));
+                let label = if earlier(s.key()) { "Earlier Margin chat" } else { "Margin chat" };
+                return Some(Thread::new(s, origin, label.into()));
             }
             let route = routes.iter().find(|r| r.matches(s.key()))?;
             Some(Thread::new(s, origin, route.label.clone()))

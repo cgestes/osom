@@ -434,7 +434,7 @@ fn route_title(ui: &Ui, route: &Route) -> String {
 
 /// A conversation's title: General, or the topic it is about.
 fn chat_title(ui: &Ui, session: &str) -> String {
-    if session == model::GENERAL_CHAT {
+    if model::origin(session) == model::Origin::General {
         return "General".into();
     }
     ui.ws

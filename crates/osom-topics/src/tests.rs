@@ -208,11 +208,18 @@ fn session_keys_parse_to_their_origin() {
         origin("slack_main_C0CAR000001_1795508185_314769_U0CKVEP9VQW"),
         Origin::Slack { channel: "C0CAR000001".into(), thread: "1795508185.314769".into() }
     );
-    assert_eq!(origin("gw_topic-people-nikki-sample"), Origin::Topic("people-nikki-sample".into()));
-    assert_eq!(origin("gw_margin-general"), Origin::General);
+    assert_eq!(origin("gw_topic-people-nikki-sample"), Origin::Topic("people-nikki-sample".into()), "from before each space had its own");
+    assert_eq!(origin("gw_margin-general"), Origin::EarlierGeneral, "every space shared it: read apart");
     assert_eq!(origin("gw_08aac21c"), Origin::Gateway);
     assert_eq!(origin("rpc_280e"), Origin::Other);
-    assert_eq!(chat_session("people/nikki-sample"), "topic-people-nikki-sample");
+    // Each space's own, apart from another space's with the same topic.
+    assert_eq!(chat_session("Family", "people/nikki-sample"), "osom.family.topic-people-nikki-sample");
+    assert_ne!(chat_session("family", "people"), chat_session("personal", "people"));
+    assert_eq!(general_chat("Family"), "osom.family.general");
+    assert_ne!(general_chat("family"), general_chat("personal"));
+    assert_eq!(origin(&session_key(&chat_session("family", "people/nikki-sample"))), Origin::Topic("people-nikki-sample".into()));
+    assert_eq!(origin(&session_key(&general_chat("family"))), Origin::General);
+    assert_eq!(origin("gw_osom.my_space-2.general"), Origin::General);
 }
 
 #[test]
@@ -228,7 +235,8 @@ fn sessions_are_filed_by_routed_chat_id() {
         session("telegram_telegram_-1001000001_cgestes", "2026-11-24T10:00:00Z"),
         session("slack_main_C0CAR000001_1732400000_1_U0", "2026-11-24T12:00:00Z"),
         session("telegram_telegram_-1001000002_cgestes", "2026-11-23T09:00:00Z"),
-        session("gw_topic-car", "2026-11-20T09:00:00Z"),
+        session("gw_osom.home.topic-car", "2026-11-20T09:00:00Z"),
+        session("gw_topic-car", "2026-11-01T09:00:00Z"),
     ];
     let t = space();
     let r = routes(README);
@@ -239,7 +247,8 @@ fn sessions_are_filed_by_routed_chat_id() {
         [
             ("#car", Source::Slack),
             ("Telegram car group", Source::Telegram),
-            ("Margin chat", Source::Chat)
+            ("Margin chat", Source::Chat),
+            ("Earlier Margin chat", Source::Chat)
         ]
     );
     assert_eq!(threads(find(&t, "people/nikki-sample").unwrap(), &r, &sessions).len(), 1);
@@ -263,13 +272,16 @@ fn unrouted_chats_are_unfiled_but_margins_own_are_not() {
             s("telegram_telegram_-1001000001_cgestes", 50),
             s("telegram_telegram_-1001000003_cgestes", 40),
             s("gw_08aac21c", 35),
+            s("gw_osom.home.topic-car", 4),
+            s("gw_osom.home.general", 3),
             s("gw_topic-car", 4),
             s("gw_margin-general", 2),
             s("rpc_280e", 0),
         ],
     );
     let labels: Vec<_> = u.iter().map(|t| t.label.as_str()).collect();
-    assert_eq!(labels, ["Telegram DM", "Telegram group", "Dashboard chat"], "a route to no topic files nothing");
+    // The general chat every space shared reads apart, as a chat to file.
+    assert_eq!(labels, ["Telegram DM", "Telegram group", "Dashboard chat", "Earlier general chat"], "a route to no topic files nothing");
 }
 
 #[test]

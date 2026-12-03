@@ -346,3 +346,35 @@ fn every_open_reminder_is_listed_with_its_page_even_one_no_topic_owns() {
         "a closed one is left out; one in the space-wide page belongs to no topic"
     );
 }
+
+/// One gateway answers every space: a space's window reads its own agents'
+/// conversations (its agent's, its review agent's, and those ZeroClaw names
+/// no agent for), never another space's, which it does not even fetch.
+#[test]
+fn a_space_reads_only_its_own_agents_conversations() {
+    use std::sync::{Arc, Mutex};
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let server = serve({
+        let read = read.clone();
+        move |_, target, _| {
+            if target == "/api/sessions" {
+                return (
+                    "200 OK",
+                    r#"{"sessions":[
+                        {"session_id":"osom.family.general","session_key":"gw_osom.family.general","message_count":2,"agent_alias":"family"},
+                        {"session_id":"osom.personal.general","session_key":"gw_osom.personal.general","message_count":2,"agent_alias":"personal"},
+                        {"session_id":"margin-comment-1","session_key":"gw_margin-comment-1","message_count":2,"agent_alias":"scribe_family"},
+                        {"session_id":"x","session_key":"telegram_telegram_1000000001_sam","message_count":2}
+                    ]}"#,
+                );
+            }
+            read.lock().unwrap().push(target.to_string());
+            ("200 OK", r#"{"messages":[]}"#)
+        }
+    });
+    let zc = ZeroClaw::new(&server.url, Some("tok".into()));
+    let chats = osom_hub::block_on(load_chats(&zc, &["family", "scribe_family"])).unwrap();
+    let keys: Vec<&str> = chats.sessions.iter().map(|s| s.key()).collect();
+    assert_eq!(keys, ["gw_osom.family.general", "gw_margin-comment-1", "telegram_telegram_1000000001_sam"]);
+    assert!(!read.lock().unwrap().iter().any(|t| t.contains("personal")), "{:?}", read.lock().unwrap());
+}

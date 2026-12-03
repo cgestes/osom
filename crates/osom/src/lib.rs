@@ -263,8 +263,8 @@ enum Pane {
     Thread(String, String),
     /// A new note of a topic, not saved yet; the number tells one from the next.
     NewNote(String, u64),
-    /// A conversation with the agent, by its session (`model::chat_session`,
-    /// `model::GENERAL_CHAT`): the phone's chat screen.
+    /// A conversation with the agent, by its session (the space's own,
+    /// `model::chat_session`, `model::general_chat`): the phone's chat screen.
     Chat(String),
 }
 
@@ -607,9 +607,25 @@ impl Ui {
             return session;
         }
         match ((self.place)(), (self.chat_scope)()) {
-            (Place::Topic(id), ChatScope::Context) => model::chat_session(&id),
-            _ => model::GENERAL_CHAT.into(),
+            (Place::Topic(id), ChatScope::Context) => self.topic_session(&id),
+            _ => self.general_session(),
         }
+    }
+
+    /// The id of the space shown, as its chats name it.
+    fn space_id(&self) -> String {
+        self.live.read().as_ref().map(|l| l.endpoints.space.clone()).unwrap_or_default()
+    }
+
+    /// The session the space shown chats in outside any topic: its own,
+    /// apart from every other space's (`model::general_chat`).
+    fn general_session(&self) -> String {
+        model::general_chat(&self.space_id())
+    }
+
+    /// The session the space shown chats in about topic `id`.
+    fn topic_session(&self, id: &str) -> String {
+        model::chat_session(&self.space_id(), id)
     }
 
     /// Load the workspace on each request, reading again only what changed

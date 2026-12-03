@@ -101,8 +101,9 @@ fn phone(size: (u32, u32), scale: f32) -> DioxusDocument {
     let ws = sample();
     let car = ws.find("car").map(|t| t.chat.clone()).unwrap_or_default();
     let turns = HashMap::from([
-        (model::session_key(model::GENERAL_CHAT), ws.general_chat.clone()),
-        (model::session_key(&model::chat_session("car")), car),
+        // A window with no space yet: its chats name none.
+        (model::session_key(&model::general_chat("")), ws.general_chat.clone()),
+        (model::session_key(&model::chat_session("", "car")), car),
     ]);
     let mut doc = crate::test_support::window_scaled(Start::new(None, None, None), size, scale);
     doc.vdom.in_scope(ScopeId::APP, || {
@@ -284,7 +285,7 @@ fn ask_opens_the_topics_chat_and_back_returns_to_the_topic() {
     doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().go(Place::Topic("car".into())));
     render(&mut doc);
     tap(&mut doc, "phone-ask");
-    assert_eq!(route(&doc).pane, Pane::Chat(model::chat_session("car")));
+    assert_eq!(route(&doc).pane, Pane::Chat(model::chat_session("", "car")));
     assert!(text(&doc, "phone-nav").contains("Mazda"));
     assert!(text(&doc, "phone-chat").contains("$420"));
     tap(&mut doc, "phone-nav-back");
@@ -943,7 +944,7 @@ fn a_tool_the_agent_asks_to_run_waits_while_you_are_in_another_space() {
         ui.ws.set(Some(sample()));
     });
     render(&mut doc);
-    assert_eq!(route(&doc).pane, Pane::Chat(model::GENERAL_CHAT.into()), "a space opens on the tab you are on");
+    assert_eq!(route(&doc).pane, Pane::Chat(model::general_chat("family")), "a space opens on the tab you are on");
     settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-approval"));
     assert!(text(&doc, "osom-chat-scroll").contains("Tidy the car folder"), "your message, under the answer coming in");
     tap(&mut doc, "osom-chat-approve");
@@ -1007,7 +1008,7 @@ fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
     use crate::test_support::{Held, KEPT, healthy, in_app, live_space, serve, space_info};
     use margin_editor::testing::settle;
     let server = serve(|_, target, _| match target {
-        "/api/sessions/gw_margin-general/messages" => ("200 OK", KEPT),
+        "/api/sessions/gw_osom.family.general/messages" => ("200 OK", KEPT),
         _ => healthy(target),
     });
     let (_agent, go) = Held::answering(false);
@@ -1043,7 +1044,7 @@ fn an_answer_that_ends_in_another_space_says_so_and_open_goes_there() {
     tap(&mut doc, "osom-notice-0-open");
     settle(&mut doc, Duration::from_secs(5), |doc| has(doc, "osom-chat-scroll") && text(doc, "osom-chat-scroll").contains("In June."));
     assert_eq!(in_app(&doc, |ui| ui.live().map(|l| l.endpoints.space)).as_deref(), Some("family"));
-    assert_eq!(route(&doc).pane, Pane::Chat(model::GENERAL_CHAT.into()));
+    assert_eq!(route(&doc).pane, Pane::Chat(model::general_chat("family")));
     settle(&mut doc, Duration::from_secs(5), |doc| !has(doc, "osom-notice-0"));
     assert!(!has(&doc, "osom-notice-0"), "seen");
 }

@@ -259,7 +259,7 @@ single hue, used only on its icon tile.
   procedure's checkboxes are real Markdown tasks. The header's *Telegram* button counts the chats
   linked to the topic; its menu opens each in Telegram, has the bot post a test message there, or
   unlinks it, and links another.
-- **Chat panel.** Bound to `session_id = topic-<slug>`. On a fresh session (`message_count == 0`),
+- **Chat panel.** Bound to `session_id = osom.<space>.topic-<slug>`. On a fresh session (`message_count == 0`),
   Margin sends a context message, shown collapsed: the topic, its vault path, the brief and the
   facts. Quick actions: *Summarize this week*, *Add reminder*, *What's next?*, *File into…*.
 - **Discussions.** One thread list across sources, with filter chips (All · Telegram · Slack ·

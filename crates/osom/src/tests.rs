@@ -965,7 +965,7 @@ fn chat_scope_switcher_tool_pills_and_copy_work_on_topics() {
             ..Default::default()
         }));
         ui.chat.set(ChatState {
-            session: model::chat_session("car"),
+            session: ui.topic_session("car"),
             lines: vec![ChatLine {
                 from_user: false,
                 text: "Updated the maintenance log.".into(),
@@ -1014,12 +1014,12 @@ fn chat_scope_switcher_tool_pills_and_copy_work_on_topics() {
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
         assert_eq!((ui.place)(), Place::Topic("car".into()));
-        assert_eq!(ui.session(), model::GENERAL_CHAT);
+        assert_eq!(ui.session(), ui.general_session());
     });
     tap(&mut doc, "osom-chat-scope-topic");
     doc.vdom.in_scope(ScopeId::APP, || {
         let ui = consume_context::<Ui>();
-        assert_eq!(ui.session(), model::chat_session("car"));
+        assert_eq!(ui.session(), ui.topic_session("car"));
     });
 }
 
@@ -1102,7 +1102,7 @@ fn ux_rework_preview_shots() {
         ]);
         ui.go(Place::Topic("car".into()));
         ui.chat.set(ChatState {
-            session: model::chat_session("car"),
+            session: ui.topic_session("car"),
             lines: transcript,
             ..Default::default()
         });

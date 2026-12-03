@@ -321,8 +321,12 @@ pub(super) struct Chats {
     turns: HashMap<String, Vec<ChatLine>>,
 }
 
-async fn load_chats(zc: &ZeroClaw) -> Result<Chats, String> {
-    let sessions = zc.sessions().await?;
+/// The conversations of `agents` (the space's agent and its review agent),
+/// and those ZeroClaw names no agent for: one gateway answers every space,
+/// and another space's are not this one's to show.
+async fn load_chats(zc: &ZeroClaw, agents: &[&str]) -> Result<Chats, String> {
+    let mut sessions = zc.sessions().await?;
+    sessions.retain(|s| s.agent_alias.as_deref().is_none_or(|a| agents.contains(&a)));
     let keys: Vec<String> = sessions
         .iter()
         .filter(|x| x.message_count > 0)
@@ -362,7 +366,7 @@ pub(super) async fn load(live: &Live, reuse: Option<Arc<Chats>>, before: &Snapsh
     let chats_fut = async {
         match reuse {
             Some(chats) => Ok(chats),
-            None if live.zc.paired() => load_chats(&live.zc).await.map(Arc::new),
+            None if live.zc.paired() => load_chats(&live.zc, &[&live.endpoints.agent, &live.endpoints.comment_agent]).await.map(Arc::new),
             None => Ok(Arc::default()),
         }
     };
