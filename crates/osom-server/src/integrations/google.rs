@@ -537,13 +537,15 @@ pub(super) async fn check(
     Ok(Json(current.account))
 }
 
+/// Give `grant`'s agent the space's Google tools in ZeroClaw: whether it
+/// hadn't got them as they are now.
 async fn attach(
     state: &AppState,
     id: &str,
     token: &Token,
     grant: &Grant,
     cfg: &Value,
-) -> ApiResult<()> {
+) -> ApiResult<bool> {
     let agent = &grant.agent;
     let name = &grant.binding;
     if cfg["mcp"]["enabled"] == false {
@@ -585,6 +587,12 @@ async fn attach(
         .into_iter()
         .flatten()
         .find(|r| r["name"] == **name);
+    let had = has_mcp_bundle(cfg, agent, name)
+        && row.is_some_and(|row| {
+            row["command"] == json!(command)
+                && row["args"] == args
+                && row["env"]["OSOM_GOOGLE_TOOL_KEY"] == *grant.tool_key
+        });
     if let Some(row) = row {
         if row["transport"].as_str().is_some_and(|t| t != "stdio")
             || row["env"]
@@ -624,7 +632,8 @@ async fn attach(
         ),
         field(format!("/mcp_bundles/{name}/servers"), [name]),
     ]);
-    apply(state, token, ops).await
+    apply(state, token, ops).await?;
+    Ok(!had)
 }
 
 #[derive(Deserialize)]
@@ -659,22 +668,31 @@ pub(super) async fn confirm(
                 )
             })?
     };
-    if let Some(old) = read_grant(&state.config, &id)?.filter(|old| old.agent == agent) {
-        grant.tool_key = old.tool_key;
+    let previous = read_grant(&state.config, &id)?.filter(|old| old.agent == agent);
+    if let Some(old) = &previous {
+        grant.tool_key = old.tool_key.clone();
     }
-    attach(&state, &id, &device, &grant, &cfg).await?;
-    save_grant(&state.config, &id, &grant)?;
-    update_choices(&state, &id, &agent, |s| {
-        s.connections.google = grant.account.access
-    })
-    .await?;
-    state
-        .integrations
-        .flows
-        .lock()
-        .expect("OAuth flows")
-        .retain(|(space, _), _| space != &id);
-    Ok(Json(json!({})))
+    let attached = attach(&state, &id, &device, &grant, &cfg).await?;
+    // Signing in again with the same access only renews the account: the
+    // agent's tools read it on every call.
+    let changed = attached || previous.is_none_or(|old| old.account.access != grant.account.access);
+    let saved = async {
+        save_grant(&state.config, &id, &grant)?;
+        update_choices(&state, &id, &agent, |s| {
+            s.connections.google = grant.account.access
+        })
+        .await?;
+        state
+            .integrations
+            .flows
+            .lock()
+            .expect("OAuth flows")
+            .retain(|(space, _), _| space != &id);
+        Ok::<_, ApiError>(())
+    }
+    .await;
+    channel_restart::after_change(&state, &cfg, &agent, changed).await;
+    saved.map(|()| Json(json!({})))
 }
 
 /// `POST …/google/access`: save less access for the connected account. The
@@ -693,7 +711,7 @@ pub(super) async fn narrow(
         ));
     }
     let _guard = state.integrations.changes.lock().await;
-    let (agent, _) = config_for(&state, &id, &device).await?;
+    let (agent, cfg) = config_for(&state, &id, &device).await?;
     let mut grant = read_grant(&state.config, &id)?
         .filter(|grant| grant.agent == agent)
         .ok_or_else(|| fail(StatusCode::CONFLICT, "Connect a Google account to this space first."))?;
@@ -703,10 +721,12 @@ pub(super) async fn narrow(
             "Adding Google access needs Google sign-in. Choose Change access.",
         ));
     }
+    let changed = grant.account.access != access;
     grant.account.access = access;
     save_grant(&state.config, &id, &grant)?;
-    update_choices(&state, &id, &agent, |s| s.connections.google = access).await?;
-    Ok(Json(json!({})))
+    let saved = update_choices(&state, &id, &agent, |s| s.connections.google = access).await;
+    channel_restart::after_change(&state, &cfg, &agent, changed).await;
+    saved.map(|()| Json(json!({})))
 }
 
 pub(super) async fn disconnect(
@@ -718,6 +738,7 @@ pub(super) async fn disconnect(
     let _guard = state.integrations.changes.lock().await;
     let (agent, cfg) = config_for(&state, &id, &device).await?;
     let name = binding(&id, &agent);
+    let attached = has_mcp_bundle(&cfg, &agent, &name);
     apply(
         &state,
         &device,
@@ -730,20 +751,25 @@ pub(super) async fn disconnect(
         ),
     )
     .await?;
-    match std::fs::remove_file(grant_path(&state.config, &id)?) {
-        Ok(()) => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(_) => return Err(storage_error()),
+    let removed = async {
+        match std::fs::remove_file(grant_path(&state.config, &id)?) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(storage_error()),
+        }
+        update_choices(&state, &id, &agent, |s| {
+            s.connections.google = Default::default()
+        })
+        .await?;
+        state
+            .integrations
+            .flows
+            .lock()
+            .expect("OAuth flows")
+            .retain(|(space, _), _| space != &id);
+        Ok(())
     }
-    update_choices(&state, &id, &agent, |s| {
-        s.connections.google = Default::default()
-    })
-    .await?;
-    state
-        .integrations
-        .flows
-        .lock()
-        .expect("OAuth flows")
-        .retain(|(space, _), _| space != &id);
-    Ok(Json(json!({})))
+    .await;
+    channel_restart::after_change(&state, &cfg, &agent, attached).await;
+    removed.map(|()| Json(json!({})))
 }

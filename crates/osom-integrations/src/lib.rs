@@ -874,6 +874,10 @@ pub struct Connections {
     /// too old to list them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub google_services: Vec<String>,
+    /// Why ZeroClaw's Telegram and Slack channels may still have an agent's
+    /// earlier tools: the gateway couldn't restart them after a change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels_outdated: Option<String>,
 }
 
 impl Connections {

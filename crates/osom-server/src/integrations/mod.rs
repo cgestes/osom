@@ -1,5 +1,7 @@
 //! Space-owned integrations. Only the owning agent receives a channel or tool bundle.
 mod bot_api;
+// Restart ZeroClaw's channels after a change to an agent's tools.
+mod channel_restart;
 mod gateway_gmail;
 mod google;
 mod group_privacy;
@@ -42,6 +44,8 @@ pub struct Integrations {
     claims: Arc<Mutex<PendingClaims>>,
     invites: Arc<Mutex<PendingInvites>>,
     changes: Arc<tokio::sync::Mutex<()>>,
+    /// Why ZeroClaw's last channel restart failed ([`channel_restart`]).
+    outdated_channels: Arc<Mutex<Option<String>>>,
     telegram_api: String,
     gws: std::path::PathBuf,
     google_token: String,
@@ -61,6 +65,7 @@ impl Default for Integrations {
             claims: Default::default(),
             invites: Default::default(),
             changes: Default::default(),
+            outdated_channels: Default::default(),
             telegram_api: "https://api.telegram.org".into(),
             gws: "gws".into(),
             google_apis: Default::default(),
@@ -112,6 +117,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/chats",
             post(telegram_chats::chats),
+        )
+        .route(
+            "/api/spaces/{id}/connections/channels/restart",
+            post(channel_restart::retry),
         )
         .route(
             "/api/spaces/{id}/connections/telegram/disconnect",
@@ -449,6 +458,7 @@ async fn status(
         gateway_gmail,
         sign_in: google::pending(&state.integrations, &id, &agent, &token),
         google_services: GoogleService::ALL.iter().map(|s| s.key().to_owned()).collect(),
+        channels_outdated: channel_restart::outdated(&state),
     }))
 }
 

@@ -212,6 +212,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
             json!({"payload":{"headers":[{"name":"Subject","value":"Plans"}],"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":"PGI-aGk8L2I-"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}})
         }
         "/api/status" => json!({"health":{"pid":std::process::id()}}),
+        "/admin/channels/restart" => json!({"success":true,"message":"Channels restarted from the live config."}),
         "/api/tools" => json!({"tools":[{"name":"google_workspace"}]}),
         "/api/config" if method == Method::GET => m.cfg.lock().unwrap().clone(),
         "/api/config/map-key" => json!({"created":true}),
@@ -1093,6 +1094,73 @@ async fn a_partial_grant_connects_what_was_allowed_and_access_narrows_without_go
 
     let tools = f.tool_names().await;
     assert!(tools.contains(&"search_files".into()) && !tools.contains(&"read_gmail".into()) && !tools.contains(&"upload_file".into()));
+}
+
+impl Fixture {
+    /// How many times ZeroClaw was asked to restart its channels.
+    fn channel_restarts(&self) -> usize {
+        let calls = self.provider.calls.lock().unwrap();
+        calls.iter().filter(|(method, path, _)| method == "POST" && path == "/admin/channels/restart").count()
+    }
+}
+
+#[tokio::test]
+async fn a_google_change_restarts_zeroclaws_channels_so_telegram_gets_the_tools() {
+    let f = fixture().await;
+    f.connect_google("ok", ACCESS).await;
+    assert_eq!(f.channel_restarts(), 1, "connecting gives the agent its tools");
+    f.connect_google("ok", ACCESS).await;
+    assert_eq!(f.channel_restarts(), 1, "signing in again with the same access only renews the account");
+
+    let narrow = "/api/spaces/family/connections/google/access";
+    let some = GoogleAccess { drive: Access::Read, gmail: true, ..Default::default() };
+    assert_eq!(f.request(narrow, "device-a", Some(json!(some))).await.0, 200);
+    assert_eq!(f.channel_restarts(), 2, "less access lists fewer tools");
+    assert_eq!(f.request(narrow, "device-a", Some(json!(some))).await.0, 200);
+    assert_eq!(f.channel_restarts(), 2, "the same access changes no tool");
+
+    // ZeroClaw won't restart them: the access is saved, the settings say so,
+    // and the next change tries again.
+    let refuse = || *f.provider.next_error.lock().unwrap() = Some(("/admin/channels/restart".into(), StatusCode::FORBIDDEN));
+    refuse();
+    let less = GoogleAccess { drive: Access::Read, ..Default::default() };
+    assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
+    let status = f.status("family", "device-a").await;
+    assert_eq!(status.google.unwrap().access, less);
+    assert!(status.channels_outdated.unwrap().contains("403"));
+    assert!(!f.tool_names().await.contains(&"read_gmail".into()));
+    assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
+    assert_eq!(f.channel_restarts(), 4);
+    assert!(f.status("family", "device-a").await.channels_outdated.is_none());
+
+    // Or the settings' Restart channels button.
+    let retry = "/api/spaces/family/connections/channels/restart";
+    refuse();
+    assert_eq!(f.request(narrow, "device-a", Some(json!(some))).await.0, 409, "more access needs Google");
+    assert_eq!(f.request(retry, "wrong", Some(json!({}))).await.0, 401);
+    assert_eq!(f.request(retry, "device-a", Some(json!({}))).await.0, 502);
+    assert!(f.status("family", "device-a").await.channels_outdated.is_some());
+    assert_eq!(f.request(retry, "device-a", Some(json!({}))).await.0, 200);
+    assert!(f.status("family", "device-a").await.channels_outdated.is_none());
+
+    let disconnect = "/api/spaces/family/connections/google/disconnect";
+    let before = f.channel_restarts();
+    assert_eq!(f.request(disconnect, "device-a", Some(json!({}))).await.0, 200);
+    assert_eq!(f.channel_restarts(), before + 1, "disconnecting takes the tools away");
+    assert_eq!(f.request(disconnect, "device-a", Some(json!({}))).await.0, 200);
+    assert_eq!(f.channel_restarts(), before + 1, "nothing left to take away");
+}
+
+#[tokio::test]
+async fn an_agent_on_no_channel_needs_no_channel_restart() {
+    let f = fixture().await;
+    {
+        let mut cfg = f.provider.cfg.lock().unwrap();
+        cfg["agents"]["family"]["channels"] = json!([]);
+        cfg["agents"]["other"]["channels"] = json!(["telegram.other"]);
+    }
+    f.connect_google("ok", ACCESS).await;
+    assert_eq!(f.channel_restarts(), 0);
 }
 
 #[tokio::test]

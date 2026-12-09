@@ -192,6 +192,8 @@ enum Action {
     /// Keep the connected account with less access, without Google.
     Narrow(GoogleAccess),
     Disconnect,
+    /// Restart ZeroClaw's channels, which the gateway couldn't after a change.
+    RestartChannels,
 }
 
 #[component]
@@ -378,6 +380,11 @@ pub(super) fn SpaceSettings(
                     access.set(Default::default());
                     "Google disconnected.".into()
                 }),
+                Action::RestartChannels => live
+                    .zc
+                    .restart_channels(&id)
+                    .await
+                    .map(|_| "Telegram and Slack are restarting with the agent’s current tools.".into()),
             };
             match res {
                 Ok(msg) => {
@@ -480,6 +487,14 @@ pub(super) fn SpaceSettings(
                             Banner {
                                 text: "Google access is paused. Reconnect the account or finish disconnecting it here.",
                                 tone: Tone::Warn,
+                            }
+                        }
+                        if let Some(why) = &data.channels_outdated {
+                            Banner {
+                                text: format!("Telegram and Slack may still use the agent’s earlier tools: {why}"),
+                                tone: Tone::Warn,
+                                actions: rsx! { Button { label: "Restart channels", disabled: busy(),
+                                    onclick: move |_| action.call(Action::RestartChannels) } },
                             }
                         }
                         if let Some(gmail) = &data.gateway_gmail {

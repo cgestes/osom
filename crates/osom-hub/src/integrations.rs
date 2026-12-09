@@ -236,6 +236,13 @@ impl ZeroClaw {
             .await
     }
 
+    /// Ask the gateway to restart ZeroClaw's channels again, after it
+    /// couldn't (`Connections::channels_outdated`), so Telegram and Slack get
+    /// the agent's current tools.
+    pub async fn restart_channels(&self, id: &str) -> Result<()> {
+        self.connection_action(id, "channels/restart", json!({})).await
+    }
+
     pub async fn disconnect_google(&self, id: &str) -> Result<()> {
         self.connection_action(id, "google/disconnect", json!({}))
             .await
