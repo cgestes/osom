@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use osom_integrations::{Access, GoogleAccess, GoogleService};
 use reqwest::{Client, RequestBuilder, Url};
+use std::collections::BTreeMap;
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -620,6 +621,39 @@ async fn bearer(
     Ok(token)
 }
 
+/// Whether `grant` gives `agent` the Google tools of `space` now: the space
+/// is open and the agent's alone, and ZeroClaw gives the agent its server.
+fn gives(config: &ServerConfig, ws: &Workspaces, space: &str, agent: &str, grant: &Grant) -> bool {
+    grant.agent == agent
+        && ws.has_mcp_bundle(agent, &grant.binding)
+        && owner(config, space).is_ok_and(|s| s.agent == agent)
+}
+
+/// The tools each agent's Google server lists, by agent: what `tools/list`
+/// answers it ([`dispatch`]). An agent without any is left out.
+#[derive(PartialEq)]
+pub(super) struct Listing(BTreeMap<String, Vec<Tool>>);
+
+impl Listing {
+    pub(super) fn now(store: &ConfigStore) -> Self {
+        let config = store.get();
+        let ws = Workspaces::new(config.zeroclaw.dir());
+        let listed = config.spaces.iter().filter_map(|(space, s)| {
+            let grant = read_grant(store, space).ok()??;
+            let tools = TOOLS.iter().copied().filter(|t| t.allowed(grant.account.access));
+            gives(&config, &ws, space, &s.agent, &grant).then(|| (s.agent.clone(), tools.collect()))
+        });
+        Self(listed.collect())
+    }
+
+    /// The agents whose tools differ in `other`.
+    pub(super) fn changed<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a str> {
+        let differ = self.0.iter().filter(|(agent, tools)| other.0.get(*agent) != Some(tools));
+        let added = other.0.iter().filter(|(agent, _)| !self.0.contains_key(*agent));
+        differ.chain(added).map(|(agent, _)| agent.as_str())
+    }
+}
+
 pub(super) async fn dispatch(
     request: &Value,
     store: &ConfigStore,
@@ -646,11 +680,7 @@ pub(super) async fn dispatch(
     let grant = read_grant(store, space)
         .map_err(|_| (-32603, "Could not read the connection.".into()))?
         .filter(|g| {
-            !tool_key.is_empty()
-                && g.tool_key == tool_key
-                && g.agent == agent
-                && ws.has_mcp_bundle(agent, &g.binding)
-                && owner(&config, space).is_ok_and(|s| s.agent == agent)
+            !tool_key.is_empty() && g.tool_key == tool_key && gives(&config, &ws, space, agent, g)
         });
     let tools = TOOLS
         .iter()

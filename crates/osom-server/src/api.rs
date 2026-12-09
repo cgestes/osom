@@ -30,6 +30,7 @@ use tokio::sync::broadcast;
 use crate::AppState;
 use crate::committer;
 use crate::config::{ResolvedSpace, ServerConfig, SpaceConfig, is_safe_relative};
+use crate::integrations;
 use crate::zeroclaw::TokenCheck;
 
 /// A space id or an agent's alias: the integrations check them too.
@@ -637,10 +638,12 @@ async fn create_space(state: AppState, token: String, body: CreateSpaceBody) -> 
 }
 
 /// `PATCH /api/spaces/{id}`: change the title or review agent, or archive or
-/// restore (`enabled`).
+/// restore (`enabled`). ZeroClaw's channels restart when that changes an
+/// agent's Google tools ([`integrations::change_spaces`]).
 pub async fn handle_update(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Extension(device): Extension<Token>,
     Json(body): Json<UpdateSpaceBody>,
 ) -> ApiResult<Json<SpaceInfo>> {
     if let Some(title) = &body.title
@@ -654,23 +657,22 @@ pub async fn handle_update(
             check_agent(trimmed, "review_agent", false)?;
         }
     }
-    let space = state
-        .config
-        .update(|c| {
-            let Some(space) = c.spaces.get_mut(&id) else {
-                return Ok(None);
-            };
-            if let Some(title) = &body.title {
-                space.title = title.trim().to_string();
-            }
-            if let Some(review_agent) = &body.review_agent {
-                space.review_agent = review_agent.trim().to_string();
-            }
-            if let Some(enabled) = body.enabled {
-                space.enabled = enabled;
-            }
-            Ok(Some(space.clone()))
-        })
+    let update = state.config.update(|c| {
+        let Some(space) = c.spaces.get_mut(&id) else {
+            return Ok(None);
+        };
+        if let Some(title) = &body.title {
+            space.title = title.trim().to_string();
+        }
+        if let Some(review_agent) = &body.review_agent {
+            space.review_agent = review_agent.trim().to_string();
+        }
+        if let Some(enabled) = body.enabled {
+            space.enabled = enabled;
+        }
+        Ok(Some(space.clone()))
+    });
+    let space = integrations::change_spaces(&state, &device, update)
         .await
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| not_declared(&id))?;
@@ -679,19 +681,21 @@ pub async fn handle_update(
     ))
 }
 
-/// `DELETE /api/spaces/{id}`: archive a space; its repository stays.
+/// `DELETE /api/spaces/{id}`: archive a space; its repository stays. When its
+/// agent had Google tools, ZeroClaw's channels restart without them
+/// ([`integrations::change_spaces`]).
 pub async fn handle_delete(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Extension(device): Extension<Token>,
 ) -> ApiResult {
-    let archived = state
-        .config
-        .update(|c| {
-            Ok(c.spaces
-                .get_mut(&id)
-                .map(|space| space.enabled = false)
-                .is_some())
-        })
+    let archive = state.config.update(|c| {
+        Ok(c.spaces
+            .get_mut(&id)
+            .map(|space| space.enabled = false)
+            .is_some())
+    });
+    let archived = integrations::change_spaces(&state, &device, archive)
         .await
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     if !archived {

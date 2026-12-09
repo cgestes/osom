@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::api::{ApiResult, Token, fail, is_valid_id};
 use crate::config::{ServerConfig, SpaceConfig};
+pub(crate) use channel_restart::change_spaces;
 pub use google::callback as google_callback;
 pub use tools::serve_tools;
 
@@ -44,8 +45,6 @@ pub struct Integrations {
     claims: Arc<Mutex<PendingClaims>>,
     invites: Arc<Mutex<PendingInvites>>,
     changes: Arc<tokio::sync::Mutex<()>>,
-    /// Why ZeroClaw's last channel restart failed ([`channel_restart`]).
-    outdated_channels: Arc<Mutex<Option<String>>>,
     telegram_api: String,
     gws: std::path::PathBuf,
     google_token: String,
@@ -65,7 +64,6 @@ impl Default for Integrations {
             claims: Default::default(),
             invites: Default::default(),
             changes: Default::default(),
-            outdated_channels: Default::default(),
             telegram_api: "https://api.telegram.org".into(),
             gws: "gws".into(),
             google_apis: Default::default(),
@@ -235,6 +233,17 @@ async fn gateway(
             {
                 telegram_invite::OLD_ZEROCLAW
             }
+            (channel_restart::RESTART, None)
+                if matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) =>
+            {
+                "This ZeroClaw can't restart its channels. Rebuild it with scripts/osom-server-zeroclaw.sh, or restart it."
+            }
+            (channel_restart::RESTART, _) if status == StatusCode::FORBIDDEN => {
+                "ZeroClaw restarts its channels only for a caller on its own machine, or a paired one when gateway.allow_remote_admin is on."
+            }
+            (channel_restart::RESTART, _) if status == StatusCode::SERVICE_UNAVAILABLE => {
+                "ZeroClaw runs as a gateway alone, which can't restart its channels. Restart ZeroClaw."
+            }
             (telegram_invite::INVITES, Some("path_not_found")) => {
                 "ZeroClaw doesn't run this bot. Check that it is set up under [channels.telegram] in ZeroClaw's config.toml."
             }
@@ -401,9 +410,10 @@ async fn status(
     axum::extract::Query(query): axum::extract::Query<StatusQuery>,
 ) -> ApiResult<Json<Connections>> {
     let (agent, cfg) = config_for(&state, &id, &token).await?;
-    let (registry, gateway_gmail) = tokio::join!(
+    let (registry, gateway_gmail, channels_outdated) = tokio::join!(
         gateway(&state, &token, Method::GET, "/api/channels", None),
         gateway_gmail::discover(&state, &token, &cfg, &agent),
+        channel_restart::outdated(&state),
     );
     let config = state.config.get();
     let space = owner(&config, &id)?;
@@ -458,7 +468,7 @@ async fn status(
         gateway_gmail,
         sign_in: google::pending(&state.integrations, &id, &agent, &token),
         google_services: GoogleService::ALL.iter().map(|s| s.key().to_owned()).collect(),
-        channels_outdated: channel_restart::outdated(&state),
+        channels_outdated,
     }))
 }
 

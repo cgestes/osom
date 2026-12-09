@@ -63,6 +63,8 @@ struct Mock {
     /// ZeroClaw's invites by id, as `GET /api/channels/invites/{id}` gives
     /// each.
     invites: Arc<Mutex<HashMap<String, Value>>>,
+    /// ZeroClaw's process id, as `/health` gives it.
+    pid: Arc<Mutex<u64>>,
 }
 
 impl Mock {
@@ -213,6 +215,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
         }
         "/api/status" => json!({"health":{"pid":std::process::id()}}),
         "/admin/channels/restart" => json!({"success":true,"message":"Channels restarted from the live config."}),
+        "/health" => json!({"status":"ok","runtime":{"pid":*m.pid.lock().unwrap()}}),
         "/api/tools" => json!({"tools":[{"name":"google_workspace"}]}),
         "/api/config" if method == Method::GET => m.cfg.lock().unwrap().clone(),
         "/api/config/map-key" => json!({"created":true}),
@@ -339,6 +342,7 @@ async fn fixture() -> Fixture {
         cron: Default::default(),
         sessions: Default::default(),
         invites: Default::default(),
+        pid: Arc::new(Mutex::new(4242)),
     };
     m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -546,13 +550,13 @@ fn telegram_registry_ownership_and_legacy_routing_are_space_scoped() {
 
 impl Fixture {
     async fn request(&self, path: &str, device: &str, body: Option<Value>) -> (StatusCode, String) {
+        let method = if body.is_some() { Method::POST } else { Method::GET };
+        self.send(method, path, device, body).await
+    }
+    async fn send(&self, method: Method, path: &str, device: &str, body: Option<Value>) -> (StatusCode, String) {
         let mut req = Request::builder()
             .uri(path)
-            .method(if body.is_some() {
-                Method::POST
-            } else {
-                Method::GET
-            })
+            .method(method)
             .header(header::CONTENT_TYPE, "application/json");
         if !device.is_empty() {
             req = req.header(header::AUTHORIZATION, format!("Bearer {device}"));
@@ -1102,6 +1106,29 @@ impl Fixture {
         let calls = self.provider.calls.lock().unwrap();
         calls.iter().filter(|(method, path, _)| method == "POST" && path == "/admin/channels/restart").count()
     }
+
+    /// ZeroClaw refuses the next channel restart, as it does a caller from
+    /// another machine.
+    fn refuse_channel_restart(&self) {
+        *self.provider.next_error.lock().unwrap() = Some(("/admin/channels/restart".into(), StatusCode::FORBIDDEN));
+    }
+
+    /// This server started again, with its settings, ZeroClaw and Google as
+    /// they are: nothing it kept in memory.
+    fn restarted(self) -> Self {
+        let old = &self.state.integrations;
+        let integrations = Integrations {
+            telegram_api: old.telegram_api.clone(),
+            gws: old.gws.clone(),
+            google_token: old.google_token.clone(),
+            google_userinfo: old.google_userinfo.clone(),
+            google_apis: old.google_apis.clone(),
+            ..Default::default()
+        };
+        let config = ConfigStore::load(self.state.config.path().unwrap()).unwrap();
+        let state = AppState { config, integrations, ..self.state.clone() };
+        Self { app: crate::router(state.clone()), state, ..self }
+    }
 }
 
 #[tokio::test]
@@ -1121,13 +1148,12 @@ async fn a_google_change_restarts_zeroclaws_channels_so_telegram_gets_the_tools(
 
     // ZeroClaw won't restart them: the access is saved, the settings say so,
     // and the next change tries again.
-    let refuse = || *f.provider.next_error.lock().unwrap() = Some(("/admin/channels/restart".into(), StatusCode::FORBIDDEN));
-    refuse();
+    f.refuse_channel_restart();
     let less = GoogleAccess { drive: Access::Read, ..Default::default() };
     assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
     let status = f.status("family", "device-a").await;
     assert_eq!(status.google.unwrap().access, less);
-    assert!(status.channels_outdated.unwrap().contains("403"));
+    assert!(status.channels_outdated.unwrap().contains("allow_remote_admin"));
     assert!(!f.tool_names().await.contains(&"read_gmail".into()));
     assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
     assert_eq!(f.channel_restarts(), 4);
@@ -1135,10 +1161,10 @@ async fn a_google_change_restarts_zeroclaws_channels_so_telegram_gets_the_tools(
 
     // Or the settings' Restart channels button.
     let retry = "/api/spaces/family/connections/channels/restart";
-    refuse();
+    f.refuse_channel_restart();
     assert_eq!(f.request(narrow, "device-a", Some(json!(some))).await.0, 409, "more access needs Google");
     assert_eq!(f.request(retry, "wrong", Some(json!({}))).await.0, 401);
-    assert_eq!(f.request(retry, "device-a", Some(json!({}))).await.0, 502);
+    assert_eq!(f.request(retry, "device-a", Some(json!({}))).await.0, 403);
     assert!(f.status("family", "device-a").await.channels_outdated.is_some());
     assert_eq!(f.request(retry, "device-a", Some(json!({}))).await.0, 200);
     assert!(f.status("family", "device-a").await.channels_outdated.is_none());
@@ -1149,6 +1175,48 @@ async fn a_google_change_restarts_zeroclaws_channels_so_telegram_gets_the_tools(
     assert_eq!(f.channel_restarts(), before + 1, "disconnecting takes the tools away");
     assert_eq!(f.request(disconnect, "device-a", Some(json!({}))).await.0, 200);
     assert_eq!(f.channel_restarts(), before + 1, "nothing left to take away");
+}
+
+#[tokio::test]
+async fn archiving_a_space_takes_its_agents_google_tools_from_telegram() {
+    let f = fixture().await;
+    f.connect_google("ok", ACCESS).await;
+    assert_eq!(f.channel_restarts(), 1);
+
+    assert_eq!(f.send(Method::DELETE, "/api/spaces/family", "device-a", None).await.0, 200);
+    assert!(f.tool_names().await.is_empty());
+    assert_eq!(f.channel_restarts(), 2, "the archived space's agent has no tool left");
+    let restore = Some(json!({"enabled": true}));
+    let (status, body) = f.send(Method::PATCH, "/api/spaces/family", "device-a", restore).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!f.tool_names().await.is_empty());
+    assert_eq!(f.channel_restarts(), 3, "restored, its agent has them again");
+
+    let title = Some(json!({"title": "Home"}));
+    assert_eq!(f.send(Method::PATCH, "/api/spaces/family", "device-a", title).await.0, 200);
+    assert_eq!(f.send(Method::DELETE, "/api/spaces/other", "device-a", None).await.0, 200);
+    assert_eq!(f.channel_restarts(), 3, "no agent's tools changed");
+}
+
+#[tokio::test]
+async fn a_failed_channel_restart_is_shown_until_zeroclaw_restarts() {
+    let f = fixture().await;
+    f.connect_google("ok", ACCESS).await;
+    f.refuse_channel_restart();
+    let narrow = "/api/spaces/family/connections/google/access";
+    let less = GoogleAccess { drive: Access::Read, ..Default::default() };
+    assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
+    let refused = f.status("family", "device-a").await.channels_outdated;
+    assert!(refused.is_some());
+
+    let f = f.restarted();
+    assert_eq!(f.status("family", "device-a").await.channels_outdated, refused, "it outlives this server");
+
+    *f.provider.pid.lock().unwrap() += 1;
+    assert_eq!(f.status("family", "device-a").await.channels_outdated, None, "a new ZeroClaw built its channels again");
+    let restarts = f.channel_restarts();
+    assert_eq!(f.request(narrow, "device-a", Some(json!(less))).await.0, 200);
+    assert_eq!(f.channel_restarts(), restarts, "nothing is left to restart");
 }
 
 #[tokio::test]

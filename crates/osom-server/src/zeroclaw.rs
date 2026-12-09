@@ -123,23 +123,14 @@ impl ZeroClaw {
         )
     }
 
-    /// End ZeroClaw's channels and start them again from its live config
-    /// (`POST /admin/channels/restart`, a commit of our fork, allowed from
-    /// this machine without a token). Why, and when it can go:
-    /// `integrations/channel_restart.rs`.
-    pub async fn restart_channels(&self) -> Result<(), String> {
-        let path = "/admin/channels/restart";
-        match self.send(Method::POST, path, &[], None, Duration::from_secs(10)).await? {
-            (s, _) if s.is_success() => Ok(()),
-            (StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED, _) => Err(
-                "this ZeroClaw can't restart its channels. Rebuild it with scripts/osom-server-zeroclaw.sh, or restart it.".into(),
-            ),
-            (s, body) => {
-                let error: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                let why = error["error"].as_str().unwrap_or("no reason given");
-                Err(format!("ZeroClaw refused to restart its channels ({s}): {why}"))
-            }
-        }
+    /// ZeroClaw's process id, as its `/health` gives it.
+    pub async fn pid(&self) -> Option<u64> {
+        let (status, body) = self
+            .send(Method::GET, "/health", &[], None, Duration::from_secs(3))
+            .await
+            .ok()?;
+        let health: Value = serde_json::from_slice(&body).ok().filter(|_| status.is_success())?;
+        health["runtime"]["pid"].as_u64()
     }
 
     /// Ask ZeroClaw whether `token` (empty: none) may use its API, remembering
