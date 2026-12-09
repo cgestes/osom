@@ -1,6 +1,7 @@
 //! Google Calendar for a space's agent: the account's calendars and their
 //! events. Changing an event never emails its guests (`sendUpdates=none`).
-use super::{endpoint, paged, segment, text};
+use super::paged;
+use super::super::{endpoint, event_object, segment, text};
 use reqwest::{Client, RequestBuilder, Url};
 use serde_json::{Map, Value};
 
@@ -82,9 +83,6 @@ impl Calendar<'_> {
 
     /// The event object the agent gave.
     fn body(&self) -> Result<&Map<String, Value>, String> {
-        self.args["event"]
-            .as_object()
-            .filter(|fields| !fields.is_empty())
-            .ok_or_else(|| "Missing event object.".into())
+        event_object(self.args)
     }
 }

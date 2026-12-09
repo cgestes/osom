@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn calendar_lists_and_changes_events_without_emailing_guests() {
     let f = fixture().await;
-    assert_eq!(f.status("family", "device-a").await.known_google_services(), GoogleService::ALL, "the apps may offer Calendar");
+    assert_eq!(f.status("family", "device-a").await.google_status().known_services(), GoogleService::ALL, "the apps may offer Calendar");
     let access = GoogleAccess { calendar: Access::Write, ..Default::default() };
     f.connect_google("calendar", access).await;
     assert_eq!(f.status("family", "device-a").await.google.unwrap().access, access);

@@ -1,135 +1,93 @@
+//! Google's account in a space: its icons and words, the Gmail ZeroClaw
+//! already reads for the agent, and the Google Cloud Web client a space
+//! brings when the gateway has none.
 use super::*;
-use hub::{GoogleAccess, GoogleAccount, GoogleService, PermissionGroup, ScopeState, google_scope_purpose};
+use account::{AccountCard, ClientSetupArgs, GuideStep, ProviderUi, open_button, scope_list};
+use hub::{ClientSetup, Connections, GatewayGmail, GoogleAccess, GoogleService, PermissionGroup, ProviderAccess, ProviderStatus};
 
 const CLOUD: &str = "https://console.cloud.google.com";
 
-fn service_icon(group: PermissionGroup) -> Icon {
-    match group {
-        PermissionGroup::Service(GoogleService::Drive) => Icon::Folder,
-        PermissionGroup::Service(GoogleService::Gmail) => Icon::Inbox,
-        PermissionGroup::Service(GoogleService::Docs) => Icon::File,
-        PermissionGroup::Service(GoogleService::Sheets) => Icon::Table,
-        PermissionGroup::Service(GoogleService::Calendar) => Icon::Calendar,
-        PermissionGroup::Account => Icon::Person,
-        PermissionGroup::Other => Icon::Link,
+impl ProviderUi for GoogleAccess {
+    const TITLE: &'static str = "Google Workspace";
+    const CONSENT: &'static str = "https://accounts.google.com/o/oauth2/v2/auth?";
+    const LIMITS: &'static str = "Gmail stays read-only: the agent can’t send or delete mail.";
+    const ENDED: &'static str = "Google no longer lets this space in: the sign-in was removed from the Google account, or it ended after 7 days while the Google Cloud app is in Testing.";
+    const REDIRECT_LABEL: &'static str = "Authorized redirect URI";
+
+    fn icon(group: PermissionGroup<GoogleService>) -> Icon {
+        match group {
+            PermissionGroup::Service(GoogleService::Drive) => Icon::Folder,
+            PermissionGroup::Service(GoogleService::Gmail) => Icon::Inbox,
+            PermissionGroup::Service(GoogleService::Docs) => Icon::File,
+            PermissionGroup::Service(GoogleService::Sheets) => Icon::Table,
+            PermissionGroup::Service(GoogleService::Calendar) => Icon::Calendar,
+            PermissionGroup::Account => Icon::Person,
+            PermissionGroup::Other => Icon::Link,
+        }
+    }
+
+    fn status(connections: &Connections) -> Option<ProviderStatus<Self>> {
+        Some(connections.google_status())
+    }
+
+    fn client_setup(args: ClientSetupArgs<Self>) -> Element {
+        rsx! { GoogleClientSetup { args } }
     }
 }
 
-fn state_badge(state: ScopeState) -> (&'static str, Tone) {
-    match state {
-        ScopeState::Granted => ("Granted", Tone::Ok),
-        ScopeState::Unused => ("Turned off", Tone::Neutral),
-        ScopeState::Declined => ("Not granted", Tone::Warn),
-    }
-}
-
-/// What Google granted the space's connected account, by service, in plain
-/// words with each scope's name (its full name on hover). The gateway keeps
-/// Google's answer from the sign-in; an account connected before it did is
-/// checked with Google once, on opening.
+/// The space's Google account in Space settings. While ZeroClaw's own
+/// Gmail covers the space, Osom's sign-in shows once asked for.
 #[component]
-pub(super) fn GooglePermissions(
-    gateway: Signal<Option<Live>>,
+pub(super) fn GoogleCard(
+    connections: Connections,
     space_id: String,
-    account: GoogleAccount,
-    /// Google access is paused: list what was saved, without asking Google.
-    paused: bool,
-    /// The gateway has a client to sign in with.
-    can_sign_in: bool,
-    busy: bool,
-    onchecked: EventHandler<()>,
-    /// Sign in again with this access.
-    onsignin: EventHandler<GoogleAccess>,
+    gateway: Signal<Option<Live>>,
+    busy: Signal<bool>,
+    notice: Signal<Option<(String, Tone)>>,
+    onchanged: EventHandler<()>,
+    onescape: EventHandler<()>,
 ) -> Element {
-    let checking = use_signal(|| false);
-    let failed = use_signal(|| None::<String>);
-    let check = use_callback(move |()| {
-        let Some(live) = gateway.peek().clone() else { return };
-        let id = space_id.clone();
-        act(checking, failed, async move { live.zc.check_google(&id).await.map(|_| ()) }, move || onchecked.call(()));
-    });
-    let unknown = account.scopes.is_none() && !paused;
-    use_effect(move || {
-        if unknown {
-            check.call(());
-        }
-    });
-    let ended = account.scopes.as_ref().is_some_and(Vec::is_empty);
-    let missing = account.ask_again().filter(|_| !paused);
-    let busy = busy || checking();
+    let mut another_account = use_signal(|| false);
+    let google = connections.google_status();
+    let gmail = connections.gateway_gmail;
+    let offer = gmail.is_none() || google.available() || google.account.is_some() || google.detached || google.sign_in.is_some() || another_account();
+    let label = gmail.is_some() && (google.available() || google.account.is_some());
+    let another = gmail.is_some() && google.setup == Some(ClientSetup::NeedsWebClient) && !another_account() && google.sign_in.is_none();
     rsx! {
-        div { id: "space-google-permissions", class: "flex flex-col gap-1",
-            div { class: "flex flex-wrap items-center justify-between gap-x-2",
-                span { class: "text-faint type-label uppercase", "Permissions" }
-                if !paused {
-                    Button { id: "space-google-check", label: "Check permissions with Google",
-                        text: if checking() { "Checking…" } else { "Check with Google" }, icon: Icon::Refresh,
-                        variant: Variant::Ghost, disabled: busy || gateway().is_none(), onclick: move |_| check.call(()) }
+        AccountCard::<GoogleAccess> { status: google, space_id, gateway, busy, notice, offer,
+            above: rsx! { if let Some(gmail) = gmail { GatewayGmailRow { gmail } } },
+            between: rsx! {
+                if label {
+                    div { class: "type-control text-ink", "Permissions for Osom sign-in" }
                 }
-            }
-            Rows {
-                for (service, items) in account.permissions() {
-                    Row { key: "{service:?}", title: service.label(), leading: service_icon(service).svg("w-4 h-4 mt-0.5 flex-none text-muted"),
-                        for permission in items {
-                            {
-                                let (badge, tone) = state_badge(permission.state);
-                                rsx! {
-                                    div { key: "{permission.scope}", title: "{permission.scope}", class: "flex items-start gap-2 min-w-0",
-                                        div { class: "flex-1 min-w-0 flex flex-wrap items-baseline gap-x-2",
-                                            span { class: "min-w-0 type-ui text-ink", "{permission.purpose()}" }
-                                            span { class: "min-w-0 type-mono-ui text-faint break-all", "{permission.name()}" }
-                                        }
-                                        span { class: "flex-none pt-px", Badge { text: badge, tone } }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if another {
+                    div { Button { label: "Connect another Google account", text: "Connect another Google account", onclick: move |_| another_account.set(true) } }
                 }
-            }
-            if checking() {
-                div { role: "status", class: PAGE_META, "Asking Google which permissions it granted…" }
-            } else if let Some(error) = failed() {
-                Banner { text: format!("Couldn't check with Google. {error}"), tone: Tone::Warn }
-            } else if unknown {
-                div { class: PAGE_META, "Osom didn't keep Google's answer for this sign-in, so this lists only what the space uses." }
-            }
-            if let Some(again) = missing {
-                Banner {
-                    id: "space-google-missing",
-                    text: if ended {
-                        "Google no longer lets this space in: the sign-in was removed from the Google account, or it ended after 7 days while the Google Cloud app is in Testing."
-                    } else {
-                        "Google hasn't granted what's marked Not granted. To add it, ask Google again and leave it ticked on Google's screen."
-                    },
-                    tone: Tone::Warn,
-                    actions: can_sign_in.then(|| rsx! {
-                        Button { id: "space-google-ask-again", label: if ended { "Sign in to Google again" } else { "Ask Google again" },
-                            text: if ended { "Sign in again" } else { "Ask Google again" }, disabled: busy, onclick: move |_| onsignin.call(again) }
-                    }),
-                }
-            }
-        }
+            },
+            onchanged, onescape }
     }
 }
 
-/// One numbered step of a guide: its number, what to do, and the links and
-/// values it needs.
 #[component]
-fn GuideStep(number: usize, title: String, children: Element) -> Element {
+fn GatewayGmailRow(gmail: GatewayGmail) -> Element {
+    let (account, status, tone) = match gmail {
+        GatewayGmail::Connected { email } => (Some(email), "Connected through ZeroClaw", Tone::Ok),
+        GatewayGmail::Configured { email } => (
+            email,
+            "Configured in ZeroClaw · account unverified",
+            Tone::Warn,
+        ),
+        GatewayGmail::Unknown => (None, "Couldn’t check this agent’s Gmail access", Tone::Warn),
+    };
     rsx! {
-        li { class: "flex gap-3 min-w-0",
-            span { class: "flex-none pt-px", Badge { text: number.to_string(), tone: Tone::Accent } }
-            div { class: "min-w-0 flex-1 flex flex-col gap-1.5",
-                div { class: "type-control text-ink", "{title}" }
-                {children}
+        div { id: "space-gateway-gmail", class: "flex flex-col gap-1",
+            div { class: "flex flex-wrap items-center gap-1.5 type-ui text-ink",
+                {Icon::Inbox.svg("w-4 h-4 flex-none text-muted")} "Gmail"
+                if let Some(email) = account { span { class: "min-w-0 break-all", "{email}" } }
             }
+            div { class: "min-w-0 [&>span]:whitespace-normal", Badge { text: status, tone } }
         }
     }
-}
-
-fn open_button(label: &'static str, url: String) -> Element {
-    rsx! { div { Button { label, text: label, icon: Icon::Open, onclick: move |_| margin_runtime::open_url(&url) } } }
 }
 
 /// Creating the Google Cloud Web client this space signs in with: the
@@ -139,7 +97,7 @@ fn open_button(label: &'static str, url: String) -> Element {
 fn GoogleCloudGuide(access: GoogleAccess, callback: String) -> Element {
     let apis = access.apis();
     let scopes = access.scope_names();
-    let scope_list = access.scopes().join(",");
+    let full_names = access.scopes().join(",");
     rsx! {
         ol { id: "space-google-guide", class: "m-0 p-0 list-none flex flex-col gap-4",
             GuideStep { number: 1, title: "Pick a Google Cloud project",
@@ -176,15 +134,8 @@ fn GoogleCloudGuide(access: GoogleAccess, callback: String) -> Element {
                 } else {
                     p { class: "m-0 type-ui text-muted", "Under Data Access, choose Add or remove scopes. Paste this list under Manually add scopes, add it, and save." }
                     {open_button("Open Data Access", format!("{CLOUD}/auth/scopes"))}
-                    Rows { CopyLine { label: "Scopes for the services ticked above", value: scope_list } }
-                    div { class: "flex flex-col gap-0.5",
-                        for name in scopes {
-                            div { key: "{name}", class: "flex flex-wrap gap-x-2 type-hint",
-                                span { class: "font-mono text-ink", "{name}" }
-                                span { class: "text-muted", "{google_scope_purpose(name)}" }
-                            }
-                        }
-                    }
+                    Rows { CopyLine { label: "Scopes for the services ticked above", value: full_names } }
+                    {scope_list::<GoogleAccess>(scopes)}
                 }
             }
             GuideStep { number: 5, title: "Create the Web client",
@@ -204,57 +155,37 @@ fn GoogleCloudGuide(access: GoogleAccess, callback: String) -> Element {
     }
 }
 
+/// The Web client the space brings: the guide, then its JSON, pasted or,
+/// in a browser, chosen as a file.
 #[component]
-pub(super) fn GoogleClientSetup(
-    setup: Option<GoogleSetup>,
-    access: GoogleAccess,
-    mut client_json: Signal<String>,
-    callback: String,
-    busy: bool,
-    onretry: EventHandler<()>,
-    onescape: EventHandler<()>,
-) -> Element {
+fn GoogleClientSetup(args: ClientSetupArgs<GoogleAccess>) -> Element {
+    let ClientSetupArgs { access, mut client_json, callback, busy, onescape } = args;
     let mut paste = use_signal(|| !cfg!(target_arch = "wasm32"));
     rsx! {
-        div { class: "pt-2 flex flex-col gap-3",
-            match setup {
-                Some(GoogleSetup::NeedsWebClient) => rsx! {
-                    div { class: "type-control text-ink", "Create this space's Google client" }
-                    p { class: "m-0 type-ui text-muted",
-                        "This gateway has no Google client of its own, so this space brings one. It takes about five minutes in Google Cloud, once."
-                    }
-                    GoogleCloudGuide { access, callback }
-                    if paste() {
-                        label { r#for: "space-google-client", class: "type-hint text-muted", "Paste Web client JSON" }
-                        Field { id: "space-google-client", value: client_json, secret: true, disabled: busy, onescape }
-                        if cfg!(target_arch = "wasm32") {
-                            div { Button { label: "Choose a file instead", text: "Choose a file instead", variant: Variant::Ghost,
-                                disabled: busy, onclick: move |_| { client_json.set(String::new()); paste.set(false); } } }
-                        }
-                    } else {
-                        {
-                            #[cfg(target_arch = "wasm32")]
-                            let picker = rsx! { GoogleClientFile { client_json, busy } };
-                            #[cfg(not(target_arch = "wasm32"))]
-                            let picker = rsx! {};
-                            picker
-                        }
-                        div { Button { label: "Paste JSON instead", text: "Paste JSON instead", variant: Variant::Ghost,
-                            disabled: busy, onclick: move |_| { client_json.set(String::new()); paste.set(true); } } }
-                    }
-                    p { class: "m-0 type-hint text-muted", "Choose your services above, then start sign-in. Osom saves this client privately for this space when you confirm the Google account." }
-                },
-                Some(GoogleSetup::InvalidGatewayClient) => rsx! {
-                    p { class: "m-0 type-ui text-muted", "The gateway could not load its configured Web OAuth client. Check google_client_file in the Osom server settings and its registered redirect URI." }
-                    CopyLine { label: "Authorized redirect URI", value: callback }
-                },
-                Some(GoogleSetup::McpDisabled) => rsx! {
-                    p { class: "m-0 type-ui text-muted", "MCP is disabled in ZeroClaw. Enable it in the gateway settings so this agent can use its own Google tools." }
-                },
-                _ => rsx! { p { class: "m-0 type-ui text-muted", "This gateway cannot start Google sign-in. Update osom-server to see its setup options here." } },
-            }
-            div { Button { label: "Recheck Google setup", text: "Recheck gateway setup", variant: Variant::Ghost, disabled: busy, onclick: move |_| onretry.call(()) } }
+        div { class: "type-control text-ink", "Create this space's Google client" }
+        p { class: "m-0 type-ui text-muted",
+            "This gateway has no Google client of its own, so this space brings one. It takes about five minutes in Google Cloud, once."
         }
+        GoogleCloudGuide { access, callback }
+        if paste() {
+            label { r#for: "space-google-client", class: "type-hint text-muted", "Paste Web client JSON" }
+            Field { id: "space-google-client", value: client_json, secret: true, disabled: busy, onescape }
+            if cfg!(target_arch = "wasm32") {
+                div { Button { label: "Choose a file instead", text: "Choose a file instead", variant: Variant::Ghost,
+                    disabled: busy, onclick: move |_| { client_json.set(String::new()); paste.set(false); } } }
+            }
+        } else {
+            {
+                #[cfg(target_arch = "wasm32")]
+                let picker = rsx! { GoogleClientFile { client_json, busy } };
+                #[cfg(not(target_arch = "wasm32"))]
+                let picker = rsx! {};
+                picker
+            }
+            div { Button { label: "Paste JSON instead", text: "Paste JSON instead", variant: Variant::Ghost,
+                disabled: busy, onclick: move |_| { client_json.set(String::new()); paste.set(true); } } }
+        }
+        p { class: "m-0 type-hint text-muted", "Choose your services above, then start sign-in. Osom saves this client privately for this space when you confirm the Google account." }
     }
 }
 
@@ -289,6 +220,7 @@ fn GoogleClientFile(mut client_json: Signal<String>, busy: bool) -> Element {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use hub::GoogleAccount;
 
     #[test]
     fn the_guide_names_the_apis_and_scopes_for_the_ticked_services() {
@@ -310,7 +242,7 @@ mod tests {
         margin_editor::testing::open(VirtualDom::new_with_props(
             |account: GoogleAccount| {
                 let gateway = use_signal(|| None::<Live>);
-                rsx! { GooglePermissions { gateway, space_id: "family", account, paused: false, can_sign_in: true, busy: false,
+                rsx! { account::Permissions::<GoogleAccess> { gateway, space_id: "family", account, paused: false, can_sign_in: true, busy: false,
                     onchecked: |_| {}, onsignin: |_| {} } }
             },
             account,

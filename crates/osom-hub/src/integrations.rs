@@ -154,43 +154,40 @@ impl ZeroClaw {
             .await
     }
 
-    pub async fn google_sign_in(&self, id: &str) -> Result<Option<GoogleSignIn>> {
-        self.get(&format!(
-            "/api/spaces/{}/connections/google/sign-in",
-            encode(id)
-        ))
-        .await
-    }
-
-    pub async fn start_google(&self, id: &str, access: GoogleAccess) -> Result<()> {
-        self.connection_action(id, "google/start", json!(access))
+    /// The sign-in under way for the space's `A` account (Google, Microsoft…).
+    pub async fn sign_in<A: ProviderAccess>(&self, id: &str) -> Result<Option<SignIn<A>>> {
+        self.get(&format!("/api/spaces/{}/connections/{}/sign-in", encode(id), A::KEY))
             .await
     }
 
-    /// The callback is served outside the optional /_zeroclaw API prefix.
-    pub fn google_callback_url(&self) -> String {
-        let base = resolve_url(&self.base);
-        let gateway = base.trim_end_matches('/');
-        format!(
-            "{}/_osom/google/callback",
-            gateway.strip_suffix("/_zeroclaw").unwrap_or(gateway)
-        )
+    /// Start signing in with the gateway's own client for `A`.
+    pub async fn start_sign_in<A: ProviderAccess>(&self, id: &str, access: A) -> Result<()> {
+        self.connection_action(id, &format!("{}/start", A::KEY), json!(access))
+            .await
     }
 
-    pub async fn start_google_for_gateway(
+    /// Where `A` sends the browser back after sign-in. The callback is
+    /// served outside the optional /_zeroclaw API prefix.
+    pub fn callback_url<A: ProviderAccess>(&self) -> String {
+        let base = resolve_url(&self.base);
+        let gateway = base.trim_end_matches('/');
+        format!("{}{}", gateway.strip_suffix("/_zeroclaw").unwrap_or(gateway), A::callback_path())
+    }
+
+    /// Start signing in with the client the space brings (`client_json`),
+    /// or the gateway's when there is none. The client's secret only goes
+    /// over HTTPS (or to this machine), and never follows a redirect.
+    pub async fn start_sign_in_for_gateway<A: ProviderAccess>(
         &self,
         id: &str,
-        access: GoogleAccess,
+        access: A,
         client_json: Option<String>,
     ) -> Result<()> {
-        let callback = self.google_callback_url();
+        let callback = self.callback_url::<A>();
+        let start = format!("{}/start", A::KEY);
         let Some(client) = client_json else {
             return self
-                .connection_action(
-                    id,
-                    "google/start",
-                    json!({"access": access, "callback_url": callback}),
-                )
+                .connection_action(id, &start, json!({"access": access, "callback_url": callback}))
                 .await;
         };
         let url = reqwest::Url::parse(&callback).map_err(|_| "Invalid gateway address.")?;
@@ -198,15 +195,16 @@ impl ZeroClaw {
             || (url.scheme() == "http"
                 && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
         {
-            return Err(
-                "Connect to the gateway over HTTPS before sending a Google Web client.".into(),
-            );
+            return Err(format!(
+                "Connect to the gateway over HTTPS before sending a {} client.",
+                A::NAME
+            ));
         }
         if client.len() > 6144 {
-            return Err("Choose a Google Web client JSON file of up to 6 KiB.".into());
+            return Err(format!("Choose a {} client of up to 6 KiB.", A::NAME));
         }
         let endpoint = resolve_url(&format!(
-            "{}/api/spaces/{}/connections/google/start",
+            "{}/api/spaces/{}/connections/{start}",
             self.base,
             encode(id)
         ));
@@ -216,28 +214,31 @@ impl ZeroClaw {
         Ok(())
     }
 
-    pub async fn confirm_google(&self, id: &str, ticket: &str) -> Result<()> {
-        self.connection_action(id, "google/confirm", json!({"ticket":ticket}))
+    /// Connect the account a finished sign-in returned (`ticket`).
+    pub async fn confirm_sign_in<A: ProviderAccess>(&self, id: &str, ticket: &str) -> Result<()> {
+        self.connection_action(id, &format!("{}/confirm", A::KEY), json!({"ticket":ticket}))
             .await
     }
 
-    /// Save less Google access for the connected account, without asking
-    /// Google again. More access goes through `start_google`.
-    pub async fn narrow_google(&self, id: &str, access: GoogleAccess) -> Result<()> {
-        self.connection_action(id, "google/access", serde_json::to_value(access).map_err(|e| e.to_string())?)
+    /// Save less access for the connected account, without signing in
+    /// again. More access goes through `start_sign_in`.
+    pub async fn narrow_access<A: ProviderAccess>(&self, id: &str, access: A) -> Result<()> {
+        let body = serde_json::to_value(access).map_err(|e| e.to_string())?;
+        self.connection_action(id, &format!("{}/access", A::KEY), body)
             .await
     }
 
-    /// Ask Google which permissions the space's account still grants. The
-    /// gateway keeps the answer in the account's `scopes`.
-    pub async fn check_google(&self, id: &str) -> Result<GoogleAccount> {
-        let path = format!("/api/spaces/{}/connections/google/check", encode(id));
-        self.send_json(Method::POST, &path, &json!({}), "Check Google permissions", None)
+    /// Ask the provider which permissions the space's account still grants.
+    /// The gateway keeps the answer in the account's `scopes`.
+    pub async fn check_account<A: ProviderAccess>(&self, id: &str) -> Result<Account<A>> {
+        let path = format!("/api/spaces/{}/connections/{}/check", encode(id), A::KEY);
+        let what = format!("Check {} permissions", A::NAME);
+        self.send_json(Method::POST, &path, &json!({}), &what, None)
             .await
     }
 
-    pub async fn disconnect_google(&self, id: &str) -> Result<()> {
-        self.connection_action(id, "google/disconnect", json!({}))
+    pub async fn disconnect_account<A: ProviderAccess>(&self, id: &str) -> Result<()> {
+        self.connection_action(id, &format!("{}/disconnect", A::KEY), json!({}))
             .await
     }
 
@@ -269,6 +270,12 @@ impl ZeroClaw {
     }
 }
 
+/// The app registration a space enters for Microsoft 365, as the gateway
+/// takes it (`client_json`), or `None` until all three fields are filled in.
+pub fn microsoft_app(client_id: &str, tenant: &str, client_secret: &str) -> Option<String> {
+    osom_integrations::MicrosoftApp::entered(client_id, tenant, client_secret).and_then(|app| serde_json::to_string(&app).ok())
+}
+
 /// A redirect must never forward a space's OAuth client secret to another recipient.
 #[cfg(not(target_arch = "wasm32"))]
 async fn post_client_json(endpoint: &str, token: &str, body: &str) -> Result<Reply> {
@@ -295,7 +302,7 @@ async fn post_client_json(endpoint: &str, token: &str, body: &str) -> Result<Rep
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{Headers, RequestInit, RequestRedirect, Response};
-    let error = |_| "Could not send the Google client directly to this gateway.".to_string();
+    let error = |_| "Could not send the client directly to this gateway.".to_string();
     let options = RequestInit::new();
     options.set_method("POST");
     options.set_redirect(RequestRedirect::Error);
@@ -328,17 +335,26 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn google_client_uses_the_gateway_callback_and_requires_secure_transport() {
+    async fn a_spaces_own_client_uses_the_gateway_callback_and_requires_secure_transport() {
         let gateway = ZeroClaw::new("https://example.test:8444/notes/_zeroclaw", None);
         assert_eq!(
-            gateway.google_callback_url(),
+            gateway.callback_url::<GoogleAccess>(),
             "https://example.test:8444/notes/_osom/google/callback"
+        );
+        assert_eq!(
+            gateway.callback_url::<MicrosoftAccess>(),
+            "https://example.test:8444/notes/_osom/microsoft/callback"
         );
         let insecure = ZeroClaw::new("http://gateway.example.test", None);
         let error = insecure
-            .start_google_for_gateway("family", GoogleAccess::default(), Some("fixture".into()))
+            .start_sign_in_for_gateway("family", GoogleAccess::default(), Some("fixture".into()))
             .await
             .unwrap_err();
         assert!(error.contains("HTTPS"));
+        let error = insecure
+            .start_sign_in_for_gateway("family", MicrosoftAccess::default(), Some("fixture".into()))
+            .await
+            .unwrap_err();
+        assert!(error.contains("HTTPS") && error.contains("Microsoft"), "{error}");
     }
 }

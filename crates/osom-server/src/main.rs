@@ -63,6 +63,8 @@ enum Cmd {
     },
     /// Google Workspace tools on stdio, granted to one space agent by ZeroClaw.
     GoogleTools { space: String, agent: String },
+    /// Outlook mail and calendar tools on stdio, granted to one space agent by ZeroClaw.
+    MicrosoftTools { space: String, agent: String },
     /// List the spaces, their folders and their heads.
     Spaces,
 }
@@ -87,7 +89,8 @@ fn main() -> std::process::ExitCode {
             } => serve(store, listen, web_dir, no_daemon, no_tailscale).await,
             Cmd::Pair { code } => pair(store, code).await,
             Cmd::ImportZeroclaw { from, force } => import_zeroclaw(store, from, force).await,
-            Cmd::GoogleTools { space, agent } => osom_server::integrations::serve_tools(store, &space, &agent).await,
+            Cmd::GoogleTools { space, agent } => osom_server::integrations::serve_google_tools(store, &space, &agent).await,
+            Cmd::MicrosoftTools { space, agent } => osom_server::integrations::serve_microsoft_tools(store, &space, &agent).await,
             Cmd::Spaces => spaces(store).await,
         }
     });

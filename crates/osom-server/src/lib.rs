@@ -89,7 +89,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/_zeroclaw", spaces_routes(&state))
         .route("/_osom/health", get(|| async { "ok" }))
         .route("/_osom/discover", get(tailnet::handle_discover))
-        .route("/_osom/google/callback", get(integrations::google_callback))
+        .merge(integrations::callback_routes())
         .fallback(dispatch)
         .with_state(state)
 }

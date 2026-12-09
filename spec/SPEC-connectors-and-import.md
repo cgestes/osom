@@ -22,6 +22,7 @@ Real life's facts are scattered across emails (invoices, booking confirmations, 
 ## Tech Stack
 
 - **Server connectors (`~/src/osom/zeroclaw`):** Existing `google_workspace` (Gmail read, Google Calendar read, Drive read), `email_imap` / `email_read` / `email_search`, scoped read-only per space agent via tool allowlists.
+- **Per-space accounts (`osom-server`):** Space settings connect a space to its own Google account (Gmail, Calendar, Drive, Docs, Sheets) or Microsoft 365 work or school account (Outlook mail and calendar). The gateway keeps each grant privately and gives the space's agent its own MCP tool server (`osom-server google-tools`, `osom-server microsoft-tools`). Mail stays read-only. Calendar changes are opt-in per space, and Outlook's touch only events without guests, since Microsoft Graph would email them.
 - **Export helpers:** Existing `tools/apple-notes-export` (Python 3 stdlib, idempotent Apple Notes → Markdown + `_attachments` mirror), plus pure Rust/script parsers for common chat export formats (WhatsApp `.txt`, Telegram `result.json`, Instagram `message_*.json`).
 - **Client pure core (`crates/osom-topics/src/imports.rs`):** Pure Rust parser/writer for `_osom/imports.md` (manifest table, SHA-256 skip check, provenance formatting) and cached calendar event model.
 

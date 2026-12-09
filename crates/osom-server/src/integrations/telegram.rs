@@ -653,7 +653,7 @@ pub(super) async fn start_claim(
             "ZeroClaw already runs this bot, so it can't wait for a Start here. Enter the person's Telegram username instead.",
         ));
     }
-    let code = google::random();
+    let code = oauth::random();
     let claim = Claim {
         link: format!("https://t.me/{}?start={code}", bot.username),
         code: code.clone(),
@@ -664,7 +664,7 @@ pub(super) async fn start_claim(
     {
         let mut claims = state.integrations.claims.lock().expect("Telegram claims");
         claims.retain(|_, c| c.expires > Instant::now());
-        claims.insert((id.clone(), google::fingerprint(&device)), claim);
+        claims.insert((id.clone(), oauth::fingerprint(&device)), claim);
     }
     tokio::spawn(watch_for_start(state, id, device, token, code, bot));
     Ok(Json(view))
@@ -678,7 +678,7 @@ pub(super) async fn claim_status(
 ) -> ApiResult<Json<Option<TelegramClaim>>> {
     owner(&state.config.get(), &id)?;
     let claims = state.integrations.claims.lock().expect("Telegram claims");
-    Ok(Json(claims.get(&(id, google::fingerprint(&device))).map(Claim::view)))
+    Ok(Json(claims.get(&(id, oauth::fingerprint(&device))).map(Claim::view)))
 }
 
 /// `POST …/telegram/claim/cancel`: stop waiting for a Start.
@@ -693,7 +693,7 @@ pub(super) async fn cancel_claim(
         .claims
         .lock()
         .expect("Telegram claims")
-        .remove(&(id, google::fingerprint(&device)));
+        .remove(&(id, oauth::fingerprint(&device)));
     Ok(Json(json!({})))
 }
 
@@ -714,7 +714,7 @@ fn start_sender(message: &Value, code: &str) -> Option<(u64, Option<TelegramName
 }
 
 async fn watch_for_start(state: AppState, id: String, device: Token, token: String, code: String, bot: VerifiedBot) {
-    let key = (id.clone(), google::fingerprint(&device));
+    let key = (id.clone(), oauth::fingerprint(&device));
     let api = format!("{}/bot{token}", state.integrations.telegram_api);
     let set = |stage: ClaimStage| {
         if let Some(claim) = state.integrations.claims.lock().expect("Telegram claims").get_mut(&key)

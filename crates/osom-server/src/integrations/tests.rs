@@ -1,5 +1,6 @@
 mod calendar;
 mod group_privacy;
+mod microsoft;
 mod people_names;
 mod reconnect;
 mod reminder_jobs;
@@ -14,7 +15,7 @@ use axum::extract::Request;
 use axum::response::IntoResponse;
 use axum::routing::any;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use osom_integrations::{Access, GoogleAccess, GoogleSignIn, TelegramClaim};
+use osom_integrations::{Access, ClientSetup, GoogleAccess, GoogleService, GoogleSignIn, ProviderAccess, TelegramClaim};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
@@ -63,6 +64,8 @@ struct Mock {
     /// ZeroClaw's invites by id, as `GET /api/channels/invites/{id}` gives
     /// each.
     invites: Arc<Mutex<HashMap<String, Value>>>,
+    /// The refresh tokens Microsoft was asked to renew access with, in order.
+    microsoft_renewals: Arc<Mutex<Vec<String>>>,
 }
 
 impl Mock {
@@ -151,6 +154,7 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
         .and_then(|h| h.to_str().ok())
         .unwrap_or("")
         .to_owned();
+    let prefer = req.headers().get("prefer").and_then(|h| h.to_str().ok()).unwrap_or("").to_owned();
     let bytes = to_bytes(req.into_body(), 8 * 1024 * 1024)
         .await
         .unwrap()
@@ -162,10 +166,13 @@ async fn mock(State(m): State<Mock>, req: Request) -> axum::response::Response {
     m.calls
         .lock()
         .unwrap()
-        .push((method.to_string(), uri, bytes.clone()));
+        .push((method.to_string(), uri.clone(), bytes.clone()));
     let failure = m.next_error.lock().unwrap().take_if(|(p, _)| p == &path);
     if let Some((_, code)) = failure {
         return code.into_response();
+    }
+    if path.starts_with("/ms/") || path.starts_with("/graph/") {
+        return microsoft::answer(&m, &method, &path, &uri, &auth, &prefer, &bytes);
     }
     let val = match path.as_str() {
         "/api/channels" => {
@@ -338,6 +345,7 @@ async fn fixture() -> Fixture {
         cron: Default::default(),
         sessions: Default::default(),
         invites: Default::default(),
+        microsoft_renewals: Default::default(),
     };
     m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -400,7 +408,7 @@ async fn fixture() -> Fixture {
             gws: tmp.path().join("gws"),
             google_token: format!("{base}/token"),
             google_userinfo: format!("{base}/user"),
-            google_apis: tools::Endpoints {
+            google_apis: tools::google::Endpoints {
                 drive: format!("{base}/drive"),
                 gmail: format!("{base}/gmail"),
                 docs: format!("{base}/docs"),
@@ -408,6 +416,8 @@ async fn fixture() -> Fixture {
                 upload: format!("{base}/upload"),
                 calendar: format!("{base}/calendar"),
             },
+            microsoft_login: format!("{base}/ms"),
+            graph: format!("{base}/graph"),
             ..Default::default()
         },
     };
@@ -618,17 +628,27 @@ impl Fixture {
         assert_eq!(self.request(CONFIRM, "device-a", Some(json!({"ticket": ticket}))).await.0, 200);
     }
 
+    /// `P`'s tools of `space`'s agent, started with tool key `key`, answer
+    /// the MCP request `req`.
+    async fn mcp_with<P: tools::Tools>(&self, space: &str, key: &str, req: Value) -> Result<Value, (i32, String)> {
+        let mut tokens = self.tokens.lock().await;
+        tools::dispatch::<P>(&req, &self.state.config, space, space, &self.state.integrations, key, &mut tokens).await
+    }
+
+    /// The tool key family's grant with `P` holds.
+    fn tool_key<P: oauth::Provider>(&self) -> String {
+        oauth::read_grant::<P>(&self.state.config, "family").unwrap().unwrap().tool_key
+    }
+
     /// The Google tools of `space`'s agent, started with tool key `key`,
     /// answer the MCP request `req`.
     async fn mcp_as(&self, space: &str, key: &str, req: Value) -> Result<Value, (i32, String)> {
-        let mut tokens = self.tokens.lock().await;
-        tools::dispatch(&req, &self.state.config, space, space, &self.state.integrations, key, &mut tokens).await
+        self.mcp_with::<GoogleAccess>(space, key, req).await
     }
 
     /// Family's agent, with the key its grant holds.
     async fn mcp(&self, req: Value) -> Result<Value, (i32, String)> {
-        let key = google::read_grant(&self.state.config, "family").unwrap().unwrap().tool_key;
-        self.mcp_as("family", &key, req).await
+        self.mcp_as("family", &self.tool_key::<GoogleAccess>(), req).await
     }
 
     /// Family's agent calls tool `name` with `args`: its result, or the
@@ -643,20 +663,23 @@ impl Fixture {
 
     /// The names of the tools `space`'s agent has, started with `key`.
     async fn tool_names_as(&self, space: &str, key: &str) -> Vec<String> {
-        let tools = self.mcp_as(space, key, json!({"method":"tools/list"})).await.unwrap();
-        tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+        names(&self.mcp_as(space, key, json!({"method":"tools/list"})).await.unwrap())
     }
 
     /// The names of the tools family's agent has.
     async fn tool_names(&self) -> Vec<String> {
-        let key = google::read_grant(&self.state.config, "family").unwrap().unwrap().tool_key;
-        self.tool_names_as("family", &key).await
+        self.tool_names_as("family", &self.tool_key::<GoogleAccess>()).await
     }
 
     /// The last request anything sent the mock: method, path and query, body.
     fn last_call(&self) -> RecordedCall {
         self.provider.calls.lock().unwrap().last().unwrap().clone()
     }
+}
+
+/// The names in an MCP `tools/list` answer.
+fn names(tools: &Value) -> Vec<String> {
+    tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
 }
 
 #[tokio::test]
@@ -725,7 +748,7 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
     );
     assert!(f.status("other", "device-a").await.google.is_none());
     assert!(f.status("family", "device-b").await.sign_in.is_none());
-    let grant = google::read_grant(&f.state.config, "family")
+    let grant = oauth::read_grant::<GoogleAccess>(&f.state.config, "family")
         .unwrap()
         .unwrap();
     let cfg = f.provider.cfg.lock().unwrap().clone();
@@ -742,7 +765,7 @@ async fn oauth_requires_the_initiating_device_space_selected_scopes_and_confirma
     let other_path = f._tmp.path().join("second-server.toml");
     crate::config::save(&other_path, &f.state.config.get()).unwrap();
     assert!(
-        google::read_grant(&ConfigStore::load(&other_path).unwrap(), "family")
+        oauth::read_grant::<GoogleAccess>(&ConfigStore::load(&other_path).unwrap(), "family")
             .unwrap()
             .is_none()
     );
@@ -974,7 +997,7 @@ async fn creation_saves_the_selected_services_without_authorizing_any() {
     assert!(code.is_success(), "{code} {body}");
     let persisted = ConfigStore::load(f.state.config.path().unwrap()).unwrap();
     assert_eq!(persisted.get().spaces["garden"].connections, selected);
-    assert!(google::read_grant(&persisted, "garden").unwrap().is_none());
+    assert!(oauth::read_grant::<GoogleAccess>(&persisted, "garden").unwrap().is_none());
     let status = f.status("garden", "device-a").await;
     assert_eq!(status.choices, selected);
     assert!(status.telegram.is_empty() && status.google.is_none() && status.sign_in.is_none());

@@ -569,7 +569,7 @@ mod tests {
         render(&mut doc);
         tap(&mut doc, "space-edit-family");
         let waits = text(&doc, "space-needs-gateway");
-        assert!(waits.contains("This space's Telegram and Google settings show once the gateway answers."), "{waits}");
+        assert!(waits.contains("This space's Telegram and account settings show once the gateway answers."), "{waits}");
         assert!(waits.contains("osom-server isn't running on 127.0.0.1"), "{waits}");
 
         up.store(true, Ordering::Relaxed);

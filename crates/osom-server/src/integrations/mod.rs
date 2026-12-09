@@ -3,6 +3,8 @@ mod bot_api;
 mod gateway_gmail;
 mod google;
 mod group_privacy;
+mod microsoft;
+mod oauth;
 mod private_store;
 pub mod reminder_jobs;
 mod telegram;
@@ -22,23 +24,22 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use osom_integrations::{Connections, GoogleService, GoogleSetup};
+use osom_integrations::{Connections, GoogleAccess, MicrosoftAccess};
 use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::api::{ApiResult, Token, fail, is_valid_id};
 use crate::config::{ServerConfig, SpaceConfig};
-pub use google::callback as google_callback;
-pub use tools::serve_tools;
+pub use tools::{serve_google_tools, serve_microsoft_tools};
 
-type PendingSignIns = HashMap<(String, [u8; 32]), google::Flow>;
 type PendingClaims = HashMap<(String, [u8; 32]), telegram::Claim>;
 type PendingInvites = HashMap<String, telegram_invite::Invite>;
 
 #[derive(Clone)]
 pub struct Integrations {
     http: reqwest::Client,
-    flows: Arc<Mutex<PendingSignIns>>,
+    google_flows: Arc<oauth::Flows<GoogleAccess>>,
+    microsoft_flows: Arc<oauth::Flows<MicrosoftAccess>>,
     claims: Arc<Mutex<PendingClaims>>,
     invites: Arc<Mutex<PendingInvites>>,
     changes: Arc<tokio::sync::Mutex<()>>,
@@ -46,7 +47,11 @@ pub struct Integrations {
     gws: std::path::PathBuf,
     google_token: String,
     google_userinfo: String,
-    google_apis: tools::Endpoints,
+    google_apis: tools::google::Endpoints,
+    /// Microsoft's sign-in, before the directory: `<it>/<tenant>/oauth2/v2.0/…`.
+    microsoft_login: String,
+    /// Microsoft Graph.
+    graph: String,
 }
 
 impl Default for Integrations {
@@ -57,7 +62,8 @@ impl Default for Integrations {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .expect("HTTP client"),
-            flows: Default::default(),
+            google_flows: Default::default(),
+            microsoft_flows: Default::default(),
             claims: Default::default(),
             invites: Default::default(),
             changes: Default::default(),
@@ -66,6 +72,8 @@ impl Default for Integrations {
             google_apis: Default::default(),
             google_token: "https://oauth2.googleapis.com/token".into(),
             google_userinfo: "https://www.googleapis.com/oauth2/v2/userinfo".into(),
+            microsoft_login: "https://login.microsoftonline.com".into(),
+            graph: "https://graph.microsoft.com/v1.0".into(),
         }
     }
 }
@@ -73,10 +81,6 @@ impl Default for Integrations {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/spaces/{id}/connections", get(status))
-        .route(
-            "/api/spaces/{id}/connections/google/sign-in",
-            get(google::sign_in),
-        )
         .route(
             "/api/spaces/{id}/connections/telegram",
             post(telegram::connect),
@@ -133,27 +137,27 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/spaces/{id}/connections/telegram/privacy",
             post(group_privacy::read_groups),
         )
-        .route(
-            "/api/spaces/{id}/connections/google/start",
-            post(google::start),
-        )
-        .route(
-            "/api/spaces/{id}/connections/google/confirm",
-            post(google::confirm),
-        )
-        .route(
-            "/api/spaces/{id}/connections/google/access",
-            post(google::narrow),
-        )
-        .route(
-            "/api/spaces/{id}/connections/google/check",
-            post(google::check),
-        )
-        .route(
-            "/api/spaces/{id}/connections/google/disconnect",
-            post(google::disconnect),
-        )
+        .merge(oauth::routes::<GoogleAccess>())
+        .merge(oauth::routes::<MicrosoftAccess>())
         .layer(DefaultBodyLimit::max(8192))
+}
+
+/// The routes the providers send the browser back to, outside the API.
+pub fn callback_routes() -> Router<AppState> {
+    oauth::callback_route::<GoogleAccess>().merge(oauth::callback_route::<MicrosoftAccess>())
+}
+
+/// `s`, trimmed, when it looks like an email address.
+fn email_address(s: &str) -> Option<&str> {
+    let s = s.trim();
+    let (local, domain) = s.split_once('@')?;
+    (!local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !s.starts_with('-')
+        && s.len() <= 254
+        && !s.chars().any(|c| c.is_control() || c.is_whitespace()))
+    .then_some(s)
 }
 
 fn owner<'a>(config: &'a ServerConfig, id: &str) -> ApiResult<&'a SpaceConfig> {
@@ -418,38 +422,20 @@ async fn status(
     if query.telegram_privacy {
         group_privacy::check(&state, &tokens, &mut telegram).await;
     }
-    let saved = google::read_grant(&state.config, &id)?;
-    let current_grant = saved.as_ref().filter(|g| g.agent == agent);
-    let gateway_client = google::client_config(&state.config).ok();
-    let client = current_grant
-        .and_then(|g| g.space_client.as_ref())
-        .or(gateway_client.as_ref());
-    let google_setup = if cfg["mcp"]["enabled"] == false {
-        GoogleSetup::McpDisabled
-    } else if gateway_client.is_some() {
-        GoogleSetup::Ready
-    } else if config.google_client_file.is_some() {
-        GoogleSetup::InvalidGatewayClient
-    } else if client.is_some() {
-        GoogleSetup::Ready
-    } else {
-        GoogleSetup::NeedsWebClient
-    };
-    Ok(Json(Connections {
+    let mut connections = Connections {
         choices: space.connections,
         telegram,
-        google_available: google_setup == GoogleSetup::Ready,
-        google_setup: Some(google_setup),
-        google_detached: saved.as_ref().is_some_and(|g| {
-            g.agent != agent
-                || client.as_ref().is_none_or(|c| c.client_id != g.client_id)
-                || !has_mcp_bundle(&cfg, &agent, &g.binding)
-        }),
-        google: saved.filter(|g| g.agent == agent).map(|g| g.account),
+        google_available: false,
+        google_setup: None,
+        google_detached: false,
+        google: None,
         gateway_gmail,
-        sign_in: google::pending(&state.integrations, &id, &agent, &token),
-        google_services: GoogleService::ALL.iter().map(|s| s.key().to_owned()).collect(),
-    }))
+        sign_in: None,
+        google_services: Vec::new(),
+        microsoft: Some(oauth::status::<MicrosoftAccess>(&state, &id, space, &agent, &cfg, &token)?),
+    };
+    connections.set_google(oauth::status::<GoogleAccess>(&state, &id, space, &agent, &cfg, &token)?);
+    Ok(Json(connections))
 }
 
 #[cfg(test)]

@@ -31,6 +31,10 @@ pub struct ServerConfig {
     /// Downloaded Google Web OAuth client JSON for space connections.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub google_client_file: Option<PathBuf>,
+    /// Microsoft Entra app registration for space connections: a JSON file
+    /// with its `client_id`, `client_secret`, `tenant` and `redirect_uris`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microsoft_client_file: Option<PathBuf>,
     pub zeroclaw: ZeroClawConfig,
     /// The committer (`[sync]`).
     pub sync: SyncConfig,
@@ -49,6 +53,7 @@ impl Default for ServerConfig {
             listen: "127.0.0.1:8445".into(),
             web_dir: None,
             google_client_file: None,
+            microsoft_client_file: None,
             zeroclaw: ZeroClawConfig::default(),
             sync: SyncConfig::default(),
             tailscale: TailscaleConfig::default(),

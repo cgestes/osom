@@ -109,7 +109,7 @@ async fn family_can_consent_with_its_own_web_client_and_refresh_without_a_shared
     let request = |uri, client: &Value| json!({"access": ACCESS, "callback_url":uri, "client_json":client.to_string()});
     assert_eq!(
         f.status("family", "device-a").await.google_setup,
-        Some(GoogleSetup::NeedsWebClient)
+        Some(ClientSetup::NeedsWebClient)
     );
     assert_eq!(
         f.request(
@@ -137,7 +137,7 @@ async fn family_can_consent_with_its_own_web_client_and_refresh_without_a_shared
     f.provider.cfg.lock().unwrap()["mcp"]["enabled"] = json!(false);
     assert_eq!(
         f.status("family", "device-a").await.google_setup,
-        Some(GoogleSetup::McpDisabled)
+        Some(ClientSetup::McpDisabled)
     );
     assert_eq!(
         f.request(&start, "device-a", Some(request(callback, &client)))
@@ -166,7 +166,7 @@ async fn family_can_consent_with_its_own_web_client_and_refresh_without_a_shared
         .collect::<HashMap<_, _>>();
     assert_eq!(params["redirect_uri"], callback);
     assert!(
-        google::read_grant(&f.state.config, "family")
+        oauth::read_grant::<GoogleAccess>(&f.state.config, "family")
             .unwrap()
             .is_none()
     );
@@ -202,12 +202,12 @@ async fn family_can_consent_with_its_own_web_client_and_refresh_without_a_shared
         200
     );
     let family = f.status("family", "device-a").await;
-    assert_eq!(family.google_setup, Some(GoogleSetup::Ready));
+    assert_eq!(family.google_setup, Some(ClientSetup::Ready));
     assert!(!family.google_detached);
     assert_eq!(family.google.unwrap().email, "family@example.test");
     let sibling = f.status("other", "device-a").await;
     assert!(sibling.google.is_none() && sibling.sign_in.is_none());
-    assert_eq!(sibling.google_setup, Some(GoogleSetup::NeedsWebClient));
+    assert_eq!(sibling.google_setup, Some(ClientSetup::NeedsWebClient));
     f.call("read_gmail", json!({"id":"abc"})).await;
     assert!(
         f.provider
@@ -244,6 +244,6 @@ async fn family_can_consent_with_its_own_web_client_and_refresh_without_a_shared
     );
     assert_eq!(
         f.status("family", "device-a").await.google_setup,
-        Some(GoogleSetup::NeedsWebClient)
+        Some(ClientSetup::NeedsWebClient)
     );
 }

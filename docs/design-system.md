@@ -94,7 +94,7 @@ A task done rarely, where people want guidance (a new space): one decision per s
 | `Composer` | A message box: field plus send. Holds its own draft, so typing re-renders only it. | `Composer { placeholder, onsend(String), multiline?, send_label?, field_id?, send_id?, onescape?, touch? }`. Without `send_label` the button is an arrow. `touch` is a phone's: a glass capsule at `text-phone` (15 px) with a round send button, grey and disabled until there is something to send. |
 | `Checkbox` | The notebook's 15px box (`.marker-face`), anywhere a checkbox is drawn | `Checkbox { checked }` |
 | `CheckItem` | A checklist line outside the notebook (procedures, lists, shopping) | `CheckItem { text, checked, tag?, onclick }` |
-| `CheckOption` | One choice in a form, with an optional line saying what ticking it allows (a space's Google access, its Telegram bot). A ticked option stays in full ink. | `CheckOption { label, checked, hint?, id?, disabled?, onclick }` |
+| `CheckOption` | One choice in a form, with an optional line saying what ticking it allows (a space's Google or Microsoft 365 access, its Telegram bot). A ticked option stays in full ink. | `CheckOption { label, checked, hint?, id?, disabled?, onclick }` |
 
 ### Content
 
@@ -152,20 +152,20 @@ A phone shows one screen at a time, with its chrome floating over it in glass: t
 | `Chip` | Topics (Discussions filter, chat quick replies), comments (quick requests) |
 | `Tag` | The people who can chat with a space's Telegram bot |
 | `Dialog` / `DialogFrame` / `DialogHeader` | New topic, Link to Telegram, Connection (`Dialog`); Spaces (`DialogFrame`), with a `DialogHeader` on each of its pages: the list, a space's settings, the Telegram bot guide and, through `Wizard`, the new-space wizard |
-| `Wizard` / `Steps` / `Choice` | The new-space wizard (Spaces → New space…): its steps, and Start empty or Import from Git; `Steps` alone above the Telegram bot guide it opens |
+| `Wizard` / `Steps` / `Choice` | The new-space wizard (Spaces → New space…): its steps, Start empty or Import from Git, and Google or Microsoft 365 on its Accounts step; `Steps` alone above the Telegram bot guide it opens |
 | `Segmented` | Editor mode bar (Rich · Live · Source), comments filter (Open · Resolved · All), chat scope, Google permissions per service, Osom appearance (System · Light · Dark), Gallery theme (Light · Dark) |
 | `Disclosure` | Manual gateway URL, space details, Telegram token instructions, a new space's own id and agents |
 | `Tabs` | Topic page |
 | `NavItem` | Topics sidebar (Today, Inbox, topics, sub-topics) |
 | `TextField` | Topics search; inside every `Field` and `Composer` |
-| `Field` | New topic, space creation and editing, pairing codes, the gateway URL, Telegram identity, bot tokens and Google client JSON, a topic's note search |
+| `Field` | New topic, space creation and editing, pairing codes, the gateway URL, Telegram identity, bot tokens, Google client JSON and a Microsoft app registration, a topic's note search |
 | `Composer` | Topics chat (`touch` on a phone), new comment, comment reply |
 | `Checkbox` | Inside `CheckItem`; its `.marker-face` look is also the editor's own checkbox |
 | `CheckItem` | Topics procedures, lists, Today's shopping |
-| `CheckOption` | A space's Google access, in the new-space wizard and Space settings |
+| `CheckOption` | A space's Google or Microsoft 365 access, in the new-space wizard and Space settings |
 | `Combobox` | A code block's language; in Space settings, the chat a space's reminders go to by default |
 | `Card` / `CardTitle` | Topics overview, tabs, Today, inbox, docs grid; each comment thread (`Card`) |
-| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action`; the chats in a topic's Telegram menu |
+| `Row` / `Rows` / `SubItem` | Topics agenda, discussions, questions, docs, notes, procedures, inbox; a space's Google or Microsoft 365 permissions, one row per service; the groups in Link to Telegram, each with its Link or Unlink as the row's `action`; the chats in a topic's Telegram menu |
 | `Message` | Topics chat panel, transcripts, comment threads, the phone's chat (`Phone`) |
 | `ToolCall` | The steps of a turn in the space's Dashboard (a run, a conversation) |
 | `NavBar`, `LargeTitle`, `BarButton`, `TabBar`, `ListSection`, `ListRow`, `ActionTile`, `AskBar`, `Sheet` | Osom on a phone (`crates/osom/src/phone/`): Today, Topics, a topic and its sections, the Inbox, Chats, a chat, Settings, the space, new-note, New Topic and Connection sheets (`Sheet`), Margin's vault notes on a phone; on a phone also Manage spaces and first-time setup. `NavBar` and `BarButton` also top the editor on a phone (`Host::phone`: a page's bar with Save, the comments sheet with Done) |
@@ -174,7 +174,7 @@ A phone shows one screen at a time, with its chrome floating over it in glass: t
 | `MarkdownView` | Topic overview page, Today's key dates; chat replies, transcripts and comment bodies (as a `Message`'s `rich` body) |
 | `Icon` | Everywhere |
 | `Tile`, `DateBox`, `ChannelGlyph` | Topics |
-| `Badge` | Topics (counts, doc kinds, question ids), comments (open count, agent name), a Google permission's state (Granted, Turned off, Not granted) |
+| `Badge` | Topics (counts, doc kinds, question ids), comments (open count, agent name), an account permission's state (Granted, Turned off, Not granted) |
 | `QrCode` | The Telegram bot guide on Mac and web |
 | `Banner` | Topics errors, comment file errors, tool approvals, opening a link in the app, recovering a gateway's earlier data |
 

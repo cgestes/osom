@@ -1,12 +1,13 @@
 //! A new space, step by step. Creating one is rare, so each step makes one
 //! decision and says what it means: how the space starts (empty or from
 //! Git), its repository, its name and agents, a last check before the
-//! gateway creates it, then the optional Telegram bot and Google account,
+//! gateway creates it, then the optional Telegram bot and account (Google,
+//! or Microsoft 365 when the gateway offers it),
 //! and a summary of what is done and what is left for Space settings.
 use super::*;
-use crate::space_settings::{BotEntry, ConnectGoogle, TelegramOnboarding, summary};
+use crate::space_settings::{BotEntry, ConnectAccount, Connected, TelegramOnboarding, summary};
 use hub::names::{self, NameError};
-use hub::{CreateSpaceRequest, SpaceInfo, repo_name_from_git_url, slugify_space_id};
+use hub::{CreateSpaceRequest, GoogleAccess, MicrosoftAccess, ProviderAccess, SpaceInfo, repo_name_from_git_url, slugify_space_id};
 use ui::{Choice, StepItem, StepState, Steps, Wizard};
 
 /// The Spaces dialog's panel while the wizard runs: one height for every
@@ -20,7 +21,7 @@ enum Step {
     Name,
     Create,
     Telegram,
-    Google,
+    Accounts,
     Done,
 }
 
@@ -32,7 +33,7 @@ impl Step {
             Self::Name => "Name",
             Self::Create => "Create",
             Self::Telegram => "Telegram",
-            Self::Google => "Google",
+            Self::Accounts => "Accounts",
             Self::Done => "Done",
         }
     }
@@ -43,13 +44,13 @@ impl Step {
         if import {
             steps.push(Self::Repository);
         }
-        steps.extend([Self::Name, Self::Create, Self::Telegram, Self::Google, Self::Done]);
+        steps.extend([Self::Name, Self::Create, Self::Telegram, Self::Accounts, Self::Done]);
         steps
     }
 
     /// Whether the step comes once the gateway has the space.
     fn after_create(self) -> bool {
-        matches!(self, Self::Telegram | Self::Google | Self::Done)
+        matches!(self, Self::Telegram | Self::Accounts | Self::Done)
     }
 
     /// The step after this one.
@@ -290,8 +291,8 @@ pub(super) fn NewSpace(
     let mut error = use_signal(|| None::<String>);
     let mut created = use_signal(|| None::<SpaceInfo>);
     let mut telegram = use_signal(Outcome::default);
-    let mut google = use_signal(Outcome::default);
-    let mut google_account = use_signal(|| None::<String>);
+    let mut account = use_signal(Outcome::default);
+    let mut connected = use_signal(|| None::<Connected>);
     let mut bot_setup = use_signal(|| false);
 
     let draft = fields.get();
@@ -369,8 +370,8 @@ pub(super) fn NewSpace(
         if *telegram.peek() == Outcome::Open {
             telegram.set(Outcome::Later);
         }
-        if *google.peek() == Outcome::Open {
-            google.set(Outcome::Later);
+        if *account.peek() == Outcome::Open {
+            account.set(Outcome::Later);
         }
         go.call(Step::Done);
     });
@@ -391,7 +392,7 @@ pub(super) fn NewSpace(
         .map(|(i, s)| {
             let outcome = match s {
                 Step::Telegram => telegram(),
-                Step::Google => google(),
+                Step::Accounts => account(),
                 _ => Outcome::Connected,
             };
             let state = if i == at {
@@ -419,7 +420,7 @@ pub(super) fn NewSpace(
                     onclose: move |_| {
                         bot_setup.set(false);
                         if *telegram.peek() == Outcome::Connected {
-                            go.call(Step::Google);
+                            go.call(Step::Accounts);
                         }
                     },
                 }
@@ -437,7 +438,7 @@ pub(super) fn NewSpace(
             onclick: move |_| {
                 match *step.peek() {
                     Step::Telegram => telegram.set(Outcome::Later),
-                    _ => google.set(Outcome::Later),
+                    _ => account.set(Outcome::Later),
                 }
                 next.call(());
             } }
@@ -461,7 +462,7 @@ pub(super) fn NewSpace(
                     Point { icon: Icon::Sparkle, hue: Hue::Pine, title: "Its own agents",
                         text: "An agent that reads and writes only this space, and a review agent that answers comments on its pages without changing them." }
                     Point { icon: Icon::Link, hue: Hue::Plum, title: "Its own connections",
-                        text: "A Telegram bot and a Google account, if you want them. Other spaces can’t use them." }
+                        text: "A Telegram bot, and a Google or Microsoft 365 account, if you want them. Other spaces can’t use them." }
                 }
                 div { role: "radiogroup", aria_label: "How the space starts", class: "flex flex-col gap-2",
                     span { class: "type-control text-ink", "How should it start?" }
@@ -619,27 +620,27 @@ pub(super) fn NewSpace(
                 },
             )
         }
-        Step::Google => (
-            "Connect Google".into(),
-            "Optional. Let the agent search and read your Drive, Gmail, Docs, Sheets and Calendar, and, if you allow it, make changes.".into(),
+        Step::Accounts => (
+            "Connect an account".into(),
+            "Optional. Let the agent search and read your mail, calendar and files, and, if you allow it, make changes.".into(),
             match space.clone() {
                 Some(space) => rsx! {
-                    ConnectGoogle { gateway, space, busy, onescape: escape,
-                        onconnected: move |email| {
-                            google.set(Outcome::Connected);
-                            google_account.set(Some(email));
+                    ConnectAccount { gateway, space, busy, onescape: escape,
+                        onconnected: move |which: Connected| {
+                            account.set(Outcome::Connected);
+                            connected.set(Some(which));
                         } }
-                    span { class: "type-hint text-faint", "You sign in on Google’s own page. The gateway keeps the grant for this space only, and you can change or remove it in Space settings." }
+                    span { class: "type-hint text-faint", "You sign in on the provider’s own page. The gateway keeps the grant for this space only, and you can change or remove it in Space settings." }
                 },
                 None => rsx! {},
             },
-            if google() == Outcome::Connected { next_button() } else { later_button("Google") },
+            if account() == Outcome::Connected { next_button() } else { later_button("an account") },
         ),
         Step::Done => (
             format!("{name} is ready"),
             "Here is what is set up. Anything left waits in Space settings.".into(),
             match space.clone() {
-                Some(space) => rsx! { Summary { gateway, space, telegram: telegram(), google_account: google_account(), onsettings } },
+                Some(space) => rsx! { Summary { gateway, space, telegram: telegram(), connected: connected(), onsettings } },
                 None => rsx! {},
             },
             match space.clone() {
@@ -682,8 +683,8 @@ fn Summary(
     gateway: Signal<Option<Live>>,
     space: SpaceInfo,
     telegram: Outcome,
-    /// The Google account connected in the wizard, if one was.
-    google_account: Option<String>,
+    /// The account connected in the wizard, if one was.
+    connected: Option<Connected>,
     onsettings: EventHandler<SpaceInfo>,
 ) -> Element {
     let id = space.id.clone();
@@ -692,17 +693,21 @@ fn Summary(
         let id = id.clone();
         async move { live?.zc.space_connections(&id).await.ok() }
     });
-    let (bot, account) = match &*status.read() {
+    let wizard = |key: &str| connected.clone().filter(|(which, _)| *which == key).map(|(_, email)| email);
+    let (bot, google, microsoft) = match &*status.read() {
         Some(Some(c)) => (
             c.telegram.iter().find(|b| b.enabled).map(|b| b.display_name()),
-            c.google.as_ref().filter(|_| !c.google_detached).map(|a| format!("{} · {}", a.email, summary(a.access))),
+            c.google_status().connected().map(|a| format!("{} · {}", a.email, summary(a.access))),
+            // `None` from a gateway that doesn't offer Microsoft 365.
+            c.microsoft.as_ref().map(|m| m.connected().map(|a| format!("{} · {}", a.email, summary(a.access)))),
         ),
         _ => (
             (telegram == Outcome::Connected).then(|| "Connected".to_string()),
-            google_account,
+            wizard(GoogleAccess::KEY),
+            wizard(MicrosoftAccess::KEY).map(Some),
         ),
     };
-    let left = bot.is_none() || account.is_none();
+    let left = bot.is_none() || (google.is_none() && microsoft.clone().flatten().is_none());
     let agents = format!("{} · @{} · @{}", space.id, space.agent, space.review_agent_or("scribe"));
     let state = |done: bool| if done { "Done".to_string() } else { "Later".to_string() };
     let settings = space.clone();
@@ -714,7 +719,11 @@ fn Summary(
                 Row { title: "Telegram bot", leading: rsx! { Tile { icon: Icon::Telegram, hue: Hue::Slate } },
                     sub: rsx! { SubItem { text: bot.clone().unwrap_or_else(|| "Not set up · Add bot".into()) } }, trailing: state(bot.is_some()) }
                 Row { title: "Google", leading: rsx! { Tile { icon: Icon::Link, hue: Hue::Plum } },
-                    sub: rsx! { SubItem { text: account.clone().unwrap_or_else(|| "Not connected · Google Workspace".into()) } }, trailing: state(account.is_some()) }
+                    sub: rsx! { SubItem { text: google.clone().unwrap_or_else(|| "Not connected · Google Workspace".into()) } }, trailing: state(google.is_some()) }
+                if let Some(microsoft) = microsoft {
+                    Row { title: "Microsoft 365", leading: rsx! { Tile { icon: Icon::Inbox, hue: Hue::Slate } },
+                        sub: rsx! { SubItem { text: microsoft.clone().unwrap_or_else(|| "Not connected · Outlook mail and calendar".into()) } }, trailing: state(microsoft.is_some()) }
+                }
             }
         }
         if left {
@@ -734,6 +743,7 @@ mod tests {
     use super::*;
     use dioxus_native::DioxusDocument;
     use crate::test_support::{Server, serve};
+    use hub::Service;
     use margin_editor::testing::{attribute, commit_text, has, open, press, render, select, settle, tap, text, value};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -871,14 +881,14 @@ mod tests {
         assert!(step_state(&doc, "Telegram: left for later"));
         let checked = |doc: &DioxusDocument, id: &str| attribute(doc, id, "aria-checked").as_deref() == Some("true");
         for service in hub::GoogleService::ALL {
-            let read = format!("space-read-{service:?}");
+            let read = format!("space-google-read-{service:?}");
             assert!(has(&doc, &read) && !checked(&doc, &read), "{service:?} is offered, off");
-            assert_eq!(has(&doc, &format!("space-write-{service:?}")), service.change().is_some(), "{service:?} changes");
+            assert_eq!(has(&doc, &format!("space-google-write-{service:?}")), service.change().is_some(), "{service:?} changes");
         }
         assert!(disabled(&doc, "new-space-google-start"), "nothing to ask Google for yet");
-        tap(&mut doc, "space-write-Docs");
-        assert!(checked(&doc, "space-write-Docs") && checked(&doc, "space-read-Docs"), "editing Docs includes reading them");
-        assert!(!has(&doc, "space-write-Gmail"), "Gmail stays read-only");
+        tap(&mut doc, "space-google-write-Docs");
+        assert!(checked(&doc, "space-google-write-Docs") && checked(&doc, "space-google-read-Docs"), "editing Docs includes reading them");
+        assert!(!has(&doc, "space-google-write-Gmail"), "Gmail stays read-only");
         assert!(!disabled(&doc, "new-space-google-start"), "the gateway has a Google client");
         tap(&mut doc, "new-space-later");
 
@@ -961,8 +971,8 @@ mod tests {
             tap(&mut doc, "new-space-later");
             settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-choices"));
             render(&mut doc);
-            tap(&mut doc, "space-read-Drive");
-            paint(&mut doc, &format!("{tag}-5-google"));
+            tap(&mut doc, "space-google-read-Drive");
+            paint(&mut doc, &format!("{tag}-5-accounts"));
             tap(&mut doc, "new-space-later");
             settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "new-space-done"));
             std::thread::sleep(Duration::from_millis(200));
@@ -988,8 +998,8 @@ mod tests {
     #[test]
     fn a_git_import_adds_the_repository_step() {
         let labels = |import| Step::all(import).into_iter().map(Step::label).collect::<Vec<_>>();
-        assert_eq!(labels(false), ["Start", "Name", "Create", "Telegram", "Google", "Done"]);
-        assert_eq!(labels(true), ["Start", "Repository", "Name", "Create", "Telegram", "Google", "Done"]);
+        assert_eq!(labels(false), ["Start", "Name", "Create", "Telegram", "Accounts", "Done"]);
+        assert_eq!(labels(true), ["Start", "Repository", "Name", "Create", "Telegram", "Accounts", "Done"]);
     }
 
     #[test]

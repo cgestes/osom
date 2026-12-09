@@ -1,182 +1,27 @@
 //! External accounts belong to a space. The new-space wizard and the account editor use the same choices.
+mod account;
 mod connect;
 mod details;
 mod fields;
 mod google;
 mod group_privacy;
+mod microsoft;
 mod people;
 mod reminders;
 mod telegram;
 
 use super::*;
-pub(crate) use connect::ConnectGoogle;
+use account::AccountCard;
+use google::GoogleCard;
+pub(crate) use account::{ProviderUi, summary};
+pub(crate) use connect::{ConnectAccount, Connected};
 use details::SpaceDetails;
 use fields::CopyLine;
-use google::GoogleClientSetup;
-use google::GooglePermissions;
 use group_privacy::GroupPrivacy;
-use hub::{
-    Access, GatewayGmail, GoogleAccess, GoogleSetup, GoogleSignIn, SpaceInfo, TelegramChannel,
-    TelegramChannelId,
-};
-use hub::GoogleService;
+use hub::{Access, GoogleAccess, MicrosoftAccess, SpaceInfo, TelegramChannel, TelegramChannelId};
 use people::BotPeople;
 use reminders::SpaceReminders;
 pub(crate) use telegram::{BotEntry, TelegramOnboarding};
-
-/// What a finished sign-in asked Google for. An older gateway does not say,
-/// and only reports what was granted.
-fn asked(requested: GoogleAccess, granted: GoogleAccess) -> GoogleAccess {
-    if requested.any() { requested } else { granted }
-}
-
-/// The access a sign-in under way asks Google for: on Google's consent
-/// screen now, or as a finished sign-in asked it.
-fn sign_in_access(flow: &GoogleSignIn) -> Option<GoogleAccess> {
-    match flow {
-        GoogleSignIn::Waiting { access, .. } => Some(*access),
-        GoogleSignIn::Ready { requested, account, .. } => Some(asked(*requested, account.access)),
-        GoogleSignIn::Checking | GoogleSignIn::Failed { .. } => None,
-    }
-}
-
-/// Whether the sign-in under way is for `access`. One being checked is;
-/// one that failed is not.
-fn sign_in_for(flow: &GoogleSignIn, access: GoogleAccess) -> bool {
-    matches!(flow, GoogleSignIn::Checking) || sign_in_access(flow) == Some(access)
-}
-
-/// Start Google sign-in for space `id` with `permissions`: through the
-/// gateway's client, or the space's own (`client_json`) when `setup` asks
-/// for one.
-async fn start_google(live: &Live, id: &str, permissions: GoogleAccess, setup: Option<GoogleSetup>, client_json: String) -> Result<(), String> {
-    let client = (setup == Some(GoogleSetup::NeedsWebClient)).then(|| client_json.trim().to_owned());
-    if setup.is_some() {
-        live.zc.start_google_for_gateway(id, permissions, client).await
-    } else {
-        live.zc.start_google(id, permissions).await
-    }
-}
-
-/// Google granted `email` less than `requested`, since people can untick
-/// permissions on its own screen: connect with what it `granted`, or ask
-/// again.
-#[component]
-fn GooglePartial(email: String, requested: GoogleAccess, granted: GoogleAccess, busy: bool, onkeep: EventHandler<()>, onagain: EventHandler<()>) -> Element {
-    rsx! {
-        Banner { id: "space-google-partial", tone: Tone::Warn,
-            text: format!("Google didn't allow {}. {email} can still be connected with {}.", summary(requested.declined(granted)), summary(granted)),
-            actions: rsx! {
-                Button { id: "space-google-keep-granted", label: "Connect with these permissions", text: "Connect with these",
-                    variant: Variant::Primary, disabled: busy, onclick: move |_| onkeep.call(()) }
-                Button { label: "Ask Google again", disabled: busy, onclick: move |_| onagain.call(()) }
-            },
-        }
-    }
-}
-
-pub(super) fn summary(a: GoogleAccess) -> String {
-    GoogleService::ALL
-        .into_iter()
-        .filter(|service| service.level(a) != Access::Off)
-        .map(|service| format!("{} · {}", service.label(), service.level_label(service.level(a))))
-        .collect::<Vec<_>>()
-        .join(" / ")
-}
-
-/// A space's Google access as checkboxes: what the agent may search and
-/// read, then, off unless ticked, what it may change. Changing a service
-/// includes reading it; Gmail stays read-only. Only `services` are offered:
-/// the ones the gateway knows (`Connections::known_google_services`), as it
-/// refuses any other.
-#[component]
-pub(super) fn GoogleChoices(mut access: Signal<GoogleAccess>, services: Vec<GoogleService>, #[props(default)] disabled: bool) -> Element {
-    let current = access();
-    rsx! {
-        div { id: "space-google-choices", class: "flex flex-col gap-3",
-            fieldset { class: "m-0 p-0 border-0 min-w-0",
-                legend { class: "p-0 mb-1 text-faint type-label uppercase", "Search and read" }
-                div { class: "grid grid-cols-2 phone:grid-cols-1 gap-x-4",
-                    for service in services.clone() {
-                        CheckOption {
-                            key: "{service.label()}",
-                            id: format!("space-read-{service:?}"),
-                            label: service.label(),
-                            checked: service.level(current) != Access::Off,
-                            disabled,
-                            onclick: move |_| {
-                                let on = service.level(access()) != Access::Off;
-                                service.set(&mut access.write(), if on { Access::Off } else { Access::Read });
-                            },
-                        }
-                    }
-                }
-            }
-            fieldset { class: "m-0 p-0 border-0 min-w-0",
-                legend { class: "p-0 mb-1 text-faint type-label uppercase", "Make changes" }
-                for (service, (label, hint)) in services.iter().filter_map(|&s| Some((s, s.change()?))) {
-                    CheckOption {
-                        key: "{label}",
-                        id: format!("space-write-{service:?}"),
-                        label,
-                        hint: hint.to_string(),
-                        checked: service.level(current) == Access::Write,
-                        disabled,
-                        onclick: move |_| {
-                            let on = service.level(access()) == Access::Write;
-                            service.set(&mut access.write(), if on { Access::Read } else { Access::Write });
-                        },
-                    }
-                }
-            }
-            div { class: "type-hint text-faint", "Gmail stays read-only: the agent can’t send or delete mail." }
-        }
-    }
-}
-
-#[component]
-fn PendingGoogle(
-    space: String,
-    url: Option<String>,
-    gateway: Signal<Option<Live>>,
-    reload: EventHandler<()>,
-) -> Element {
-    use_future(move || {
-        let id = space.clone();
-        async move {
-            loop {
-                hub::pause(std::time::Duration::from_secs(3)).await;
-                let Some(live) = gateway() else { continue };
-                match live.zc.google_sign_in(&id).await {
-                    Ok(Some(GoogleSignIn::Waiting { .. } | GoogleSignIn::Checking)) => {}
-                    _ => {
-                        reload.call(());
-                        break;
-                    }
-                }
-            }
-        }
-    });
-    rsx! {
-        div { class: "pt-2 flex flex-wrap gap-2",
-            if let Some(url) = url.filter(|link| link.starts_with("https://accounts.google.com/o/oauth2/v2/auth?")) {
-                Button {
-                    id: "space-google-continue",
-                    label: "Continue with Google",
-                    text: "Continue with Google",
-                    icon: Icon::Open,
-                    variant: Variant::Primary,
-                    onclick: move |_| margin_runtime::open_url(&url),
-                }
-            }
-            Button {
-                label: "Check sign-in",
-                text: "Check sign-in",
-                onclick: move |_| reload.call(()),
-            }
-        }
-    }
-}
 
 enum Action {
     RemoveBot(TelegramChannelId),
@@ -186,12 +31,6 @@ enum Action {
     /// Ask Telegram what the bot's people are called (channel, and the
     /// bot's token when the gateway can't read it).
     LookUpNames(TelegramChannelId, Option<String>),
-    Start(GoogleAccess, Option<GoogleSetup>),
-    /// Confirm the account Google returned, with the access it granted.
-    Confirm(String, GoogleAccess),
-    /// Keep the connected account with less access, without Google.
-    Narrow(GoogleAccess),
-    Disconnect,
 }
 
 #[component]
@@ -251,28 +90,6 @@ fn BotRow(
 }
 
 #[component]
-fn GatewayGmailRow(gmail: GatewayGmail) -> Element {
-    let (account, status, tone) = match gmail {
-        GatewayGmail::Connected { email } => (Some(email), "Connected through ZeroClaw", Tone::Ok),
-        GatewayGmail::Configured { email } => (
-            email,
-            "Configured in ZeroClaw · account unverified",
-            Tone::Warn,
-        ),
-        GatewayGmail::Unknown => (None, "Couldn’t check this agent’s Gmail access", Tone::Warn),
-    };
-    rsx! {
-        div { id: "space-gateway-gmail", class: "flex flex-col gap-1",
-            div { class: "flex flex-wrap items-center gap-1.5 type-ui text-ink",
-                {Icon::Inbox.svg("w-4 h-4 flex-none text-muted")} "Gmail"
-                if let Some(email) = account { span { class: "min-w-0 break-all", "{email}" } }
-            }
-            div { class: "min-w-0 [&>span]:whitespace-normal", Badge { text: status, tone } }
-        }
-    }
-}
-
-#[component]
 pub(super) fn SpaceSettings(
     space: SpaceInfo,
     mut busy: Signal<bool>,
@@ -300,24 +117,7 @@ pub(super) fn SpaceSettings(
                 .await
         }
     });
-    let mut access = use_signal(GoogleAccess::default);
-    let mut client_json = use_signal(String::new);
-    let mut add_google_account = use_signal(|| false);
     let mut wizard = use_signal(|| start_bot.then_some(BotEntry::New));
-    let mut initialized = use_signal(|| false);
-    use_effect(move || {
-        if !*initialized.peek()
-            && let Some(Ok(data)) = status.read().as_ref()
-        {
-            let pending = data.sign_in.as_ref().and_then(sign_in_access);
-            access.set(
-                pending
-                    .or_else(|| data.google.as_ref().map(|a| a.access))
-                    .unwrap_or(data.choices.google),
-            );
-            initialized.set(true);
-        }
-    });
 
     let mut notice = use_signal(|| None::<(String, Tone)>);
     let action = use_callback(move |action: Action| {
@@ -354,30 +154,6 @@ pub(super) fn SpaceSettings(
                             "Names updated from Telegram.".into()
                         }
                     }),
-                Action::Start(permissions, setup) => {
-                    let client = client_json.peek().clone();
-                    start_google(&live, &id, permissions, setup, client).await.map(|()| {
-                        client_json.set(String::new());
-                        String::new()
-                    })
-                }
-                Action::Confirm(ticket, granted) => live
-                    .zc
-                    .confirm_google(&id, &ticket)
-                    .await
-                    .map(|_| {
-                        access.set(granted);
-                        "Google connected. Open a new agent chat to use its tools.".into()
-                    }),
-                Action::Narrow(less) => live
-                    .zc
-                    .narrow_google(&id, less)
-                    .await
-                    .map(|_| "Google access saved. It applies to the agent's next request.".into()),
-                Action::Disconnect => live.zc.disconnect_google(&id).await.map(|_| {
-                    access.set(Default::default());
-                    "Google disconnected.".into()
-                }),
             };
             match res {
                 Ok(msg) => {
@@ -425,7 +201,7 @@ pub(super) fn SpaceSettings(
         }
         div { id: "space-settings-body", class: SPACE_DIALOG_BODY,
             if space.enabled && down() {
-                NeedsGateway { id: "space-needs-gateway", what: "This space's Telegram and Google settings show" }
+                NeedsGateway { id: "space-needs-gateway", what: "This space's Telegram and account settings show" }
             } else if space.enabled { match data {
                 None => rsx! {
                     div { role: "status", class: PAGE_META, "Loading connections…" }
@@ -467,127 +243,12 @@ pub(super) fn SpaceSettings(
                     if !data.telegram.is_empty() {
                         SpaceReminders { space_id: space.id.clone(), bots: data.telegram.clone() }
                     }
-                    Card { class: "flex flex-col gap-2",
-                        div { class: "flex flex-wrap items-center justify-between gap-2 [&>h3]:mb-0",
-                            CardTitle { text: "Google Workspace", icon: Icon::Link }
-                            if let Some(account) = &data.google {
-                                span { class: "min-w-0 [&>span]:whitespace-normal [&>span]:break-all",
-                                    Badge { text: account.email.clone(), tone: if data.google_detached { Tone::Warn } else { Tone::Ok } }
-                                }
-                            }
-                        }
-                        if data.google_detached {
-                            Banner {
-                                text: "Google access is paused. Reconnect the account or finish disconnecting it here.",
-                                tone: Tone::Warn,
-                            }
-                        }
-                        if let Some(gmail) = &data.gateway_gmail {
-                            GatewayGmailRow { gmail: gmail.clone() }
-                        }
-                        if let Some(account) = &data.google {
-                            GooglePermissions { gateway: ui.live, space_id: space.id.clone(), account: account.clone(),
-                                paused: data.google_detached, can_sign_in: data.google_available, busy: busy(),
-                                onchecked: move |_| status.restart(),
-                                onsignin: move |again: GoogleAccess| {
-                                    access.set(again);
-                                    action.call(Action::Start(again, data.google_setup));
-                                } }
-                        }
-                        if data.gateway_gmail.is_some() && (data.google_available || data.google.is_some()) {
-                            div { class: "type-control text-ink", "Permissions for Osom sign-in" }
-                        }
-                        if data.gateway_gmail.is_some() && data.google_setup == Some(GoogleSetup::NeedsWebClient) && !add_google_account() && data.sign_in.is_none() {
-                            div { Button { label: "Connect another Google account", text: "Connect another Google account", onclick: move |_| add_google_account.set(true) } }
-                        }
-                        if data.gateway_gmail.is_none() || data.google_available || data.google.is_some() || data.google_detached || data.sign_in.is_some() || add_google_account() {
-                            GoogleChoices { access, services: data.known_google_services(), disabled: busy() }
-                            if !data.google_available && !data.sign_in.as_ref().is_some_and(|flow| sign_in_for(flow, access())) {
-                                GoogleClientSetup { setup: data.google_setup, access: access(), client_json, callback: ui.live().map(|live| live.zc.google_callback_url()).unwrap_or_default(),
-                                    busy: busy(), onretry: move |_| status.restart(), onescape: move |_| onback.call(None) }
-                            }
-                            if let Some(sign_in) = data.sign_in {
-                                match sign_in {
-                                    GoogleSignIn::Waiting { url, access: requested } if requested == access() => rsx! {
-                                        PendingGoogle { space: space.id.clone(), url, gateway: ui.live, reload: move |_| status.restart() }
-                                    },
-                                    GoogleSignIn::Checking => rsx! {
-                                        PendingGoogle { space: space.id.clone(), gateway: ui.live, reload: move |_| status.restart() }
-                                    },
-                                    GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() && account.access != asked(requested, account.access) => {
-                                        let requested = asked(requested, account.access);
-                                        let granted = account.access;
-                                        let setup = data.google_setup;
-                                        rsx! {
-                                            GooglePartial { email: account.email, requested, granted, busy: busy(),
-                                                onkeep: move |_| action.call(Action::Confirm(ticket.clone(), granted)),
-                                                onagain: move |_| action.call(Action::Start(requested, setup)) }
-                                        }
-                                    }
-                                    GoogleSignIn::Ready { account, ticket, requested } if asked(requested, account.access) == access() => {
-                                        rsx! {
-                                            div { class: "pt-2 flex flex-col gap-2",
-                                                div { class: PAGE_META, "{summary(account.access)}" }
-                                                Button {
-                                                    label: format!("Connect {}", account.email),
-                                                    text: format!("Connect {}", account.email),
-                                                    class: "h-auto min-h-8 max-w-full py-1.5 [&>.tool-caption]:min-w-0 [&>.tool-caption]:whitespace-normal [&>.tool-caption]:break-all",
-                                                    variant: Variant::Primary,
-                                                    disabled: busy(),
-                                                    onclick: move |_| action.call(Action::Confirm(ticket.clone(), account.access)),
-                                                }
-                                            }
-                                        }
-                                    }
-                                    GoogleSignIn::Failed { message } => rsx! {
-                                        Banner { text: message, tone: Tone::Warn }
-                                    },
-                                    _ => rsx! {
-                                        div { class: PAGE_META, "Start sign-in again to use the selected permissions." }
-                                    },
-                                }
-                            }
-                            if let Some(current) = data.google.as_ref().filter(|_| !data.google_detached).map(|a| a.access) {
-                                div { class: PAGE_META, "Removing access applies at once. Adding access asks Google again." }
-                                if access() != current && access().any() && access().within(current) {
-                                    div { class: "flex",
-                                        Button {
-                                            id: "space-google-save-access",
-                                            label: "Save Google access",
-                                            text: "Save access",
-                                            variant: Variant::Primary,
-                                            disabled: busy(),
-                                            onclick: move |_| action.call(Action::Narrow(access())),
-                                        }
-                                    }
-                                }
-                            }
-                            div { class: "flex flex-wrap items-center gap-2",
-                                Button {
-                                    id: "space-google-start",
-                                    label:
-                                    if data.google.is_some() {
-                                        "Change Google access"
-                                    } else {
-                                        "Set up Google sign-in"
-                                    },
-                                    text: if data.google.is_some() { "Change access" } else { "Set up Google sign-in" },
-                                    variant: Variant::Default,
-                                    disabled: busy() || !access().any() || !(data.google_available || (data.google_setup == Some(GoogleSetup::NeedsWebClient) && !client_json.read().trim().is_empty()))
-                                        || data.google.as_ref().is_some_and(|a| !data.google_detached && access().within(a.access)),
-                                    onclick: move |_| action.call(Action::Start(access(), data.google_setup)),
-                                }
-                                if data.google.is_some() || data.google_detached {
-                                    Button {
-                                        label: "Disconnect Google",
-                                        text: "Disconnect",
-                                        variant: Variant::Ghost,
-                                        disabled: busy(),
-                                        onclick: move |_| action.call(Action::Disconnect),
-                                    }
-                                }
-                            }
-                        }
+                    GoogleCard { connections: data.clone(), space_id: space.id.clone(), gateway: ui.live, busy, notice,
+                        onchanged: move |_| status.restart(), onescape: move |_| onback.call(None) }
+                    // A gateway from before Microsoft 365 doesn't offer it.
+                    if let Some(microsoft) = MicrosoftAccess::status(&data) {
+                        AccountCard::<MicrosoftAccess> { status: microsoft, space_id: space.id.clone(), gateway: ui.live, busy, notice,
+                            onchanged: move |_| status.restart(), onescape: move |_| onback.call(None) }
                     }
                 },
             } }
@@ -607,7 +268,7 @@ mod tests {
         use margin_editor::testing::{open, render, text};
         let mut doc = open(VirtualDom::new(|| {
             let gateway = use_signal(|| Live::new(Endpoints::new("", "http://127.0.0.1:9", "")).ok());
-            rsx! { div { id: "pending-google", PendingGoogle { space: "family", gateway, reload: |_| {} } } }
+            rsx! { div { id: "pending-google", account::Pending::<GoogleAccess> { space: "family", gateway, reload: |_| {} } } }
         }));
         render(&mut doc);
         assert!(text(&doc, "pending-google").contains("Check sign-in"));
@@ -649,13 +310,14 @@ mod tests {
         render(&mut doc);
         tap(&mut doc, "space-edit-family");
         settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-choices"));
-        tap(&mut doc, "space-read-Drive");
+        tap(&mut doc, "space-google-read-Drive");
         tap(&mut doc, "space-google-start");
         settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-settings-notice"));
         render(&mut doc);
         assert!(text(&doc, "space-settings-notice").contains("Failed to deserialize"), "{}", text(&doc, "space-settings-notice"));
         let inside = |id: &str| doc.inner.borrow().query_selector(&format!("#space-settings-body #{id}")).unwrap().is_some();
         assert!(inside("space-google-choices") && !inside("space-settings-notice"), "the notice is pinned, out of what scrolls");
+        assert!(!has(&doc, "space-microsoft"), "a gateway from before Microsoft 365 doesn't offer it");
         tap(&mut doc, "space-settings-notice-dismiss");
         assert!(!has(&doc, "space-settings-notice"));
     }
@@ -708,7 +370,7 @@ mod tests {
         render(&mut doc);
         tap(&mut doc, "space-edit-family");
         settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-google-client"));
-        tap(&mut doc, "space-read-Drive");
+        tap(&mut doc, "space-google-read-Drive");
         tap(&mut doc, "space-google-client");
         commit_text(&mut doc, r#"{"web":{"client_id":"x","client_secret":"y","redirect_uris":["http://127.0.0.1/_osom/google/callback"]}}"#);
         // Scrolled to the bottom of the guide, where the JSON goes.
@@ -724,6 +386,74 @@ mod tests {
             (node.scroll_offset().y, f64::from(node.final_layout().scroll_height()))
         };
         assert!(offset <= end, "scrolled to {offset}, past the end of what is left ({end})");
+    }
+
+    /// A gateway that offers Microsoft 365 shows its card beside Google's.
+    /// The space's own app registration goes with the sign-in, which then
+    /// waits on Microsoft's page.
+    #[test]
+    fn microsoft_365_signs_in_with_the_spaces_own_app_registration() {
+        use crate::test_support::{serve, window_showing};
+        use margin_editor::testing::{attribute, commit_text, has, render, settle, tap};
+        use std::sync::Mutex;
+        use std::time::Duration;
+        let started = Arc::new(Mutex::new(None::<String>));
+        let server = serve({
+            let started = started.clone();
+            move |_, target, body| match target {
+                "/_osom/health" => ("200 OK", "ok".to_string()),
+                "/health" => ("200 OK", "{}".to_string()),
+                t if t.starts_with("/api/spaces/family/connections/microsoft/start") => {
+                    *started.lock().unwrap() = Some(body.to_string());
+                    ("200 OK", "{}".to_string())
+                }
+                t if t.starts_with("/api/spaces/family/connections") => {
+                    let sign_in = if started.lock().unwrap().is_some() {
+                        r#"{"stage":"waiting","url":"https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/authorize?x","access":{"mail":true}}"#
+                    } else {
+                        "null"
+                    };
+                    let microsoft = format!(r#"{{"setup":"needs_web_client","services":["mail","calendar"],"sign_in":{sign_in}}}"#);
+                    ("200 OK", format!(r#"{{"telegram":[],"choices":{{}},"google_available":true,"google_setup":"ready","google":null,"sign_in":null,"microsoft":{microsoft}}}"#))
+                }
+                t if t.starts_with("/api/spaces") => ("200 OK", r#"[{"id":"family","title":"Family","agent":"family","enabled":true}]"#.to_string()),
+                _ => ("200 OK", "{}".to_string()),
+            }
+        });
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        let family = vec![SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() }];
+        doc.vdom.in_scope(ScopeId::APP, || {
+            let mut ui = consume_context::<Ui>();
+            ui.start_sync.call(None);
+            ui.sync.set(hub::Status::default());
+            let zc = Arc::new(hub::ZeroClaw::new(&server.url, Some("tok".into())));
+            ui.live.set(Some(Live::of(Endpoints::new("", &server.url, ""), None, zc)));
+            ui.spaces.set(family.clone());
+            ui.spaces_modal.set(true);
+        });
+        render(&mut doc);
+        settle(&mut doc, Duration::from_secs(10), |doc| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.peek().is_empty()));
+        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(family));
+        render(&mut doc);
+        tap(&mut doc, "space-edit-family");
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-microsoft-client-id"));
+        assert!(has(&doc, "space-google") && has(&doc, "space-microsoft-guide"), "both cards, and Entra's guide");
+        tap(&mut doc, "space-microsoft-read-Mail");
+        let disabled = |doc: &dioxus_native::DioxusDocument| attribute(doc, "space-microsoft-start", "disabled").is_some();
+        assert!(disabled(&doc), "no app registration yet");
+        for (field, value) in [("space-microsoft-client-id", "app-id"), ("space-microsoft-tenant", "contoso.onmicrosoft.com"), ("space-microsoft-secret", "s3cret")] {
+            tap(&mut doc, field);
+            commit_text(&mut doc, value);
+        }
+        render(&mut doc);
+        assert!(!disabled(&doc), "all three fields are in");
+        tap(&mut doc, "space-microsoft-start");
+        settle(&mut doc, Duration::from_secs(10), |doc| has(doc, "space-microsoft-continue"));
+        let sent = started.lock().unwrap().clone().unwrap();
+        for wanted in [r#""access":{"mail":true}"#, "/_osom/microsoft/callback", r#"\"client_id\":\"app-id\""#, "contoso.onmicrosoft.com", "s3cret"] {
+            assert!(sent.contains(wanted), "{wanted} missing from {sent}");
+        }
+        assert!(!has(&doc, "space-microsoft-client-id"), "the form goes once the sign-in waits on Microsoft");
     }
 }
 

@@ -32,15 +32,7 @@ async fn shares_service_account(state: &AppState, device: &Token) -> bool {
 }
 
 fn email(value: &Value) -> Option<&str> {
-    let s = value.as_str()?.trim();
-    let (local, domain) = s.split_once('@')?;
-    (!local.is_empty()
-        && !domain.is_empty()
-        && !domain.contains('@')
-        && !s.starts_with('-')
-        && s.len() <= 254
-        && !s.chars().any(|c| c.is_control() || c.is_whitespace()))
-    .then_some(s)
+    value.as_str().and_then(super::email_address)
 }
 
 pub(super) async fn discover(
