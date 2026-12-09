@@ -1,3 +1,4 @@
+use super::band::Band;
 use super::{Field, Writing, report};
 use crate::platform::{text, text_inset};
 use crate::Icon;
@@ -45,7 +46,7 @@ impl Writing {
         let rect = doc.get_client_bounding_rect(id)?;
         let inset = text_inset(node, input, scale);
         let (x, y) = (rect.x + inset.0, rect.y + inset.1);
-        let (w, h) = doc.viewport().logical_size();
+        let w = doc.viewport().logical_size().0;
         let top_y = a.y0.min(b.y0);
         let bot_y = a.y1.max(b.y1);
         let line_x = if (a.y0 - b.y0).abs() < 1.0 {
@@ -55,18 +56,16 @@ impl Writing {
         } else {
             b.x0
         };
-        let bar_bottom = doc
-            .get_element_by_id("mode-bar")
-            .and_then(|n| doc.get_client_bounding_rect(n))
-            .map_or(0., |r| r.y + r.height);
-        let min_top = (bar_bottom + 6.).max(8.);
+        // The bar is 38 px tall, 8 px from the line it formats.
+        let band = Band::of(&doc, self.phone);
+        let min_top = band.top;
         let mut above = y + top_y / scale - 46.;
         let mut bottom = y + bot_y / scale;
-        if bottom < 0. || y + top_y / scale > f64::from(h) {
+        if !band.shows(y + top_y / scale, bottom) {
             return None;
         }
         // Avoid covering a preceding heading when selecting the top line of a body block.
-        if matches!(field, Field::Body(_)) && above < rect.y - 6. && bottom + 48. <= f64::from(h) {
+        if matches!(field, Field::Body(_)) && above < rect.y - 6. && bottom + 46. <= band.bottom {
             above = min_top - 1.;
         }
         if matches!(field, Field::Cell(..)) {
@@ -88,7 +87,7 @@ impl Writing {
                 .clamp(8., (f64::from(w) - bar_w - 8.).max(8.))
                 .round() as i32,
             (if above >= min_top { above } else { bottom + 8. })
-                .clamp(min_top, (f64::from(h) - 46.).max(min_top))
+                .clamp(min_top, (band.bottom - 38.).max(min_top))
                 .round() as i32,
         ])
     }

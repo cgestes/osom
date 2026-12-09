@@ -2817,40 +2817,159 @@ fn link_card_preview_copy_edit_remove_dismiss_and_anchor_jump() {
     );
 }
 
-/// On a phone the bar is at the top and the tools float at the bottom: a
-/// tapped link's card shows between the two, where a finger can open it.
-#[test]
-fn on_a_phone_a_tapped_links_card_shows_between_the_bars_and_opens_the_page() {
-    static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    const MD: &str = "# Trip\n\nThe plan is in [the route](trip/route.md) for now.\n\nMore to come.";
-    fn phone(props: NotebookWithProps) -> Element {
-        let open_page = use_callback(|path: String| OPENED.lock().unwrap().push(path));
+thread_local! {
+    /// The pages the notebook of `on_a_phone` opened, on this test's thread.
+    static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Lines of text for a page to scroll, a link at the start of lines 4, 8,
+/// 12 and 16: `[the route](trip/route.md)`, a page with an excerpt.
+const LONG_PAGE: &str = "# Trip\n\nLine 1.\nLine 2.\nLine 3.\n[the route](trip/route.md) 4.\nLine 5.\nLine 6.\nLine 7.\n[the route](trip/route.md) 8.\nLine 9.\nLine 10.\nLine 11.\n[the route](trip/route.md) 12.\nLine 13.\nLine 14.\nLine 15.\n[the route](trip/route.md) 16.\nLine 17.\nLine 18.\nLine 19.\nLine 20.";
+
+/// Where each link of `LONG_PAGE` starts, in its Markdown.
+fn long_page_links() -> Vec<usize> {
+    LONG_PAGE.match_indices("[the route]").map(|(i, _)| i).collect()
+}
+
+/// The page `trip/README.md` showing `md`, in the Rich view, on a phone's
+/// screen `size` big laid out as Osom lays it out; `trip/route.md` has a
+/// title and an excerpt. A link's card opens pages into `OPENED`.
+fn on_a_phone(md: &'static str, size: (u32, u32), read_only: bool) -> DioxusDocument {
+    let pages = ServerPages::default();
+    pages.0.lock().unwrap().insert("trip/route.md".into(), "# The route\n\nLeave at nine for the 10:12 train from the main station, then the bus to the lake. Lunch by the harbour, back by six.".into());
+    let source = PageSource { path: "trip/README.md".into(), files: std::sync::Arc::new(pages), etag: Some("1".into()), naming: None, named: None };
+    let config = dioxus_native::DocumentConfig {
+        font_ctx: Some(typefaces::fonts()),
+        viewport: Some(Viewport { window_size: size, ..Default::default() }),
+        ..Default::default()
+    };
+    let phone = move |props: NotebookWithProps| {
+        let open_page = use_callback(|path: String| OPENED.with(|o| o.borrow_mut().push(path)));
         let bar = HostBar { back: None, crumb: "Trip".into(), actions: vec![] };
         let host = Host { phone: true, bar: Some(bar), open_page: Some(open_page), ..Default::default() };
         // The screen Osom gives a page on a phone.
         rsx! { div { class: "flex flex-col h-screen [&_.notebook]:flex-auto",
-            {notebook_view(MD, NotebookOptions { store: Some(props.store), view: View::Rich, host, ..Default::default() })}
+            {notebook_view(md, NotebookOptions { store: Some(props.store), view: View::Rich, host, read_only, ..Default::default() })}
         } }
-    }
-    let source = PageSource { path: "trip/README.md".into(), files: std::sync::Arc::new(ServerPages::default()), etag: Some("1".into()), naming: None, named: None };
-    let config = dioxus_native::DocumentConfig {
-        font_ctx: Some(typefaces::fonts()),
-        viewport: Some(Viewport { window_size: (390, 844), ..Default::default() }),
-        ..Default::default()
     };
     let mut doc = DioxusDocument::new(VirtualDom::new_with_props(phone, NotebookWithProps { store: Store::new(OnServer(source)) }), config);
     doc.initial_build();
     render(&mut doc);
+    doc
+}
 
-    let (x, y) = glyph_position(&doc, "note-body", body_display(&doc, MD.find("the route").unwrap() + 3));
-    tap_at(&mut doc, "note-body", Some((x + 0.4, y)));
-    let [_, top, _, height] = bounds(&doc, "link-card");
-    let [_, bar_top, _, bar_height] = bounds(&doc, "doc-bar");
-    let [_, tools_top, _, _] = bounds(&doc, "mode-bar");
-    assert!(top >= bar_top + bar_height && top + height <= tools_top, "the card ({top}..{}) is between the bars ({}..{tools_top})", top + height, bar_top + bar_height);
+/// A finger's tap on the character at `at`, a byte of the note's Markdown.
+fn tap_on(doc: &mut DioxusDocument, at: usize) {
+    let (x, y) = glyph_position(doc, "note-body", body_display(doc, at));
+    tap_at(doc, "note-body", Some((x + 0.4, y)));
+}
 
+/// Where `name` is, top to bottom, with its left and right.
+fn extent(doc: &DioxusDocument, name: &str) -> (f64, f64, f64, f64) {
+    let [x, y, w, h] = bounds(doc, name);
+    (y, y + h, x, x + w)
+}
+
+/// `name` shows between the phone's bar and what floats at the bottom, and
+/// inside the screen `width` wide.
+#[track_caller]
+fn between_the_bars(doc: &DioxusDocument, name: &str, width: f64) {
+    let (top, bottom, left, right) = extent(doc, name);
+    let (_, bar, _, _) = extent(doc, "doc-bar");
+    let (floor, _, _, _) = extent(doc, "note-bottom");
+    assert!(top >= bar && bottom <= floor, "{name} ({top}..{bottom}) is between the bars ({bar}..{floor})");
+    assert!(left >= 0.0 && right <= width, "{name} ({left}..{right}) is inside the screen ({width} wide)");
+}
+
+/// A tap on a link at `at` shows its card, once the linked page is read.
+fn tap_link(doc: &mut DioxusDocument, at: usize) {
+    tap_on(doc, at + 4);
+    settle(doc, std::time::Duration::from_secs(2), |doc| has(doc, "link-card") && text(doc, "link-card").contains("Leave at nine"));
+    render(doc);
+    assert!(has(doc, "link-card"), "the link at {at} shows its card");
+}
+
+/// Scroll the phone's page by `dy`, down the page when positive, and place
+/// what floats over it again, as the window does on a scroll.
+fn scroll_page(doc: &mut DioxusDocument, dy: f64) {
+    let page = id(doc, "note-scroll");
+    doc.inner.borrow_mut().scroll_node_by(page, 0.0, -dy, |_| {});
+    render(doc);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Writing>().refresh_link_card());
+    render(doc);
+}
+
+/// On a phone the bar is at the top and the tools float at the bottom: a
+/// tapped link's card shows between the two, where a finger can open it.
+#[test]
+fn on_a_phone_a_tapped_links_card_shows_between_the_bars_and_opens_the_page() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 844), false);
+    tap_link(&mut doc, long_page_links()[0]);
+    between_the_bars(&doc, "link-card", 390.0);
     tap(&mut doc, "link-card-open");
-    assert_eq!(*OPENED.lock().unwrap(), ["trip/route.md"]);
+    assert_eq!(OPENED.with(|o| o.borrow().clone()), ["trip/route.md"]);
+}
+
+/// With the keyboard up, a card fits neither below nor above a link in the
+/// middle of the screen: it still stays between the bars. (The third link
+/// is under the tools.)
+#[test]
+fn on_a_phone_with_the_keyboard_up_a_links_card_stays_between_the_bars() {
+    for at in &long_page_links()[..2] {
+        let mut doc = on_a_phone(LONG_PAGE, (390, 460), false);
+        tap_link(&mut doc, *at);
+        between_the_bars(&doc, "link-card", 390.0);
+    }
+}
+
+/// A card goes while its link is under the phone's bar or its tools, and
+/// comes back with it.
+#[test]
+fn on_a_phone_a_links_card_goes_while_its_link_is_under_a_bar() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 508), false);
+    tap_link(&mut doc, long_page_links()[0]);
+    scroll_page(&mut doc, 180.0);
+    assert!(!has(&doc, "link-card"), "the link is under the bar");
+    scroll_page(&mut doc, -180.0);
+    between_the_bars(&doc, "link-card", 390.0);
+
+    scroll_page(&mut doc, 100.0);
+    tap_link(&mut doc, long_page_links()[3]);
+    scroll_page(&mut doc, -100.0);
+    assert!(!has(&doc, "link-card"), "the link is under the tools");
+}
+
+/// What the notebook has to say floats over the tools: a card leaves it in view.
+#[test]
+fn on_a_phone_a_links_card_leaves_the_notebooks_message_in_view() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 508), true);
+    tap_on(&mut doc, 2);
+    commit_text(&mut doc, "x");
+    tap_link(&mut doc, long_page_links()[0]);
+    assert_eq!(text(&doc, "note-message"), crate::notebook::READ_ONLY);
+    between_the_bars(&doc, "link-card", 390.0);
+}
+
+/// A screen narrower than the card narrows it.
+#[test]
+fn on_a_narrow_phone_a_links_card_fits_the_screen() {
+    let mut doc = on_a_phone(LONG_PAGE, (320, 568), false);
+    tap_link(&mut doc, long_page_links()[0]);
+    between_the_bars(&doc, "link-card", 320.0);
+}
+
+/// The format bar and the slash menu float over the page as the card does.
+#[test]
+fn on_a_phone_the_format_bar_and_the_slash_menu_show_between_the_bars() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 844), false);
+    let line = LONG_PAGE.find("Line 5").unwrap();
+    open_body_at(&mut doc, [line, line + 4]);
+    between_the_bars(&doc, "format-bar", 390.0);
+
+    let md = "# Trip\n\nLine 1.\n/\nLine 3.";
+    let mut doc = on_a_phone(md, (390, 460), false);
+    open_body_at(&mut doc, [md.find('/').unwrap() + 1; 2]);
+    between_the_bars(&doc, "slash-menu", 390.0);
 }
 
 #[test]

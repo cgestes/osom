@@ -1,4 +1,5 @@
 //! The Live notebook: the editor surface, its editing modules and the view that ties them together.
+pub(crate) mod band;
 pub(crate) mod commands;
 pub(crate) mod formatting;
 mod front_matter;
@@ -726,7 +727,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
         (
             rsx! { div { class: phone::TOP, phone::PhoneBar { writing, bar: bar.clone(), menu: host_menu, title: note_title() } } },
             rsx! {
-                div { class: phone::BOTTOM,
+                div { id: "note-bottom", class: phone::BOTTOM,
                     if !message.read().is_empty() { p { id: "note-message", role: "alert", class: phone::MESSAGE, "{message}" } }
                     nav { id: "mode-bar", class: phone::TOOLS, aria_label: "Editor tools",
                         if !read_only {
