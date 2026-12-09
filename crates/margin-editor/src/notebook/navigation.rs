@@ -77,8 +77,8 @@ impl Writing {
         let text_left = |f: Field| -> Option<f64> {
             let node = node(f)?;
             let input = node.element_data()?.text_input_data()?;
-            let scale = f64::from(input.editor.try_layout()?.scale());
-            Some(doc.get_client_bounding_rect(node.id)?.x + text_inset(node, input, scale).0)
+            input.editor.try_layout()?;
+            Some(doc.get_client_bounding_rect(node.id)?.x + text_inset(node, input).0)
         };
         let measured = text_left(field).unwrap_or(0.0) + caret.x0 / f64::from(layout.scale());
         let x = self.goal_x.peek().unwrap_or(measured);

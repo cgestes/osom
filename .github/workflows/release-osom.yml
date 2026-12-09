@@ -69,11 +69,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/dx
-          key: dx-0a7242a2a72b08975584bf8ecb05076a5ee0b9c7-${{ runner.os }}
+          key: dx-81bba01e1a9dbd8339259f05177fe1e3c9d5920d-${{ runner.os }}
 
       - name: Install dioxus-cli
         if: steps.dx-cache.outputs.cache-hit != 'true'
-        run: cargo install --git https://github.com/DioxusLabs/dioxus --rev 0a7242a2a72b08975584bf8ecb05076a5ee0b9c7 dioxus-cli --locked
+        run: cargo install --git https://github.com/DioxusLabs/dioxus --rev 81bba01e1a9dbd8339259f05177fe1e3c9d5920d dioxus-cli --locked
 
       - name: Bundle osom-web
         run: ./scripts/build-osom-web.sh

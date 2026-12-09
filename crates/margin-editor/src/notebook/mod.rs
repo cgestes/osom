@@ -121,7 +121,7 @@ pub(crate) fn restore_focus(root: &NodeHandle, mut request: FocusRequest) {
         .and_then(|n| n.element_data()?.text_input_data())
         .is_none()
     {
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
     }
     let Some(input) = doc
         .get_node(id)
@@ -514,7 +514,7 @@ pub fn notebook_view(initial: &str, options: NotebookOptions) -> Element {
             {
                 let mut doc = handle.doc_mut();
                 if let Some(id) = doc.get_focussed_node_id() {
-                    doc.resolve(0.0);
+                    doc.resolve_at_frame_time();
                     selection_model::scroll_caret(&mut doc, id);
                 }
             }

@@ -66,7 +66,7 @@ pub fn scroller_of(doc: &Document, id: NodeId) -> Option<NodeId> {
     use style::values::computed::Overflow;
     let mut at = doc.get_node(id)?.parent;
     while let Some(node) = at.and_then(|i| doc.get_node(i)) {
-        let scrolls = node.primary_styles().is_some_and(|s| matches!(s.clone_overflow_y(), Overflow::Auto | Overflow::Scroll));
+        let scrolls = node.primary_styles().is_some_and(|s| matches!(s.slow_clone_overflow_y(), Overflow::Auto | Overflow::Scroll));
         if node.parent.is_some() && scrolls && node.final_layout().scroll_height() > 0.0 {
             return Some(node.id);
         }
@@ -183,7 +183,7 @@ pub fn use_field_watch(root: Signal<Option<NodeHandle>>, mut on_event: impl FnMu
             let changed_size = std::mem::take(&mut resized);
             let did_wheel = std::mem::take(&mut wheeled);
             if changed_size {
-                handle.doc_mut().resolve(0.0);
+                handle.doc_mut().resolve_at_frame_time();
             }
             let current = FieldFrame::read(&mut handle.doc_mut(), &previous);
             current.report(&previous, changed_size, did_wheel, &mut on_event);

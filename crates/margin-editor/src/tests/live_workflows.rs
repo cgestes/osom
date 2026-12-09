@@ -38,7 +38,7 @@ impl Session {
             let scale = f64::from(layout.scale());
             let caret = parley::Cursor::from_byte_index(layout, byte, parley::Affinity::Downstream)
                 .geometry(layout, 0.);
-            let inset = crate::platform::text_inset(node, f, scale);
+            let inset = crate::platform::text_inset(node, f);
             let x = inset.0 + caret.x0 / scale + 0.1;
             let y = inset.1 + (caret.y0 + caret.y1) / (2. * scale);
             let b = dom.get_client_bounding_rect(i).unwrap();
@@ -68,7 +68,7 @@ impl Session {
             p
         };
         pointer.buttons = MouseEventButtons::None;
-        self.doc.handle_ui_event(UiEvent::PointerMove(pointer));
+        self.doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer)));
         render(&mut self.doc);
     }
 
@@ -84,7 +84,7 @@ impl Session {
         #[cfg(target_os = "macos")]
         if key == Key::Named(NamedKey::Backspace) && modifiers.is_empty() {
             self.doc
-                .handle_ui_event(UiEvent::AppleStandardKeybinding("deleteBackward:".into()));
+                .handle_ui_event(UiEvent::untimed(UiEventData::AppleStandardKeybinding("deleteBackward:".into())));
             render(&mut self.doc);
         }
         let text = match &key {
@@ -105,8 +105,8 @@ impl Session {
                 text: text.clone(),
             };
             self.doc.handle_ui_event(match state {
-                KeyState::Pressed => UiEvent::KeyDown(event),
-                KeyState::Released => UiEvent::KeyUp(event),
+                KeyState::Pressed => UiEvent::untimed(UiEventData::KeyDown(event)),
+                KeyState::Released => UiEvent::untimed(UiEventData::KeyUp(event)),
             });
             render(&mut self.doc);
         }
@@ -637,8 +637,7 @@ fn rectangular_selection_cycles_copies_clears_and_deletes_only_its_columns() {
             .expect("Shift-click selects cells")
             .1;
         assert_eq!(rect.count(), 4);
-        let clipboard = std::sync::Arc::new(TestClipboard::default());
-        s.doc.inner.borrow_mut().shell_provider = clipboard.clone();
+        let clipboard = TestClipboard::on(&s.doc);
         s.key(Key::Character("c".into()), Modifiers::META);
         assert_eq!(*clipboard.0.lock().unwrap(), "Café\t🌿\na|b\tc");
         s.capture("four-cells");
@@ -972,8 +971,10 @@ fn code_block_visual_showcase() {
         let cx = (list_r[0] + list_r[2] / 2.) as f32;
         let cy = (list_r[1] + list_r[3] / 2.) as f32;
         s.hover("code-lang-pick-tsx");
-        s.doc.handle_ui_event(UiEvent::Wheel(blitz_traits::events::BlitzWheelEvent {
+        s.doc.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(blitz_traits::events::BlitzWheelEvent {
             delta: blitz_traits::events::BlitzWheelDelta::Pixels(-80.0, -140.0),
+            phase: Default::default(),
+            source: Default::default(),
             coords: blitz_traits::events::PointerCoords {
                 page_x: cx,
                 page_y: cy,
@@ -985,7 +986,7 @@ fn code_block_visual_showcase() {
             buttons: MouseEventButtons::None,
             mods: Modifiers::empty(),
             element: Default::default(),
-        }));
+        })));
         render(&mut s.doc);
         let (scroll_after_wheel, vp_scroll) = {
             let dom = s.doc.inner.borrow();

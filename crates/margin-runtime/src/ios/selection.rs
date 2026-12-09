@@ -36,7 +36,7 @@ impl<'a> TextBlock<'a> {
             Target::Field(_) => {
                 let text = el.text_input_data()?;
                 let layout = text.editor.try_layout()?;
-                let inset = text_inset(node, text, f64::from(layout.scale()));
+                let inset = text_inset(node, text);
                 (layout, inset, Some(*text.editor.raw_selection()))
             }
             Target::Passage(_) => {

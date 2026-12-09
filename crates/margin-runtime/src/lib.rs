@@ -1,7 +1,8 @@
 //! What an app runs around its interface: the window it opens (`launch`),
 //! blocking work and agent turns off the UI thread (`worker`), the restart
 //! into a newer build (`restart`), where a native text field draws its
-//! text (`field`), the links the system opens the app with (`opened`),
+//! text (`field`), the clipboard's text at a paste (`clipboard`), the links
+//! the system opens the app with (`opened`),
 //! whether the window is a phone's (`form`), what a phone's hand feels
 //! (`haptic`), the browser's own back (`back`), and the links the app
 //! opens in a browser (`open_url`).
@@ -22,6 +23,7 @@ mod ios_keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod restart;
 pub mod back;
+pub mod clipboard;
 pub mod form;
 #[cfg(target_arch = "wasm32")]
 mod media;

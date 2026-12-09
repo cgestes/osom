@@ -277,7 +277,7 @@ impl Writing {
         let rect = doc.get_client_bounding_rect(id)?;
         let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
         let scale = f64::from(layout.scale());
-        let inset = text_inset(node, input, scale);
+        let inset = text_inset(node, input);
         let vw = doc.viewport().logical_size().0;
         let band = Band::of(&doc, self.phone);
         let menu_w = 216.0_f64;

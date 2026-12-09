@@ -352,14 +352,14 @@ mod tests {
 
     #[test]
     fn a_phones_send_button_waits_for_something_to_send() {
-        use blitz_traits::events::{BlitzImeEvent, UiEvent};
+        use blitz_traits::events::{BlitzImeEvent, UiEvent, UiEventData};
         fn app() -> Element {
             rsx! { Composer { placeholder: "Ask", onsend: |_| {}, touch: true, field_id: "ask".to_string(), send_id: "send".to_string() } }
         }
         let settle = |doc: &mut DioxusDocument| {
             for _ in 0..4 {
                 doc.poll(None);
-                doc.inner.borrow_mut().resolve(0.0);
+                doc.inner.borrow_mut().resolve_at_frame_time();
             }
         };
         let mut doc = DioxusDocument::new(VirtualDom::new(app), Default::default());
@@ -372,7 +372,7 @@ mod tests {
         assert!(disabled(&doc), "nothing typed, nothing to send");
         let field = doc.inner.borrow().get_element_by_id("ask").unwrap();
         doc.inner.borrow_mut().set_focus_to(field);
-        doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit("hi".into())));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Commit("hi".into()))));
         settle(&mut doc);
         assert!(!disabled(&doc), "a draft can be sent");
     }
@@ -386,7 +386,7 @@ mod tests {
         let mut doc = DioxusDocument::new(VirtualDom::new(app), Default::default());
         doc.initial_build();
         doc.poll(None);
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
         let dom = doc.inner.borrow();
         let input = dom.get_node(dom.get_element_by_id("token").unwrap()).unwrap();
         assert_eq!(input.attr("type".into()), Some("password"));

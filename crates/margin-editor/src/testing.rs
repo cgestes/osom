@@ -2,7 +2,7 @@
 //! select, type and read fields. The editor's own tests use it, and so do the
 //! tests of the apps that embed the editor.
 use blitz_dom::Document;
-use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent};
+use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent, UiEventData};
 use blitz_traits::shell::Viewport;
 use dioxus_native::prelude::*;
 use dioxus_native::{DioxusDocument, NodeId};
@@ -27,7 +27,7 @@ pub fn open(dom: VirtualDom) -> DioxusDocument {
 pub fn render(doc: &mut DioxusDocument) {
     for _ in 0..8 {
         let changed = doc.poll(None);
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
         if !changed {
             return;
         }
@@ -56,7 +56,7 @@ pub fn click_with(
     point: Option<(f32, f32)>,
     modifiers: Modifiers,
 ) {
-    press_with(doc, name, point, modifiers, BlitzPointerId::Mouse);
+    press_with(doc, name, point, modifiers, BlitzPointerId::MOUSE);
 }
 
 /// A finger's tap on the middle of the element with id `name`.
@@ -67,7 +67,7 @@ pub fn tap(doc: &mut DioxusDocument, name: &str) {
 /// A finger's tap at `point` inside the element with id `name` (its middle
 /// when `None`).
 pub fn tap_at(doc: &mut DioxusDocument, name: &str, point: Option<(f32, f32)>) {
-    press_with(doc, name, point, Modifiers::empty(), BlitzPointerId::Finger(1));
+    press_with(doc, name, point, Modifiers::empty(), BlitzPointerId::finger(1));
 }
 
 fn press_with(
@@ -79,7 +79,7 @@ fn press_with(
 ) {
     // Lay out first: an element that appeared while `settle` polled has no
     // box yet, and the press would land wherever the stale layout says.
-    doc.inner.borrow_mut().resolve(0.0);
+    doc.inner.borrow_mut().resolve_at_frame_time();
     let element = id(doc, name);
     let mut pointer = doc
         .inner
@@ -107,13 +107,13 @@ fn press_with(
         pointer.coords.screen_y = y;
     };
     aim(doc, &mut pointer);
-    doc.handle_ui_event(UiEvent::PointerMove(pointer.clone()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer.clone())));
     render(doc);
     aim(doc, &mut pointer);
     pointer.buttons = MouseEventButtons::Primary;
-    doc.handle_ui_event(UiEvent::PointerDown(pointer.clone()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer.clone())));
     pointer.buttons = MouseEventButtons::None;
-    doc.handle_ui_event(UiEvent::PointerUp(pointer));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer)));
     render(doc);
 }
 
@@ -159,8 +159,8 @@ pub fn send_key(doc: &mut DioxusDocument, key: Key, state: KeyState, repeat: boo
         text,
     };
     doc.handle_ui_event(match state {
-        KeyState::Pressed => UiEvent::KeyDown(event),
-        KeyState::Released => UiEvent::KeyUp(event),
+        KeyState::Pressed => UiEvent::untimed(UiEventData::KeyDown(event)),
+        KeyState::Released => UiEvent::untimed(UiEventData::KeyUp(event)),
     });
     render(doc);
 }
@@ -172,7 +172,7 @@ pub fn press(doc: &mut DioxusDocument, key: Key, repeat: bool) {
 pub fn backspace_text(doc: &mut DioxusDocument) {
     #[cfg(target_os = "macos")]
     {
-        doc.handle_ui_event(UiEvent::AppleStandardKeybinding("deleteBackward:".into()));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::AppleStandardKeybinding("deleteBackward:".into())));
         render(doc);
     }
     press(doc, Key::Named(NamedKey::Backspace), false);
@@ -193,7 +193,7 @@ pub fn field(doc: &DioxusDocument, id: NodeId) -> String {
 }
 
 pub fn commit_text(doc: &mut DioxusDocument, text: &str) {
-    doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit(text.into())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Commit(text.into()))));
     render(doc);
 }
 

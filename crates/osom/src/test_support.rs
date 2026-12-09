@@ -154,8 +154,8 @@ pub(crate) fn live_space(dir: &std::path::Path, url: &str, id: &str) -> Live {
 /// sent to what has the focus.
 pub(crate) fn key_down(doc: &mut DioxusDocument, key: &str, code: Code, modifiers: Modifiers) {
     use blitz_dom::Document;
-    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-    doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
         key: Key::Character(key.into()),
         modifiers,
         code,
@@ -164,7 +164,7 @@ pub(crate) fn key_down(doc: &mut DioxusDocument, key: &str, code: Code, modifier
         is_composing: false,
         state: KeyState::Pressed,
         text: None,
-    }));
+    })));
     render(doc);
 }
 

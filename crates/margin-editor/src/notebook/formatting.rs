@@ -44,7 +44,7 @@ impl Writing {
         let b = cursor(head);
         let scale = f64::from(layout.scale());
         let rect = doc.get_client_bounding_rect(id)?;
-        let inset = text_inset(node, input, scale);
+        let inset = text_inset(node, input);
         let (x, y) = (rect.x + inset.0, rect.y + inset.1);
         let w = doc.viewport().logical_size().0;
         let top_y = a.y0.min(b.y0);

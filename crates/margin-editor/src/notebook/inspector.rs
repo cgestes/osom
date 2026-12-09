@@ -61,7 +61,7 @@ pub(crate) fn snapshot(writing: Writing) -> State {
         if let Some(layout) = input.editor.try_layout() {
             let scale = f64::from(layout.scale());
             let c = selected.focus().geometry(layout, 1.5);
-            let inset = text_inset(node, input, scale);
+            let inset = text_inset(node, input);
             state.caret_rect = Some([
                 b.x + inset.0 + c.x0 / scale,
                 b.y + inset.1 + c.y0 / scale,

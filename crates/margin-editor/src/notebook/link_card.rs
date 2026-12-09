@@ -237,7 +237,7 @@ impl Writing {
             proj.source_to_display(span_end_src).min(raw_len),
             proj.source_to_display(b).min(raw_len),
         );
-        let inset = text_inset(node, input, scale);
+        let inset = text_inset(node, input);
         let (x, y, max_h) = place_card_in_paper(&doc, paper_rect, (rect.x + inset.0, rect.y + inset.1), scale, bounds, &link, self.phone)?;
 
         Some(LinkCardState { field, link, x, y, max_h })
@@ -607,7 +607,7 @@ pub(super) fn LinkCard(writing: Writing) -> Element {
         {
             {
                 let mut doc = handle.doc_mut();
-                doc.resolve(0.0);
+                doc.resolve_at_frame_time();
                 if let Some(id) = doc.get_element_by_id("link-edit-label") {
                     doc.set_focus_to(id);
                 }
@@ -622,7 +622,7 @@ pub(super) fn LinkCard(writing: Writing) -> Element {
         if (writing.links.card)().is_some()
             && let Some(handle) = writing.root.peek().as_ref()
         {
-            handle.doc_mut().resolve(0.0);
+            handle.doc_mut().resolve_at_frame_time();
             writing.refresh_link_card();
         }
     });

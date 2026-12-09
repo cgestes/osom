@@ -116,7 +116,7 @@ pub(crate) fn measure_trigger(trigger: &DomHandle) -> Option<(Rect, (f64, f64))>
 /// the browser's measure of the window.
 #[cfg(not(target_arch = "wasm32"))]
 fn arrange(anchor: DomHandle, own: DomHandle, _screen: Option<DomHandle>, width: f64, align: Align, mut placement: Signal<Option<Placement>>) {
-    own.doc_mut().resolve(0.0);
+    own.doc_mut().resolve_at_frame_time();
     let Some((trigger, viewport)) = measure_trigger(&anchor) else { return };
     let Some(natural) = own.doc().get_client_bounding_rect(own.node_id()) else { return };
     placement.set(Some(place(trigger, (width, natural.height), viewport, align, GAP)));
@@ -294,7 +294,7 @@ mod rendered {
     use super::*;
     use crate::Button;
     use blitz_dom::Document;
-    use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent};
+    use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButtons, UiEvent, UiEventData};
     use blitz_traits::shell::Viewport;
     use dioxus_native::{DioxusDocument, DocumentConfig};
 
@@ -345,7 +345,7 @@ mod rendered {
     fn render(doc: &mut DioxusDocument) {
         for _ in 0..8 {
             let changed = doc.poll(None);
-            doc.inner.borrow_mut().resolve(0.0);
+            doc.inner.borrow_mut().resolve_at_frame_time();
             if !changed {
                 return;
             }
@@ -365,7 +365,7 @@ mod rendered {
         let [x, y, w, h] = bounds(doc, id).unwrap_or_else(|| panic!("no {id}"));
         let element = doc.inner.borrow().get_element_by_id(id).unwrap();
         let mut pointer = doc.inner.borrow().get_node(element).unwrap().synthetic_click_event_data(Modifiers::empty());
-        pointer.id = BlitzPointerId::Finger(1);
+        pointer.id = BlitzPointerId::finger(1);
         let at = |pointer: &mut BlitzPointerEvent, (cx, cy): (f32, f32)| {
             (pointer.coords.client_x, pointer.coords.client_y) = (cx, cy);
             (pointer.coords.page_x, pointer.coords.page_y) = (cx, cy);
@@ -373,18 +373,18 @@ mod rendered {
         };
         let (cx, cy) = ((x + w / 2.0) as f32, (y + h / 2.0) as f32);
         at(&mut pointer, (cx, cy));
-        doc.handle_ui_event(UiEvent::PointerMove(pointer.clone()));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer.clone())));
         pointer.buttons = MouseEventButtons::Primary;
-        doc.handle_ui_event(UiEvent::PointerDown(pointer.clone()));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer.clone())));
         at(&mut pointer, (cx + 1.0, cy + 1.0));
-        doc.handle_ui_event(UiEvent::PointerMove(pointer.clone()));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer.clone())));
         pointer.buttons = MouseEventButtons::None;
-        doc.handle_ui_event(UiEvent::PointerUp(pointer));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer)));
         render(doc);
     }
 
     fn press(doc: &mut DioxusDocument, key: Key) {
-        doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key,
             code: Code::Unidentified,
             modifiers: Modifiers::empty(),
@@ -393,7 +393,7 @@ mod rendered {
             is_composing: false,
             state: KeyState::Pressed,
             text: None,
-        }));
+        })));
         render(doc);
     }
 

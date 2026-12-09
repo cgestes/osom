@@ -25,7 +25,7 @@ exclude = ["vendor"]
 resolver = "3"
 
 [workspace.dependencies]
-dioxus-native = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", default-features = false, features = ["prelude", "system-fonts", "woff", "svg", "accessibility", "clipboard", "hot-reload"] }
+dioxus-native = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "81bba01e1a9dbd8339259f05177fe1e3c9d5920d", default-features = false, features = ["prelude", "system-fonts", "woff", "svg", "accessibility", "hot-reload"] }
 
 # Dependencies run optimized (layout, text shaping and Loro are slow at -O0)
 # and carry line tables only: backtraces keep file and line, builds and links
@@ -48,7 +48,7 @@ strip = true
 inherits = "release"
 strip = false
 
-# blitz-dom 0.3.0-beta.4 with the fixes Dioxus's pinned release lacks:
+# blitz-dom 0.3.0-beta.7 with the fixes Dioxus's pinned release lacks:
 # vendor/blitz-dom/PATCHED.md.
 [patch.crates-io]
 blitz-dom = { path = "vendor/blitz-dom" }

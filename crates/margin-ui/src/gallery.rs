@@ -492,7 +492,7 @@ mod tests {
         doc.initial_build();
         for _ in 0..6 {
             doc.poll(None);
-            doc.inner.borrow_mut().resolve(0.0);
+            doc.inner.borrow_mut().resolve_at_frame_time();
         }
         let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/<name> sits two levels below the workspace").join("target");
         crate::testing::write_png(&doc, target.join(filename));

@@ -5,16 +5,19 @@ use margin_editor::testing::{has, render, text};
 
 /// A finger's tap on `name` once the screen has slid in, as on a phone,
 /// where a screen pushed a moment before has stopped moving. The tests
-/// render at time 0, where a pushed screen would stay mid-slide.
+/// render without moving the clock, where a pushed screen would stay
+/// mid-slide.
 fn tap(doc: &mut DioxusDocument, name: &str) {
     settle_slide(doc);
     margin_editor::testing::tap(doc, name);
     settle_slide(doc);
 }
 
-/// Let a screen's slide (0.24 s) finish.
+/// Let a screen's slide (0.24 s) finish: the next frame is 10 s later.
 fn settle_slide(doc: &mut DioxusDocument) {
-    doc.inner.borrow_mut().resolve(10.0);
+    let mut dom = doc.inner.borrow_mut();
+    let later = dom.frame_time() + std::time::Duration::from_secs(10);
+    dom.resolve_frame(later);
 }
 
 /// A space with a little of everything.
@@ -326,7 +329,7 @@ fn finger(doc: &DioxusDocument, x: f32, y: f32, buttons: blitz_traits::events::M
     let dom = doc.inner.borrow();
     let id = dom.get_element_by_id("osom-phone").unwrap();
     let mut p = dom.get_node(id).unwrap().synthetic_click_event_data(Modifiers::empty());
-    p.id = blitz_traits::events::BlitzPointerId::Finger(1);
+    p.id = blitz_traits::events::BlitzPointerId::finger(1);
     p.buttons = buttons;
     (p.coords.page_x, p.coords.client_x, p.coords.screen_x) = (x, x, x);
     (p.coords.page_y, p.coords.client_y, p.coords.screen_y) = (y, y, y);
@@ -336,13 +339,13 @@ fn finger(doc: &DioxusDocument, x: f32, y: f32, buttons: blitz_traits::events::M
 /// A finger put down at `from`, moved through `to`, and lifted there.
 fn drag(doc: &mut DioxusDocument, from: (f32, f32), to: (f32, f32)) {
     use blitz_dom::Document;
-    use blitz_traits::events::{MouseEventButtons, UiEvent};
-    doc.handle_ui_event(UiEvent::PointerMove(finger(doc, from.0, from.1, MouseEventButtons::None)));
-    doc.handle_ui_event(UiEvent::PointerDown(finger(doc, from.0, from.1, MouseEventButtons::Primary)));
+    use blitz_traits::events::{MouseEventButtons, UiEvent, UiEventData};
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger(doc, from.0, from.1, MouseEventButtons::None))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(finger(doc, from.0, from.1, MouseEventButtons::Primary))));
     let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
-    doc.handle_ui_event(UiEvent::PointerMove(finger(doc, mid.0, mid.1, MouseEventButtons::Primary)));
-    doc.handle_ui_event(UiEvent::PointerMove(finger(doc, to.0, to.1, MouseEventButtons::Primary)));
-    doc.handle_ui_event(UiEvent::PointerUp(finger(doc, to.0, to.1, MouseEventButtons::None)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger(doc, mid.0, mid.1, MouseEventButtons::Primary))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger(doc, to.0, to.1, MouseEventButtons::Primary))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(finger(doc, to.0, to.1, MouseEventButtons::None))));
     render(doc);
 }
 
@@ -358,12 +361,12 @@ fn a_swipe_from_the_left_edge_goes_back() {
 #[test]
 fn a_screen_scrolled_past_its_title_shows_it_in_the_bar() {
     use blitz_dom::Document;
-    use blitz_traits::events::{BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons, UiEvent};
+    use blitz_traits::events::{BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons, UiEvent, UiEventData};
     let mut doc = phone((390, 500), 1.0);
     assert!(!text(&doc, "phone-nav").contains("Today"), "the large title says it");
     let at = finger(&doc, 200.0, 300.0, MouseEventButtons::None);
-    doc.handle_ui_event(UiEvent::PointerMove(at.clone()));
-    doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, -160.0), coords: at.coords, buttons: MouseEventButtons::None, mods: Modifiers::empty(), element: at.element }));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(at.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, -160.0), phase: Default::default(), source: Default::default(), coords: at.coords, buttons: MouseEventButtons::None, mods: Modifiers::empty(), element: at.element })));
     render(&mut doc);
     assert!(text(&doc, "phone-nav").contains("Today"), "scrolled away, the bar says it");
 }
@@ -744,7 +747,7 @@ fn a_code_blocks_tools_hang_under_it_on_a_phone_clear_of_its_code() {
     let start = md.find("```").unwrap();
     // The block's box is measured once the page is laid out.
     settle(&mut doc, Duration::from_secs(2), |doc| has(doc, &format!("code-copy-{start}")));
-    doc.inner.borrow_mut().resolve(0.0);
+    doc.inner.borrow_mut().resolve_at_frame_time();
     let [_, top, _, height] = bounds(&doc, &format!("code-block-{start}"));
     let [_, copy_top, _, _] = bounds(&doc, &format!("code-copy-{start}"));
     assert!(copy_top >= top + height, "the copy button is under the block: {copy_top} < {}", top + height);
@@ -1151,7 +1154,7 @@ fn tapping_anywhere_on_a_phone_never_panics() {
                 }
             };
             eprintln!("seed {seed} step {step}: {what}");
-            doc.inner.borrow_mut().resolve(10.0);
+            settle_slide(&mut doc);
             render(&mut doc);
         }
     }

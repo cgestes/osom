@@ -23,7 +23,7 @@ The relay, pairing your devices, keys and recovery: [margin-vault](../margin-vau
 On iPhone the notebook is the Dioxus Native app. Install the Dioxus CLI from the commit `dioxus-native` is pinned to, then boot a simulator and serve the `margin` binary. (Osom's scripts build that `dx` themselves: [`scripts/lib/dx.sh`](../../scripts/lib/dx.sh).)
 
 ```sh
-cargo install --git https://github.com/DioxusLabs/dioxus --rev 0a7242a2a72b08975584bf8ecb05076a5ee0b9c7 dioxus-cli --locked
+cargo install --git https://github.com/DioxusLabs/dioxus --rev 81bba01e1a9dbd8339259f05177fe1e3c9d5920d dioxus-cli --locked
 dx serve --ios --renderer native --package margin
 ```
 

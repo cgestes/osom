@@ -635,7 +635,7 @@ pub fn Heading(writing: Writing, field: Field) -> Element {
             textarea { id, readonly: writing.read_only, class: "note-title h{level}", class: if !main { "section-title" },
                 aria_label: label, placeholder: if main { "Untitled" } else { "" }, value: "{title}", style,
                 onmounted: move |e| {
-                    if let Some(handle) = crate::platform::mounted(&e) { handle.doc_mut().resolve(0.0); }
+                    if let Some(handle) = crate::platform::mounted(&e) { handle.doc_mut().resolve_at_frame_time(); }
                     mounted_field(e, field, writing.focus);
                     writing.refresh_boxes();
                     writing.refresh_link_card();
@@ -742,7 +742,7 @@ pub fn Prose(writing: Writing, index: usize, segmented: bool) -> Element {
                     id: field.id(), readonly: writing.read_only, class: "body-editor", aria_label: "Edit note body", value: "{body}", style,
                     aria_describedby: (writing.marker)().map(|_| "marker-hint"),
                     onmounted: move |e| {
-                        if let Some(handle) = crate::platform::mounted(&e) { handle.doc_mut().resolve(0.0); }
+                        if let Some(handle) = crate::platform::mounted(&e) { handle.doc_mut().resolve_at_frame_time(); }
                         mounted_field(e, field, writing.focus);
                         writing.refresh_boxes();
                         writing.refresh_link_card();

@@ -162,7 +162,7 @@ impl Writing {
         let text = node.element_data()?.text_input_data()?;
         let layout = text.editor.try_layout()?;
         let scale = f64::from(layout.scale());
-        let inset = text_inset(node, text, scale);
+        let inset = text_inset(node, text);
         let (left, top) = (b.x + inset.0, b.y + inset.1);
         let offset = text::Cursor::from_point(
             layout,

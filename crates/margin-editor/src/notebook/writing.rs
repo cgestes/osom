@@ -200,7 +200,7 @@ impl Writing {
     pub fn resolve_dom(self, handle: &NodeHandle) {
         if *self.dom_dirty.peek() {
             *self.dom_dirty.write_unchecked() = false;
-            handle.doc_mut().resolve(0.0);
+            handle.doc_mut().resolve_at_frame_time();
         }
     }
 
@@ -305,7 +305,7 @@ impl Writing {
         let layout = input.editor.try_layout()?;
         let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
         let scale = layout.scale();
-        let (inset_x, inset_y) = text_inset(node, input, f64::from(scale));
+        let (inset_x, inset_y) = text_inset(node, input);
         let left = (inset_x as f32 + caret.x0 as f32 / scale + 18.0).round();
         let line_h = ((caret.y1 - caret.y0) as f32 / scale).max(24.0);
         let top = (inset_y as f32 + caret.y0 as f32 / scale + (line_h - 24.0) / 2.0).round();
