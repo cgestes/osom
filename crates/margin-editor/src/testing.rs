@@ -61,7 +61,13 @@ pub fn click_with(
 
 /// A finger's tap on the middle of the element with id `name`.
 pub fn tap(doc: &mut DioxusDocument, name: &str) {
-    press_with(doc, name, None, Modifiers::empty(), BlitzPointerId::Finger(1));
+    tap_at(doc, name, None);
+}
+
+/// A finger's tap at `point` inside the element with id `name` (its middle
+/// when `None`).
+pub fn tap_at(doc: &mut DioxusDocument, name: &str, point: Option<(f32, f32)>) {
+    press_with(doc, name, point, Modifiers::empty(), BlitzPointerId::Finger(1));
 }
 
 fn press_with(

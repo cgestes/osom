@@ -2817,6 +2817,42 @@ fn link_card_preview_copy_edit_remove_dismiss_and_anchor_jump() {
     );
 }
 
+/// On a phone the bar is at the top and the tools float at the bottom: a
+/// tapped link's card shows between the two, where a finger can open it.
+#[test]
+fn on_a_phone_a_tapped_links_card_shows_between_the_bars_and_opens_the_page() {
+    static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    const MD: &str = "# Trip\n\nThe plan is in [the route](trip/route.md) for now.\n\nMore to come.";
+    fn phone(props: NotebookWithProps) -> Element {
+        let open_page = use_callback(|path: String| OPENED.lock().unwrap().push(path));
+        let bar = HostBar { back: None, crumb: "Trip".into(), actions: vec![] };
+        let host = Host { phone: true, bar: Some(bar), open_page: Some(open_page), ..Default::default() };
+        // The screen Osom gives a page on a phone.
+        rsx! { div { class: "flex flex-col h-screen [&_.notebook]:flex-auto",
+            {notebook_view(MD, NotebookOptions { store: Some(props.store), view: View::Rich, host, ..Default::default() })}
+        } }
+    }
+    let source = PageSource { path: "trip/README.md".into(), files: std::sync::Arc::new(ServerPages::default()), etag: Some("1".into()), naming: None, named: None };
+    let config = dioxus_native::DocumentConfig {
+        font_ctx: Some(typefaces::fonts()),
+        viewport: Some(Viewport { window_size: (390, 844), ..Default::default() }),
+        ..Default::default()
+    };
+    let mut doc = DioxusDocument::new(VirtualDom::new_with_props(phone, NotebookWithProps { store: Store::new(OnServer(source)) }), config);
+    doc.initial_build();
+    render(&mut doc);
+
+    let (x, y) = glyph_position(&doc, "note-body", body_display(&doc, MD.find("the route").unwrap() + 3));
+    tap_at(&mut doc, "note-body", Some((x + 0.4, y)));
+    let [_, top, _, height] = bounds(&doc, "link-card");
+    let [_, bar_top, _, bar_height] = bounds(&doc, "doc-bar");
+    let [_, tools_top, _, _] = bounds(&doc, "mode-bar");
+    assert!(top >= bar_top + bar_height && top + height <= tools_top, "the card ({top}..{}) is between the bars ({}..{tools_top})", top + height, bar_top + bar_height);
+
+    tap(&mut doc, "link-card-open");
+    assert_eq!(*OPENED.lock().unwrap(), ["trip/route.md"]);
+}
+
 #[test]
 fn enter_continues_and_exits_blockquotes_in_live_rich_and_source() {
     let mut doc = editor();

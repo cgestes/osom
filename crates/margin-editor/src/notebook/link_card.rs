@@ -94,14 +94,18 @@ fn link_fragment_bounds(
     }
 }
 
+/// Where the card of a link fits: left and top in `paper`, below the bar at
+/// the top of the window and above the window's bottom. On a phone the bar
+/// at the top is its own (`doc-bar`) and the tools (`mode-bar`) float at the
+/// bottom, above the keyboard: the card stays between the two.
 fn place_card_in_paper(
     doc: &crate::platform::Document,
     paper_rect: crate::platform::BoundingRect,
-    origin_x: f64,
-    origin_y: f64,
+    (origin_x, origin_y): (f64, f64),
     scale: f64,
     bounds: LinkBounds,
     link: &ParsedLink,
+    phone: bool,
 ) -> Option<(f32, f32)> {
     let link_top = origin_y + bounds.top / scale;
     let link_bottom = origin_y + bounds.bottom / scale;
@@ -109,10 +113,13 @@ fn place_card_in_paper(
     if link_bottom < 0.0 || link_top > f64::from(vh) {
         return None;
     }
-    let bar_bottom = doc
-        .get_element_by_id("mode-bar")
-        .and_then(|n| doc.get_client_bounding_rect(n))
-        .map_or(36.0, |r| r.y + r.height);
+    let rect = |id: &str| doc.get_element_by_id(id).and_then(|n| doc.get_client_bounding_rect(n));
+    let (top_bar, max_bottom) = if phone {
+        (rect("doc-bar"), rect("mode-bar").map_or(f64::from(vh) - 8.0, |r| r.y - 6.0))
+    } else {
+        (rect("mode-bar"), f64::from(vh) - 8.0)
+    };
+    let bar_bottom = top_bar.map_or(36.0, |r| r.y + r.height);
     let min_top = (bar_bottom + 6.0).max(42.0);
     let card_h = doc
         .get_element_by_id("link-card")
@@ -129,7 +136,7 @@ fn place_card_in_paper(
     let gap = 4.0;
     let below_y = link_bottom + gap;
     let above_y = link_top - card_h - gap;
-    let place_below = below_y + card_h <= f64::from(vh) - 8.0 || above_y < min_top;
+    let place_below = below_y + card_h <= max_bottom || above_y < min_top;
     let anchor_x = if place_below {
         bounds.last_x
     } else {
@@ -138,7 +145,7 @@ fn place_card_in_paper(
     let client_x = (origin_x + anchor_x / scale)
         .clamp(8.0, (f64::from(vw) - CARD_WIDTH - 8.0).max(8.0));
     let client_y = if place_below {
-        below_y.clamp(min_top, (f64::from(vh) - card_h.min(120.0) - 8.0).max(min_top))
+        below_y.clamp(min_top, (max_bottom - card_h.min(120.0)).max(min_top))
     } else {
         above_y.max(min_top)
     };
@@ -244,7 +251,7 @@ impl Writing {
             proj.source_to_display(b).min(raw_len),
         );
         let inset = text_inset(node, input, scale);
-        let (x, y) = place_card_in_paper(&doc, paper_rect, rect.x + inset.0, rect.y + inset.1, scale, bounds, &link)?;
+        let (x, y) = place_card_in_paper(&doc, paper_rect, (rect.x + inset.0, rect.y + inset.1), scale, bounds, &link, self.phone)?;
 
         Some(LinkCardState { field, link, x, y })
     }
