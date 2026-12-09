@@ -32,6 +32,9 @@
 # Our ZeroClaw plugins, in the checkout's plugins/ (slack-home), are built
 # for wasm32-wasip2 and installed, or updated with their settings kept.
 #
+# This checkout's skills (skills/osom-space) are installed into ZeroClaw's
+# `osom` skill bundle, replacing a copy that differs (scripts/lib/osom-skills.sh).
+#
 # osom-server starts this ZeroClaw only when none answers at its
 # `[zeroclaw] url`, so stop a ZeroClaw that already runs (a systemd unit, a
 # terminal) first. Ctrl-C stops both.
@@ -262,6 +265,9 @@ for dir in "$SRC"/plugins/*/; do
     "$BIN" plugin install "$dir"
   fi
 done
+
+source "$ROOT/scripts/lib/osom-skills.sh"
+osom_install_skills "$ROOT" "$BIN"
 
 cd "$ROOT"
 SERVER_FEATURES=()

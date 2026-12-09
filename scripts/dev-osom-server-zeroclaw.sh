@@ -25,6 +25,9 @@
 # --zeroclaw-src, else $ZEROCLAW_SRC, else ~/src/osom/zeroclaw. Set
 # ZEROCLAW_SRC in your shell profile on a machine whose checkout is
 # elsewhere. --zeroclaw-bin (or $ZEROCLAW_BIN) skips the build.
+# Its agents get this checkout's skills (skills/osom-space) through the
+# `osom` skill bundle, reinstalled when they change. A dev folder seeded
+# before the bundle existed needs --reset to get it.
 # Then, in another terminal: scripts/dev-osom
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -157,22 +160,30 @@ enabled = true
 auto_discover = true
 $provider_block
 
+# The skills in the Osom checkout's skills/ (osom-space), installed by the
+# launcher.
+[skill_bundles.osom]
+
 [agents.personal]
 enabled = true
+skill_bundles = ["osom"]
 $provider_ref
 
 [agents.scribe_personal]
 enabled = true
+skill_bundles = ["osom"]
 $provider_ref
 [agents.scribe_personal.workspace]
 path = "$personal_ws"
 
 [agents.family]
 enabled = true
+skill_bundles = ["osom"]
 $provider_ref
 
 [agents.scribe_family]
 enabled = true
+skill_bundles = ["osom"]
 $provider_ref
 [agents.scribe_family.workspace]
 path = "$family_ws"
@@ -253,6 +264,9 @@ if [[ -z "$BIN" ]]; then
   BIN="${TARGET_DIR:-$SRC/target}/debug/zeroclaw"
 fi
 [[ -x "$BIN" ]] || { echo "No zeroclaw binary at '$BIN'" >&2; exit 1; }
+
+source "$ROOT/scripts/lib/osom-skills.sh"
+ZEROCLAW_CONFIG_DIR="$ZC_DIR" osom_install_skills "$ROOT" "$BIN"
 
 cd "$ROOT"
 # osom-server starts this ZeroClaw ($ZEROCLAW_BIN) and stops it on Ctrl-C.
