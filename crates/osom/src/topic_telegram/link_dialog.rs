@@ -503,7 +503,7 @@ mod tests {
             let mut doc = window(w, ws, names());
             tap(&mut doc, "topic-telegram");
             tap(&mut doc, "topic-telegram-link");
-            doc.inner.borrow_mut().resolve(0.0);
+            doc.inner.borrow_mut().resolve_at_frame_time();
             margin_ui::testing::write_png(&doc, dir.join(format!("{name}.png")));
         }
     }

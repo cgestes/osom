@@ -40,7 +40,7 @@ fn topics_shots() {
         let started = std::time::Instant::now();
         while started.elapsed() < settle {
             doc.poll(None);
-            doc.inner.borrow_mut().resolve(0.0);
+            doc.inner.borrow_mut().resolve_at_frame_time();
             std::thread::sleep(Duration::from_millis(40));
         }
         margin_ui::testing::write_png(&doc, dir.join(format!("{name}.png")));

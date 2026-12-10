@@ -4,6 +4,7 @@
 //! that use it (`tools`), through an MCP bundle no other agent has. What
 //! differs between the providers is their [`Provider`]: `google`,
 //! `microsoft`.
+use super::tools::Listing;
 use super::*;
 use crate::api::ApiError;
 use crate::config::{ConfigStore, ServerConfig, expand_home};
@@ -772,13 +773,19 @@ async fn confirm<P: Provider>(
     if let Some(old) = read_grant::<P>(&state.config, &id).ok().flatten().filter(|old| old.agent == agent) {
         grant.tool_key = old.tool_key;
     }
+    let before = Listing::now(&state.config);
     attach(&state, &id, &device, &grant, &cfg).await?;
-    save_grant(&state.config, &id, &grant)?;
-    forget_renewed::<P>(&state.config, &id, |r| r.sign_in != grant.sign_in);
-    let access = grant.account.access;
-    update_choices(&state, &id, &agent, |s| P::keep(s, access)).await?;
-    P::flows(&state.integrations).lock().expect("OAuth flows").retain(|(space, _), _| space != &id);
-    Ok(Json(json!({})))
+    let saved = async {
+        save_grant(&state.config, &id, &grant)?;
+        forget_renewed::<P>(&state.config, &id, |r| r.sign_in != grant.sign_in);
+        let access = grant.account.access;
+        update_choices(&state, &id, &agent, |s| P::keep(s, access)).await?;
+        P::flows(&state.integrations).lock().expect("OAuth flows").retain(|(space, _), _| space != &id);
+        Ok::<_, ApiError>(())
+    }
+    .await;
+    channel_restart::after_change(&state, &device, &before).await;
+    saved.map(|()| Json(json!({})))
 }
 
 /// `POST …/<provider>/access`: save less access for the connected account.
@@ -803,10 +810,12 @@ async fn narrow<P: Provider>(
     if !access.within(grant.account.access) {
         return Err(fail(StatusCode::CONFLICT, format!("Adding {name} access needs {name} sign-in. Choose Change access.")));
     }
+    let before = Listing::now(&state.config);
     grant.account.access = access;
     save_grant(&state.config, &id, &grant)?;
-    update_choices(&state, &id, &agent, |s| P::keep(s, access)).await?;
-    Ok(Json(json!({})))
+    let saved = update_choices(&state, &id, &agent, |s| P::keep(s, access)).await;
+    channel_restart::after_change(&state, &device, &before).await;
+    saved.map(|()| Json(json!({})))
 }
 
 async fn disconnect<P: Provider>(
@@ -818,9 +827,15 @@ async fn disconnect<P: Provider>(
     let _guard = state.integrations.changes.lock().await;
     let (agent, cfg) = config_for(&state, &id, &device).await?;
     let name = binding::<P>(&id, &agent);
+    let before = Listing::now(&state.config);
     apply(&state, &device, change_list(&agent, "mcp_bundles", strings(&cfg["agents"][&agent]["mcp_bundles"]), &name, false)).await?;
-    remove_grant::<P>(&state.config, &id)?;
-    update_choices(&state, &id, &agent, |s| P::keep(s, P::default())).await?;
-    P::flows(&state.integrations).lock().expect("OAuth flows").retain(|(space, _), _| space != &id);
-    Ok(Json(json!({})))
+    let removed = async {
+        remove_grant::<P>(&state.config, &id)?;
+        update_choices(&state, &id, &agent, |s| P::keep(s, P::default())).await?;
+        P::flows(&state.integrations).lock().expect("OAuth flows").retain(|(space, _), _| space != &id);
+        Ok::<_, ApiError>(())
+    }
+    .await;
+    channel_restart::after_change(&state, &device, &before).await;
+    removed.map(|()| Json(json!({})))
 }

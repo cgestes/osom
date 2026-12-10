@@ -166,7 +166,6 @@ pub(super) fn BotToken(
     onback: EventHandler<()>,
 ) -> Element {
     let mut instructions_open = use_signal(|| show_existing);
-    let mut clipboard = use_signal(|| None::<ui::ScrollHandle>);
     let mut paste_note = use_signal(|| None::<&'static str>);
     let mut token = token;
     let expanded = instructions_open();
@@ -178,14 +177,13 @@ pub(super) fn BotToken(
     rsx! {
         p { class: GUIDE_TEXT, "Paste the token from BotFather’s message. Osom checks it with Telegram as soon as it’s pasted." }
         div { class: "flex flex-col gap-1.5",
-            onmounted: move |e| clipboard.set(ui::capture_scroll(&e)),
             label { r#for: "space-bot-token", class: "type-control text-ink", "Bot token" }
             div { class: "flex items-center gap-2",
                 Field { id: "space-bot-token", value: token, secret: true, disabled: busy, class: "flex-auto", onenter: onverify, onescape: onback }
                 if !cfg!(target_arch = "wasm32") {
                     Button { id: "telegram-paste-token", label: "Paste the bot token", text: "Paste", icon: Icon::Copy, disabled: busy,
                         onclick: move |_| {
-                            match clipboard.peek().as_ref().and_then(ui::read_native_clipboard) {
+                            match margin_runtime::clipboard::text() {
                                 Some(text) if looks_like_bot_token(&text) => {
                                     paste_note.set(None);
                                     token.set(text.trim().to_owned());

@@ -125,7 +125,7 @@ token in the macOS Keychain. Each device pairs separately, so each one can be re
 - **ZeroClaw can't tell devices apart by address.** Behind `serve`, every tailnet request reaches it
   from `127.0.0.1`, so localhost checks on the raw peer address (`require_localhost`) pass for any
   tailnet device. The pairing-code admin route also needs the gateway admin token, so it stays
-  closed. Verify that `/admin/reload` and `/admin/shutdown` reject a phone on the tailnet
+  closed. Verify that `/admin/reload`, `/admin/channels/restart` and `/admin/shutdown` reject a phone on the tailnet
   (see §10).
 - **Hub auth:** margin-hub listens on loopback only and accepts a request only when its
   `Tailscale-User-Login` header, set by `serve`, matches your login.
@@ -299,7 +299,7 @@ single hue, used only on its icon tile.
 0. **Connect (½ day).** Set up `tailscale serve` and pairing. Check from the Mac and the phone:
    - `/health` returns 200.
    - `/api/status` returns 401 without a token and 200 with one.
-   - `/admin/reload` and `/admin/shutdown` are rejected.
+   - `/admin/reload`, `/admin/channels/restart` and `/admin/shutdown` are rejected.
    - `/ws/chat` completes a turn.
 1. **Topic chat (no hub).** Sidebar from a local clone of the vault, per-topic chat, Calendar
    from `/api/cron`, facts from `/api/memory`. Discussions shows Margin chat only.

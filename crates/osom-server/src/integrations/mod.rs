@@ -1,5 +1,7 @@
 //! Space-owned integrations. Only the owning agent receives a channel or tool bundle.
 mod bot_api;
+// Restart ZeroClaw's channels after a change to an agent's tools.
+mod channel_restart;
 mod gateway_gmail;
 mod google;
 mod group_privacy;
@@ -30,6 +32,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::api::{ApiResult, Token, fail, is_valid_id};
 use crate::config::{ServerConfig, SpaceConfig};
+pub(crate) use channel_restart::change_spaces;
 pub use tools::{serve_google_tools, serve_microsoft_tools};
 
 type PendingClaims = HashMap<(String, [u8; 32]), telegram::Claim>;
@@ -116,6 +119,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/spaces/{id}/connections/telegram/chats",
             post(telegram_chats::chats),
+        )
+        .route(
+            "/api/spaces/{id}/connections/channels/restart",
+            post(channel_restart::retry),
         )
         .route(
             "/api/spaces/{id}/connections/telegram/disconnect",
@@ -229,6 +236,17 @@ async fn gateway(
                 if matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) =>
             {
                 telegram_invite::OLD_ZEROCLAW
+            }
+            (channel_restart::RESTART, None)
+                if matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) =>
+            {
+                "This ZeroClaw can't restart its channels. Rebuild it with scripts/osom-server-zeroclaw.sh, or restart it."
+            }
+            (channel_restart::RESTART, _) if status == StatusCode::FORBIDDEN => {
+                "ZeroClaw restarts its channels only for a caller on its own machine, or a paired one when gateway.allow_remote_admin is on."
+            }
+            (channel_restart::RESTART, _) if status == StatusCode::SERVICE_UNAVAILABLE => {
+                "ZeroClaw runs as a gateway alone, which can't restart its channels. Restart ZeroClaw."
             }
             (telegram_invite::INVITES, Some("path_not_found")) => {
                 "ZeroClaw doesn't run this bot. Check that it is set up under [channels.telegram] in ZeroClaw's config.toml."
@@ -396,9 +414,10 @@ async fn status(
     axum::extract::Query(query): axum::extract::Query<StatusQuery>,
 ) -> ApiResult<Json<Connections>> {
     let (agent, cfg) = config_for(&state, &id, &token).await?;
-    let (registry, gateway_gmail) = tokio::join!(
+    let (registry, gateway_gmail, channels_outdated) = tokio::join!(
         gateway(&state, &token, Method::GET, "/api/channels", None),
         gateway_gmail::discover(&state, &token, &cfg, &agent),
+        channel_restart::outdated(&state),
     );
     let config = state.config.get();
     let space = owner(&config, &id)?;
@@ -433,6 +452,7 @@ async fn status(
         sign_in: None,
         google_services: Vec::new(),
         microsoft: Some(oauth::status::<MicrosoftAccess>(&state, &id, space, &agent, &cfg, &token)),
+        channels_outdated,
     };
     connections.set_google(oauth::status::<GoogleAccess>(&state, &id, space, &agent, &cfg, &token));
     Ok(Json(connections))

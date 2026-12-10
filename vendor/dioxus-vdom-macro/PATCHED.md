@@ -1,10 +1,11 @@
-# dioxus-vdom-macro 0.8.0-alpha.3, patched
+# dioxus-vdom-macro 0.8.0-alpha.4, patched
 
 A copy of Dioxus's `packages/vdom-macro` at the rev the workspace pins
-(`0a7242a2a72b08975584bf8ecb05076a5ee0b9c7`), MIT OR Apache-2.0, used
+(`81bba01e1a9dbd8339259f05177fe1e3c9d5920d`), MIT OR Apache-2.0, used
 through `[patch."https://github.com/DioxusLabs/dioxus.git"]` in the
-workspace's `Cargo.toml`. 0.7.10 and 0.8.0-alpha.3 on crates.io have the
-same code, so the fix can't come from a release yet.
+workspace's `Cargo.toml`. Its `Cargo.toml` names the dependencies Dioxus's
+workspace gives it at that rev. 0.8.0-alpha.4 on crates.io has the same
+code, so the fix can't come from a release yet.
 
 One change, marked `OSOM PATCH`.
 
@@ -21,3 +22,7 @@ crashed as it re-rendered or on **‹ New Topic**. The callback now gets a
 slot of its own, the current scope's (the parent being diffed), pointed at
 the new one. The test is `margin-ui`'s
 `a_way_back_that_comes_in_a_later_render_lasts`.
+
+**Drop this copy** once Dioxus's `memoize` gives an optional callback that
+comes in a later render a slot of its own (`src/props/mod.rs` is unchanged
+from `0a7242a2` to `81bba01e`, 0.8.0-alpha.4).

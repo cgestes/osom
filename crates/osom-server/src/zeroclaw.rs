@@ -123,6 +123,16 @@ impl ZeroClaw {
         )
     }
 
+    /// ZeroClaw's process id, as its `/health` gives it.
+    pub async fn pid(&self) -> Option<u64> {
+        let (status, body) = self
+            .send(Method::GET, "/health", &[], None, Duration::from_secs(3))
+            .await
+            .ok()?;
+        let health: Value = serde_json::from_slice(&body).ok().filter(|_| status.is_success())?;
+        health["runtime"]["pid"].as_u64()
+    }
+
     /// Ask ZeroClaw whether `token` (empty: none) may use its API, remembering
     /// a yes for a while.
     pub async fn check_token(&self, token: &str) -> TokenCheck {

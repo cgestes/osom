@@ -21,7 +21,7 @@ osom_install_skills() {
   bundle_dir="$(sed -n 's/^osom -> //p' <<<"$show")"
   if [[ -z "$bundle_dir" ]]; then
     echo "ZeroClaw has no osom skill bundle, so its agents don't get this checkout's skills/." >&2
-    echo "Add it once (README, \"Run the server beside ZeroClaw\")." >&2
+    echo "Add it once (docs/server-setup.md, \"Run the server beside ZeroClaw\")." >&2
     return 0
   fi
   for src in "$root"/skills/*/; do

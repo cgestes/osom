@@ -852,7 +852,7 @@ pub fn CommentInk(writing: Writing, field: Field) -> Element {
     };
     let proj = writing.projection(field);
     let scale = f64::from(layout.scale());
-    let (x_off, y_off) = text_inset(node, input, scale);
+    let (x_off, y_off) = text_inset(node, input);
     let mut rects: Vec<(usize, f64, f64, f64, f64, bool, bool)> = Vec::new();
     for (tid, range, is_active, is_resolved) in hits {
         let c0 = text::Cursor::from_byte_index(layout, proj.source_to_display(range.start), text::Affinity::Downstream);

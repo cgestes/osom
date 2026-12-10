@@ -7,6 +7,7 @@ use super::link_preview::{
 use super::projection::ParsedLink;
 use crate::platform::{text, text_inset};
 use crate::ui::{Button, Icon, Popover, TextField, Variant, icon};
+use super::band::Band;
 use super::{Field, Writing, report};
 use crate::prelude::*;
 use std::collections::HashMap;
@@ -31,6 +32,8 @@ pub(crate) struct LinkCardState {
     pub link: ParsedLink,
     pub x: f32,
     pub y: f32,
+    /// The tallest the card can be: past it, it scrolls.
+    pub max_h: f32,
 }
 
 struct LinkBounds {
@@ -94,26 +97,24 @@ fn link_fragment_bounds(
     }
 }
 
+/// Where the card of a link goes: its left and top in `paper`, and the
+/// tallest it can be. It stays in the band of the window the bars leave
+/// (`Band`), beside its link while the link shows there.
 fn place_card_in_paper(
     doc: &crate::platform::Document,
     paper_rect: crate::platform::BoundingRect,
-    origin_x: f64,
-    origin_y: f64,
+    (origin_x, origin_y): (f64, f64),
     scale: f64,
     bounds: LinkBounds,
     link: &ParsedLink,
-) -> Option<(f32, f32)> {
+    phone: bool,
+) -> Option<(f32, f32, f32)> {
     let link_top = origin_y + bounds.top / scale;
     let link_bottom = origin_y + bounds.bottom / scale;
-    let (vw, vh) = doc.viewport().logical_size();
-    if link_bottom < 0.0 || link_top > f64::from(vh) {
+    let band = Band::of(doc, phone);
+    if !band.shows(link_top, link_bottom) {
         return None;
     }
-    let bar_bottom = doc
-        .get_element_by_id("mode-bar")
-        .and_then(|n| doc.get_client_bounding_rect(n))
-        .map_or(36.0, |r| r.y + r.height);
-    let min_top = (bar_bottom + 6.0).max(42.0);
     let card_h = doc
         .get_element_by_id("link-card")
         .and_then(|n| doc.get_client_bounding_rect(n))
@@ -125,26 +126,19 @@ fn place_card_in_paper(
             } else {
                 CARD_EST_HEIGHT
             }
-        });
-    let gap = 4.0;
-    let below_y = link_bottom + gap;
-    let above_y = link_top - card_h - gap;
-    let place_below = below_y + card_h <= f64::from(vh) - 8.0 || above_y < min_top;
-    let anchor_x = if place_below {
-        bounds.last_x
-    } else {
-        bounds.first_x
-    };
-    let client_x = (origin_x + anchor_x / scale)
-        .clamp(8.0, (f64::from(vw) - CARD_WIDTH - 8.0).max(8.0));
-    let client_y = if place_below {
-        below_y.clamp(min_top, (f64::from(vh) - card_h.min(120.0) - 8.0).max(min_top))
-    } else {
-        above_y.max(min_top)
-    };
+        })
+        .ceil()
+        .min(band.height());
+    let (client_y, below) = band.beside(link_top, link_bottom, card_h, 4.0);
+    let anchor_x = if below { bounds.last_x } else { bounds.first_x };
+    // A window narrower than the card narrows it (`max-w` on `#link-card`).
+    let vw = f64::from(doc.viewport().logical_size().0);
+    let card_w = CARD_WIDTH.min(vw - 16.0);
+    let client_x = (origin_x + anchor_x / scale).clamp(8.0, (vw - card_w - 8.0).max(8.0));
     Some((
         (client_x - paper_rect.x).round() as f32,
         (client_y - paper_rect.y).round() as f32,
+        band.height().floor() as f32,
     ))
 }
 
@@ -165,7 +159,7 @@ impl Writing {
             .cloned()
     }
 
-    pub(super) fn refresh_link_card(mut self) {
+    pub(crate) fn refresh_link_card(mut self) {
         if *self.links.editing.peek() && self.links.card.peek().is_some() {
             return;
         }
@@ -243,10 +237,10 @@ impl Writing {
             proj.source_to_display(span_end_src).min(raw_len),
             proj.source_to_display(b).min(raw_len),
         );
-        let inset = text_inset(node, input, scale);
-        let (x, y) = place_card_in_paper(&doc, paper_rect, rect.x + inset.0, rect.y + inset.1, scale, bounds, &link)?;
+        let inset = text_inset(node, input);
+        let (x, y, max_h) = place_card_in_paper(&doc, paper_rect, (rect.x + inset.0, rect.y + inset.1), scale, bounds, &link, self.phone)?;
 
-        Some(LinkCardState { field, link, x, y })
+        Some(LinkCardState { field, link, x, y, max_h })
     }
 
     pub(super) fn dismiss_link_card(mut self) {
@@ -613,12 +607,23 @@ pub(super) fn LinkCard(writing: Writing) -> Element {
         {
             {
                 let mut doc = handle.doc_mut();
-                doc.resolve(0.0);
+                doc.resolve_at_frame_time();
                 if let Some(id) = doc.get_element_by_id("link-edit-label") {
                     doc.set_focus_to(id);
                 }
             }
             writing.refresh_boxes();
+        }
+    });
+    // Drawn, the card is as tall as what it shows, the linked page's excerpt
+    // coming later: place it again by that height.
+    use_effect(move || {
+        page_cache.read();
+        if (writing.links.card)().is_some()
+            && let Some(handle) = writing.root.peek().as_ref()
+        {
+            handle.doc_mut().resolve_at_frame_time();
+            writing.refresh_link_card();
         }
     });
 
@@ -656,12 +661,12 @@ pub(super) fn LinkCard(writing: Writing) -> Element {
     rsx! {
         Popover {
             id: "link-card",
-            class: "absolute z-[13] !p-0 w-[336px] overflow-hidden",
+            class: "absolute z-[13] !p-0 w-[336px] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto",
             role: "dialog",
             label: "Link details",
             keep_focus: !editing,
             contain: true,
-            style: format!("left:{:.0}px; top:{:.0}px;", card.x, card.y),
+            style: format!("left:{:.0}px; top:{:.0}px; max-height:{:.0}px;", card.x, card.y, card.max_h),
             if editing {
                 LinkEditForm { writing, edit_label, edit_url }
             } else {

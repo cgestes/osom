@@ -54,7 +54,7 @@ pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle, ToolCall, duration};
 pub use touch::{ActionTile, AskBar, BarButton, LargeTitle, ListRow, ListSection, NavBar, Sheet, TabBar, TabBarItem};
-pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, read_native_clipboard, scroll_to_bottom};
+pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, scroll_to_bottom};
 pub use wizard::{Choice, StepItem, StepState, Steps, Wizard};
 
 /// Tokens, component styles, and compiled Tailwind v4 utilities, for every window.
@@ -125,7 +125,7 @@ mod theme_tests {
         let viewport = Viewport { window_size: (20, 10), ..Default::default() };
         let mut doc = DioxusDocument::new(VirtualDom::new(pages), DocumentConfig { viewport: Some(viewport), ..Default::default() });
         doc.initial_build();
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
         let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
             |scene| blitz_paint::paint_scene(scene, &mut doc.inner.borrow_mut(), 1.0, 20, 10, 0, 0),
             20,
@@ -180,7 +180,7 @@ mod blitz_patch_tests {
         }
         let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig { font_ctx: Some(crate::typefaces::fonts()), ..Default::default() });
         doc.initial_build();
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
         let shown = |doc: &DioxusDocument, id: &str| {
             let dom = doc.inner.borrow();
             let node = dom.get_node(dom.get_element_by_id(id).unwrap()).unwrap();
@@ -202,7 +202,7 @@ mod blitz_patch_tests {
                 }
             });
             doc.poll(None);
-            doc.inner.borrow_mut().resolve(0.0);
+            doc.inner.borrow_mut().resolve_at_frame_time();
         };
         set(&mut doc, Some(400), None);
         assert_eq!(shown(&doc, "cut").0, "Ask the agent about anything in the space", "whole again in a wider box");
@@ -221,8 +221,8 @@ mod blitz_patch_tests {
 
     /// A box scrolled down whose content gets shorter: Blitz kept its offset,
     /// past the new end, and the box showed blank space until it was scrolled
-    /// again. Fixed in `vendor/blitz-dom`: after layout, each offset is brought
-    /// back within its box, as a browser does.
+    /// again. Blitz fixed it in 0.3.0-beta.7: after layout, each offset is
+    /// brought back within its box, as a browser does.
     #[test]
     fn a_box_whose_content_gets_shorter_scrolls_back_within_it() {
         use blitz_dom::Document as _;
@@ -240,7 +240,7 @@ mod blitz_patch_tests {
         let viewport = blitz_traits::shell::Viewport { window_size: (200, 200), ..Default::default() };
         let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig { viewport: Some(viewport), ..Default::default() });
         doc.initial_build();
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
         let id = doc.inner.borrow().get_element_by_id("box").unwrap();
         doc.inner.borrow_mut().scroll_by(id, 0.0, 10_000.0, blitz_dom::ScrollBehavior::Instant);
         let offset = |doc: &DioxusDocument| doc.inner.borrow().get_node(id).unwrap().scroll_offset().y;
@@ -248,12 +248,55 @@ mod blitz_patch_tests {
         let tall = |doc: &mut DioxusDocument, px: i32| {
             doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<i32>>().set(px));
             doc.poll(None);
-            doc.inner.borrow_mut().resolve(0.0);
+            doc.inner.borrow_mut().resolve_at_frame_time();
         };
         tall(&mut doc, 300);
         assert_eq!(offset(&doc), 200.0, "at its new end");
         tall(&mut doc, 50);
         assert_eq!(offset(&doc), 0.0, "nothing left to scroll");
+    }
+
+    /// An animation cut short, its class taken off mid-way (a phone's screen
+    /// sliding in as you switch space): Blitz kept the frame it was cut at,
+    /// and the screen stayed off to the side, taps landing beside what they
+    /// aimed at. Fixed in `vendor/blitz-dom`: the element is styled again
+    /// without it.
+    #[test]
+    fn an_animation_cut_short_leaves_no_trace() {
+        use blitz_dom::Document as _;
+        use dioxus_native::prelude::*;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        use std::time::Duration;
+        fn app() -> Element {
+            let sliding = use_signal(|| false);
+            use_context_provider(|| sliding);
+            rsx! {
+                style { "@keyframes slide {{ from {{ transform: translateX(-100px) }} to {{ transform: none }} }} .slide {{ animation: slide 10s linear }}" }
+                div { id: "screen", class: if sliding() { "slide" }, "A screen" }
+            }
+        }
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig::default());
+        doc.initial_build();
+        doc.inner.borrow_mut().resolve_at_frame_time();
+        let slide = |doc: &mut DioxusDocument, on: bool| {
+            doc.vdom.in_scope(ScopeId::APP, || consume_context::<Signal<bool>>().set(on));
+            doc.poll(None);
+            doc.inner.borrow_mut().resolve_at_frame_time();
+        };
+        let moved = |doc: &DioxusDocument| {
+            let dom = doc.inner.borrow();
+            let node = dom.get_node(dom.get_element_by_id("screen").unwrap()).unwrap();
+            node.transform().as_deref().map(|t| t.translation().x)
+        };
+        slide(&mut doc, true);
+        assert_eq!(moved(&doc), Some(-100.0), "it starts off to the side");
+        let mut dom = doc.inner.borrow_mut();
+        let later = dom.frame_time() + Duration::from_secs(1);
+        dom.resolve_frame(later);
+        drop(dom);
+        assert_eq!(moved(&doc), Some(-90.0), "a tenth of the way in");
+        slide(&mut doc, false);
+        assert_eq!(moved(&doc), None, "cut short, it is where it belongs");
     }
 }
 
@@ -267,7 +310,7 @@ mod blitz_patch_tests {
 mod optional_callback_tests {
     use crate::prelude::*;
     use blitz_dom::Document as _;
-    use blitz_traits::events::{MouseEventButtons, UiEvent};
+    use blitz_traits::events::{MouseEventButtons, UiEvent, UiEventData};
     use dioxus_native::{DioxusDocument, DocumentConfig};
     use keyboard_types::Modifiers;
 
@@ -309,13 +352,13 @@ mod optional_callback_tests {
             });
         }
         // A press on the way back, as a finger's.
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
         let back = doc.inner.borrow().get_element_by_id("sheet-bar-back").expect("the way back");
         let mut press = doc.inner.borrow().get_node(back).unwrap().synthetic_click_event_data(Modifiers::empty());
         press.buttons = MouseEventButtons::Primary;
-        doc.handle_ui_event(UiEvent::PointerDown(press.clone()));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(press.clone())));
         press.buttons = MouseEventButtons::None;
-        doc.handle_ui_event(UiEvent::PointerUp(press));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(press)));
         doc.poll(None);
         let backs = doc.vdom.in_scope(ScopeId::APP, || *consume_context::<State>().2.peek());
         assert_eq!(backs, 1, "the way back works");

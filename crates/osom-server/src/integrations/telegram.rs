@@ -42,7 +42,7 @@ fn check_owner(cfg: &Value, agent: &str, channel: &str) -> ApiResult<()> {
 }
 
 /// With no explicit channel bindings, ZeroClaw routes enabled channels to its default agent.
-fn implicit_owner(cfg: &Value) -> Option<&str> {
+pub(super) fn implicit_owner(cfg: &Value) -> Option<&str> {
     let agents = cfg["agents"].as_object()?;
     if agents
         .values()

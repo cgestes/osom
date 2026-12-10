@@ -173,11 +173,7 @@ impl Writing {
         if primary && matches!(&key, Key::Character(k) if k.eq_ignore_ascii_case("v")) {
             // Natively the clipboard can be read at the key press. A browser
             // hands the text over with its paste event instead (`onpaste`).
-            let clipboard = self
-                .root
-                .peek()
-                .as_ref()
-                .and_then(|h| h.doc().shell_provider.get_clipboard_text().ok());
+            let clipboard = margin_runtime::clipboard::text();
             if !clipboard.is_some_and(|text| self.paste(field, &text)) {
                 return false;
             }

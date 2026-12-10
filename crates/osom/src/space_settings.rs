@@ -31,6 +31,8 @@ enum Action {
     /// Ask Telegram what the bot's people are called (channel, and the
     /// bot's token when the gateway can't read it).
     LookUpNames(TelegramChannelId, Option<String>),
+    /// Restart ZeroClaw's channels, which the gateway couldn't after a change.
+    RestartChannels,
 }
 
 #[component]
@@ -154,6 +156,11 @@ pub(super) fn SpaceSettings(
                             "Names updated from Telegram.".into()
                         }
                     }),
+                Action::RestartChannels => live
+                    .zc
+                    .restart_channels(&id)
+                    .await
+                    .map(|_| "Telegram and Slack are restarting with the agent’s current tools.".into()),
             };
             match res {
                 Ok(msg) => {
@@ -242,6 +249,14 @@ pub(super) fn SpaceSettings(
                     }
                     if !data.telegram.is_empty() {
                         SpaceReminders { space_id: space.id.clone(), bots: data.telegram.clone() }
+                    }
+                    if let Some(why) = &data.channels_outdated {
+                        Banner {
+                            text: format!("Telegram and Slack may still use the agent’s earlier tools: {why}"),
+                            tone: Tone::Warn,
+                            actions: rsx! { Button { label: "Restart channels", disabled: busy(),
+                                onclick: move |_| action.call(Action::RestartChannels) } },
+                        }
                     }
                     GoogleCard { connections: data.clone(), space_id: space.id.clone(), gateway: ui.live, busy, notice,
                         onchanged: move |_| status.restart(), onescape: move |_| onback.call(None) }

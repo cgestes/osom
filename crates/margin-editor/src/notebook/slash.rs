@@ -1,4 +1,5 @@
 //! Slash command menu (`/`) on an empty line for fast keyboard/mouse block insertion.
+use super::band::Band;
 use super::{Field, Writing, report};
 use crate::Icon;
 use crate::platform::text_inset;
@@ -19,6 +20,8 @@ pub struct SlashState {
     pub query: String,
     pub x: f32,
     pub y: f32,
+    /// The tallest the menu can be: past it, it scrolls.
+    pub max_h: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -274,25 +277,24 @@ impl Writing {
         let rect = doc.get_client_bounding_rect(id)?;
         let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
         let scale = f64::from(layout.scale());
-        let inset = text_inset(node, input, scale);
-        let (vw, vh) = doc.viewport().logical_size();
+        let inset = text_inset(node, input);
+        let vw = doc.viewport().logical_size().0;
+        let band = Band::of(&doc, self.phone);
         let menu_w = 216.0_f64;
-        let menu_h = (matches.len() as f64 * 30.0 + 12.0).min(280.0);
+        let max_h = band.height().min(320.0).floor();
+        let menu_h = (matches.len() as f64 * 30.0 + 12.0).min(max_h);
         let raw_x = rect.x + inset.0 + caret.x0 / scale;
-        let below_y = rect.y + inset.1 + caret.y1 / scale + 4.0;
-        let above_y = rect.y + inset.1 + caret.y0 / scale - menu_h - 4.0;
+        let line_top = rect.y + inset.1 + caret.y0 / scale;
+        let line_bottom = rect.y + inset.1 + caret.y1 / scale;
         let x = raw_x.clamp(8.0, (f64::from(vw) - menu_w - 8.0).max(8.0)) as f32;
-        let y = if below_y + menu_h <= f64::from(vh) - 8.0 || above_y < 42.0 {
-            below_y.clamp(42.0, (f64::from(vh) - menu_h - 8.0).max(42.0))
-        } else {
-            above_y
-        } as f32;
+        let y = band.beside(line_top, line_bottom, menu_h, 4.0).0 as f32;
         Some(SlashState {
             field,
             slash_source: line_start,
             query: query.to_owned(),
             x,
             y,
+            max_h: max_h as f32,
         })
     }
 
@@ -400,10 +402,10 @@ pub fn SlashMenu(writing: Writing) -> Element {
     rsx! {
         crate::ui::Menu {
             id: "slash-menu",
-            class: "fixed z-[14] w-[236px] max-h-[320px] overflow-y-auto",
+            class: "fixed z-[14] w-[236px] overflow-y-auto",
             role: "listbox",
             label: "Insert block",
-            style: format!("left:{:.0}px; top:{:.0}px;", state.x, state.y),
+            style: format!("left:{:.0}px; top:{:.0}px; max-height:{:.0}px;", state.x, state.y, state.max_h),
             for (i, item) in matches.into_iter().enumerate() {
                 crate::ui::MenuItem {
                     key: "{item.id}",

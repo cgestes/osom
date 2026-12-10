@@ -17,7 +17,7 @@ cat <<NOTES
 Download \`$macos_zip\`, unzip, and move **Osom.app** to \`/Applications\`.
 
 ### Web app
-\`osom-server\` serves it on the machine where ZeroClaw runs (see *Run the server beside ZeroClaw* in the README). Unpack it there:
+\`osom-server\` serves it on the machine where ZeroClaw runs (see *Run the server beside ZeroClaw* in docs/server-setup.md). Unpack it there:
 \`\`\`sh
 mkdir -p ~/osom-web && tar -xzf $web_tar -C ~/osom-web
 \`\`\`

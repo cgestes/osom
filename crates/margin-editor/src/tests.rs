@@ -3,7 +3,7 @@ const SAMPLE: &str = "# Field notes\n\nRecorder packed [ ]. Rain cover ready [x]
 use crate::*;
 use crate::testing::*;
 use blitz_dom::Document;
-use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, MouseEventButtons, UiEvent};
+use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, MouseEventButtons, UiEvent, UiEventData};
 use blitz_traits::shell::Viewport;
 use dioxus_native::{DioxusDocument, NodeId};
 
@@ -43,7 +43,7 @@ fn hover(doc: &mut DioxusDocument, name: &str) {
         pointer.coords.client_y = y;
         pointer.coords.screen_y = y;
     }
-    doc.handle_ui_event(UiEvent::PointerMove(pointer));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer)));
     render(doc);
 }
 fn move_body(doc: &mut DioxusDocument, range: ByteSelection) {
@@ -139,14 +139,14 @@ fn source_and_live_restore_both_selection_ends_after_multibyte_text() {
     click(&mut doc, "source-mode");
     assert_focus(&doc, "markdown", [0, 0]);
     let prefix = "Écho 🎤 ";
-    doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Preedit(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Preedit(
         "É".into(),
         Some((2, 2)),
-    )));
+    ))));
     render(&mut doc);
     // Winit clears preedit immediately before committing the completed text.
-    doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Preedit(String::new(), None)));
-    doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit(prefix.into())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Preedit(String::new(), None))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Commit(prefix.into()))));
     render(&mut doc);
     let markdown = format!("{prefix}{SAMPLE}");
     assert_eq!(field(&doc, id(&doc, "markdown")), markdown);
@@ -470,7 +470,7 @@ fn resting_checkboxes_reveal_only_for_keyboard_cursor_while_mouse_keeps_togglebo
         ptr.coords.client_y = body_rect[1] as f32 + click_pt.1;
         ptr.coords.page_x = ptr.coords.client_x;
         ptr.coords.page_y = ptr.coords.client_y;
-        doc.handle_ui_event(UiEvent::PointerMove(ptr));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(ptr)));
         render(&mut doc);
         assert_eq!(
             format!("{:?}", doc.inner.borrow().get_cursor()),
@@ -582,12 +582,6 @@ fn editing_and_growing_a_native_grid_keeps_focus_and_round_trips_the_source() {
 
 #[test]
 fn ragged_table_paste_uses_the_native_clipboard_and_one_undo() {
-    struct Clipboard;
-    impl blitz_traits::shell::ShellProvider for Clipboard {
-        fn get_clipboard_text(&self) -> Result<String, blitz_traits::shell::ClipboardError> {
-            Ok("x|y\t2\r\n🚲\t4\r\n".into())
-        }
-    }
     let mut doc = editor();
     let src = "# Tape\r\n\r\nA | B | C\r\n:-- | :-: | --:\r\nleft |\r\n\r\nA paragraph [ ].\r\n\r\n```\r\n| a | b |\r\n| - | - |\r\n```";
     click(&mut doc, "source-mode");
@@ -596,8 +590,8 @@ fn ragged_table_paste_uses_the_native_clipboard_and_one_undo() {
     click(&mut doc, "live-mode");
     assert!(doc.inner.borrow().get_element_by_id("cell-1-0-0").is_none());
     click(&mut doc, "cell-0-1-2");
-    doc.inner.borrow_mut().shell_provider = std::sync::Arc::new(Clipboard);
-    doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+    margin_runtime::clipboard::fake(|| Some("x|y\t2\r\n🚲\t4\r\n".into()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
         key: Key::Character("v".into()),
         code: Code::KeyV,
         modifiers: Modifiers::META,
@@ -606,7 +600,7 @@ fn ragged_table_paste_uses_the_native_clipboard_and_one_undo() {
         is_composing: false,
         state: KeyState::Pressed,
         text: None,
-    }));
+    })));
     render(&mut doc);
     assert_eq!(value(&doc, "cell-0-1-2"), "x|y");
     assert_eq!(value(&doc, "cell-0-2-2"), "🚲");
@@ -1047,7 +1041,7 @@ fn split_inside_a_section_then_join_at_the_paragraph_boundary() {
 }
 
 fn chord(doc: &mut DioxusDocument, key: Key, modifiers: Modifiers) {
-    doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
         key,
         modifiers,
         code: Code::Unidentified,
@@ -1056,7 +1050,7 @@ fn chord(doc: &mut DioxusDocument, key: Key, modifiers: Modifiers) {
         is_composing: false,
         state: KeyState::Pressed,
         text: None,
-    }));
+    })));
     render(doc);
 }
 
@@ -1149,10 +1143,18 @@ fn extend_a_selection_from_heading_to_prose_and_replace_then_undo() {
 
 #[derive(Default)]
 struct TestClipboard(std::sync::Mutex<String>);
-impl blitz_traits::shell::ShellProvider for TestClipboard {
-    fn get_clipboard_text(&self) -> Result<String, blitz_traits::shell::ClipboardError> {
-        Ok(self.0.lock().unwrap().clone())
+impl TestClipboard {
+    /// A clipboard for `doc`: it holds what the page copies, and a paste
+    /// reads it.
+    fn on(doc: &DioxusDocument) -> std::sync::Arc<Self> {
+        let clipboard = std::sync::Arc::new(Self::default());
+        doc.inner.borrow_mut().shell_provider = clipboard.clone();
+        let read = clipboard.clone();
+        margin_runtime::clipboard::fake(move || Some(read.0.lock().unwrap().clone()));
+        clipboard
     }
+}
+impl blitz_traits::shell::ShellProvider for TestClipboard {
     fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
         *self.0.lock().unwrap() = text;
         Ok(())
@@ -1179,8 +1181,7 @@ fn document_select_all_cut_paste_and_undo_from_a_table() {
     let mut doc = editor();
     let md = "# Café\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 🌿 | x\\|y |\r\n\r\nTail";
     open_markdown(&mut doc, md, md.find("x\\|y").unwrap());
-    let clipboard = std::sync::Arc::new(TestClipboard::default());
-    doc.inner.borrow_mut().shell_provider = clipboard.clone();
+    let clipboard = TestClipboard::on(&doc);
     chord(&mut doc, Key::Character("a".into()), Modifiers::META);
     chord(&mut doc, Key::Character("c".into()), Modifiers::META);
     assert_eq!(*clipboard.0.lock().unwrap(), md);
@@ -1211,12 +1212,12 @@ fn native_drag_from_cell_to_cell_selects_a_rectangle_and_escape_collapses_it() {
     let mut b = pointer("cell-0-1-1");
     a.buttons = MouseEventButtons::Primary;
     b.buttons = MouseEventButtons::Primary;
-    doc.handle_ui_event(UiEvent::PointerDown(a));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(a)));
     render(&mut doc);
-    doc.handle_ui_event(UiEvent::PointerMove(b.clone()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(b.clone())));
     render(&mut doc);
     b.buttons = MouseEventButtons::None;
-    doc.handle_ui_event(UiEvent::PointerUp(b));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(b)));
     render(&mut doc);
     let range = || {
         doc.vdom
@@ -1262,7 +1263,7 @@ fn a_native_pointer_drag_crosses_from_a_cell_to_a_heading_in_reverse() {
         let scale = f64::from(layout.scale());
         let caret = parley::Cursor::from_byte_index(layout, offset, parley::Affinity::Downstream)
             .geometry(layout, 0.0);
-        let x = (rect.x + crate::platform::text_inset(node, input, scale).0 + caret.x0 / scale + 0.1)
+        let x = (rect.x + crate::platform::text_inset(node, input).0 + caret.x0 / scale + 0.1)
             as f32;
         let y = (rect.y + rect.height * 0.5) as f32;
         pointer.coords.client_x = x;
@@ -1274,16 +1275,16 @@ fn a_native_pointer_drag_crosses_from_a_cell_to_a_heading_in_reverse() {
         pointer.clone()
     };
     let mut a = go(&doc, "cell-0-1-1", 2);
-    doc.handle_ui_event(UiEvent::PointerMove(a.clone()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(a.clone())));
     a.buttons = MouseEventButtons::Primary;
-    doc.handle_ui_event(UiEvent::PointerDown(a));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(a)));
     render(&mut doc);
     let mut b = go(&doc, "note-heading-0", 1);
     b.buttons = MouseEventButtons::Primary;
-    doc.handle_ui_event(UiEvent::PointerMove(b.clone()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(b.clone())));
     render(&mut doc);
     b.buttons = MouseEventButtons::None;
-    doc.handle_ui_event(UiEvent::PointerUp(b));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(b)));
     render(&mut doc);
     click(&mut doc, "source-mode");
     assert_focus(
@@ -1349,16 +1350,10 @@ fn the_revealed_checkbox_text_accepts_a_click_without_toggling() {
 
 #[test]
 fn multi_line_paste_into_a_heading_preserves_the_markdown_fragment() {
-    struct Clipboard;
-    impl blitz_traits::shell::ShellProvider for Clipboard {
-        fn get_clipboard_text(&self) -> Result<String, blitz_traits::shell::ClipboardError> {
-            Ok("air\r\n\r\n🌿".into())
-        }
-    }
     let mut doc = editor();
     let md = "# Log\r\n\r\n## Fresh water ###\r\n\r\nNext";
     open_markdown(&mut doc, md, md.find("water").unwrap());
-    doc.inner.borrow_mut().shell_provider = std::sync::Arc::new(Clipboard);
+    margin_runtime::clipboard::fake(|| Some("air\r\n\r\n🌿".into()));
     chord(&mut doc, Key::Character("v".into()), Modifiers::META);
     click(&mut doc, "source-mode");
     assert_eq!(
@@ -1430,8 +1425,8 @@ fn painted_caret(doc: &DioxusDocument, name: &str) -> (f64, f64, f64, f64) {
     let l = n.final_layout();
     // The field shows its content box; the caret is drawn where its scrolled text starts.
     let content =
-        rect.y + f64::from(l.padding.top + l.border.top) + n.text_input_v_centering_offset(scale);
-    let text = rect.y + crate::platform::text_inset(n, input, scale).1;
+        rect.y + f64::from(l.padding.top + l.border.top) + n.text_input_v_centering_offset();
+    let text = rect.y + crate::platform::text_inset(n, input).1;
     let visible_top = content.max(0.);
     let visible_bottom =
         (content + f64::from(l.content_box_height())).min(f64::from(d.viewport().logical_size().1));
@@ -1823,7 +1818,7 @@ fn live_mode_displays_bold_edits_striked_and_paints_visible_caret() {
         let dom = doc.inner.borrow();
         let nid = dom.get_element_by_id(&format!("ink-{bold_at}")).unwrap();
         let st = dom.get_node(nid).unwrap().primary_styles().unwrap();
-        assert_eq!(st.clone_font_weight().value(), 600.0);
+        assert_eq!(st.slow_clone_font_weight().value(), 600.0);
     }
 
     // Click inside ~~striked~~: expands delimiters, lands on exact clicked char, paints visible caret above .md-ink, and edits cleanly.
@@ -1925,15 +1920,15 @@ fn slash_menu_filters_and_inserts_blocks_and_block_handle_reorders_blocks() {
     let hx = (h3[0] + h3[2] * 0.5) as f32;
     let y_start = (h3[1] + h3[3] * 0.5) as f32;
     let y_above_h1 = (h1[1] - 4.0) as f32;
-    doc.handle_ui_event(UiEvent::PointerDown(make_ptr(&doc, hx, y_start, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(make_ptr(&doc, hx, y_start, true))));
     render(&mut doc);
-    doc.handle_ui_event(UiEvent::PointerMove(make_ptr(&doc, hx, y_above_h1, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(make_ptr(&doc, hx, y_above_h1, true))));
     render(&mut doc);
     assert!(
         doc.inner.borrow().get_element_by_id("block-drop-line").is_some(),
         "dragging a block handle should display a drop indicator line"
     );
-    doc.handle_ui_event(UiEvent::PointerUp(make_ptr(&doc, hx, y_above_h1, false)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(make_ptr(&doc, hx, y_above_h1, false))));
     render(&mut doc);
     assert!(doc.inner.borrow().get_element_by_id("block-drop-line").is_none());
     assert_eq!(
@@ -1968,12 +1963,12 @@ fn slash_menu_filters_and_inserts_blocks_and_block_handle_reorders_blocks() {
     let h4x = (h4[0] + h4[2] * 0.5) as f32;
     let h4y = (h4[1] + h4[3] * 0.5) as f32;
     let above_h3 = (h3b[1] - 2.0) as f32;
-    doc.handle_ui_event(UiEvent::PointerDown(make_ptr(&doc, h4x, h4y, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(make_ptr(&doc, h4x, h4y, true))));
     render(&mut doc);
-    doc.handle_ui_event(UiEvent::PointerMove(make_ptr(&doc, 4.0, above_h3, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(make_ptr(&doc, 4.0, above_h3, true))));
     render(&mut doc);
     assert!(doc.inner.borrow().get_element_by_id("block-drop-line").is_some());
-    doc.handle_ui_event(UiEvent::PointerUp(make_ptr(&doc, 4.0, above_h3, false)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(make_ptr(&doc, 4.0, above_h3, false))));
     render(&mut doc);
     assert_eq!(
         markdown(&doc),
@@ -1985,12 +1980,12 @@ fn slash_menu_filters_and_inserts_blocks_and_block_handle_reorders_blocks() {
     let htx = (ht[0] + ht[2] * 0.5) as f32;
     let hty = (ht[1] + ht[3] * 0.5) as f32;
     let above_hs = (hs[1] - 4.0) as f32;
-    doc.handle_ui_event(UiEvent::PointerDown(make_ptr(&doc, htx, hty, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(make_ptr(&doc, htx, hty, true))));
     render(&mut doc);
-    doc.handle_ui_event(UiEvent::PointerMove(make_ptr(&doc, 4.0, above_hs, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(make_ptr(&doc, 4.0, above_hs, true))));
     render(&mut doc);
     assert!(doc.inner.borrow().get_element_by_id("block-drop-line").is_some());
-    doc.handle_ui_event(UiEvent::PointerUp(make_ptr(&doc, 4.0, above_hs, false)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(make_ptr(&doc, 4.0, above_hs, false))));
     render(&mut doc);
     assert!(
         markdown(&doc).starts_with("# Notes\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n## Section"),
@@ -2026,42 +2021,42 @@ fn selecting_on_title_and_formatted_prose_keeps_delimiters_steady_without_wiggle
     let y_mid = (title_rect[1] + title_rect[3] * 0.5) as f32;
     let x_start = (title_rect[0] + 10.0) as f32;
     let x_end = (title_rect[0] + 180.0) as f32;
-    doc.handle_ui_event(UiEvent::PointerDown(make_ptr(&doc, x_start, y_mid, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(make_ptr(&doc, x_start, y_mid, true))));
     render(&mut doc);
     assert_eq!(value(&doc, "note-title"), "# Field notes");
     // Drag right, then stray vertically above the title box — `# ` must never collapse/wiggle!
-    doc.handle_ui_event(UiEvent::PointerMove(make_ptr(&doc, x_end, y_mid, true)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(make_ptr(&doc, x_end, y_mid, true))));
     render(&mut doc);
     assert_eq!(value(&doc, "note-title"), "# Field notes");
-    doc.handle_ui_event(UiEvent::PointerMove(make_ptr(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(make_ptr(
         &doc,
         x_end,
         title_rect[1] as f32 - 8.0,
         true,
-    )));
+    ))));
     render(&mut doc);
     assert_eq!(value(&doc, "note-title"), "# Field notes");
-    doc.handle_ui_event(UiEvent::PointerUp(make_ptr(&doc, x_end, y_mid, false)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(make_ptr(&doc, x_end, y_mid, false))));
     render(&mut doc);
     assert_eq!(value(&doc, "note-title"), "# Field notes");
 
     // Dragging on an already-focused title and straying outside must also keep `# ` steady.
-    doc.handle_ui_event(UiEvent::PointerDown(make_ptr(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(make_ptr(
         &doc,
         x_start + 40.0,
         y_mid,
         true,
-    )));
+    ))));
     render(&mut doc);
-    doc.handle_ui_event(UiEvent::PointerMove(make_ptr(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(make_ptr(
         &doc,
         x_end,
         title_rect[1] as f32 - 6.0,
         true,
-    )));
+    ))));
     render(&mut doc);
     assert_eq!(value(&doc, "note-title"), "# Field notes");
-    doc.handle_ui_event(UiEvent::PointerUp(make_ptr(&doc, x_end, y_mid, false)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(make_ptr(&doc, x_end, y_mid, false))));
     render(&mut doc);
     assert_eq!(value(&doc, "note-title"), "# Field notes");
 }
@@ -2095,15 +2090,15 @@ fn table_buttons_work_at_retina_and_hover() {
         let ev = match kind {
             "move" => {
                 ptr.buttons = MouseEventButtons::None;
-                UiEvent::PointerMove(ptr)
+                UiEvent::untimed(UiEventData::PointerMove(ptr))
             }
             "down" => {
                 ptr.buttons = MouseEventButtons::Primary;
-                UiEvent::PointerDown(ptr)
+                UiEvent::untimed(UiEventData::PointerDown(ptr))
             }
             "up" => {
                 ptr.buttons = MouseEventButtons::None;
-                UiEvent::PointerUp(ptr)
+                UiEvent::untimed(UiEventData::PointerUp(ptr))
             }
             _ => unreachable!(),
         };
@@ -2129,7 +2124,7 @@ fn table_buttons_work_at_retina_and_hover() {
         jitter.coords.page_x = cx + 0.5;
         jitter.coords.page_y = cy + 0.5;
         jitter.buttons = MouseEventButtons::Primary;
-        d.handle_ui_event(UiEvent::PointerMove(jitter));
+        d.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(jitter)));
         render(d);
         send_ptr(d, cx + 0.5, cy + 0.5, "up");
     };
@@ -2600,10 +2595,12 @@ fn long_table_cell_wraps_around_its_caret_and_craft_handles_sit_on_edges() {
         hover_ptr.coords.page_x = cx;
         hover_ptr.coords.page_y = cy;
         hover_ptr.buttons = MouseEventButtons::None;
-        doc.handle_ui_event(UiEvent::PointerMove(hover_ptr));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(hover_ptr)));
         render(&mut doc);
         let wheel = BlitzWheelEvent {
             delta: BlitzWheelDelta::Pixels(500.0, 0.0),
+            phase: Default::default(),
+            source: Default::default(),
             coords: blitz_traits::events::PointerCoords {
                 page_x: cx,
                 page_y: cy,
@@ -2616,7 +2613,7 @@ fn long_table_cell_wraps_around_its_caret_and_craft_handles_sit_on_edges() {
             mods: Modifiers::empty(),
             element: Default::default(),
         };
-        doc.handle_ui_event(UiEvent::Wheel(wheel));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(wheel)));
         render(&mut doc);
         doc.vdom
             .in_scope(ScopeId::APP, || consume_context::<Writing>().refresh_boxes());
@@ -2659,8 +2656,7 @@ fn link_card_preview_copy_edit_remove_dismiss_and_anchor_jump() {
     let mut doc = DioxusDocument::new(VirtualDom::new(|| notebook(MD)), config);
     doc.initial_build();
     render(&mut doc);
-    let clipboard = std::sync::Arc::new(TestClipboard::default());
-    doc.inner.borrow_mut().shell_provider = clipboard.clone();
+    let clipboard = TestClipboard::on(&doc);
 
     let text_of = |doc: &DioxusDocument, elem: &str| -> String {
         let dom = doc.inner.borrow();
@@ -2815,6 +2811,161 @@ fn link_card_preview_copy_edit_remove_dismiss_and_anchor_jump() {
         card_rect[1] > body_rect[1] + 20.0 && card_rect[0] >= 8.0,
         "link card should sit below the link in Live mode: card={card_rect:?} body={body_rect:?}"
     );
+}
+
+thread_local! {
+    /// The pages the notebook of `on_a_phone` opened, on this test's thread.
+    static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Lines of text for a page to scroll, a link at the start of lines 4, 8,
+/// 12 and 16: `[the route](trip/route.md)`, a page with an excerpt.
+const LONG_PAGE: &str = "# Trip\n\nLine 1.\nLine 2.\nLine 3.\n[the route](trip/route.md) 4.\nLine 5.\nLine 6.\nLine 7.\n[the route](trip/route.md) 8.\nLine 9.\nLine 10.\nLine 11.\n[the route](trip/route.md) 12.\nLine 13.\nLine 14.\nLine 15.\n[the route](trip/route.md) 16.\nLine 17.\nLine 18.\nLine 19.\nLine 20.";
+
+/// Where each link of `LONG_PAGE` starts, in its Markdown.
+fn long_page_links() -> Vec<usize> {
+    LONG_PAGE.match_indices("[the route]").map(|(i, _)| i).collect()
+}
+
+/// The page `trip/README.md` showing `md`, in the Rich view, on a phone's
+/// screen `size` big laid out as Osom lays it out; `trip/route.md` has a
+/// title and an excerpt. A link's card opens pages into `OPENED`.
+fn on_a_phone(md: &'static str, size: (u32, u32), read_only: bool) -> DioxusDocument {
+    let pages = ServerPages::default();
+    pages.0.lock().unwrap().insert("trip/route.md".into(), "# The route\n\nLeave at nine for the 10:12 train from the main station, then the bus to the lake. Lunch by the harbour, back by six.".into());
+    let source = PageSource { path: "trip/README.md".into(), files: std::sync::Arc::new(pages), etag: Some("1".into()), naming: None, named: None };
+    let config = dioxus_native::DocumentConfig {
+        font_ctx: Some(typefaces::fonts()),
+        viewport: Some(Viewport { window_size: size, ..Default::default() }),
+        ..Default::default()
+    };
+    let phone = move |props: NotebookWithProps| {
+        let open_page = use_callback(|path: String| OPENED.with(|o| o.borrow_mut().push(path)));
+        let bar = HostBar { back: None, crumb: "Trip".into(), actions: vec![] };
+        let host = Host { phone: true, bar: Some(bar), open_page: Some(open_page), ..Default::default() };
+        // The screen Osom gives a page on a phone.
+        rsx! { div { class: "flex flex-col h-screen [&_.notebook]:flex-auto",
+            {notebook_view(md, NotebookOptions { store: Some(props.store), view: View::Rich, host, read_only, ..Default::default() })}
+        } }
+    };
+    let mut doc = DioxusDocument::new(VirtualDom::new_with_props(phone, NotebookWithProps { store: Store::new(OnServer(source)) }), config);
+    doc.initial_build();
+    render(&mut doc);
+    doc
+}
+
+/// A finger's tap on the character at `at`, a byte of the note's Markdown.
+fn tap_on(doc: &mut DioxusDocument, at: usize) {
+    let (x, y) = glyph_position(doc, "note-body", body_display(doc, at));
+    tap_at(doc, "note-body", Some((x + 0.4, y)));
+}
+
+/// Where `name` is, top to bottom, with its left and right.
+fn extent(doc: &DioxusDocument, name: &str) -> (f64, f64, f64, f64) {
+    let [x, y, w, h] = bounds(doc, name);
+    (y, y + h, x, x + w)
+}
+
+/// `name` shows between the phone's bar and what floats at the bottom, and
+/// inside the screen `width` wide.
+#[track_caller]
+fn between_the_bars(doc: &DioxusDocument, name: &str, width: f64) {
+    let (top, bottom, left, right) = extent(doc, name);
+    let (_, bar, _, _) = extent(doc, "doc-bar");
+    let (floor, _, _, _) = extent(doc, "note-bottom");
+    assert!(top >= bar && bottom <= floor, "{name} ({top}..{bottom}) is between the bars ({bar}..{floor})");
+    assert!(left >= 0.0 && right <= width, "{name} ({left}..{right}) is inside the screen ({width} wide)");
+}
+
+/// A tap on a link at `at` shows its card, once the linked page is read.
+fn tap_link(doc: &mut DioxusDocument, at: usize) {
+    tap_on(doc, at + 4);
+    settle(doc, std::time::Duration::from_secs(2), |doc| has(doc, "link-card") && text(doc, "link-card").contains("Leave at nine"));
+    render(doc);
+    assert!(has(doc, "link-card"), "the link at {at} shows its card");
+}
+
+/// Scroll the phone's page by `dy`, down the page when positive, and place
+/// what floats over it again, as the window does on a scroll.
+fn scroll_page(doc: &mut DioxusDocument, dy: f64) {
+    let page = id(doc, "note-scroll");
+    doc.inner.borrow_mut().scroll_node_by(page, 0.0, -dy);
+    render(doc);
+    doc.vdom.in_scope(ScopeId::APP, || consume_context::<Writing>().refresh_link_card());
+    render(doc);
+}
+
+/// On a phone the bar is at the top and the tools float at the bottom: a
+/// tapped link's card shows between the two, where a finger can open it.
+#[test]
+fn on_a_phone_a_tapped_links_card_shows_between_the_bars_and_opens_the_page() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 844), false);
+    tap_link(&mut doc, long_page_links()[0]);
+    between_the_bars(&doc, "link-card", 390.0);
+    tap(&mut doc, "link-card-open");
+    assert_eq!(OPENED.with(|o| o.borrow().clone()), ["trip/route.md"]);
+}
+
+/// With the keyboard up, a card fits neither below nor above a link in the
+/// middle of the screen: it still stays between the bars. (The third link
+/// is under the tools.)
+#[test]
+fn on_a_phone_with_the_keyboard_up_a_links_card_stays_between_the_bars() {
+    for at in &long_page_links()[..2] {
+        let mut doc = on_a_phone(LONG_PAGE, (390, 460), false);
+        tap_link(&mut doc, *at);
+        between_the_bars(&doc, "link-card", 390.0);
+    }
+}
+
+/// A card goes while its link is under the phone's bar or its tools, and
+/// comes back with it.
+#[test]
+fn on_a_phone_a_links_card_goes_while_its_link_is_under_a_bar() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 508), false);
+    tap_link(&mut doc, long_page_links()[0]);
+    scroll_page(&mut doc, 180.0);
+    assert!(!has(&doc, "link-card"), "the link is under the bar");
+    scroll_page(&mut doc, -180.0);
+    between_the_bars(&doc, "link-card", 390.0);
+
+    scroll_page(&mut doc, 100.0);
+    tap_link(&mut doc, long_page_links()[3]);
+    scroll_page(&mut doc, -100.0);
+    assert!(!has(&doc, "link-card"), "the link is under the tools");
+}
+
+/// What the notebook has to say floats over the tools: a card leaves it in view.
+#[test]
+fn on_a_phone_a_links_card_leaves_the_notebooks_message_in_view() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 508), true);
+    tap_on(&mut doc, 2);
+    commit_text(&mut doc, "x");
+    tap_link(&mut doc, long_page_links()[0]);
+    assert_eq!(text(&doc, "note-message"), crate::notebook::READ_ONLY);
+    between_the_bars(&doc, "link-card", 390.0);
+}
+
+/// A screen narrower than the card narrows it.
+#[test]
+fn on_a_narrow_phone_a_links_card_fits_the_screen() {
+    let mut doc = on_a_phone(LONG_PAGE, (320, 568), false);
+    tap_link(&mut doc, long_page_links()[0]);
+    between_the_bars(&doc, "link-card", 320.0);
+}
+
+/// The format bar and the slash menu float over the page as the card does.
+#[test]
+fn on_a_phone_the_format_bar_and_the_slash_menu_show_between_the_bars() {
+    let mut doc = on_a_phone(LONG_PAGE, (390, 844), false);
+    let line = LONG_PAGE.find("Line 5").unwrap();
+    open_body_at(&mut doc, [line, line + 4]);
+    between_the_bars(&doc, "format-bar", 390.0);
+
+    let md = "# Trip\n\nLine 1.\n/\nLine 3.";
+    let mut doc = on_a_phone(md, (390, 460), false);
+    open_body_at(&mut doc, [md.find('/').unwrap() + 1; 2]);
+    between_the_bars(&doc, "slash-menu", 390.0);
 }
 
 #[test]
@@ -2990,8 +3141,7 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
     let mut doc = DioxusDocument::new(VirtualDom::new(|| notebook(MD)), config);
     doc.initial_build();
     render(&mut doc);
-    let clipboard = std::sync::Arc::new(TestClipboard::default());
-    doc.inner.borrow_mut().shell_provider = clipboard.clone();
+    let clipboard = TestClipboard::on(&doc);
 
     // 1. Highlight delimiters collapse tightly at rest in Live/Rich mode and read-only preview splits highlight runs.
     assert!(!value(&doc, "note-body").contains("=="));
@@ -3154,7 +3304,7 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
     *clipboard.0.lock().unwrap() = "https://margin.example/guide".into();
     let today_start = MD.find("today").unwrap();
     open_body_at(&mut doc, [today_start, today_start + "today".len()]);
-    doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
         key: Key::Character("v".into()),
         code: Code::Unidentified,
         modifiers: Modifiers::META,
@@ -3163,7 +3313,7 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
         is_composing: false,
         state: KeyState::Pressed,
         text: None,
-    }));
+    })));
     render(&mut doc);
     assert_eq!(
         markdown(&doc),
@@ -3175,7 +3325,7 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
     // 5. Cmd+Shift+H toggles `==highlight==` around selected text — both wrap and unwrap,
     //    including right beside multi-byte UTF-8 characters (no char-boundary panic).
     let toggle_highlight_key = |doc: &mut DioxusDocument| {
-        doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("h".into()),
             code: Code::Unidentified,
             modifiers: Modifiers::META | Modifiers::SHIFT,
@@ -3184,7 +3334,7 @@ fn highlights_bare_urls_smart_url_paste_and_code_block_copy() {
             is_composing: false,
             state: KeyState::Pressed,
             text: None,
-        }));
+        })));
         render(doc);
     };
     open_body_at(&mut doc, [today_start, today_start + "today".len()]);

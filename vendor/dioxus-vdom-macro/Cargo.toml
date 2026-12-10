@@ -2,7 +2,7 @@
 # with one fix: PATCHED.md.
 [package]
 name = "dioxus-vdom-macro"
-version = "0.8.0-alpha.3"
+version = "0.8.0-alpha.4"
 authors = ["Jonathan Kelley"]
 edition = "2024"
 description = "Core macro for Dioxus Virtual DOM"
@@ -17,5 +17,5 @@ proc-macro-crate = "3"
 proc-macro2 = "1.0.106"
 quote = "1.0.45"
 syn = { version = "2.0.117", features = ["full", "extra-traits", "visit"] }
-dioxus-rsx = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7" }
+dioxus-rsx = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "81bba01e1a9dbd8339259f05177fe1e3c9d5920d" }
 convert_case = "0.12.0"

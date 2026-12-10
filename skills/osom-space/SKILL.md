@@ -179,6 +179,7 @@ A chat remembers only its own conversation. The space is what every chat, the da
 - **The channel map:** the space README maps each chat to a folder in a table: `| Chat | Channel ID | Folder |`.
 - **Where reminders go:** the space README's `## Reminders → chat` table, `| Folder | Send reminders to | Chat ID |`, sends a folder's reminders to a chat other than its own; its `/` row is the space's default, and a `Chat ID` of `Telegram DM` is the DM of the person who connected the bot. The app writes it: change it only when the person asks.
 - **Where to write:** a message from a chat edits only the folder its row names, plus `people/`, which any chat may update. If a chat has no row, ask where it belongs, then add the row.
+- **Who is in a group:** to find a group someone is in, or before you post in a group, call `channel_room` with `action: "list_members"`, your Telegram channel, and the group's channel ID from the map as `room_id`. It lists the group's admins and the people the bot knows, with the member count. When `complete` is false, it may have members the bot can't name: if the person you need isn't listed, say so and ask.
 - **Privacy:** nothing moves between spaces without asking. Nothing leaves a private topic without asking either; its `_agent.md` says when a topic is private.
 
 ## Commits

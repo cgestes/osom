@@ -17,17 +17,17 @@ qrcode = { version = "0.14", default-features = false }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # One set of features for the dependencies every build shares (see its Cargo.toml).
 workspace-hack = { path = "../workspace-hack" }
-parley = { version = "=0.12.0", default-features = false }
-blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
+parley = { version = "=0.14.0", default-features = false }
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false }
 
 # Select one native renderer for the UI and the apps that embed it.
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]
-dioxus-native = { workspace = true, features = ["vello-hybrid"] }
+dioxus-native = { workspace = true, features = ["vello-gpu"] }
 # `testing::write_png` paints a screenshot for this crate's tests and the
 # apps'. Tests run on a Mac, so an iPhone build leaves it out.
-blitz-paint = { version = "=0.3.0-beta.4", default-features = false }
-anyrender = "=0.14.0"
-anyrender_vello_cpu = { version = "=0.18.0", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false }
+anyrender = "=0.16.0"
+anyrender_vello_cpu = { version = "=0.20.0", default-features = false }
 png = "0.18"
 
 [target.'cfg(target_os = "ios")'.dependencies]
@@ -35,7 +35,7 @@ dioxus-native = { workspace = true, features = ["skia"] }
 
 # In a browser the same components render with Dioxus Web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["web"] }
+dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "81bba01e1a9dbd8339259f05177fe1e3c9d5920d", features = ["web"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-blitz-traits = "=0.3.0-beta.4"
+blitz-traits = "=0.3.0-beta.7"

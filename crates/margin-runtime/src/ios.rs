@@ -15,7 +15,7 @@ use dioxus_native::{
     winit::{
         application::ApplicationHandler,
         cursor::CursorIcon,
-        event::{ElementState, KeyEvent, WindowEvent},
+        event::{ElementState, Ime, KeyEvent, WindowEvent},
         event_loop::ActiveEventLoop,
         keyboard::{Key, KeyCode, KeyLocation, ModifiersState},
         raw_window_handle::{HasWindowHandle, RawWindowHandle},
@@ -65,6 +65,10 @@ impl NavigationProvider for Bundle {
 struct IosShell {
     platform: Arc<dyn ShellProvider>,
     keyboard: Mutex<Keyboard>,
+    /// The pasteboard's text for Blitz's paste into the focused field, until
+    /// the event loop hands it over (`App::proxy_wake_up`).
+    pasted: Mutex<Option<String>>,
+    proxy: BlitzShellProxy,
 }
 
 impl IosShell {
@@ -81,12 +85,14 @@ impl IosShell {
 }
 
 impl ShellProvider for IosShell {
-    fn get_clipboard_text(&self) -> Result<String, ClipboardError> {
-        MainThreadMarker::new().ok_or(ClipboardError)?;
-        // The renderer reads only for a user-initiated paste.
-        unsafe { UIPasteboard::generalPasteboard().string() }
-            .map(|text| text.to_string())
-            .ok_or(ClipboardError)
+    /// Blitz pastes into the focused field once the text arrives; UIKit's
+    /// pasteboard is read for a user-initiated paste only, and winit has no
+    /// clipboard on iOS.
+    fn request_clipboard_text(&self) -> Result<(), ClipboardError> {
+        let text = crate::clipboard::system().ok_or(ClipboardError)?;
+        *self.pasted.lock().unwrap() = Some(text);
+        self.proxy.wake_up();
+        Ok(())
     }
 
     fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
@@ -222,7 +228,7 @@ impl App {
             _ => return,
         };
         let logical = Key::Character(char::from(key).to_string().into());
-        // Blitz beta.4 uses Control as its editing modifier on iOS.
+        // Blitz uses Control as its editing modifier on iOS.
         self.native.window_event(
             loop_,
             id,
@@ -276,7 +282,7 @@ impl App {
         self.last_caret = Some(caret);
         if dy != 0.0
             && let Some(parent) = parent
-            && doc.scroll_node_by_has_changed(parent, 0.0, -dy, |_| {})
+            && doc.scroll_node_by_has_changed(parent, 0.0, -dy)
         {
             doc.shell_provider.request_redraw();
         }
@@ -333,6 +339,13 @@ impl ApplicationHandler for App {
                 self.edit(e, id, key);
                 self.last_caret = None;
             }
+            // Blitz's paste into the focused field (`request_clipboard_text`)
+            // goes in as typed text, as the text winit hands it on a Mac does.
+            let pasted = self.input.shell.get().and_then(|shell| shell.pasted.lock().unwrap().take());
+            if let Some(text) = pasted {
+                self.native.window_event(e, id, WindowEvent::Ime(Ime::Commit(text)));
+                self.last_caret = None;
+            }
         }
         self.native.proxy_wake_up(e);
         if self.input.keyboard_settled.replace(false) {
@@ -349,7 +362,7 @@ impl ApplicationHandler for App {
 /// Keep the last panic in the app's `Library/Caches/last-panic.txt`, then
 /// let the default hook have it: a panic in a touch or a frame aborts the
 /// app, and the crash report says only `abort()`. `devicectl` copies the
-/// file from the app's container (the root README says how).
+/// file from the app's container (docs/using-osom.md says how).
 fn record_panics() {
     let path = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Library/Caches/last-panic.txt"));
     let default = std::panic::take_hook();
@@ -377,6 +390,8 @@ pub(super) fn launch(window: WindowAttributes, root: fn() -> Element) {
                     Arc::new(IosShell {
                         platform: doc.shell_provider.clone(),
                         keyboard: Mutex::default(),
+                        pasted: Mutex::default(),
+                        proxy: input.proxy.clone(),
                     })
                 });
                 doc.shell_provider = shell.clone();
@@ -418,10 +433,10 @@ pub(super) fn launch(window: WindowAttributes, root: fn() -> Element) {
     native.document.vdom.provide_root_context(input.clone());
     let (events, native) = native.open(window);
     events
-        .run_app(App {
+        .run_app(Box::new(App {
             native,
             input,
             last_caret: None,
-        })
+        }))
         .expect("iOS event loop");
 }

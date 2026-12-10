@@ -266,8 +266,8 @@ mod tests {
     /// Command-S, as the Mac's keyboard sends it.
     fn command_s(doc: &mut DioxusDocument) {
         use blitz_dom::Document;
-        use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-        doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("s".into()),
             modifiers: Modifiers::META,
             code: Code::KeyS,
@@ -276,7 +276,7 @@ mod tests {
             is_composing: false,
             state: KeyState::Pressed,
             text: None,
-        }));
+        })));
         render(doc);
     }
 

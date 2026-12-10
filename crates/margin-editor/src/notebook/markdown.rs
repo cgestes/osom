@@ -406,7 +406,7 @@ impl Writing {
             && *self.active.peek() == Some(field)
             && !*self.grid.editing.peek();
         let scale = layout.scale();
-        let (left_inset, top_inset) = text_inset(node, input, f64::from(scale));
+        let (left_inset, top_inset) = text_inset(node, input);
         // A cell selected whole shows its text from the start, whatever it last scrolled to.
         let left_inset = left_inset as f32
             + if whole_cell && !input.is_multiline {
@@ -560,7 +560,7 @@ impl Writing {
         let rich = *self.edit_mode.peek() == super::projection::EditMode::Rich;
         let selection = input.editor.raw_selection().text_range();
         let scale = layout.scale();
-        let (left_inset, top_inset) = text_inset(node, input, f64::from(scale));
+        let (left_inset, top_inset) = text_inset(node, input);
         let (left_inset, top_inset) = (left_inset as f32, top_inset as f32);
         let raw_len = input.editor.raw_text().len();
 
@@ -725,7 +725,7 @@ impl Writing {
         let cursor = input.editor.cursor_geometry(2.0)?;
         let scale = layout.scale();
         let l = node.final_layout();
-        let (left_inset, top_inset) = text_inset(node, input, f64::from(scale));
+        let (left_inset, top_inset) = text_inset(node, input);
         let x = (left_inset as f32 + cursor.x0 as f32 / scale).round();
         let y = (top_inset as f32 + cursor.y0 as f32 / scale).round();
         let height = ((cursor.y1 - cursor.y0) as f32 / scale).max(12.0).round();

@@ -118,10 +118,10 @@ pub(crate) fn launch(window: WindowAttributes, root: fn() -> Element) {
     let document = Rc::clone(&native.document.inner);
     let (events, app) = native.open(window);
     events
-        .run_app(EditorWindow {
+        .run_app(Box::new(EditorWindow {
             app,
             document,
             pending: None,
-        })
+        }))
         .expect("native event loop");
 }

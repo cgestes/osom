@@ -137,7 +137,7 @@ pub(super) fn scroll_caret(doc: &mut crate::platform::Document, id: crate::platf
         return;
     };
     let scale = f64::from(layout.scale());
-    let origin = rect.y + text_inset(node, input, scale).1;
+    let origin = rect.y + text_inset(node, input).1;
     let caret = input.editor.raw_selection().focus().geometry(layout, 0.0);
     let top = origin + caret.y0 / scale;
     let bottom = origin + caret.y1 / scale;
@@ -202,7 +202,7 @@ pub(super) fn SelectionInk(writing: Writing, field: Field) -> Element {
     };
     let selected = text::Selection::new(cursor(start), cursor(end));
     let scale = f64::from(layout.scale());
-    let (x, y) = text_inset(node, input, scale);
+    let (x, y) = text_inset(node, input);
     let rects = if start == end {
         vec![(cursor(start).geometry(layout, 3.0), 0)]
     } else {

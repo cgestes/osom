@@ -344,3 +344,18 @@ async fn an_unreadable_grant_pauses_only_its_own_account() {
     assert!(!grant.exists());
     assert!(!f.status("family", "device-a").await.microsoft.unwrap().detached);
 }
+
+/// ZeroClaw's Telegram and Slack channels get an agent's Outlook tools,
+/// and lose them, as they do Google's.
+#[tokio::test]
+async fn a_microsoft_change_restarts_zeroclaws_channels() {
+    let f = fixture().await;
+    let both = MicrosoftAccess { mail: true, calendar: Access::Read };
+    f.connect_microsoft(both).await;
+    assert_eq!(f.channel_restarts(), 1, "connecting gives the agent its tools");
+    let calendar = MicrosoftAccess { calendar: Access::Read, ..Default::default() };
+    assert_eq!(f.request("/api/spaces/family/connections/microsoft/access", "device-a", Some(json!(calendar))).await.0, 200);
+    assert_eq!(f.channel_restarts(), 2, "less access lists fewer tools");
+    assert_eq!(f.request("/api/spaces/family/connections/microsoft/disconnect", "device-a", Some(json!({}))).await.0, 200);
+    assert_eq!(f.channel_restarts(), 3, "disconnecting takes them away");
+}

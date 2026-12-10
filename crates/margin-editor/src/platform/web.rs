@@ -147,17 +147,13 @@ pub struct Scrollbar {
     pub node_id: NodeId,
 }
 
-/// The system clipboard. Reading it is asynchronous in a browser, so a
-/// synchronous read reports nothing: pasted text arrives with the page's
-/// paste event instead, which the notebook handles (`onpaste`).
+/// The system clipboard. Reading it is asynchronous in a browser: pasted
+/// text arrives with the page's paste event, which the notebook handles
+/// (`onpaste`).
 #[derive(Clone, Default)]
 pub struct Shell;
 
 impl Shell {
-    pub fn get_clipboard_text(&self) -> Result<String, ()> {
-        Err(())
-    }
-
     /// Start writing `text` to the clipboard. `Ok` only says the write began:
     /// the browser answers later. Code that must know it worked (a cut, which
     /// then deletes) uses `copy_then`.
@@ -293,7 +289,7 @@ impl Document {
 
     /// The browser lays out before it answers a geometry query, so the next
     /// reads only have to be fresh ones.
-    pub fn resolve(&mut self, _time: f64) {
+    pub fn resolve_at_frame_time(&mut self) {
         self.forget();
     }
 
@@ -409,7 +405,7 @@ impl Node {
     }
 
     /// A single-line input centres its line in the content box; a textarea starts at the top.
-    pub fn text_input_v_centering_offset(&self, _scale: f64) -> f64 {
+    pub fn text_input_v_centering_offset(&self) -> f64 {
         match self.element_data().and_then(|data| data.text_input_data()) {
             Some(input) if !input.is_multiline => {
                 let line = input.editor.try_layout().map_or(0.0, |l| l.height());
@@ -487,13 +483,13 @@ impl<'a> TextField<'a> {
 
 /// `margin_runtime::field::text_inset` over the DOM: where a text input's
 /// layout starts inside its border box, in CSS pixels.
-pub fn text_inset(node: &Node, input: &TextInputData, scale: f64) -> (f64, f64) {
+pub fn text_inset(node: &Node, input: &TextInputData) -> (f64, f64) {
     let l = node.final_layout();
     let scroll = f64::from(input.scroll_offset);
     let (scroll_x, scroll_y) = if input.is_multiline { (0.0, scroll) } else { (scroll, 0.0) };
     (
         f64::from(l.border.left + l.padding.left) - scroll_x,
-        f64::from(l.border.top + l.padding.top) - scroll_y + node.text_input_v_centering_offset(scale),
+        f64::from(l.border.top + l.padding.top) - scroll_y + node.text_input_v_centering_offset(),
     )
 }
 

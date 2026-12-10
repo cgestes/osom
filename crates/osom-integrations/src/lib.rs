@@ -370,6 +370,10 @@ pub struct Connections {
     /// connect one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub microsoft: Option<MicrosoftStatus>,
+    /// Why ZeroClaw's Telegram and Slack channels may still have an agent's
+    /// earlier tools: the gateway couldn't restart them after a change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels_outdated: Option<String>,
 }
 
 impl Connections {

@@ -28,16 +28,16 @@ web-time = "1"
 # Native: Blitz renders the notebook.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dioxus-native.workspace = true
-blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false }
 # Blitz's styles: which of a field's ancestors scrolls it (`scroller_of`).
-style = { package = "stylo", version = "0.22.0" }
-parley = { version = "=0.12.0", default-features = false }
+style = { package = "stylo", version = "0.25.0" }
+parley = { version = "=0.14.0", default-features = false }
 # `margin_editor::testing` drives a rendered editor from another crate's tests.
-blitz-traits = "=0.3.0-beta.4"
+blitz-traits = "=0.3.0-beta.7"
 
 # Browser: the same notebook on Dioxus Web (the `margin-web` app).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "0a7242a2a72b08975584bf8ecb05076a5ee0b9c7", features = ["web"] }
+dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "81bba01e1a9dbd8339259f05177fe1e3c9d5920d", features = ["web"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
@@ -47,7 +47,7 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlE
 [dev-dependencies]
 tempfile = "3"
 
-blitz-paint = { version = "=0.3.0-beta.4", default-features = false }
-anyrender = "=0.14.0"
-anyrender_vello_cpu = { version = "=0.18.0", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false }
+anyrender = "=0.16.0"
+anyrender_vello_cpu = { version = "=0.20.0", default-features = false }
 png = "0.18"
