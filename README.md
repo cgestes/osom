@@ -180,7 +180,7 @@ Setting `google_client_file` makes one OAuth client available for new sign-ins i
 
 ### Gateway setup for Microsoft 365
 
-1. In [Microsoft Entra](https://entra.microsoft.com), open **App registrations → New registration**. Name it, keep **Accounts in this organizational directory only**, and under **Redirect URI** pick **Web** with the gateway's callback URL, such as `https://notes.example.com/_osom/microsoft/callback` (`http://localhost:8445/_osom/microsoft/callback` on the gateway machine).
+1. In [Microsoft Entra](https://entra.microsoft.com), open **App registrations → New registration**. Name it, keep **Accounts in this organizational directory only**, and under **Redirect URI** pick **Web** with the gateway's callback URL, such as `https://notes.example.com/_osom/microsoft/callback` (`http://localhost:8445/_osom/microsoft/callback` on the gateway machine: Entra takes `http` only with `localhost`, so Osom shows a gateway at `127.0.0.1` as `localhost`).
 2. Under **Certificates & secrets**, add a client secret and copy its **Value**. Under **API permissions**, add the Microsoft Graph delegated permissions the spaces will ask for, and grant admin consent if your organization requires it:
 
    | Permission | Asked for when the space can |

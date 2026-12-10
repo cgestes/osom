@@ -167,11 +167,22 @@ impl ZeroClaw {
     }
 
     /// Where `A` sends the browser back after sign-in. The callback is
-    /// served outside the optional /_zeroclaw API prefix.
+    /// served outside the optional /_zeroclaw API prefix. A gateway on
+    /// this machine is `localhost` for a provider that takes no other
+    /// name ([`ProviderAccess::LOCALHOST_CALLBACK`]).
     pub fn callback_url<A: ProviderAccess>(&self) -> String {
         let base = resolve_url(&self.base);
         let gateway = base.trim_end_matches('/');
-        format!("{}{}", gateway.strip_suffix("/_zeroclaw").unwrap_or(gateway), A::callback_path())
+        let callback = format!("{}{}", gateway.strip_suffix("/_zeroclaw").unwrap_or(gateway), A::callback_path());
+        if A::LOCALHOST_CALLBACK
+            && let Ok(mut url) = reqwest::Url::parse(&callback)
+            && url.scheme() == "http"
+            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
+            && url.set_host(Some("localhost")).is_ok()
+        {
+            return url.into();
+        }
+        callback
     }
 
     /// Start signing in with the client the space brings (`client_json`),
@@ -344,6 +355,21 @@ mod tests {
         assert_eq!(
             gateway.callback_url::<MicrosoftAccess>(),
             "https://example.test:8444/notes/_osom/microsoft/callback"
+        );
+        let here = ZeroClaw::new("http://127.0.0.1:8445/_zeroclaw", None);
+        assert_eq!(
+            here.callback_url::<MicrosoftAccess>(),
+            "http://localhost:8445/_osom/microsoft/callback",
+            "Entra refuses http://127.0.0.1"
+        );
+        assert_eq!(
+            ZeroClaw::new("http://[::1]:8445", None).callback_url::<MicrosoftAccess>(),
+            "http://localhost:8445/_osom/microsoft/callback"
+        );
+        assert_eq!(
+            here.callback_url::<GoogleAccess>(),
+            "http://127.0.0.1:8445/_osom/google/callback",
+            "a Google client may list it so already"
         );
         let insecure = ZeroClaw::new("http://gateway.example.test", None);
         let error = insecure

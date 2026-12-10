@@ -121,6 +121,8 @@ impl ProviderAccess for MicrosoftAccess {
     // `offline_access` gives the gateway a refresh token.
     const ACCOUNT_SCOPES: &'static [&'static str] = &["User.Read", "offline_access", "openid", "profile", "email"];
     const SIGN_IN_SCOPES: usize = 2;
+    // Entra takes an `http` redirect URI only for `localhost`.
+    const LOCALHOST_CALLBACK: bool = true;
 
     fn level(self, service: MicrosoftService) -> Access {
         match service {

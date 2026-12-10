@@ -82,6 +82,9 @@ pub trait ProviderAccess:
     const ACCOUNT_SCOPES: &'static [&'static str];
     /// How many of [`Self::ACCOUNT_SCOPES`] every sign-in asks for.
     const SIGN_IN_SCOPES: usize;
+    /// Its app registrations take a gateway on this machine only by the
+    /// name `localhost`, not `127.0.0.1`.
+    const LOCALHOST_CALLBACK: bool = false;
 
     fn level(self, service: Self::Service) -> Access;
 
