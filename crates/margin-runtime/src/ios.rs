@@ -362,7 +362,7 @@ impl ApplicationHandler for App {
 /// Keep the last panic in the app's `Library/Caches/last-panic.txt`, then
 /// let the default hook have it: a panic in a touch or a frame aborts the
 /// app, and the crash report says only `abort()`. `devicectl` copies the
-/// file from the app's container (the root README says how).
+/// file from the app's container (docs/using-osom.md says how).
 fn record_panics() {
     let path = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Library/Caches/last-panic.txt"));
     let default = std::panic::take_hook();

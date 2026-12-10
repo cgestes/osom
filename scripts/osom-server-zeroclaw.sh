@@ -5,8 +5,8 @@
 # ZeroClaw with the features the server uses (FEATURES below), and the real folders:
 #   ~/.zeroclaw/                  ZeroClaw's config, data and agent workspaces
 #   ~/.zeroclaw/osom/server.toml  osom-server's settings and its spaces
-# Nothing is seeded or rewritten. Set those up once (README, "Run the
-# server beside ZeroClaw").
+# Nothing is seeded or rewritten. Set those up once (docs/server-setup.md,
+# "Run the server beside ZeroClaw").
 #
 # Usage:
 #   scripts/osom-server-zeroclaw.sh                    # build both, then run
