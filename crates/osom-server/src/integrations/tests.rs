@@ -66,6 +66,9 @@ struct Mock {
     invites: Arc<Mutex<HashMap<String, Value>>>,
     /// The refresh tokens Microsoft was asked to renew access with, in order.
     microsoft_renewals: Arc<Mutex<Vec<String>>>,
+    /// The scopes Microsoft grants Osom's app, once an administrator took
+    /// some back: it refuses a renewal that names another.
+    microsoft_consent: Arc<Mutex<Option<String>>>,
 }
 
 impl Mock {
@@ -346,6 +349,7 @@ async fn fixture() -> Fixture {
         sessions: Default::default(),
         invites: Default::default(),
         microsoft_renewals: Default::default(),
+        microsoft_consent: Default::default(),
     };
     m.bot(TOKEN, 12345, "fixture_bot");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

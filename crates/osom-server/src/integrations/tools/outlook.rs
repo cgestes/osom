@@ -1,7 +1,8 @@
 //! Outlook mail and calendar for a space's agent, through Microsoft Graph.
 //! Mail stays read-only. Outlook emails a meeting's guests whenever the
 //! meeting is created, changed or deleted, and Graph has no way to stop it:
-//! the tools change only events without guests.
+//! the tools change only events without guests, and never a whole
+//! recurring series, whose occurrences may each have guests of their own.
 use super::{Api, CallError, Tools, endpoint, event_object, segment, text};
 use crate::config::ResolvedSpace;
 use axum::http::StatusCode;
@@ -23,6 +24,7 @@ const CHANGED: [&str; 5] = ["id", "subject", "start", "end", "webLink"];
 const IMMUTABLE_IDS: &str = r#"IdType="ImmutableId""#;
 const HAS_GUESTS: &str = "This event has guests: Outlook would email them about the change, so it can't be changed here. Suggest the person changes it in Outlook.";
 const NO_GUESTS: &str = "Outlook would email the guests an invitation, so the event can't have attendees here. Create it without them, and suggest the person invites them in Outlook.";
+const SERIES: &str = "This is a whole recurring series: Outlook would email the guests of any occurrence someone invited people to, so it can't be changed here. Change or delete its occurrences one by one (search_outlook_events gives their IDs), or suggest the person changes the series in Outlook.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::integrations) enum Tool {
@@ -87,13 +89,13 @@ impl Tools for MicrosoftAccess {
             ),
             UpdateEvent => (
                 "update_outlook_event",
-                "Change an Outlook event: only the fields of the Microsoft Graph event object given. An event with guests can't be changed here: Outlook would email them.",
+                "Change an Outlook event: only the fields of the Microsoft Graph event object given. An event with guests, or a whole recurring series, can't be changed here: Outlook would email them.",
                 &["id", "event"],
                 &[],
             ),
             DeleteEvent => (
                 "delete_outlook_event",
-                "Delete an Outlook event by ID. An event with guests can't be deleted here: Outlook would email them.",
+                "Delete an Outlook event by ID. An event with guests, or a whole recurring series, can't be deleted here: Outlook would email them.",
                 &["id"],
                 &[],
             ),
@@ -269,20 +271,30 @@ impl Graph<'_> {
         endpoint(&self.api.integrations.graph, &["me", "events", id])
     }
 
-    /// The event object the agent gave, without guests.
+    /// The event object the agent gave, without guests. Graph may take a
+    /// property's name in any case, so `Attendees` counts too.
     fn body(&self) -> Result<&Map<String, Value>, String> {
         let fields = event_object(self.args)?;
-        if fields.get("attendees").is_some_and(|guests| !guests.as_array().is_some_and(Vec::is_empty)) {
+        let guests = |(key, value): (&String, &Value)| {
+            key.split('@').next().is_some_and(|name| name.eq_ignore_ascii_case("attendees"))
+                && !value.as_array().is_some_and(Vec::is_empty)
+        };
+        if fields.iter().any(guests) {
             return Err(NO_GUESTS.into());
         }
         Ok(fields)
     }
 
-    /// Refuse an event with guests, before changing or deleting it.
+    /// Refuse an event with guests, or a whole recurring series, before
+    /// changing or deleting it. Graph's v1.0 can't list all of a series'
+    /// changed occurrences, which can each have guests of their own.
     async fn without_guests(&self) -> Result<(), CallError> {
-        let event = self.api.json(self.get(self.event()?, &[("$select", "attendees")]).header("Prefer", IMMUTABLE_IDS)).await?;
+        let event = self.api.json(self.get(self.event()?, &[("$select", "attendees,type")]).header("Prefer", IMMUTABLE_IDS)).await?;
         if event["attendees"].as_array().is_some_and(|guests| !guests.is_empty()) {
             return Err(HAS_GUESTS.into());
+        }
+        if event["type"] == "seriesMaster" {
+            return Err(SERIES.into());
         }
         Ok(())
     }

@@ -234,7 +234,8 @@ fn save_grant<P: Provider>(store: &ConfigStore, id: &str, grant: &Grant<P>) -> A
     private_store::write(&grant_path::<P>(store, id)?, grant).map_err(|_| storage_error())
 }
 
-/// Remove the space's grant and the refresh token renewals gave it.
+/// Remove the space's grant, then the refresh token renewals gave it: a
+/// renewal under way checks the grant after it keeps a token ([`renew_once`]).
 fn remove_grant<P: Provider>(store: &ConfigStore, id: &str) -> ApiResult<()> {
     for path in [grant_path::<P>(store, id)?, renewed_path::<P>(store, id)?] {
         match std::fs::remove_file(path) {
@@ -246,16 +247,66 @@ fn remove_grant<P: Provider>(store: &ConfigStore, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Remove the refresh token renewals kept for space `id` when `stale`
+/// says it belongs to a sign-in that no longer holds the grant. A file
+/// that can't be read is stale.
+fn forget_renewed<P: Provider>(store: &ConfigStore, id: &str, stale: impl Fn(&Renewed) -> bool) {
+    let Ok(path) = renewed_path::<P>(store, id) else { return };
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    if serde_json::from_slice::<Renewed>(&bytes).map_or(true, |renewed| stale(&renewed))
+        && let Err(e) = std::fs::remove_file(path)
+        && e.kind() != ErrorKind::NotFound
+    {
+        eprintln!("osom: could not remove {}'s old refresh token for space {id}", P::NAME);
+    }
+}
+
 /// The provider's answer to renewing `grant`'s access, for space `id`,
 /// with its `client`: the status and the body (`null` when it isn't JSON).
 /// `Err` when the provider didn't answer. A new refresh token it gives is
 /// kept for the next renewal.
+///
+/// A provider that has the scopes named again ([`Provider::TOKEN_SCOPE`])
+/// gets those the sign-in asked for that it granted when last asked.
+/// Microsoft refuses the whole renewal (`invalid_grant`) when one of them
+/// is no longer granted, such as after an administrator withdrew consent
+/// for it: the sign-in alone then says what is still granted, and access
+/// is renewed for that.
 pub(super) async fn renew<P: Provider>(
     service: &Integrations,
     store: &ConfigStore,
     id: &str,
     grant: &Grant<P>,
     client: &ClientConfig,
+) -> Result<(StatusCode, Value), ()> {
+    if !P::TOKEN_SCOPE {
+        return renew_once(service, store, id, grant, client, None).await;
+    }
+    let account = &grant.account;
+    let wanted = account.requested.unwrap_or(account.access);
+    let asked = account.scopes.as_deref().map_or(wanted, |granted| wanted.granted_by(granted));
+    let answer = renew_once(service, store, id, grant, client, Some(asked)).await?;
+    if answer.1["error"] != "invalid_grant" || !asked.any() {
+        return Ok(answer);
+    }
+    let signed_in = renew_once(service, store, id, grant, client, Some(P::default())).await?;
+    let still = wanted.granted_by(&P::granted(&signed_in.1));
+    if !signed_in.0.is_success() || !still.any() || still == asked {
+        return Ok(signed_in);
+    }
+    renew_once(service, store, id, grant, client, Some(still)).await
+}
+
+/// One renewal of `grant`'s access, naming the scopes of `scope` when the
+/// provider wants them, with the latest refresh token. One it gives in
+/// return is kept for the next.
+async fn renew_once<P: Provider>(
+    service: &Integrations,
+    store: &ConfigStore,
+    id: &str,
+    grant: &Grant<P>,
+    client: &ClientConfig,
+    scope: Option<P>,
 ) -> Result<(StatusCode, Value), ()> {
     let refresh = grant.latest_refresh_token(store, id);
     let mut form = vec![
@@ -264,9 +315,8 @@ pub(super) async fn renew<P: Provider>(
         ("client_id", client.client_id.clone()),
         ("client_secret", client.client_secret.clone()),
     ];
-    if P::TOKEN_SCOPE {
-        // What the sign-in asked for, which the person consented to.
-        form.push(("scope", grant.account.requested.unwrap_or(grant.account.access).scopes().join(" ")));
+    if let Some(access) = scope {
+        form.push(("scope", access.scopes().join(" ")));
     }
     let response = service.http.post(P::token_url(service, client)).form(&form).send().await.map_err(|_| ())?;
     let status = response.status();
@@ -282,6 +332,13 @@ pub(super) async fn renew<P: Provider>(
         let kept = renewed_path::<P>(store, id).is_ok_and(|path| private_store::write(&path, &renewed).is_ok());
         if !kept {
             eprintln!("osom: could not keep {}'s new refresh token for space {id}", P::NAME);
+        }
+        // A disconnect or another sign-in may have replaced the grant
+        // meanwhile. Each changes the grant before it removes this file:
+        // while the grant is still this sign-in's, that removal is to come.
+        let current = read_grant::<P>(store, id).ok().flatten().is_some_and(|now| now.sign_in == grant.sign_in);
+        if !current {
+            forget_renewed::<P>(store, id, |r| r.sign_in == grant.sign_in);
         }
     }
     Ok((status, body))
@@ -334,9 +391,14 @@ pub(super) fn pending<P: Provider>(service: &Integrations, id: &str, agent: &str
 }
 
 /// `P`'s connection of space `id`, whose agent is `agent`, as ZeroClaw's
-/// `cfg` and this `device` see it.
-pub(super) fn status<P: Provider>(state: &AppState, id: &str, space: &SpaceConfig, agent: &str, cfg: &Value, device: &Token) -> ApiResult<ProviderStatus<P>> {
-    let saved = read_grant::<P>(&state.config, id)?;
+/// `cfg` and this `device` see it. A grant the gateway can't read shows as
+/// paused, without its account, so the rest of the space's connections
+/// still load and Disconnect can remove it.
+pub(super) fn status<P: Provider>(state: &AppState, id: &str, space: &SpaceConfig, agent: &str, cfg: &Value, device: &Token) -> ProviderStatus<P> {
+    let (saved, unreadable) = match read_grant::<P>(&state.config, id) {
+        Ok(saved) => (saved, false),
+        Err(_) => (None, true),
+    };
     let current = saved.as_ref().filter(|g| g.agent == agent);
     let gateway_client = client_config::<P>(&state.config).ok();
     let client = current.and_then(|g| g.space_client.as_ref()).or(gateway_client.as_ref());
@@ -351,17 +413,18 @@ pub(super) fn status<P: Provider>(state: &AppState, id: &str, space: &SpaceConfi
     } else {
         ClientSetup::NeedsWebClient
     };
-    Ok(ProviderStatus {
+    ProviderStatus {
         setup: Some(setup),
-        detached: saved.as_ref().is_some_and(|g| {
-            g.agent != agent || client.is_none_or(|c| c.client_id != g.client_id) || !has_mcp_bundle(cfg, agent, &g.binding)
-        }),
+        detached: unreadable
+            || saved.as_ref().is_some_and(|g| {
+                g.agent != agent || client.is_none_or(|c| c.client_id != g.client_id) || !has_mcp_bundle(cfg, agent, &g.binding)
+            }),
         account: saved.filter(|g| g.agent == agent).map(|g| g.account),
         sign_in: pending::<P>(&state.integrations, id, agent, device),
         choice: P::kept(space),
         services: P::SERVICES.iter().map(|s| s.key().to_owned()).collect(),
         legacy: false,
-    })
+    }
 }
 
 /// The routes of `P`'s connections: `/api/spaces/{id}/connections/<key>/…`.
@@ -411,7 +474,8 @@ async fn start<P: Provider>(
     if cfg["mcp"]["enabled"] == false {
         return Err(fail(StatusCode::CONFLICT, format!("Enable MCP in ZeroClaw to connect a space agent to {}.", P::NAME)));
     }
-    let saved = read_grant::<P>(&state.config, &id)?.filter(|grant| grant.agent == agent);
+    // A grant the gateway can't read shows as paused: signing in again replaces it.
+    let saved = read_grant::<P>(&state.config, &id).ok().flatten().filter(|grant| grant.agent == agent);
     let uploaded = supplied.is_some();
     let has_gateway_client = P::client_file(&state.config.get()).is_some();
     let space_client = match supplied {
@@ -705,11 +769,12 @@ async fn confirm<P: Provider>(
                 fail(StatusCode::CONFLICT, format!("Finish {} sign-in on this device, then confirm the account.", P::NAME))
             })?
     };
-    if let Some(old) = read_grant::<P>(&state.config, &id)?.filter(|old| old.agent == agent) {
+    if let Some(old) = read_grant::<P>(&state.config, &id).ok().flatten().filter(|old| old.agent == agent) {
         grant.tool_key = old.tool_key;
     }
     attach(&state, &id, &device, &grant, &cfg).await?;
     save_grant(&state.config, &id, &grant)?;
+    forget_renewed::<P>(&state.config, &id, |r| r.sign_in != grant.sign_in);
     let access = grant.account.access;
     update_choices(&state, &id, &agent, |s| P::keep(s, access)).await?;
     P::flows(&state.integrations).lock().expect("OAuth flows").retain(|(space, _), _| space != &id);

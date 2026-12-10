@@ -113,7 +113,7 @@ Open **Spaces → New space…** to create a space. A guided dialog makes one de
 | Google Sheets | Find spreadsheets and read cells. **Create and edit Sheets** also creates spreadsheets and writes cell ranges in any this Google account can edit. |
 | Google Calendar | List calendars, and find and read their events. **Create and edit events** also creates, changes and deletes events on any calendar this Google account can edit. Guests aren’t emailed. |
 | Outlook mail | Search messages and read their contents. It can’t send, move or delete mail. |
-| Outlook calendar | List calendars, and find and read their events. **Create and edit events** also creates, changes and deletes events on your own calendars, only events without guests: Outlook would email them, so the agent refuses to add guests or touch an event that has them. |
+| Outlook calendar | List calendars, and find and read their events. **Create and edit events** also creates, changes and deletes events on your own calendars, only events without guests: Outlook would email them, so the agent refuses to add guests or touch an event that has them. It changes a recurring event one occurrence at a time, never the whole series, since any occurrence may have guests of its own. |
 
 The apps offer only the services the gateway knows: a gateway from before Google Calendar shows the other four until it is updated, and one from before Microsoft 365 shows no Microsoft 365 card or choice.
 
@@ -187,7 +187,7 @@ Setting `google_client_file` makes one OAuth client available for new sign-ins i
    | --- | --- |
    | `User.Read`, `offline_access` | always: shows which account is connected, and keeps access between sign-ins |
    | `Mail.Read` | search and read Outlook mail |
-   | `Calendars.Read` / `Calendars.ReadWrite` | read the calendar / create, edit and delete events without guests |
+   | `Calendars.Read` / `Calendars.ReadWrite` | read the calendar / create, edit and delete events without guests, one occurrence of a series at a time |
 
 3. Save the registration to an owner-readable file outside your repositories, and set its path at the top of `~/.zeroclaw/osom/server.toml`, before any section headers. `tenant` is the **Directory (tenant) ID** or one of its domains; without it, any work or school account can sign in (`organizations`), which needs a multitenant registration.
 

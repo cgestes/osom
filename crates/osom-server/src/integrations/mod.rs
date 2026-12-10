@@ -432,9 +432,9 @@ async fn status(
         gateway_gmail,
         sign_in: None,
         google_services: Vec::new(),
-        microsoft: Some(oauth::status::<MicrosoftAccess>(&state, &id, space, &agent, &cfg, &token)?),
+        microsoft: Some(oauth::status::<MicrosoftAccess>(&state, &id, space, &agent, &cfg, &token)),
     };
-    connections.set_google(oauth::status::<GoogleAccess>(&state, &id, space, &agent, &cfg, &token)?);
+    connections.set_google(oauth::status::<GoogleAccess>(&state, &id, space, &agent, &cfg, &token));
     Ok(Json(connections))
 }
 

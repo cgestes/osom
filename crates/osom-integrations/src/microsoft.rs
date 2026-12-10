@@ -263,6 +263,24 @@ mod tests {
         assert_eq!(declined, 1);
     }
 
+    /// An app registration can be granted `User.*` scopes Osom never asks
+    /// for, such as an administrator's `User.Read.All`.
+    #[test]
+    fn only_the_sign_ins_own_scopes_are_the_microsoft_accounts() {
+        assert_eq!(MicrosoftAccess::scope_group("https://graph.microsoft.com/user.read"), PermissionGroup::Account);
+        assert_eq!(MicrosoftAccess::scope_group("User.ReadWrite.All"), PermissionGroup::Other);
+        let calendar = MicrosoftAccess { calendar: Access::Read, ..Default::default() };
+        let account = MicrosoftAccount {
+            email: "sam@contoso.example".into(),
+            access: calendar,
+            scopes: Some(["Calendars.Read", "User.Read", "User.Read.All", "offline_access"].map(String::from).into()),
+            requested: Some(calendar),
+        };
+        let state = |name: &str| account.permissions().into_iter().flat_map(|(_, items)| items).find(|p| p.name() == name).map(|p| p.state);
+        assert_eq!(state("User.Read"), Some(ScopeState::Granted));
+        assert_eq!(state("User.Read.All"), Some(ScopeState::Unused), "not used, though granted");
+    }
+
     #[test]
     fn an_off_microsoft_service_is_left_out() {
         assert_eq!(serde_json::to_value(MicrosoftAccess::default()).unwrap(), serde_json::json!({}));

@@ -167,13 +167,15 @@ pub trait ProviderAccess:
         short
     }
 
-    /// Where a scope shows: under its service, the account, or Other.
+    /// Where a scope shows: under its service, the account (only
+    /// [`Self::ACCOUNT_SCOPES`] themselves), or Other.
     fn scope_group(scope: &str) -> PermissionGroup<Self::Service> {
-        let first = |name: &str| name.split('.').next().unwrap_or(name).to_ascii_lowercase();
-        let word = first(Self::scope_name(scope));
-        if Self::ACCOUNT_SCOPES.iter().any(|own| first(own) == word) {
+        let name = Self::scope_name(scope);
+        if Self::ACCOUNT_SCOPES.iter().any(|own| own.eq_ignore_ascii_case(name)) {
             return PermissionGroup::Account;
         }
+        let first = |name: &str| name.split('.').next().unwrap_or(name).to_ascii_lowercase();
+        let word = first(name);
         // The service whose own scopes begin with the same word.
         Self::SERVICES
             .iter()
@@ -183,8 +185,6 @@ pub trait ProviderAccess:
     }
 }
 
-/// Each service of `access` at the highest level, up to its own, whose
-/// scopes `granted` all cover.
 /// What `access` asks the provider for, by short name: the sign-in's
 /// account scopes, then each service's at its level, once each.
 pub(crate) fn scopes_asked<A: ProviderAccess>(access: A) -> Vec<&'static str> {
@@ -199,6 +199,8 @@ pub(crate) fn scopes_asked<A: ProviderAccess>(access: A) -> Vec<&'static str> {
     scopes
 }
 
+/// Each service of `access` at the highest level, up to its own, whose
+/// scopes `granted` all cover.
 pub(crate) fn levels_granted<A: ProviderAccess, S: AsRef<str>>(access: A, granted: &[S]) -> A {
     let has = |name: &str| granted.iter().any(|g| A::scope_covers(g.as_ref(), name));
     let mut got = A::default();

@@ -2,8 +2,8 @@
 //! registration, Outlook's tools, and refresh tokens that change on each
 //! renewal.
 use super::*;
-use crate::integrations::oauth::read_grant;
-use osom_integrations::{ClientSetup, MicrosoftAccess, MicrosoftSignIn};
+use crate::integrations::oauth::{read_grant, renew};
+use osom_integrations::{ClientSetup, MicrosoftAccess, MicrosoftAccount, MicrosoftSignIn};
 
 const TENANT: &str = "contoso.example";
 const CALLBACK: &str = "http://localhost/_osom/microsoft/callback";
@@ -18,7 +18,17 @@ pub(super) fn answer(m: &Mock, method: &Method, path: &str, uri: &str, auth: &st
         let fields: HashMap<String, String> = reqwest::Url::parse(&format!("http://fixture/?{form}")).unwrap().query_pairs().into_owned().collect();
         assert_eq!((fields["client_id"].as_str(), fields["client_secret"].as_str()), ("ms-app", "ms-secret"));
         assert!(fields["scope"].contains("offline_access"), "the scopes are named again: {form}");
+        // Graph leaves offline_access out of the scopes it lists.
+        let scope = m.microsoft_consent.lock().unwrap().clone().unwrap_or("Mail.Read Calendars.ReadWrite User.Read profile openid email".into());
+        let consented = |asked: &str| {
+            let asked = asked.trim_start_matches("https://graph.microsoft.com/");
+            asked == "offline_access" || scope.split(' ').any(|s| s.eq_ignore_ascii_case(asked))
+        };
         let refresh = if fields["grant_type"] == "refresh_token" {
+            if !fields["scope"].split(' ').all(consented) {
+                let refused = json!({"error":"invalid_grant","error_description":"AADSTS65001: The user or administrator has not consented to use the application."});
+                return (StatusCode::BAD_REQUEST, Json(refused)).into_response();
+            }
             let mut renewals = m.microsoft_renewals.lock().unwrap();
             renewals.push(fields["refresh_token"].clone());
             format!("ms-refresh-{}", renewals.len())
@@ -29,8 +39,6 @@ pub(super) fn answer(m: &Mock, method: &Method, path: &str, uri: &str, auth: &st
             assert!(!fields["code_verifier"].is_empty());
             "ms-refresh-0".into()
         };
-        // Graph leaves offline_access out of the scopes it lists.
-        let scope = "Mail.Read Calendars.ReadWrite User.Read profile openid email";
         return Json(json!({"access_token":"ms-access","refresh_token":refresh,"scope":scope,"expires_in":3600})).into_response();
     }
     assert_eq!(auth, "Bearer ms-access", "{uri}");
@@ -40,6 +48,8 @@ pub(super) fn answer(m: &Mock, method: &Method, path: &str, uri: &str, auth: &st
     assert!(prefer.contains(r#"IdType="ImmutableId""#), "{uri}: {prefer}");
     let event = |id: &str| match id {
         "meeting" => json!({"@odata.etag":"x","id":"meeting","attendees":[{"emailAddress":{"address":"guest@fabrikam.example"}}]}),
+        // Its own attendees are none: one of its occurrences may have some.
+        "series" => json!({"@odata.etag":"x","id":"series","type":"seriesMaster","attendees":[]}),
         _ => json!({"@odata.etag":"x","id":id,"subject":"Dentist","attendees":[],"start":{"dateTime":"2026-12-03T09:00:00","timeZone":"UTC"}}),
     };
     let body = match (method.as_str(), path) {
@@ -205,16 +215,21 @@ async fn outlook_reads_mail_and_changes_only_events_without_guests() {
     assert_eq!(events["items"].as_array().unwrap().len(), 1, "only the events that match: {events}");
     assert!(f.last_call().1.contains("startDateTime=2026-12-01T00%3A00%3A00%2B01%3A00"), "{}", f.last_call().1);
 
-    let guests = json!({"subject":"Lunch","attendees":[{"emailAddress":{"address":"guest@fabrikam.example"}}]});
-    let refused = f.outlook("create_outlook_event", json!({"event":guests})).await;
-    assert!(refused["isError"] == true && said(&refused).as_str().unwrap().contains("invitation"), "{refused}");
+    let guest = json!([{"emailAddress":{"address":"guest@fabrikam.example"}}]);
+    for guests in [json!({"subject":"Lunch","attendees":guest}), json!({"subject":"Lunch","Attendees":guest})] {
+        let refused = f.outlook("create_outlook_event", json!({"event":guests})).await;
+        assert!(refused["isError"] == true && said(&refused).as_str().unwrap().contains("invitation"), "{refused}");
+        assert_ne!(f.last_call().0, "POST", "nothing was created");
+    }
     let created = said(&f.outlook("create_outlook_event", json!({"event":{"subject":"Dentist","attendees":[]}})).await);
     assert_eq!(created, json!({"id":"new","subject":"Dentist","start":{},"end":{},"webLink":"https://outlook.example/new"}));
 
-    for (tool, args) in [("update_outlook_event", json!({"id":"meeting","event":{"subject":"Moved"}})), ("delete_outlook_event", json!({"id":"meeting"}))] {
-        let refused = f.outlook(tool, args).await;
-        assert!(refused["isError"] == true && said(&refused).as_str().unwrap().contains("guests"), "{tool}: {refused}");
-        assert_eq!(f.last_call().0, "GET", "{tool} looked, and changed nothing");
+    for (id, why) in [("meeting", "has guests"), ("series", "recurring series")] {
+        for (tool, args) in [("update_outlook_event", json!({"id":id,"event":{"subject":"Moved"}})), ("delete_outlook_event", json!({"id":id}))] {
+            let refused = f.outlook(tool, args).await;
+            assert!(refused["isError"] == true && said(&refused).as_str().unwrap().contains(why), "{tool} {id}: {refused}");
+            assert_eq!(f.last_call().0, "GET", "{tool} looked at {id}, and changed nothing");
+        }
     }
     assert_eq!(said(&f.outlook("update_outlook_event", json!({"id":"solo","event":{"subject":"Moved"}})).await)["id"], "solo");
     assert_eq!(f.last_call().0, "PATCH");
@@ -252,4 +267,80 @@ async fn each_renewal_keeps_microsofts_new_refresh_token_and_never_the_old_acces
     f.connect_microsoft(narrowed).await;
     renew().await;
     assert_eq!(f.provider.microsoft_renewals.lock().unwrap().last().unwrap(), "ms-refresh-0");
+}
+
+/// An administrator can take back consent for one scope. Microsoft then
+/// refuses any renewal that names it, so renewals ask for what it still
+/// grants, and Space settings offer to ask again for the rest.
+#[tokio::test]
+async fn a_scope_taken_back_leaves_the_space_what_microsoft_still_grants() {
+    let f = fixture().await;
+    let both = MicrosoftAccess { mail: true, calendar: Access::Write };
+    f.connect_microsoft(both).await;
+    *f.provider.microsoft_consent.lock().unwrap() = Some("Calendars.ReadWrite User.Read profile openid email".into());
+    *f.tokens.lock().await = None;
+    let calendars = f.outlook("list_outlook_calendars", json!({})).await;
+    assert_ne!(calendars["isError"], true, "the calendar still works: {calendars}");
+
+    let check = "/api/spaces/family/connections/microsoft/check";
+    let (status, account) = f.request(check, "device-a", Some(json!({}))).await;
+    assert_eq!(status, 200, "{account}");
+    let account: MicrosoftAccount = serde_json::from_str(&account).unwrap();
+    assert!(!account.scopes.as_ref().unwrap().iter().any(|s| s == "Mail.Read"), "{account:?}");
+    assert_eq!(account.ask_again(), Some(both), "mail is offered again");
+
+    let calendar = MicrosoftAccess { calendar: Access::Write, ..Default::default() };
+    assert_eq!(f.request("/api/spaces/family/connections/microsoft/access", "device-a", Some(json!(calendar))).await.0, 200);
+    *f.tokens.lock().await = None;
+    let renewals = f.provider.microsoft_renewals.lock().unwrap().len();
+    assert_ne!(f.outlook("list_outlook_calendars", json!({})).await["isError"], true);
+    assert_eq!(f.provider.microsoft_renewals.lock().unwrap().len(), renewals + 1, "at once, with what Microsoft still grants");
+}
+
+/// A renewal that ends after the space disconnected the account, or
+/// signed in again, leaves no refresh token of the old sign-in behind.
+#[tokio::test]
+async fn no_refresh_token_outlives_its_sign_in() {
+    let f = fixture().await;
+    let calendar = MicrosoftAccess { calendar: Access::Read, ..Default::default() };
+    f.connect_microsoft(calendar).await;
+    let renewed = f._tmp.path().join("server.toml.connections-private/family.microsoft.token.json");
+    f.outlook("list_outlook_calendars", json!({})).await;
+    assert!(renewed.exists());
+    f.connect_microsoft(calendar).await;
+    assert!(!renewed.exists(), "the previous sign-in's token went with it");
+
+    let grant = read_grant::<MicrosoftAccess>(&f.state.config, "family").unwrap().unwrap();
+    let client = grant.client(&f.state.config).unwrap();
+    let disconnect = "/api/spaces/family/connections/microsoft/disconnect";
+    assert_eq!(f.request(disconnect, "device-a", Some(json!({}))).await.0, 200);
+    // A renewal that started before the disconnect, and ends after it.
+    let (status, _) = renew(&f.state.integrations, &f.state.config, "family", &grant, &client).await.unwrap();
+    assert!(status.is_success());
+    assert!(!renewed.exists(), "Microsoft's new token isn't kept for a disconnected account");
+}
+
+/// A grant the gateway can't read pauses that account, and leaves the
+/// space's other connections, signing in again and Disconnect to work.
+#[tokio::test]
+async fn an_unreadable_grant_pauses_only_its_own_account() {
+    let f = fixture().await;
+    f.connect_microsoft(MicrosoftAccess { calendar: Access::Read, ..Default::default() }).await;
+    let grant = f._tmp.path().join("server.toml.connections-private/family.microsoft.json");
+    std::fs::write(&grant, "{ written by another gateway").unwrap();
+
+    let (status, body) = f.request("/api/spaces/family/connections", "device-a", None).await;
+    assert_eq!(status, 200, "{body}");
+    let now = f.status("family", "device-a").await;
+    let microsoft = now.microsoft.unwrap();
+    assert!(microsoft.detached && microsoft.account.is_none(), "paused, with Disconnect");
+    assert_eq!(now.google_setup, Some(ClientSetup::Ready), "Google still loads");
+
+    f.connect_microsoft(MicrosoftAccess { calendar: Access::Read, ..Default::default() }).await;
+    assert!(read_grant::<MicrosoftAccess>(&f.state.config, "family").is_ok(), "signing in again replaced it");
+    std::fs::write(&grant, "{ written by another gateway").unwrap();
+    let disconnect = "/api/spaces/family/connections/microsoft/disconnect";
+    assert_eq!(f.request(disconnect, "device-a", Some(json!({}))).await.0, 200);
+    assert!(!grant.exists());
+    assert!(!f.status("family", "device-a").await.microsoft.unwrap().detached);
 }
