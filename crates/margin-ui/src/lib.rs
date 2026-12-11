@@ -364,3 +364,81 @@ mod optional_callback_tests {
         assert_eq!(backs, 1, "the way back works");
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod vello_gpu_patch_tests {
+    use glifo::Glyph;
+    use skrifa::{FontRef, MetadataProvider};
+    use std::sync::Arc;
+    use vello_gpu::peniko::{Blob, FontData};
+
+    const SIZE: u16 = 64;
+
+    /// A colour emoji drawn outside Vello GPU's glyph atlas, as Blitz's
+    /// window renderer draws every glyph: Vello GPU panicked ("pixmap image
+    /// sources are not supported by Vello GPU") and the Mac app closed when it
+    /// first painted one. Fixed in `vendor/vello_gpu`. The second frame frees
+    /// the first frame's copy of the emoji.
+    #[test]
+    fn an_emoji_outside_the_glyph_atlas_is_drawn() {
+        let data = std::fs::read("/System/Library/Fonts/Apple Color Emoji.ttc").unwrap();
+        let id = FontRef::from_index(&data, 0).unwrap().charmap().map('😀').unwrap().to_u32();
+        let font = FontData::new(Blob::new(Arc::new(data)), 0);
+
+        let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("a GPU");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: SIZE.into(), height: SIZE.into(), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let config = vello_gpu::RenderTargetConfig { format: target.format(), width: SIZE, height: SIZE };
+        let (mut renderer, mut resources) = vello_gpu::Renderer::new(&device, &queue, &config);
+
+        let mut scene = vello_gpu::Scene::new(SIZE, SIZE);
+        scene
+            .glyph_run(&mut resources, &font)
+            .font_size(48.0)
+            .fill_glyphs([Glyph { id, x: 8.0, y: 52.0 }].into_iter())
+            .unwrap();
+
+        let row = (u32::from(SIZE) * 4).next_multiple_of(256);
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row) * u64::from(SIZE),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        for frame in 0..2 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let target_view = vello_gpu::RenderTarget { view: &view, depth_view: None };
+            renderer
+                .render(&scene, &mut resources, &mut encoder, target_view, &vello_gpu::TextureBindings::new(), Default::default())
+                .unwrap();
+            if frame == 1 {
+                encoder.copy_texture_to_buffer(
+                    target.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+                    },
+                    wgpu::Extent3d { width: SIZE.into(), height: SIZE.into(), depth_or_array_layers: 1 },
+                );
+            }
+            queue.submit([encoder.finish()]);
+        }
+        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = readback.slice(..).get_mapped_range().unwrap().to_vec();
+        // The grinning face is yellow: some pixel is opaque, and redder than it is blue.
+        let yellow = pixels.chunks_exact(4).filter(|p| p[3] > 200 && u16::from(p[0]) > u16::from(p[2]) + 64).count();
+        assert!(yellow > 100, "the emoji is drawn ({yellow} yellow pixels)");
+    }
+}

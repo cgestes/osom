@@ -52,6 +52,8 @@ strip = false
 # vendor/blitz-dom/PATCHED.md.
 [patch.crates-io]
 blitz-dom = { path = "vendor/blitz-dom" }
+# vello_gpu 0.5.0 drawing the emoji it panicked on: vendor/vello_gpu/PATCHED.md.
+vello_gpu = { path = "vendor/vello_gpu" }
 
 # Dioxus's props macro with the fix its pinned rev lacks:
 # vendor/dioxus-vdom-macro/PATCHED.md.

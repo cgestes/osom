@@ -4684,9 +4684,14 @@ dependencies = [
  "blitz-traits",
  "dioxus",
  "dioxus-native",
+ "glifo",
  "parley",
  "png 0.18.1",
+ "pollster 0.4.0",
  "qrcode",
+ "skrifa",
+ "vello_gpu",
+ "wgpu 30.0.2",
  "workspace-hack",
 ]
 
@@ -8351,8 +8356,6 @@ dependencies = [
 [[package]]
 name = "vello_gpu"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e374f6044abd027edf2fffbccb74bb7de396ad94d748f0430a8e2b2639b1670"
 dependencies = [
  "bytemuck",
  "glifo",
