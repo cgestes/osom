@@ -19,6 +19,23 @@ pub(super) fn space_hint(space: &SpaceInfo) -> String {
     if space.agent.is_empty() { space.id.clone() } else { format!("@{}", space.agent) }
 }
 
+/// The space `step` places from the one shown (`shown`) in `spaces`, going
+/// round from the last to the first and back: what the switcher's ‹ and ›
+/// open. None with fewer than two spaces. With none shown, › opens the
+/// first and ‹ the last.
+pub(super) fn space_beside(spaces: &[SpaceInfo], shown: &str, step: isize) -> Option<SpaceInfo> {
+    if spaces.len() < 2 {
+        return None;
+    }
+    let n = spaces.len() as isize;
+    let at = match spaces.iter().position(|s| is_shown(s, shown)) {
+        Some(i) => i as isize + step,
+        None if step > 0 => 0,
+        None => n - 1,
+    };
+    Some(spaces[at.rem_euclid(n) as usize].clone())
+}
+
 /// A space's tile: a folder, ochre for the one shown.
 pub(super) fn space_tile(shown: bool) -> Element {
     rsx! { Tile { icon: Icon::Folder, hue: if shown { Hue::Ochre } else { Hue::Slate } } }
@@ -38,20 +55,54 @@ pub(super) fn SpaceSwitcher() -> Element {
         if title.is_empty() { "No space".into() } else { title }
     };
     let active_spaces: Vec<SpaceInfo> = spaces.iter().filter(|s| s.enabled).cloned().collect();
+    let previous = space_beside(&active_spaces, &active_id, -1);
+    let next = space_beside(&active_spaces, &active_id, 1);
 
     rsx! {
         div { class: "mb-2",
-            div { class: "flex items-center",
+            div { class: "flex items-center gap-0.5",
                 Button {
                     label: active_title.clone(),
                     text: active_title,
                     icon: Icon::ChevronDown,
                     variant: Variant::Ghost,
-                    class: "w-full min-w-0 !justify-start px-2 font-medium",
+                    class: "!flex-auto min-w-0 !justify-start px-2 font-medium",
                     onclick: move |_| {
                         let next = !open();
                         open.set(next);
                     },
+                }
+                // One click to the space before or after this one in the list.
+                if let (Some(previous), Some(next)) = (previous, next) {
+                    {
+                        let (before, after) = (previous.display_title().to_string(), next.display_title().to_string());
+                        rsx! {
+                            Button {
+                                id: "space-previous",
+                                label: format!("Previous space: {before}"),
+                                tip: Some(format!("Previous space: {before}")),
+                                icon: Icon::ChevronLeft,
+                                variant: Variant::Icon,
+                                class: "flex-none",
+                                onclick: move |_| {
+                                    open.set(false);
+                                    ui.switch_space(previous.clone());
+                                },
+                            }
+                            Button {
+                                id: "space-next",
+                                label: format!("Next space: {after}"),
+                                tip: Some(format!("Next space: {after}")),
+                                icon: Icon::ChevronRight,
+                                variant: Variant::Icon,
+                                class: "flex-none",
+                                onclick: move |_| {
+                                    open.set(false);
+                                    ui.switch_space(next.clone());
+                                },
+                            }
+                        }
+                    }
                 }
             }
             if open() {
@@ -364,4 +415,56 @@ pub(super) async fn load_spaces_list(live: &Live) -> (Vec<SpaceInfo>, bool) {
     }
     let (list, err) = reg.discover_all(true).await;
     (list, err.is_none())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::test_support::{healthy, in_app, live_space, serve, space_info, window_showing};
+    use margin_editor::testing::{render, tap};
+
+    fn ids(spaces: &[SpaceInfo], shown: &str) -> (Option<String>, Option<String>) {
+        (space_beside(spaces, shown, -1).map(|s| s.id), space_beside(spaces, shown, 1).map(|s| s.id))
+    }
+
+    #[test]
+    fn the_spaces_beside_go_round_the_list() {
+        let spaces = [space_info("family", ""), space_info("personal", ""), space_info("work", "")];
+        let some = |a: &str, b: &str| (Some(a.to_string()), Some(b.to_string()));
+        assert_eq!(ids(&spaces, "personal"), some("family", "work"));
+        assert_eq!(ids(&spaces, "family"), some("work", "personal"), "before the first is the last");
+        assert_eq!(ids(&spaces, "Work"), some("personal", "family"), "ids ignore case; after the last is the first");
+        assert_eq!(ids(&spaces, "gone"), some("work", "family"));
+        assert_eq!(ids(&spaces[..1], "family"), (None, None), "one space has none beside it");
+    }
+
+    /// ‹ and › beside the switcher open the space before and after the one
+    /// shown, in one click.
+    #[test]
+    fn the_arrows_beside_the_switcher_open_the_next_and_previous_space() {
+        let server = serve(|_, target, _| healthy(target));
+        let tmp = tempfile::tempdir().unwrap();
+        let family = live_space(tmp.path(), &server.url, "family");
+        let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
+        // Each switch reads the gateway's list, which this stand-in leaves
+        // empty: the window is given three spaces after each.
+        let three = |doc: &mut dioxus_native::DioxusDocument| {
+            render(doc);
+            in_app(doc, |mut ui| {
+                ui.spaces.set(vec![space_info("family", "Family"), space_info("personal", "Personal"), space_info("work", "Work")]);
+            });
+            render(doc);
+        };
+        let shown = |doc: &dioxus_native::DioxusDocument| in_app(doc, |ui| ui.live.peek().as_ref().map(|l| l.endpoints.space.clone()));
+        in_app(&doc, |ui| ui.bind_live(family.clone()));
+        three(&mut doc);
+
+        tap(&mut doc, "space-next");
+        assert_eq!(shown(&doc).as_deref(), Some("personal"));
+        three(&mut doc);
+        tap(&mut doc, "space-previous");
+        three(&mut doc);
+        tap(&mut doc, "space-previous");
+        assert_eq!(shown(&doc).as_deref(), Some("work"), "back past the first space to the last");
+    }
 }
