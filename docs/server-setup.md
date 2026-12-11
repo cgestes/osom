@@ -101,7 +101,7 @@ Once the account is connected, **Permissions** lists what Google granted, by ser
    | `spreadsheets.readonly` / `spreadsheets` | read Sheets / create and edit them |
    | `calendar.readonly` / `calendar.events` | read Calendar / create, edit and delete events (with `calendar.readonly`) |
 
-   Each scope's full name starts with `https://www.googleapis.com/auth/`. While the audience is in **Testing**, Google ends each sign-in after 7 days. **Publish app** under **Audience** keeps it; Google then warns at sign-in that it has not verified the app, which you pass with **Advanced**. When the gateway has no client, Space settings and a new space's Accounts step walk through these steps with links and copyable values for the services ticked there.
+   Each scope's full name starts with `https://www.googleapis.com/auth/`. While the audience is in **Testing**, Google ends each sign-in after 7 days. **Publish app** under **Audience** keeps it; Google then warns at sign-in that it has not verified the app, which you pass with **Advanced**. Verification needs a home page, a privacy policy and terms of service under **Branding**, on a domain you own; Osom's are `https://osom.ooo`, `https://osom.ooo/privacy` and `https://osom.ooo/tos` ([`site/`](../site/README.md)). When the gateway has no client, Space settings and a new space's Accounts step walk through these steps with links and copyable values for the services ticked there.
 2. Create an OAuth client of type **Web application**. Register the exact gateway callback URL that the sign-in browser can reach, for example `https://notes.example.com/_osom/google/callback`. Include the port when the gateway uses one. For development on the gateway machine, `http://localhost:8445/_osom/google/callback` also works.
 3. Download the client JSON to an owner-readable file outside your repositories. Set its path at the top of `~/.zeroclaw/osom/server.toml`, before any section headers.
 
@@ -115,7 +115,7 @@ Setting `google_client_file` makes one OAuth client available for new sign-ins i
 
 ### Gateway setup for Microsoft 365
 
-1. In [Microsoft Entra](https://entra.microsoft.com), open **App registrations → New registration**. Name it, keep **Accounts in this organizational directory only**, and under **Redirect URI** pick **Web** with the gateway's callback URL, such as `https://notes.example.com/_osom/microsoft/callback` (`http://localhost:8445/_osom/microsoft/callback` on the gateway machine: Entra takes `http` only with `localhost`, so Osom shows a gateway at `127.0.0.1` as `localhost`).
+1. In [Microsoft Entra](https://entra.microsoft.com), open **App registrations → New registration**. Name it, keep **Accounts in this organizational directory only**, and under **Redirect URI** pick **Web** with the gateway's callback URL, such as `https://notes.example.com/_osom/microsoft/callback` (`http://localhost:8445/_osom/microsoft/callback` on the gateway machine: Entra takes `http` only with `localhost`, so Osom shows a gateway at `127.0.0.1` as `localhost`). Under **Branding & properties**, Osom's **Home page URL**, **Terms of service URL** and **Privacy statement URL** are `https://osom.ooo`, `https://osom.ooo/tos` and `https://osom.ooo/privacy`.
 2. Under **Certificates & secrets**, add a client secret and copy its **Value**. Under **API permissions**, add the Microsoft Graph delegated permissions the spaces will ask for, and grant admin consent if your organization requires it:
 
    | Permission | Asked for when the space can |

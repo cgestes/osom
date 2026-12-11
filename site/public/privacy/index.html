@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Osom</title>
+<meta name="description" content="What data Osom handles, where it goes, and how to remove it.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="site-head">
+    <a class="brand" href="/"><img src="/icon.svg" alt="">Osom</a>
+    <nav>
+      <a href="/privacy" aria-current="page">Privacy</a>
+      <a href="/tos">Terms</a>
+      <a href="https://github.com/cgestes/osom">Source</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Privacy policy</h1>
+    <p class="updated">Last updated December 11, 2026</p>
+
+    <p>Osom gives each part of your life and work a space of topics, which your own AI agent keeps up to date from your notes, chats, email and calendar. This policy says what data Osom handles, where it goes and how to remove it. It covers the Osom apps for Mac, iPhone and the web, the Osom server (<code>osom-server</code>), and this website.</p>
+
+    <div class="box">
+      <ul>
+        <li>Osom runs on a computer that you control, or that someone you trust runs for you. There is no Osom cloud: the Osom project runs no server that receives your notes, chats, email or calendar.</li>
+        <li>Each space connects to its own Google or Microsoft 365 account, with the permissions you choose, and nothing crosses from one space to another.</li>
+        <li>The agent reads your email, files and calendar only to do its work in that space. Osom never sells your data, never uses it for advertising and never uses it to train AI models.</li>
+        <li><strong>Disconnect</strong> in a space's settings deletes that account's sign-in from the gateway.</li>
+      </ul>
+    </div>
+
+    <h2>Who runs what</h2>
+    <p>Osom is made by Cedric Gestes, and its source code is public on <a href="https://github.com/cgestes/osom">GitHub</a>. It has two parts:</p>
+    <ul>
+      <li><strong>The gateway</strong>, a computer that runs <code>osom-server</code> and the agent (<a href="https://github.com/zeroclaw-labs/zeroclaw">ZeroClaw</a>). It keeps your spaces and the sign-ins to the accounts you connect.</li>
+      <li><strong>The apps</strong> on your Mac, iPhone or in a browser. They reach the gateway over your private <a href="https://tailscale.com">Tailscale</a> network.</li>
+    </ul>
+    <p>Whoever runs your gateway, you or someone who set it up for you, operates the computer that holds your data. In this policy, "the operator" means that person.</p>
+
+    <h2>What Osom handles</h2>
+    <ul>
+      <li><strong>Your spaces.</strong> Topics, notes, reminders, questions, documents and lists, kept as Markdown pages in a git repository on the gateway. Every edit is saved with the name of whoever made it, you or an agent. The Mac and iPhone apps keep a copy of each space so they work offline. If the operator sets a git remote for a space, the space is also pushed there.</li>
+      <li><strong>Chats.</strong> Your chats with the agent in the apps, and the messages in the Telegram groups and Slack threads you connect to a space, which the agent reads to keep its topics up to date.</li>
+      <li><strong>Connected accounts.</strong> Mail, files and calendar events from the Google or Microsoft 365 account connected to a space, read when the agent needs them, as described below.</li>
+      <li><strong>Devices.</strong> A token for each device you pair with the gateway.</li>
+    </ul>
+    <p>Osom has no analytics, no telemetry and no ads.</p>
+
+    <h2>Google user data</h2>
+    <p>A space can connect to one Google account. Google's sign-in screen lists the permissions the space asks for, and you can untick any of them. A space asks only for the permissions its own settings need:</p>
+    <table>
+      <thead><tr><th>Permission</th><th>What Osom does with it</th></tr></thead>
+      <tbody>
+        <tr><td><code>userinfo.email</code></td><td>Shows which Google account the space is connected to.</td></tr>
+        <tr><td><code>gmail.readonly</code></td><td>The agent searches and reads your messages to answer your questions and to file facts, dates and open questions into the space's topics. Osom never sends, deletes or changes email.</td></tr>
+        <tr><td><code>drive.readonly</code></td><td>The agent searches and reads Drive files that belong to a topic.</td></tr>
+        <tr><td><code>drive.metadata.readonly</code></td><td>The agent finds Docs and Sheets by name without reading the rest of your Drive.</td></tr>
+        <tr><td><code>drive.file</code></td><td>The agent uploads files to your Drive. This reaches only files Osom created or that you opened with it.</td></tr>
+        <tr><td><code>documents.readonly</code>, <code>documents</code></td><td>The agent reads Google Docs, and with <code>documents</code>, creates and edits them.</td></tr>
+        <tr><td><code>spreadsheets.readonly</code>, <code>spreadsheets</code></td><td>The agent reads Google Sheets, and with <code>spreadsheets</code>, creates and edits them.</td></tr>
+        <tr><td><code>calendar.readonly</code>, <code>calendar.events</code></td><td>The agent reads your calendar to show key dates and remind you of deadlines, and with <code>calendar.events</code>, creates, edits and deletes events. Guests are never emailed about a change.</td></tr>
+      </tbody>
+    </table>
+    <p>The full name of each permission starts with <code>https://www.googleapis.com/auth/</code>.</p>
+
+    <h3>How Osom uses it</h3>
+    <p>Only to provide the features of the space you connected. The agent reads what it needs when it needs it, to answer you or to keep that space's topics up to date, and writes what it learns there: a fact, a date or an open question, with a link to where it came from.</p>
+
+    <h3>Where it is kept</h3>
+    <p>The sign-in (Google's access and refresh tokens) is saved on the gateway, in a folder that only the gateway's user account can read, apart from the spaces. Osom does not copy your mailbox, your Drive or your calendar: it fetches each item when the agent asks for it. What the agent writes into a space stays in that space, on the gateway and on the devices that sync it.</p>
+
+    <h3>Who it is shared with</h3>
+    <ul>
+      <li><strong>The AI model provider</strong> the gateway uses (see <a href="#ai-model">The AI model</a>), as part of the request the agent is working on.</li>
+      <li><strong>The people who can open the space</strong>, through what the agent writes into its pages. Connect an account only to a space whose members may see what the agent finds there.</li>
+      <li><strong>Anyone the law requires</strong> the operator to share it with.</li>
+    </ul>
+    <p>Osom does not sell Google user data, does not use or transfer it for advertising, and does not use it to develop, improve or train generalized AI or machine-learning models. The Osom project never receives it: it goes from Google to your gateway, and from there only to the model provider.</p>
+
+    <h3>Limited Use</h3>
+    <p>Osom's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+    <h2>Microsoft 365 data</h2>
+    <p>A space can connect to one Microsoft 365 work or school account. Microsoft's sign-in screen lists the permissions the space asks for, and your organization may require an administrator to approve them.</p>
+    <table>
+      <thead><tr><th>Permission</th><th>What Osom does with it</th></tr></thead>
+      <tbody>
+        <tr><td><code>User.Read</code></td><td>Shows which account the space is connected to.</td></tr>
+        <tr><td><code>offline_access</code></td><td>Keeps the space connected between sign-ins, so the agent can work while you're away.</td></tr>
+        <tr><td><code>Mail.Read</code></td><td>The agent searches and reads your Outlook mail to answer your questions and to file facts, dates and open questions into the space's topics. Osom never sends, deletes or changes email.</td></tr>
+        <tr><td><code>Calendars.Read</code>, <code>Calendars.ReadWrite</code></td><td>The agent reads your calendar, and with <code>Calendars.ReadWrite</code>, creates, edits and deletes events. It never changes an event that has guests, so Outlook never emails anyone because of it.</td></tr>
+      </tbody>
+    </table>
+    <p>Microsoft 365 data is used, kept and shared in the same way as Google user data above. Microsoft renews the sign-in each time the gateway uses it, and the gateway keeps only the newest one.</p>
+
+    <h2 id="ai-model">The AI model</h2>
+    <p>The agent's model runs at an AI provider that the operator chooses in the agent's settings, such as Anthropic. When the agent works on a request, what it reads for that request (a message, an email, part of a file) is sent to the provider with it, under the provider's terms. Operators should choose a provider whose terms do not let it train its models on what it receives. Osom itself never uses your data to train a model.</p>
+
+    <h2>Security</h2>
+    <ul>
+      <li>The apps reach the gateway only over Tailscale, which encrypts the connection, and each device pairs with its own token.</li>
+      <li>Sign-ins to your accounts are kept in owner-only files, apart from the spaces.</li>
+      <li>Each space has its own agents and its own sign-ins, and an agent's tools reach only its own space's accounts.</li>
+      <li>The agent's commands can run in a Linux sandbox that reaches its own space and nothing else.</li>
+    </ul>
+
+    <h2>Keeping and deleting your data</h2>
+    <ul>
+      <li><strong>Disconnect an account.</strong> In the app, open <strong>Spaces → Edit</strong>, then <strong>Google Workspace</strong> or <strong>Microsoft 365</strong>, and choose <strong>Disconnect</strong>. The gateway deletes that space's sign-in at once, and the agent can no longer reach the account.</li>
+      <li><strong>Remove access from your account.</strong> For Google, open <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>. For Microsoft 365, open <a href="https://myapps.microsoft.com">myapps.microsoft.com</a>, or ask your administrator.</li>
+      <li><strong>Delete what the agent wrote.</strong> Delete the page, the topic or the space. A space is a git repository, so earlier versions stay in its history until the operator deletes the space's repository, and any copy pushed to a git remote.</li>
+    </ul>
+    <p>Your data stays on the gateway and your devices until you or the operator delete it.</p>
+
+    <h2>This website</h2>
+    <p>osom.ooo is a set of static pages. It sets no cookies and runs no analytics or tracking. The company that hosts it may keep ordinary server logs (IP address, page and time) for security.</p>
+
+    <h2>Children</h2>
+    <p>Osom is not meant for children under 13.</p>
+
+    <h2>Changes</h2>
+    <p>If this policy changes, the new version will be posted on this page with a new date at the top.</p>
+
+    <h2>Contact</h2>
+    <p>Questions about privacy, or a request about your data: <a href="mailto:contact@osom.ooo">contact@osom.ooo</a>.</p>
+  </main>
+
+  <footer class="site-foot">
+    <a href="/">Osom</a>
+    <a href="/tos">Terms of service</a>
+    <a href="https://github.com/cgestes/osom">Source on GitHub</a>
+    <a href="mailto:contact@osom.ooo">contact@osom.ooo</a>
+  </footer>
+</div>
+</body>
+</html>

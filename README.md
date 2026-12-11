@@ -75,6 +75,7 @@ Pages open in the editor of [Margin](crates/margin/README.md), a Markdown notebo
 - The windows are built from [`margin-ui`](crates/margin-ui/README.md), the design system: `margin ui` opens its gallery, and [docs/design-system.md](docs/design-system.md) says how to use it.
 - Osom's scripts use the `dx` on `PATH` when it is from the Dioxus commit `Cargo.lock` pins, else they build it once from that source into `~/.cache/osom/dx-<rev>` ([`scripts/lib/dx.sh`](scripts/lib/dx.sh)).
 - `osom --help`, `osom-server --help`, `margin --help` and `margin-vault --help` list each binary's options.
+- [`site/`](site/README.md) is osom.ooo: the homepage, privacy policy and terms of service that Google's and Microsoft's sign-in screens link to.
 
 ## Crates
 

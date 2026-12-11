@@ -1,0 +1,13 @@
+// osom.ooo on Cloudflare: a Worker with static assets only, no code. See README.md.
+{
+  "name": "osom-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "routes": [
+    { "pattern": "osom.ooo", "custom_domain": true }
+  ]
+}
