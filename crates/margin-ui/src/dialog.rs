@@ -57,8 +57,9 @@ pub fn DialogFrame(
 /// is for), an `action` at its end (Close, Cancel), and the `children`
 /// across its bottom (a guided task's `Steps`). `title_id` names the title
 /// for the panel's `aria-labelledby`. With `focus` the title takes the
-/// focus when it mounts, after the panel took it, so Escape reaches the
-/// handlers around it; key the header to focus each new step's title. On a
+/// focus when it mounts, after the panel took it, and again each time it
+/// changes (a guided task's next step, a dialog's next page), so Escape
+/// reaches the handlers around it. On a
 /// phone (`phone:`) it is a sheet's bar: the title centred at the phone's
 /// size, the meta line small under it, the crumb left out.
 #[component]
@@ -78,16 +79,19 @@ pub fn DialogHeader(
                     if !crumb.is_empty() {
                         div { class: "mb-1 text-faint type-hint truncate phone:hidden", title: "{crumb}", "{crumb}" }
                     }
-                    h1 { id: title_id, tabindex: focus.then_some("-1"),
-                        class: "m-0 text-ink type-title break-words focus:outline-none phone:min-h-11 phone:flex phone:items-center phone:justify-center phone:px-20 phone:text-phone phone:font-semibold",
-                        onmounted: move |e| {
-                            if focus {
-                                spawn(async move {
-                                    let _ = e.set_focus(true).await;
-                                });
-                            }
-                        },
-                        "{title}"
+                    // Keyed by its text, so a new title mounts and takes the focus.
+                    for title in [title] {
+                        h1 { key: "{title}", id: title_id.clone(), tabindex: focus.then_some("-1"),
+                            class: "m-0 text-ink type-title break-words focus:outline-none phone:min-h-11 phone:flex phone:items-center phone:justify-center phone:px-20 phone:text-phone phone:font-semibold",
+                            onmounted: move |e| {
+                                if focus {
+                                    spawn(async move {
+                                        let _ = e.set_focus(true).await;
+                                    });
+                                }
+                            },
+                            "{title}"
+                        }
                     }
                     if !meta.is_empty() {
                         p { class: "m-0 mt-1 text-muted type-ui phone:mt-0 phone:px-3 phone:text-small", "{meta}" }

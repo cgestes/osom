@@ -193,6 +193,17 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                         }
                     }
                     Card {
+                        CardTitle { text: "Rows that open a page" }
+                        Rows {
+                            Row { title: "Telegram", leading: rsx! { Tile { icon: Icon::Telegram, hue: Hue::Slate } },
+                                snippet: "@family_osom_bot".to_string(), accessory: rsx! { Badge { text: "Connected", tone: Tone::Ok } },
+                                chevron: true, onclick: move |_| {} }
+                            Row { title: "Microsoft 365", leading: rsx! { Tile { icon: Icon::Inbox, hue: Hue::Slate } },
+                                snippet: "Outlook mail, Outlook calendar".to_string(), accessory: rsx! { Badge { text: "Not connected" } },
+                                chevron: true, onclick: move |_| {} }
+                        }
+                    }
+                    Card {
                         CardTitle { text: "Rows with an action", icon: Icon::Telegram }
                         Rows {
                             Row { title: "Car family", leading: rsx! { ChannelGlyph { channel: Channel::Telegram } },
@@ -302,6 +313,18 @@ pub fn Gallery(#[props(default)] initial_dark: bool, children: Element) -> Eleme
                         Message { author: "you", body: "What did the garage quote?", at: "08:10".to_string(), style: MessageStyle::Phone }
                         Message { author: "luc", ai: true, body: "$420 for the 60,000 km service. You said to wait until January.", at: "08:10".to_string(), style: MessageStyle::Phone }
                         Composer { placeholder: "Ask about Mazda…", multiline: true, touch: true, onsend: move |_| {} }
+                    }
+                    div { class: "flex flex-col h-[360px] w-[390px] max-w-full overflow-hidden border border-solid border-line rounded-[24px]",
+                        GroupedBody {
+                            Banner { text: "Telegram and Slack may still use the agent’s earlier tools.", tone: Tone::Warn }
+                            ListSection { title: "Connections",
+                                ListRow { title: "Telegram", subtitle: "@family_osom_bot", leading: rsx! { Tile { icon: Icon::Telegram, hue: Hue::Slate } },
+                                    accessory: rsx! { Badge { text: "Connected", tone: Tone::Ok } }, onclick: move |_| {} }
+                                ListRow { title: "Microsoft 365", subtitle: "Outlook mail, Outlook calendar", leading: rsx! { Tile { icon: Icon::Inbox, hue: Hue::Slate } },
+                                    accessory: rsx! { Badge { text: "Not connected" } }, onclick: move |_| {} }
+                            }
+                            p { class: "m-0 text-small text-muted", "What isn't a list sits inset, in line with the rows." }
+                        }
                     }
                 }
             })}

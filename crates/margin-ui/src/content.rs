@@ -58,19 +58,24 @@ pub fn Rows(children: Element) -> Element {
 
 /// A list item: something at the start (a date, a glyph, a tile), a title,
 /// an optional one-line snippet, a line of small facts (`sub`), and a quiet
-/// value at the end. With `onclick` the whole row is a button. Children go
-/// under the text (an expanded conversation, say). `action` is a control at
-/// the row's very end (Link, Unlink), centred on it; a row with one has no
-/// `onclick`.
+/// value at the end. With `onclick` the whole row is a button, and with
+/// `chevron` it says it opens a page of its own. Children go under the text
+/// (an expanded conversation, say). `accessory` is what sits at its end
+/// without being a control, centred on it (a `Badge` saying how the item
+/// stands). `action` is a control at the row's very end (Link, Unlink),
+/// centred on it; a row with one has no `onclick`.
 #[component]
 pub fn Row(
     title: String,
+    #[props(default)] id: Option<String>,
     #[props(default)] leading: Option<Element>,
     #[props(default)] snippet: Option<String>,
     #[props(default)] sub: Option<Element>,
     #[props(default)] trailing: Option<String>,
+    #[props(default)] accessory: Option<Element>,
     #[props(default)] action: Option<Element>,
     #[props(default)] onclick: Option<EventHandler<()>>,
+    #[props(default)] chevron: bool,
     #[props(default)] dot: bool,
     #[props(default)] children: Element,
 ) -> Element {
@@ -93,19 +98,26 @@ pub fn Row(
         if let Some(t) = trailing {
             span { class: "flex-none text-faint font-mono text-[11px] font-normal whitespace-nowrap", "{t}" }
         }
+        if let Some(accessory) = accessory {
+            div { class: "flex-none self-center flex items-center", {accessory} }
+        }
         if let Some(action) = action {
             div { class: "flex-none self-center flex items-center gap-1.5", {action} }
+        }
+        if chevron {
+            span { class: "flex-none self-center flex text-line-strong [&>svg]:w-4 [&>svg]:h-4", {Icon::ChevronRight.svg("")} }
         }
     };
     match onclick {
         Some(f) => rsx! {
             button {
+                id,
                 class: "{row_base} group cursor-pointer hover:bg-transparent hover:text-ink",
                 onclick: move |_| f.call(()),
                 {body}
             }
         },
-        None => rsx! { div { class: "{row_base}", {body} } },
+        None => rsx! { div { id, class: "{row_base}", {body} } },
     }
 }
 

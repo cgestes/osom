@@ -92,6 +92,21 @@ pub(crate) fn summary<A: ProviderAccess>(access: A) -> String {
         .join(" / ")
 }
 
+/// How a space's account with `A` stands, as its settings overview shows
+/// it: connected, with what the agent may use; paused; signing in; or not
+/// connected, with what it could reach.
+pub(super) fn standing<A: ProviderAccess>(status: &ProviderStatus<A>) -> Standing {
+    let services = || status.known_services().iter().map(|s| s.label()).collect::<Vec<_>>().join(", ");
+    match (&status.account, &status.sign_in) {
+        (Some(account), _) if status.detached => Standing::new("Paused", Tone::Warn, account.email.clone()),
+        (Some(account), _) => Standing::new("Connected", Tone::Ok, format!("{} · {}", account.email, summary(account.access))),
+        (None, _) if status.detached => Standing::new("Paused", Tone::Warn, "Disconnect it to start again."),
+        (None, Some(SignIn::Failed { .. })) => Standing::new("Sign-in failed", Tone::Alert, services()),
+        (None, Some(_)) => Standing::new("Signing in", Tone::Info, services()),
+        (None, None) => Standing::new("Not connected", Tone::Neutral, services()),
+    }
+}
+
 /// The access a space starts with: what a sign-in under way asks for, the
 /// connected account's, or what the space chose before.
 pub(super) fn initial<A: ProviderAccess>(status: &ProviderStatus<A>) -> A {

@@ -68,17 +68,32 @@ pub(super) fn GoogleCard(
     }
 }
 
+/// How the space's Google stands: its own account, or else the Gmail
+/// ZeroClaw already reads for its agent.
+pub(super) fn standing(connections: &Connections) -> Standing {
+    let google = connections.google_status();
+    match &connections.gateway_gmail {
+        Some(gmail) if google.account.is_none() && google.sign_in.is_none() && !google.detached => {
+            let (email, word, status, tone) = gateway_gmail(gmail);
+            Standing::new(word, tone, email.map_or(status.to_string(), |email| format!("{email} · {status}")))
+        }
+        _ => account::standing(&google),
+    }
+}
+
+/// How the Gmail ZeroClaw reads for the agent stands: its address, a word
+/// and a line for it, in a tone.
+fn gateway_gmail(gmail: &GatewayGmail) -> (Option<&str>, &'static str, &'static str, Tone) {
+    match gmail {
+        GatewayGmail::Connected { email } => (Some(email), "Connected", "Connected through ZeroClaw", Tone::Ok),
+        GatewayGmail::Configured { email } => (email.as_deref(), "Unverified", "Configured in ZeroClaw · account unverified", Tone::Warn),
+        GatewayGmail::Unknown => (None, "Unknown", "Couldn’t check this agent’s Gmail access", Tone::Warn),
+    }
+}
+
 #[component]
 fn GatewayGmailRow(gmail: GatewayGmail) -> Element {
-    let (account, status, tone) = match gmail {
-        GatewayGmail::Connected { email } => (Some(email), "Connected through ZeroClaw", Tone::Ok),
-        GatewayGmail::Configured { email } => (
-            email,
-            "Configured in ZeroClaw · account unverified",
-            Tone::Warn,
-        ),
-        GatewayGmail::Unknown => (None, "Couldn’t check this agent’s Gmail access", Tone::Warn),
-    };
+    let (account, _, status, tone) = gateway_gmail(&gmail);
     rsx! {
         div { id: "space-gateway-gmail", class: "flex flex-col gap-1",
             div { class: "flex flex-wrap items-center gap-1.5 type-ui text-ink",

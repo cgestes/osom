@@ -555,19 +555,8 @@ mod tests {
         let mut doc = window_showing(Start::new(Some("today"), None, None), (1320, 860), Workspace::default());
         failed_call(&mut doc, &server.url, "error sending request");
         settle(&mut doc, Duration::from_secs(10), |doc| reach(doc).trouble().is_some());
-        // The dialog reads the list of spaces as it opens: the gateway
-        // being down, from this device's cache, which has none for it.
-        let family = vec![hub::SpaceInfo { id: "family".into(), title: "Family".into(), agent: "family".into(), enabled: true, ..Default::default() }];
-        doc.vdom.in_scope(ScopeId::APP, || {
-            let mut ui = consume_context::<Ui>();
-            ui.spaces.set(family.clone());
-            ui.spaces_modal.set(true);
-        });
-        render(&mut doc);
-        settle(&mut doc, Duration::from_secs(10), |doc| doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.peek().is_empty()));
-        doc.vdom.in_scope(ScopeId::APP, || consume_context::<Ui>().spaces.set(family));
-        render(&mut doc);
-        tap(&mut doc, "space-edit-family");
+        // The gateway is down: the dialog lists spaces from this device's cache.
+        crate::test_support::open_space_settings(&mut doc, crate::test_support::space_info("family", "Family"));
         let waits = text(&doc, "space-needs-gateway");
         assert!(waits.contains("This space's Telegram and account settings show once the gateway answers."), "{waits}");
         assert!(waits.contains("osom-server isn't running on 127.0.0.1"), "{waits}");

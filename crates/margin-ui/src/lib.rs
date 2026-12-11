@@ -53,7 +53,7 @@ pub use field::{CheckItem, CheckOption, Checkbox, Composer, Field, TextField};
 pub use icon::{Icon, icon};
 pub use menu::{Menu, MenuItem, MenuRow, MenuSection, MenuSeparator, Popover, Toolbar, ToolbarLook, ToolbarSep};
 pub use message::{Message, MessageStyle, ToolCall, duration};
-pub use touch::{ActionTile, AskBar, BarButton, LargeTitle, ListRow, ListSection, NavBar, Sheet, TabBar, TabBarItem};
+pub use touch::{ActionTile, AskBar, BarButton, GroupedBody, LargeTitle, ListRow, ListSection, NavBar, Sheet, TabBar, TabBarItem};
 pub use scroll::{ScrollHandle, capture_scroll, check_near_bottom, copy_native_clipboard, scroll_to_bottom};
 pub use wizard::{Choice, StepItem, StepState, Steps, Wizard};
 

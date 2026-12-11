@@ -127,12 +127,8 @@ pub fn Wizard(
 ) -> Element {
     rsx! {
         div { id: "{id}", class: "ui-wizard min-h-0 flex-auto flex flex-col",
-            // Keyed, so that each step mounts its own title, which takes the focus.
-            for title in [title.clone()] {
-                DialogHeader { key: "{title}", title, crumb: crumb.clone(), meta: intro.clone(),
-                    title_id: title_id.clone(), focus: true, action: action.clone(),
-                    Steps { label: "Steps", items: steps.clone() }
-                }
+            DialogHeader { title, crumb, meta: intro, title_id, focus: true, action,
+                Steps { label: "Steps", items: steps }
             }
             div { class: "min-h-0 flex-auto overflow-y-auto flex flex-col gap-4 p-4 sm:p-5", {children} }
             footer { class: "flex-none flex flex-wrap items-center gap-2 px-4 sm:px-5 py-3 border-0 border-t border-solid border-line bg-surface",

@@ -709,7 +709,7 @@ pub(crate) fn TelegramOnboarding(
         div {
             id: "telegram-onboarding", class: "min-h-0 flex flex-col",
             onkeydown: move |e| if e.key() == Key::Named(NamedKey::Escape) { e.stop_propagation(); back.call(()); },
-            ui::DialogHeader { key: "{index}", crumb, title, title_id: SPACE_DIALOG_TITLE.to_string(), focus: true,
+            ui::DialogHeader { crumb, title, title_id: SPACE_DIALOG_TITLE.to_string(), focus: true,
                 action: rsx! {
                     Button { label: if index == 3 { "Back to space settings" } else { "Cancel bot setup" },
                         text: if index == 3 { "Back to space" } else { "Cancel" }, variant: Variant::Ghost,

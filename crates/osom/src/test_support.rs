@@ -59,6 +59,25 @@ pub(crate) fn in_app<T>(doc: &DioxusDocument, f: impl FnOnce(Ui) -> T) -> T {
     doc.vdom.in_scope(ScopeId::APP, || f(consume_context::<Ui>()))
 }
 
+/// Open Spaces listing `space`, then its settings: Edit beside it, or its
+/// row on a phone.
+pub(crate) fn open_space_settings(doc: &mut DioxusDocument, space: hub::SpaceInfo) {
+    use margin_editor::testing::{settle, tap};
+    let spaces = vec![space.clone()];
+    in_app(doc, |mut ui| {
+        ui.spaces.set(spaces.clone());
+        ui.spaces_modal.set(true);
+    });
+    render(doc);
+    // The dialog reads the list of spaces as it opens, from this device's
+    // cache, which has none for the gateway: give it the space again.
+    settle(doc, std::time::Duration::from_secs(10), |doc| in_app(doc, |ui| ui.spaces.peek().is_empty()));
+    in_app(doc, |mut ui| ui.spaces.set(spaces));
+    render(doc);
+    let phone = in_app(doc, |ui| *ui.phone.peek());
+    tap(doc, &if phone { format!("space-row-{}", space.id) } else { format!("space-edit-{}", space.id) });
+}
+
 /// Space `id`, called `title`, whose agent is `id`.
 pub(crate) fn space_info(id: &str, title: &str) -> hub::SpaceInfo {
     hub::SpaceInfo { id: id.into(), title: title.into(), agent: id.into(), enabled: true, ..Default::default() }

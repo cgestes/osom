@@ -42,22 +42,28 @@ fn choices(at: &Destinations, bots: &[TelegramChannel]) -> Vec<ComboboxItem> {
     out
 }
 
-#[component]
-pub(super) fn SpaceReminders(space_id: String, bots: Vec<TelegramChannel>) -> Element {
+/// The space's README, where its default reminder chat is written: `None`
+/// while this window shows another space. Read once for the space's
+/// settings, so their Telegram page shows it at once each time it opens.
+pub(super) fn use_readme(space_id: String) -> Resource<Result<Option<String>, String>> {
     let ui = use_context::<Ui>();
-    let mut open = use_signal(|| false);
-    let busy = use_signal(|| false);
-    let notice = use_signal(|| None::<String>);
-    let id = space_id.clone();
-    let mut readme = use_resource(move || {
-        let space = ui.live().filter(|l| l.endpoints.space == id).and_then(|l| l.space);
+    use_resource(move || {
+        let space = ui.live().filter(|l| l.endpoints.space == space_id).and_then(|l| l.space);
         async move {
             match space {
                 Some(space) => space.read_optional("README.md").await.map(|page| Some(page.map(|p| p.text).unwrap_or_default())),
                 None => Ok(None),
             }
         }
-    });
+    })
+}
+
+#[component]
+pub(super) fn SpaceReminders(mut readme: Resource<Result<Option<String>, String>>, bots: Vec<TelegramChannel>) -> Element {
+    let ui = use_context::<Ui>();
+    let mut open = use_signal(|| false);
+    let busy = use_signal(|| false);
+    let notice = use_signal(|| None::<String>);
     let body = match readme.read().clone() {
         None => rsx! { div { role: "status", class: PAGE_META, "Reading the space README…" } },
         Some(Err(e)) => rsx! { Banner { text: format!("Could not read the space README ({e})."), tone: Tone::Alert } },

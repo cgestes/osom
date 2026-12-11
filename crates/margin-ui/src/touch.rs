@@ -184,6 +184,18 @@ pub fn TabBar(label: String, items: Vec<TabBarItem>, onselect: EventHandler<usiz
     }
 }
 
+/// What a phone page holds, scrolling on the grouped background (`--rail`):
+/// its `ListSection`s edge to edge, and anything else (a banner, a
+/// disclosure) inset to line up with their rows, a little apart.
+#[component]
+pub fn GroupedBody(#[props(default)] id: Option<String>, children: Element) -> Element {
+    rsx! {
+        div { id, class: "min-h-0 flex-auto overflow-y-auto flex flex-col pb-10 bg-rail [&>:not(.ui-list-section)]:mx-4 [&>:not(.ui-list-section)]:mt-4",
+            {children}
+        }
+    }
+}
+
 /// An inset group of rows on a phone screen: an optional header (`title`,
 /// with an action at its end such as See all), the rows on a rounded
 /// surface, divided by rules that start where their text starts, and an

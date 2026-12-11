@@ -266,139 +266,144 @@ pub(super) fn SpacesDialog() -> Element {
                         }
                     },
                 }
-                // On a phone, the rows' grouped background, edge to edge.
-                div { class: "{SPACE_DIALOG_BODY}",
-                    class: if (ui.phone)() { "!px-0 !gap-0 bg-rail [&>.ui-banner]:mx-4" },
+                // On a phone, the rows on the grouped background, edge to edge.
+                {
+                    let banners = rsx! {
+                        if let Some((text, tone)) = notice.read().clone() {
+                            Banner { text, tone }
+                        }
 
-            if let Some((text, tone)) = notice.read().clone() {
-                Banner { text, tone }
-            }
-
-            if !paired {
-                Banner {
-                    text: if cfg!(target_arch = "wasm32") {
-                        "Pair this browser with ZeroClaw to create, rename, or archive spaces."
+                        if !paired {
+                            Banner {
+                                text: if cfg!(target_arch = "wasm32") {
+                                    "Pair this browser with ZeroClaw to create, rename, or archive spaces."
+                                } else {
+                                    "Pair this device with ZeroClaw to create, rename, or archive spaces."
+                                },
+                                tone: Tone::Warn,
+                            }
+                        }
+                    };
+                    if (ui.phone)() {
+                        // Rows: a tap edits a space (or, unpaired, opens it).
+                        rsx! { margin_ui::GroupedBody {
+                            {banners}
+                            margin_ui::ListSection { title: format!("Active ({active_count})"),
+                                if active_spaces.is_empty() { margin_ui::ListRow { title: "No active spaces found." } }
+                                for s in active_spaces.clone() {
+                                    {
+                                        let is_current = is_shown(&s, &active_id);
+                                        let subtitle = format!("@{} · reviews by @{}{}", s.agent, s.review_agent_or("scribe"), if is_current { " · current" } else { "" });
+                                        let leading = space_tile(is_current);
+                                        let target = s.clone();
+                                        rsx! {
+                                            margin_ui::ListRow { key: "{s.id}", id: format!("space-row-{}", s.id), title: s.display_title().to_string(), subtitle, leading,
+                                                onclick: move |_| {
+                                                    if paired {
+                                                        edit.call(target.clone());
+                                                    } else if !is_current {
+                                                        ui.switch_space(target.clone());
+                                                    }
+                                                } }
+                                        }
+                                    }
+                                }
+                                margin_ui::ListRow { id: "space-new", title: "New space…", tone: Tone::Accent, chevron: false,
+                                    onclick: move |_| { notice.set(None); creating.set(true); } }
+                            }
+                            if !archived_spaces.is_empty() {
+                                margin_ui::ListSection { title: "Archived",
+                                    for s in archived_spaces.clone() {
+                                        {
+                                            let target = s.clone();
+                                            rsx! {
+                                                margin_ui::ListRow { key: "{s.id}", title: s.display_title().to_string(), subtitle: s.id.clone(),
+                                                    onclick: move |_| if paired { edit.call(target.clone()) } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } }
                     } else {
-                        "Pair this device with ZeroClaw to create, rename, or archive spaces."
-                    },
-                    tone: Tone::Warn,
-                }
-            }
-
-            // On a phone, rows: a tap edits a space (or, unpaired, opens it).
-            if (ui.phone)() {
-                margin_ui::ListSection { title: format!("Active ({active_count})"),
-                    if active_spaces.is_empty() { margin_ui::ListRow { title: "No active spaces found." } }
-                    for s in active_spaces.clone() {
-                        {
-                            let is_current = is_shown(&s, &active_id);
-                            let subtitle = format!("@{} · reviews by @{}{}", s.agent, s.review_agent_or("scribe"), if is_current { " · current" } else { "" });
-                            let leading = space_tile(is_current);
-                            let target = s.clone();
-                            rsx! {
-                                margin_ui::ListRow { key: "{s.id}", id: format!("space-row-{}", s.id), title: s.display_title().to_string(), subtitle, leading,
-                                    onclick: move |_| {
-                                        if paired {
-                                            edit.call(target.clone());
-                                        } else if !is_current {
-                                            ui.switch_space(target.clone());
-                                        }
-                                    } }
-                            }
-                        }
-                    }
-                    margin_ui::ListRow { id: "space-new", title: "New space…", tone: Tone::Accent, chevron: false,
-                        onclick: move |_| { notice.set(None); creating.set(true); } }
-                }
-                if !archived_spaces.is_empty() {
-                    margin_ui::ListSection { title: "Archived",
-                        for s in archived_spaces.clone() {
-                            {
-                                let target = s.clone();
-                                rsx! {
-                                    margin_ui::ListRow { key: "{s.id}", title: s.display_title().to_string(), subtitle: s.id.clone(),
-                                        onclick: move |_| if paired { edit.call(target.clone()) } }
+                        rsx! { div { class: SPACE_DIALOG_BODY,
+                            {banners}
+                            Card {
+                                div { class: "flex flex-wrap items-center justify-between gap-2 mb-2.5 [&>h3]:mb-0",
+                                    CardTitle { text: format!("Active spaces ({active_count})") }
+                                    Button { id: "space-new", label: "Create a new space", text: "New space…", icon: Icon::Plus,
+                                        disabled: busy(), onclick: move |_| { notice.set(None); creating.set(true); } }
                                 }
-                            }
-                        }
-                    }
-                }
-            } else {
-            Card {
-                div { class: "flex flex-wrap items-center justify-between gap-2 mb-2.5 [&>h3]:mb-0",
-                    CardTitle { text: format!("Active spaces ({active_count})") }
-                    Button { id: "space-new", label: "Create a new space", text: "New space…", icon: Icon::Plus,
-                        disabled: busy(), onclick: move |_| { notice.set(None); creating.set(true); } }
-                }
-                if active_spaces.is_empty() {
-                    div { class: EMPTY_SMALL, "No active spaces found." }
-                } else {
-                    Rows {
-                        for s in active_spaces {
-                            {
-                                let is_current = is_shown(&s, &active_id);
-                                let id = s.id.clone();
-                                let title = s.display_title().to_string();
-                                let meta = format!(
-                                    "{} · agent @{} · review @{}",
-                                    s.id,
-                                    s.agent,
-                                    s.review_agent_or("scribe")
-                                );
-                                let switch_target = s.clone();
-                                rsx! {
-                                    div { key: "{id}", class: "ui-row py-2.5 flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-line",
-                                        div { class: "min-w-0 flex-auto",
-                                            div { class: "flex items-center gap-2",
-                                                Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
-                                                strong { class: "min-w-0 text-body break-words", "{title}" }
-                                                if is_current { Badge { text: "Current", tone: Tone::Accent } }
-                                            }
-                                            div { class: "mt-0.5 text-small text-faint font-mono", "{meta}" }
-                                        }
-                                        div { class: "flex items-center gap-1",
-                                            if !is_current {
-                                                Button { label: "Open", text: "Open", onclick: move |_| ui.switch_space(switch_target.clone()) }
-                                            }
-                                            if paired {
-                                                Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
-                                                    disabled: busy(), onclick: move |_| edit.call(s.clone()) }
+                                if active_spaces.is_empty() {
+                                    div { class: EMPTY_SMALL, "No active spaces found." }
+                                } else {
+                                    Rows {
+                                        for s in active_spaces {
+                                            {
+                                                let is_current = is_shown(&s, &active_id);
+                                                let id = s.id.clone();
+                                                let title = s.display_title().to_string();
+                                                let meta = format!(
+                                                    "{} · agent @{} · review @{}",
+                                                    s.id,
+                                                    s.agent,
+                                                    s.review_agent_or("scribe")
+                                                );
+                                                let switch_target = s.clone();
+                                                rsx! {
+                                                    div { key: "{id}", class: "ui-row py-2.5 flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-line",
+                                                        div { class: "min-w-0 flex-auto",
+                                                            div { class: "flex items-center gap-2",
+                                                                Tile { icon: Icon::Folder, hue: if is_current { Hue::Ochre } else { Hue::Slate } }
+                                                                strong { class: "min-w-0 text-body break-words", "{title}" }
+                                                                if is_current { Badge { text: "Current", tone: Tone::Accent } }
+                                                            }
+                                                            div { class: "mt-0.5 text-small text-faint font-mono", "{meta}" }
+                                                        }
+                                                        div { class: "flex items-center gap-1",
+                                                            if !is_current {
+                                                                Button { label: "Open", text: "Open", onclick: move |_| ui.switch_space(switch_target.clone()) }
+                                                            }
+                                                            if paired {
+                                                                Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
+                                                                    disabled: busy(), onclick: move |_| edit.call(s.clone()) }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
 
-            if !archived_spaces.is_empty() {
-                Card {
-                    CardTitle { text: format!("Archived spaces ({})", archived_spaces.len()) }
-                    Rows {
-                        for s in archived_spaces {
-                            {
-                                let id = s.id.clone();
-                                let title = s.display_title().to_string();
-                                rsx! {
-                                    div { key: "{id}", class: "ui-row py-2 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
-                                        div { class: "min-w-0 flex flex-wrap items-baseline gap-x-2",
-                                            span { class: "min-w-0 font-medium text-muted break-words", "{title}" }
-                                            span { class: "min-w-0 text-small text-faint font-mono break-all", "{id}" }
-                                        }
-                                        if paired {
-                                            Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
-                                                disabled: busy(), onclick: move |_| edit.call(s.clone()) }
+                            if !archived_spaces.is_empty() {
+                                Card {
+                                    CardTitle { text: format!("Archived spaces ({})", archived_spaces.len()) }
+                                    Rows {
+                                        for s in archived_spaces {
+                                            {
+                                                let id = s.id.clone();
+                                                let title = s.display_title().to_string();
+                                                rsx! {
+                                                    div { key: "{id}", class: "ui-row py-2 flex items-center justify-between gap-3 border-0 border-t border-solid border-line",
+                                                        div { class: "min-w-0 flex flex-wrap items-baseline gap-x-2",
+                                                            span { class: "min-w-0 font-medium text-muted break-words", "{title}" }
+                                                            span { class: "min-w-0 text-small text-faint font-mono break-all", "{id}" }
+                                                        }
+                                                        if paired {
+                                                            Button { id: format!("space-edit-{id}"), label: format!("Edit {title}"), text: "Edit", icon: Icon::Sliders,
+                                                                disabled: busy(), onclick: move |_| edit.call(s.clone()) }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
+                        } }
                     }
-                }
-            }
-            }
                 }
                 }
         }
