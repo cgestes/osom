@@ -18,9 +18,11 @@ Cloudflare serves `public/` as a Worker with static assets only ([`wrangler.json
 
 To set it up, once:
 
-1. In the Cloudflare dashboard, add the domain `osom.ooo` on the Free plan. Check the DNS records it copies from OVH, then note the two nameservers it gives.
+1. In the Cloudflare dashboard, add the domain `osom.ooo` on the Free plan, then note the two nameservers it gives. It copies OVH's DNS records: under **DNS → Records** in Cloudflare (OVH's zone is no longer used), delete every record named `osom.ooo` or `www` except the `MX` and SPF `TXT` records, since Cloudflare attaches the site only to a name with no records.
 2. At OVH, open **Web Cloud → Domain names → osom.ooo**. If DNSSEC is on, turn it off first. Under **DNS servers**, choose **Modify DNS servers** and replace OVH's with Cloudflare's two. Cloudflare emails you when the domain is active, from minutes to a day later.
 3. In Cloudflare, under **Workers & Pages**, create an application by importing the GitHub repository `cgestes/osom`. Set its root directory (path) to `site`, leave the build command empty, and keep the deploy command `npx wrangler deploy`. In the Worker's build settings, set the build watch paths to `site/*` and turn off builds for branches other than `main`.
-4. The first deploy attaches `osom.ooo`, from `routes` in `wrangler.jsonc`. It fails while the domain is not active yet: retry it once it is.
+4. The first deploy attaches `osom.ooo` and `www.osom.ooo`, from `routes` in `wrangler.jsonc`, with their DNS records and certificates. It fails while the domain is not active yet, or while a name still has a record: retry it once it is.
+
+To deploy by hand instead, run `npx wrangler login`, then `npx wrangler deploy` in `site/`.
 
 The pages give `contact@osom.ooo` as the address to write to. Cloudflare's **Email Routing** forwards it to your own mailbox.

@@ -8,6 +8,7 @@
     "not_found_handling": "none"
   },
   "routes": [
-    { "pattern": "osom.ooo", "custom_domain": true }
+    { "pattern": "osom.ooo", "custom_domain": true },
+    { "pattern": "www.osom.ooo", "custom_domain": true }
   ]
 }
