@@ -39,3 +39,11 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", rev = "81bba01e1a9d
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 blitz-traits = "=0.3.0-beta.7"
+
+# `vello_gpu_patch_tests` draws an emoji with Vello GPU, as the Mac app does.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+vello_gpu = "=0.5.0"
+glifo = { version = "=0.6.0", default-features = false }
+wgpu = { version = "30", default-features = false }
+pollster = "0.4"
+skrifa = { version = "0.50", default-features = false }
